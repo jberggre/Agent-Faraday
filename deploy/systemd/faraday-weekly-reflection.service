@@ -1,0 +1,17 @@
+[Unit]
+Description=Faraday weekly reflection (failed verifications into preventative rules)
+After=network-online.target ollama.service
+Wants=network-online.target
+# Not Required=: the reflection must run and report a clear error when Ollama is
+# down, rather than being skipped silently by the job scheduler.
+After=ollama.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops reflect
+TimeoutStartSec=1800

@@ -1,0 +1,57 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+# Load Pillow's FreeType before any test imports Gtk (the x11 underlay tests):
+# Gtk brings in the system libfreetype, and a Pillow FreeType module loaded
+# after it binds to that copy and renders blank glyphs in the kitty atlas.
+try:
+    from PIL import ImageFont
+
+    ImageFont.core  # the attribute imports PIL._imagingft
+except ImportError:  # Pillow is optional
+    pass
+
+# Make the repo root importable so tests run against mcp_servers/ without packaging.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_faraday_env(monkeypatch, tmp_path):
+    """Keep a developer shell or hub unit out of the suite.
+
+    Several modules prefer the environment over the cfg they are handed, so an
+    exported FARADAY_DATA_DIR would point the queue tests at live state and an
+    exported token would let them send real messages. Tests set what they need.
+    """
+    for name in (
+        "FARADAY_DATA_DIR",
+        "FARADAY_HOME",
+        "FARADAY_GOALS_FILE",
+        "FARADAY_DB",
+        "FARADAY_EXPORTS",
+        "FARADAY_TELEGRAM_TOKEN",
+        "FARADAY_TELEGRAM_CHAT_ID",
+        "EXA_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    # Neither the developer's goals file nor their work queue belongs in a test:
+    # an absent file is the stated hygiene-only mode. Tests that exercise goals
+    # point this at their own file.
+    monkeypatch.setenv("FARADAY_GOALS_FILE", str(tmp_path / "no-goals.md"))
+    # ~/.faraday is machine state: leases, the dashboard socket, checkpoints and
+    # the units tree. A test that resolves the real home is a test that can end a
+    # live drive or overwrite an owner's declaration.
+    monkeypatch.setenv("FARADAY_HOME", str(tmp_path / "faraday-home"))
+    # The real systemd user directory is machine state; a test that writes
+    # there can enable or reload an owner's live units.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    # A queue tick must never reach the network from the suite. Tests that want
+    # research turn it back on explicitly and inject a provider.
+    monkeypatch.setenv("FARADAY_RESEARCH", "off")
+    # `python -m faraday_ops` hydrates ~/.config/faraday/secrets.env before the
+    # CLI runs, and that path is outside FARADAY_HOME. Without this, a test that
+    # spawns the CLI inherits the owner's Telegram token and sends real alerts
+    # about its own tmp_path. Point hydration at a file that does not exist.
+    monkeypatch.setenv("FARADAY_SECRETS_FILE", str(tmp_path / "no-secrets.env"))

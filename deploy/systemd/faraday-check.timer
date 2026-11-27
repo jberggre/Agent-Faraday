@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the Faraday health sweep daily at 06:05 Etc/GMT+7
+
+[Timer]
+# After the 06:00 morning digest, so the sweep reports the state the owner was
+# just told about rather than racing it. The per-minute site watchdog
+# remains the fast path; this is the daily disk/TLS/backup check.
+OnCalendar=*-*-* 06:05:00
+Persistent=true
+AccuracySec=1min
+Unit=faraday-check.service
+
+[Install]
+WantedBy=timers.target

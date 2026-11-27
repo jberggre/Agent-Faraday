@@ -1,0 +1,383 @@
+"""Read-only payloads that are not part of the composite snapshot."""
+from __future__ import annotations
+
+import base64
+import io
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .. import agents as agents_mod
+from .. import config as config_mod
+from .. import knowledge as knowledge_mod
+from .. import paths
+from .. import session as session_mod
+from ..dashboard import control as dashboard_control
+from ..optional import pack
+
+_shop_site = pack("shop_site")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The safe parts of config. Values that can hold a credential are omitted."""
+    site = config_mod.get(cfg, "operator", "site", default={}) or {}
+    tunnel = config_mod.get(cfg, "operator", "tunnel", default={}) or {}
+    if not isinstance(site, dict):
+        site = {}
+    if not isinstance(tunnel, dict):
+        tunnel = {}
+    control_cfg = config_mod.get(cfg, "control", default={}) or {}
+    if not isinstance(control_cfg, dict):
+        control_cfg = {}
+    roster = config_mod.get(cfg, "models", "roster", default={}) or {}
+    model_rows: list[dict[str, Any]] = []
+    if isinstance(roster, dict):
+        for name, spec in roster.items():
+            if not isinstance(spec, dict):
+                continue
+            model_rows.append(
+                {
+                    "name": name,
+                    "model": spec.get("model"),
+                    "keep_alive": spec.get("keep_alive"),
+                    "context_tokens": spec.get("context_tokens"),
+                }
+            )
+    personas = config_mod.get(cfg, "personas", default={}) or {}
+    persona_names = sorted(personas) if isinstance(personas, dict) else []
+    safe_control = {
+        key: control_cfg[key]
+        for key in (
+            "snapshot_interval_s",
+            "max_chat_sessions",
+            "chat_approval_timeout_s",
+            "rate_limit_per_min",
+            "max_body_bytes",
+        )
+        if key in control_cfg
+    }
+    return {
+        "at": _now(),
+        "redacted": True,
+        "system": {
+            "project_name": config_mod.get(cfg, "system", "project_name"),
+            "organization": config_mod.get(cfg, "system", "organization"),
+            "primary_hub": config_mod.get(cfg, "system", "primary_hub"),
+        },
+        "operator": {
+            "site": {
+                "command": site.get("command"),
+                "cwd": site.get("cwd"),
+                "url": site.get("url"),
+                "unit": site.get("unit"),
+                "startup_timeout_s": site.get("startup_timeout_s"),
+            },
+            "tunnel": {
+                "provider": tunnel.get("provider"),
+                "unit": tunnel.get("unit"),
+            },
+        },
+        **(_shop_site.config_echo(cfg) if _shop_site is not None else {}),
+        "payments": {
+            "provider": config_mod.get(cfg, "payments", "provider"),
+            "mode": config_mod.get(cfg, "payments", "mode"),
+        },
+        "thermal": config_mod.get(cfg, "thermal", default={}) or {},
+        "gpu": {
+            "guard_mb": config_mod.get(cfg, "gpu", "guard_mb"),
+        },
+        "daemon": {
+            "sprints_enabled": config_mod.get(cfg, "daemon", "sprints_enabled"),
+            "gpu_minutes_per_day": config_mod.get(cfg, "daemon", "gpu_minutes_per_day"),
+            "interval_s": config_mod.get(cfg, "daemon", "interval_s"),
+        },
+        "offload": {
+            "enabled": config_mod.get(cfg, "offload", "enabled"),
+            "chain": config_mod.get(cfg, "offload", "chain", default=[]),
+            "max_runs_per_day": config_mod.get(cfg, "offload", "max_runs_per_day"),
+        },
+        "models": {
+            "local_ollama_host": config_mod.get(cfg, "models", "local_ollama_host"),
+            "roster": model_rows,
+        },
+        "personas": persona_names,
+        "control": safe_control,
+        "paths": {
+            "data_dir": str(config_mod.data_dir(cfg)),
+            "state_dir": str(paths.subdir("state")),
+            "config": str(cfg.get("_source_path") or config_mod.DEFAULT_CONFIG),
+        },
+    }
+
+
+def connectors() -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+
+    return {"at": _now(), "rows": connectors_mod.rows()}
+
+
+def connector_install(body: dict[str, Any]) -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+
+    connector_id = str((body or {}).get("id") or "").strip().lower()
+    return connectors_mod.install(connector_id)
+
+
+def autonomy_payload(cfg: dict[str, Any]) -> dict[str, Any]:
+    from .. import autonomy as autonomy_mod
+    from .. import daemon as daemon_mod
+    from .. import goals as goals_mod
+
+    payload = autonomy_mod.status(cfg)
+    state = daemon_mod.load_state(cfg)
+    payload["paused"] = bool(daemon_mod.is_paused(cfg, state))
+    payload["focus"] = str(state.get("focus") or "")
+    goals_file = goals_mod.load(cfg)
+    payload["goals"] = [goal.as_dict() for goal in goals_file.goals]
+    try:
+        from .. import needs_owner as owner_mod
+
+        payload["owner_open"] = len(owner_mod.open_items(cfg))
+    except Exception:  # noqa: BLE001 - a missing queue is zero, not an error
+        payload["owner_open"] = 0
+    return payload
+
+
+def autonomy_action(cfg: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    from .. import autonomy as autonomy_mod
+    from .. import daemon as daemon_mod
+    from .. import sprint as sprint_mod
+
+    action = str((body or {}).get("action") or "").strip().lower()
+    if action == "pause":
+        result = daemon_mod.pause(cfg, str((body or {}).get("duration") or "2h"))
+    elif action == "resume":
+        result = daemon_mod.resume(cfg)
+    elif action == "focus":
+        facet = str((body or {}).get("facet") or "").strip().lower()
+        if facet and facet not in autonomy_mod.FACETS:
+            raise ValueError(f"unknown facet {facet!r}; choose one of {', '.join(autonomy_mod.FACETS)}")
+        state = daemon_mod.load_state(cfg)
+        state["focus"] = facet
+        daemon_mod.save_state(cfg, state)
+        result = {"ok": True, "focus": facet}
+    elif action == "plan":
+        result = sprint_mod.maybe_run(
+            cfg, daemon_mod.load_state(cfg), blocking=False
+        )
+    else:
+        raise ValueError("autonomy action must be pause, resume, focus or plan")
+    return {**autonomy_payload(cfg), "result": result}
+
+
+LIVE_MAX_WIDTH = 1920
+
+
+def desktop_status(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Grant state and measured capabilities; never an image."""
+    from .. import desktop as desktop_mod
+
+    try:
+        return {"at": _now(), **desktop_mod.status(cfg)}
+    except Exception as exc:  # noqa: BLE001 - a broken X session is a report, not a 500
+        return {
+            "at": _now(),
+            "ok": False,
+            "enabled": False,
+            "grant": None,
+            "recent_grants": [],
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+
+
+def desktop_capture(cfg: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """One grant-gated frame for the Screen panel.
+
+    The capture goes through ``desktop.screenshot``, so the one gate that already
+    exists decides: no live grant is a refusal, a revoked or expired grant is a
+    refusal, the STOP file is a refusal. The frame is written under the data
+    dir's capture folder on a single rolling name, so a panel left open cannot
+    fill the disk and nothing lands in the repository. The bytes travel as
+    base64 in the JSON reply for the owner's own loopback page; they are not
+    logged anywhere.
+    """
+    from .. import desktop as desktop_mod
+
+    folder = desktop_mod.capture_dir(cfg)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "live.png"
+    result = desktop_mod.screenshot(cfg, path=target)
+    if not result.get("ok"):
+        return 403, {
+            "ok": False,
+            "at": _now(),
+            "action": "screenshot",
+            "error": {
+                "code": "no_grant",
+                "message": str(result.get("reason") or "capture refused"),
+            },
+        }
+    try:
+        payload = target.read_bytes()
+    except OSError as exc:
+        return 500, {
+            "ok": False,
+            "at": _now(),
+            "action": "screenshot",
+            "error": {"code": "capture_unreadable", "message": str(exc)},
+        }
+    media_type = "image/png"
+    returned = payload
+    captured = result.get("size")
+    size = captured
+    # A 6880-wide desktop encoded as base64 is ~7 MB per poll. The file on disk
+    # keeps the full frame; the panel gets a readable one.
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(payload)) as image:
+            if image.width > LIVE_MAX_WIDTH:
+                height = max(1, round(image.height * LIVE_MAX_WIDTH / float(image.width)))
+                resized = image.convert("RGB").resize((LIVE_MAX_WIDTH, height))
+                buffer = io.BytesIO()
+                resized.save(buffer, "PNG", optimize=True)
+                returned = buffer.getvalue()
+                size = [LIVE_MAX_WIDTH, height]
+    except Exception:  # noqa: BLE001 - the full frame is better than no frame
+        returned, size = payload, captured
+    grant = desktop_mod.status(cfg).get("grant")
+    return 200, {
+        "ok": True,
+        "at": _now(),
+        "captured_at": result.get("at") or _now(),
+        "grant": grant,
+        "media_type": media_type,
+        "image": base64.b64encode(returned).decode("ascii"),
+        "bytes": len(returned),
+        "sha256": result.get("sha256"),
+        "size": size,
+        "captured_size": captured,
+        "path": str(target),
+        "note": "the full frame stays on this disk; the panel gets a scaled copy in this reply",
+    }
+
+
+def skills() -> dict[str, Any]:
+    roots = [config_mod.REPO_ROOT / "skills", paths.skills_dir()]
+    rows: list[dict[str, Any]] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.md")):
+            title = ""
+            try:
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    if line.startswith("#"):
+                        title = line.lstrip("# ").strip()
+                        break
+            except OSError:
+                pass
+            rows.append(
+                {
+                    "name": path.relative_to(root).as_posix(),
+                    "title": title or path.stem,
+                    "source": "repo" if root == config_mod.REPO_ROOT / "skills" else "home",
+                    "path": str(path),
+                }
+            )
+    return {"at": _now(), "rows": rows}
+
+
+def knowledge(cfg: dict[str, Any], *, query: str = "") -> dict[str, Any]:
+    """Read-only counts; opening sqlite in mode=ro guarantees no schema writes."""
+    raw = config_mod.get(cfg, "storage", "sqlite_path", default=None)
+    db = Path(raw).expanduser() if raw else config_mod.data_dir(cfg) / "knowledge.db"
+    if not db.is_file():
+        return {
+            "at": _now(),
+            "available": False,
+            "path": str(db),
+            "detail": "knowledge database not found",
+            "counts": {},
+            "search": [],
+        }
+    counts: dict[str, int | None] = {}
+    vector_enabled: bool | None = None
+    error = ""
+    try:
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        for table in (
+            "system_rules",
+            "memory_docs",
+            "entities",
+            "links",
+            *knowledge_mod.EXTRA_COUNTS.values(),
+            "verification_logs",
+        ):
+            try:
+                counts[table] = int(
+                    conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
+                )
+            except sqlite3.Error:
+                counts[table] = None
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'memory_vec'"
+            ).fetchone()
+            vector_enabled = bool(row["n"]) if row is not None else None
+        except sqlite3.Error:
+            vector_enabled = None
+        conn.close()
+    except sqlite3.Error as exc:
+        error = str(exc)
+    return {
+        "at": _now(),
+        "available": not error,
+        "path": str(db),
+        "size_bytes": db.stat().st_size if db.exists() else 0,
+        "vector_enabled": vector_enabled,
+        "counts": counts,
+        "query": query,
+        "search": [],
+        "detail": error or ("read-only counts; memory search arrives with Phase 4" if query else ""),
+    }
+
+
+def agents_payload() -> dict[str, Any]:
+    try:
+        return {"at": _now(), **agents_mod.load_roster().as_dict()}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "at": _now(),
+            "version": None,
+            "agents": [],
+            "owner_only_tools": [],
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+
+
+def sessions_payload(limit: int = 10) -> dict[str, Any]:
+    return {
+        "at": _now(),
+        "rows": session_mod.list_sessions(max(1, min(int(limit), 50))),
+    }
+
+
+def logs(unit: str, *, lines: int = 80) -> dict[str, Any]:
+    try:
+        result = dashboard_control.logs(unit, lines=max(1, min(int(lines), 300)))
+        return {"at": _now(), **result}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "at": _now(),
+            "ok": False,
+            "unit": unit,
+            "text": "",
+            "detail": f"{type(exc).__name__}: {exc}",
+        }

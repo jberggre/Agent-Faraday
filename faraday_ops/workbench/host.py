@@ -1,0 +1,401 @@
+"""Serve this repository's workbench web app on loopback.
+
+The browser bundle lives in ``web/workbench`` and its client expects the app at
+``/faraday/``, assets under ``/faraday/assets/``, and its API at
+``/admin/api/faraday/<path>``. Production serves that shape from the separate
+Example Shop Node host, which meant a clone of this repository could open the
+page but never the app. This module serves the same shape from this checkout so
+``faraday dashboard`` does not depend on another repository.
+
+The owner boundary follows the control socket's reasoning:
+
+* it binds ``127.0.0.1`` only, on an ephemeral port;
+* a random per-launch capability in the URL sets an ``HttpOnly``,
+  ``SameSite=Strict`` cookie, and every request without it is refused;
+* the ``Host`` header must name the loopback address we bound, which stops a
+  DNS-rebinding page from driving it;
+* the launch capability is single use: the first grant consumes it;
+* ``SameSite`` ignores ports, so a page on another ``127.0.0.1`` port is
+  same-site and its POST carries the cookie. Every request that is not GET or
+  HEAD must therefore come from this origin (``Origin`` equal to ours, or
+  ``Sec-Fetch-Site: same-origin``), and a proxied body must be JSON;
+* the control socket's bearer token is added server-side and never reaches the
+  page or the URL;
+* static paths are resolved and must stay under ``web/workbench``, and only
+  known web extensions are served;
+* a request body is bounded, and only ``/v1`` API paths are proxied.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import secrets
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .. import paths
+
+APP_ROOT = Path(__file__).resolve().parents[2] / "web" / "workbench"
+API_PREFIX = "/admin/api/faraday"
+UPSTREAM_PREFIX = "/v1"
+APP_PREFIX = "/faraday"
+COOKIE_NAME = "faraday_workbench"
+MAX_BODY = 1 << 20
+# The control service sends a keepalive on an idle run stream every 10 s.
+STREAM_IDLE_TIMEOUT = 35.0
+
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+}
+
+
+class HostError(Exception):
+    """The host cannot start. The message is safe to show the owner."""
+
+
+class _UnixConnection(http.client.HTTPConnection):
+    """An HTTP client that speaks to the control service over its Unix socket."""
+
+    def __init__(self, path: str | Path, timeout: float = 30.0) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self.unix_path = str(path)
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.unix_path)
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        address,
+        handler,
+        *,
+        app_root: Path,
+        socket_path: Path,
+        token: str,
+        session: str,
+        nonce: str,
+    ) -> None:
+        super().__init__(address, handler)
+        self.app_root = Path(app_root).resolve()
+        self.socket_path = Path(socket_path)
+        self.token = token
+        self.session = session
+        self.nonce = nonce
+        self.nonce_lock = threading.Lock()
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server_version = "FaradayWorkbenchHost"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+
+    # Never print the request line: the launch URL carries a capability.
+    def log_message(self, fmt: str, *args) -> None:
+        return
+
+    # -- responses ------------------------------------------------------
+    def _send(self, status: int, body: bytes = b"", ctype: str = "application/json", headers=()) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    def _json(self, status: int, payload: dict) -> None:
+        self._send(status, json.dumps(payload).encode("utf-8"))
+
+    def _refuse(self, status: int, reason: str) -> None:
+        self._json(status, {"ok": False, "reason": reason})
+
+    # -- owner gate -----------------------------------------------------
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        port = self.server.server_address[1]
+        return host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def _cookie(self) -> str:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE_NAME:
+                return value
+        return ""
+
+    def _authorized(self) -> bool:
+        return secrets.compare_digest(self._cookie(), self.server.session)
+
+    def _same_origin(self) -> bool:
+        port = self.server.server_address[1]
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            return origin in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+        return (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin"
+
+    def _consume_nonce(self, key: str) -> bool:
+        with self.server.nonce_lock:
+            nonce = self.server.nonce
+            if not nonce or not secrets.compare_digest(key, nonce):
+                return False
+            # Single use: the URL lingers in history and terminal scrollback.
+            self.server.nonce = ""
+            return True
+
+    def _grant_session(self) -> None:
+        self._send(
+            302,
+            b"",
+            "text/plain; charset=utf-8",
+            headers=[
+                ("Location", f"{APP_PREFIX}/"),
+                (
+                    "Set-Cookie",
+                    f"{COOKIE_NAME}={self.server.session}; Path=/; HttpOnly; SameSite=Strict",
+                ),
+            ],
+        )
+
+    # -- static bundle --------------------------------------------------
+    def _static(self, relative: str) -> None:
+        if not relative or relative.endswith("/"):
+            return self._refuse(404, "not found")
+        try:
+            resolved = (self.server.app_root / relative).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return self._refuse(404, "not found")
+        if not resolved.is_relative_to(self.server.app_root) or not resolved.is_file():
+            return self._refuse(404, "not found")
+        ctype = STATIC_TYPES.get(resolved.suffix.lower())
+        if ctype is None:
+            return self._refuse(404, "not found")
+        self._send(200, resolved.read_bytes(), ctype)
+
+    # -- proxy ----------------------------------------------------------
+    def _proxy(self, method: str, parsed) -> None:
+        upstream = UPSTREAM_PREFIX + (parsed.path[len(API_PREFIX) :] or "/")
+        if parsed.query:
+            upstream += "?" + parsed.query
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._refuse(400, "bad Content-Length")
+        if length < 0:
+            self.close_connection = True
+            return self._refuse(400, "bad Content-Length")
+        if length > MAX_BODY:
+            return self._refuse(413, "request body too large")
+        if length:
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                self.close_connection = True
+                return self._refuse(415, "request body must be application/json")
+        body = self.rfile.read(length) if length else None
+        if not self.server.token:
+            return self._refuse(
+                502, "the control token is missing; run `faraday control` once to create it"
+            )
+        headers = {
+            "Authorization": f"Bearer {self.server.token}",
+            "Accept": self.headers.get("Accept") or "application/json",
+        }
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        connection = _UnixConnection(self.server.socket_path)
+        try:
+            connection.request(method, upstream, body=body, headers=headers)
+            # Held now: a `Connection: close` reply detaches it from `connection`.
+            upstream_sock = connection.sock
+            response = connection.getresponse()
+        except OSError as exc:
+            connection.close()
+            return self._refuse(
+                502,
+                f"the control service is not answering ({type(exc).__name__}); "
+                "start it with `faraday control`",
+            )
+        try:
+            self.send_response(response.status)
+            self.send_header("Content-Type", response.getheader("Content-Type") or "application/json")
+            self.send_header("Cache-Control", "no-store")
+            sized = response.getheader("Content-Length")
+            if sized is not None:
+                self.send_header("Content-Length", sized)
+            else:
+                # A streamed reply (SSE) has no length; close delimits it.
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                if upstream_sock is not None:
+                    upstream_sock.settimeout(STREAM_IDLE_TIMEOUT)
+            self.end_headers()
+            if self.command != "HEAD":
+                while True:
+                    # read1: forward an SSE event as soon as it arrives.
+                    chunk = response.read1(8192) if sized is None else response.read(8192)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+        except OSError:
+            # The browser went away, or the control side stopped sending even
+            # keepalives: end this hop quietly; the page reconnects.
+            self.close_connection = True
+        finally:
+            connection.close()
+
+    # -- routing --------------------------------------------------------
+    def _handle(self, method: str) -> None:
+        if not self._host_ok():
+            return self._refuse(403, "refused: unexpected Host header")
+        parsed = urlsplit(self.path)
+        route = parsed.path or "/"
+        if route == "/healthz":
+            return self._json(
+                200,
+                {
+                    "ok": True,
+                    "host": "faraday-workbench",
+                    "app_root": str(self.server.app_root),
+                },
+            )
+        if method == "GET" and route in (APP_PREFIX, APP_PREFIX + "/"):
+            key = parse_qs(parsed.query).get("k", [""])[0]
+            if key and self._consume_nonce(key):
+                return self._grant_session()
+        if not self._authorized():
+            return self._refuse(
+                403,
+                "this workbench host is owner-only; open the URL `faraday dashboard` printed",
+            )
+        if method not in ("GET", "HEAD") and not self._same_origin():
+            self.close_connection = True
+            return self._refuse(403, "refused: cross-origin request")
+        if method in ("GET", "HEAD"):
+            if route in ("/", APP_PREFIX, APP_PREFIX + "/"):
+                return self._static("index.html")
+            if route == "/favicon.ico":
+                return self._static("media/faraday-mark-32.png")
+            if route.startswith(APP_PREFIX + "/assets/"):
+                return self._static(route[len(APP_PREFIX + "/assets/") :])
+        if route == API_PREFIX or route.startswith(API_PREFIX + "/"):
+            return self._proxy(method, parsed)
+        self._refuse(404, "not found")
+
+    def do_GET(self) -> None:
+        self._handle("GET")
+
+    def do_HEAD(self) -> None:
+        self._handle("HEAD")
+
+    def do_POST(self) -> None:
+        self._handle("POST")
+
+    def do_PUT(self) -> None:
+        self._handle("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle("PATCH")
+
+    def do_DELETE(self) -> None:
+        self._handle("DELETE")
+
+
+class WorkbenchHost:
+    """A loopback host for ``web/workbench`` plus the control API behind it."""
+
+    def __init__(
+        self,
+        *,
+        app_root: str | Path | None = None,
+        socket_path: str | Path | None = None,
+        token_path: str | Path | None = None,
+        port: int = 0,
+    ) -> None:
+        self.app_root = Path(app_root) if app_root else APP_ROOT
+        self.socket_path = Path(socket_path) if socket_path else paths.control_socket_path()
+        self.token_path = Path(token_path) if token_path else paths.control_token_path()
+        self.requested_port = int(port or 0)
+        self.nonce = secrets.token_urlsafe(24)
+        self.session = secrets.token_urlsafe(32)
+        self._server: _Server | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def port(self) -> int:
+        if self._server is None:
+            return self.requested_port
+        return int(self._server.server_address[1])
+
+    def url(self, *, launch: bool = True) -> str:
+        base = f"http://127.0.0.1:{self.port}{APP_PREFIX}/"
+        return f"{base}?k={self.nonce}" if launch else base
+
+    def control_ready(self) -> dict[str, bool]:
+        return {"socket": self.socket_path.exists(), "token": self._token() is not None}
+
+    def _token(self) -> str | None:
+        try:
+            value = self.token_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        return value or None
+
+    def start(self) -> str:
+        """Bind, serve in a background thread, and return the launch URL."""
+        if not self.app_root.is_dir():
+            raise HostError(f"the workbench web bundle is missing at {self.app_root}")
+        try:
+            server = _Server(
+                ("127.0.0.1", self.requested_port),
+                _Handler,
+                app_root=self.app_root,
+                socket_path=self.socket_path,
+                token=self._token() or "",
+                session=self.session,
+                nonce=self.nonce,
+            )
+        except OSError as exc:
+            raise HostError(f"cannot bind 127.0.0.1:{self.requested_port} ({exc})") from exc
+        self._server = server
+        self._thread = threading.Thread(
+            target=server.serve_forever, name="faraday-workbench-host", daemon=True
+        )
+        self._thread.start()
+        return self.url()
+
+    def wait(self) -> None:
+        """Block while the host serves. Interrupt with Ctrl+C."""
+        if self._thread is not None:
+            self._thread.join()
+
+    def close(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+
+__all__ = ["APP_ROOT", "HostError", "WorkbenchHost"]

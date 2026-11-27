@@ -1,0 +1,29 @@
+[Unit]
+# One scheduler (docs/DAEMON.md, a recorded decision). `daemons.json` keeps
+# faraday-worker.timer disabled; it remains the rollback fallback, and the
+# daemon's flock refuses a second daemon rather than double-spending.
+Description=Faraday daemon (queue tick, goals, budget, leased sprints)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+# Secrets (Telegram token/chat id) live outside the repository.
+EnvironmentFile=-%h/.config/faraday/secrets.env
+ExecStart=%h/faraday/bin/faraday-daemon
+Restart=always
+RestartSec=15
+# A heartbeat that starves the desktop is the failure this whole design avoids.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# Sprints are OFF in config until daemon.sprints_enabled is true; this unit
+# running does not spend the card.
+
+[Install]
+WantedBy=default.target

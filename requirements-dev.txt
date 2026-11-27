@@ -1,0 +1,9 @@
+# Faraday development / verification toolchain (hub and workstation, not edge).
+# The external validators are not pip packages: ruff is here, but bash,
+# shellcheck, pwsh and openscad come from the OS. The gate reports which of them
+# are missing rather than pretending a check ran.
+
+-r requirements.txt
+
+pytest==9.2.0
+ruff==0.17.5

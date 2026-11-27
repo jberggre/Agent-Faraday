@@ -1,0 +1,22 @@
+[Unit]
+Description=Faraday thermal and SQLite lock watchdog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+# The plan's abort ceiling, visible in the unit rather than only in YAML.
+Environment=FARADAY_THERMAL_ABORT_C=78
+# Secrets (Telegram token/chat id) live outside the repository.
+EnvironmentFile=-%h/.config/faraday/secrets.env
+ExecStart=%h/faraday/.venv/bin/python daemons/thermal_watchdog.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

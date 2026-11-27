@@ -1,0 +1,155 @@
+"""The plugin API: extend Faraday without it ever depending on the extension.
+
+A plugin is a callable registered under the `faraday.plugins` entry-point group.
+`load_plugins` calls its `setup(host)`; the host records what it contributes
+(tools, commands, jobs, health checks). A plugin that fails to import or set up
+is reported and contributes nothing: one broken extension must not stop
+`faraday`, the daemon or the workbench. This is distinct from
+`workbench/plugins.py`, which only reads manifests and never imports code.
+
+`host.secret(name)` reads only `FARADAY_PLUGIN_<PLUGIN>__<NAME>` from the
+environment, keyed on the entry-point name (a plugin cannot choose another's).
+That is hygiene, not a sandbox: plugins run in this process and can read
+`os.environ` directly, so only install plugins you trust.
+"""
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+ENTRY_POINT_GROUP = "faraday.plugins"
+
+
+def _norm(name: str) -> str:
+    """One canonical spelling, so two names cannot share an environment key."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", str(name)).strip("_").upper()
+
+
+@dataclass(frozen=True)
+class Plugin:
+    name: str
+    setup: Callable[[PluginHost], None]
+    version: str = "0"
+
+
+@dataclass(frozen=True)
+class ToolEntry:
+    name: str
+    description: str
+    schema: dict[str, Any]
+    handler: Callable[..., Any]
+    kind: str
+    plugin: str
+
+
+@dataclass(frozen=True)
+class CommandEntry:
+    name: str
+    help: str
+    handler: Callable[[list[str]], int]
+    plugin: str
+
+
+@dataclass(frozen=True)
+class JobEntry:
+    name: str
+    fn: Callable[[], Any]
+    interval_s: float
+    plugin: str
+
+
+@dataclass(frozen=True)
+class CheckEntry:
+    name: str
+    fn: Callable[[], dict[str, Any]]
+    plugin: str
+
+
+@dataclass
+class Registry:
+    tools: dict[str, ToolEntry] = field(default_factory=dict)
+    commands: dict[str, CommandEntry] = field(default_factory=dict)
+    jobs: dict[str, JobEntry] = field(default_factory=dict)
+    checks: dict[str, CheckEntry] = field(default_factory=dict)
+    report: list[dict[str, Any]] = field(default_factory=list)
+
+
+class PluginError(RuntimeError):
+    """A plugin asked for something the host refuses (a name clash, bad input)."""
+
+
+class PluginHost:
+    """What one plugin sees. Contributions are staged, merged only if setup succeeds."""
+
+    def __init__(self, plugin: str, registry: Registry) -> None:
+        self.plugin = plugin
+        self._registry = registry
+        self.conflicts: list[str] = []
+        self.staged: dict[str, dict[str, Any]] = {"tools": {}, "commands": {}, "jobs": {}, "checks": {}}
+
+    def _stage(self, bucket: str, name: str, entry: Any) -> None:
+        taken = getattr(self._registry, bucket)
+        if name in taken or name in self.staged[bucket]:
+            owner = taken[name].plugin if name in taken else self.plugin
+            message = f"{bucket[:-1]} {name!r} is already registered by {owner}"
+            self.conflicts.append(message)  # recorded even if the plugin swallows the error
+            raise PluginError(message)
+        self.staged[bucket][name] = entry
+
+    def tool(self, name: str, description: str, schema: dict[str, Any], handler: Callable[..., Any], kind: str = "read") -> None:
+        self._stage("tools", name, ToolEntry(name, description, schema, handler, kind, self.plugin))
+
+    def cli(self, name: str, help: str, handler: Callable[[list[str]], int]) -> None:
+        self._stage("commands", name, CommandEntry(name, help, handler, self.plugin))
+
+    def job(self, name: str, fn: Callable[[], Any], interval_s: float) -> None:
+        self._stage("jobs", name, JobEntry(name, fn, float(interval_s), self.plugin))
+
+    def health(self, name: str, fn: Callable[[], dict[str, Any]]) -> None:
+        self._stage("checks", name, CheckEntry(name, fn, self.plugin))
+
+    def secret(self, name: str) -> str | None:
+        key = f"FARADAY_PLUGIN_{_norm(self.plugin)}__{_norm(name)}"
+        return os.environ.get(key) or None
+
+
+def discover() -> Iterable[Any]:
+    from importlib.metadata import entry_points
+
+    return list(entry_points(group=ENTRY_POINT_GROUP))
+
+
+def load_plugins(cfg: dict[str, Any], entry_points: Iterable[Any] | None = None) -> Registry:
+    """Load every plugin; a failure is one line in `report`, never an exception."""
+    del cfg  # reserved: per-plugin enable/disable lives in config later
+    registry = Registry()
+    seen: dict[str, str] = {}
+    for entry in list(entry_points) if entry_points is not None else list(discover()):
+        name = str(getattr(entry, "name", "?"))
+        try:
+            key = _norm(name)
+            if not key:
+                raise PluginError("plugin name has no letters or digits")
+            if key in seen:
+                raise PluginError(f"name {name!r} collides with {seen[key]!r} (same environment key)")
+            plugin = entry.load()
+            if not isinstance(plugin, Plugin):
+                raise PluginError("entry point did not load a faraday_ops.plugin_api.Plugin")
+            # Identity is the entry-point name, never what the plugin says it is.
+            host = PluginHost(name, registry)
+            plugin.setup(host)
+            if host.conflicts:
+                raise PluginError("; ".join(host.conflicts))
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - isolation includes SystemExit from a plugin
+            registry.report.append({"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        seen[key] = name
+        for bucket, entries in host.staged.items():
+            getattr(registry, bucket).update(entries)
+        registry.report.append({"name": name, "ok": True, "error": ""})
+    return registry

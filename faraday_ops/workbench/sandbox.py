@@ -1,0 +1,320 @@
+"""A bubblewrap sandbox for the commands the workbench agent runs.
+
+Approval decides *whether* a command runs; the sandbox decides *what it can
+reach*. Modes use the vocabulary people already know from other harnesses:
+
+- ``read-only``: the workspace is mounted read-only;
+- ``workspace-write``: the workspace is writable, nothing else is;
+- ``off``: no sandbox (the command runs as the owner, as before).
+
+In both sandboxed modes the home directory and every other user path are not
+mounted at all, system directories are read-only, ``/tmp`` is private, and the
+network namespace is empty unless the approved call asked for network. A
+network-enabled call shares the host network namespace: where Landlock ABI 6+
+exists, a scope blocks abstract Unix sockets (the X display, session buses),
+but loopback TCP services stay reachable and the approval says so. The
+interpreter running Faraday is mounted read-only so `test_run` keeps working
+when the virtualenv lives outside the workspace.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+MODES = ("off", "read-only", "workspace-write")
+SYSTEM_RO = ("/usr", "/etc", "/opt", "/nix", "/snap")
+
+
+@functools.cache
+def available() -> bool:
+    """True when `bwrap` is installed and unprivileged namespaces work."""
+    binary = shutil.which("bwrap")
+    if not binary:
+        return False
+    try:
+        probe = subprocess.run(
+            [binary, "--ro-bind", "/", "/", "--unshare-all", "--", "true"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0
+
+
+# Landlock (kernel 6.12+, ABI 6) can stop a process connecting to abstract
+# Unix sockets outside its own domain. `--share-net` keeps the host network
+# namespace, which holds those sockets (the X display's `@/tmp/.X11-unix/X0`,
+# session buses), so a network-enabled command gets this scope applied.
+LANDLOCK_SCOPE_ABI = 6
+_SYS_LANDLOCK_CREATE_RULESET = 444
+_LANDLOCK_CREATE_RULESET_VERSION = 1
+
+
+@functools.cache
+def landlock_abi() -> int:
+    """The kernel's Landlock ABI version, 0 when Landlock is unavailable."""
+    if not sys.platform.startswith("linux"):
+        return 0
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        version = int(
+            libc.syscall(
+                _SYS_LANDLOCK_CREATE_RULESET, None, 0, _LANDLOCK_CREATE_RULESET_VERSION
+            )
+        )
+    except (OSError, AttributeError, ValueError):
+        return 0
+    return max(0, version)
+
+
+# Runs inside the sandbox before the command: restrict this process (and so
+# everything it execs) with a Landlock abstract-Unix-socket scope, then exec.
+# It is passed with `-c` so nothing outside the sandbox's mounts is needed.
+_LANDLOCK_LAUNCHER = """\
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+class Attr(ctypes.Structure):
+    _fields_ = [("fs", ctypes.c_uint64), ("net", ctypes.c_uint64), ("scoped", ctypes.c_uint64)]
+attr = Attr(0, 0, 1)  # LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+fd = libc.syscall(444, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), 0)
+if fd < 0:
+    sys.stderr.write("faraday sandbox: landlock ruleset refused: %s\\n" % os.strerror(ctypes.get_errno()))
+    sys.exit(126)
+if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.syscall(446, fd, 0) != 0:
+    sys.stderr.write("faraday sandbox: landlock restrict failed: %s\\n" % os.strerror(ctypes.get_errno()))
+    sys.exit(126)
+os.close(fd)
+try:
+    os.execvp(sys.argv[1], sys.argv[1:])
+except OSError as exc:
+    sys.stderr.write("faraday sandbox: %s: %s\\n" % (sys.argv[1], exc.strerror))
+    sys.exit(127)
+"""
+
+
+def _launcher() -> list[str]:
+    """argv prefix that applies the Landlock scope, or [] when unavailable."""
+    if landlock_abi() < LANDLOCK_SCOPE_ABI:
+        return []
+    python = Path(sys.executable).resolve()
+    if not python.is_file():
+        return []
+    return [str(python), "-I", "-S", "-c", _LANDLOCK_LAUNCHER]
+
+
+def describe(mode: str, network: bool = False) -> str:
+    if mode == "off":
+        return "no sandbox"
+    if not network:
+        return f"sandbox: {mode}, no network"
+    if landlock_abi() >= LANDLOCK_SCOPE_ABI:
+        return (
+            f"sandbox: {mode}, network on: shares the host network; loopback services "
+            "(127.0.0.1) are reachable, abstract sockets and the X display are not"
+        )
+    return (
+        f"sandbox: {mode}, network on: shares the host network (local services and "
+        "the X display are reachable)"
+    )
+
+
+def _interpreter_roots() -> list[str]:
+    """Interpreter trees to mount read-only, never the home directory itself.
+
+    A root equal to `$HOME`, or above it, would mount every private file
+    (`~/.ssh` included) into the sandbox, so it is skipped.
+    """
+    home = Path.home().resolve()
+    roots: list[str] = []
+    for value in (sys.prefix, sys.base_prefix, str(Path(sys.executable).parent.parent)):
+        candidate = Path(value).absolute()
+        for path_candidate in (candidate, candidate.resolve()):
+            path = str(path_candidate)
+            if home.is_relative_to(path_candidate):
+                continue
+            if path not in roots and not any(path.startswith(root + "/") for root in SYSTEM_RO):
+                roots.append(path)
+    return roots
+
+
+PLANTED_LIMIT = 200_000
+
+
+def _walk_protected(workspace: Path) -> tuple[list[Path], set[Path]]:
+    """(protected paths, planted entries) found anywhere in the workspace.
+
+    Protected: every `.git` (directory or gitfile) and every virtualenv
+    directory, at any depth. Planted: those plus loose `pyvenv.cfg` and `*.pth`
+    files, the set compared before and after a command to find new ones. The
+    walk does not descend into a `.git` or a virtualenv and stops after
+    PLANTED_LIMIT entries.
+    """
+    protected: list[Path] = []
+    planted: set[Path] = set()
+    seen = 0
+    stack = [workspace] if workspace.is_dir() else []
+    while stack and seen < PLANTED_LIMIT:
+        directory = stack.pop()
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        if directory != workspace and any(e.name == "pyvenv.cfg" for e in entries):
+            protected.append(Path(directory))
+            planted.add(Path(directory) / "pyvenv.cfg")
+            continue
+        for entry in entries:
+            seen += 1
+            path = Path(entry.path)
+            if entry.name == ".git":
+                protected.append(path)
+                planted.add(path)
+                continue
+            if entry.name == "pyvenv.cfg" or entry.name.endswith(".pth"):
+                planted.add(path)
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(path)
+    return sorted(protected), planted
+
+
+def _protected_dirs(workspace: Path) -> list[Path]:
+    """Paths inside the workspace that run code outside the sandbox later.
+
+    `.git` (config, hooks, fsmonitor) at any depth and a virtualenv (`.pth`
+    files) are executed by git and Python on the owner's side, so a sandboxed
+    command may read them but never change them.
+    """
+    return _walk_protected(workspace)[0]
+
+
+def planted_entries(workspace: Path) -> set[Path]:
+    """Every `.git`, `pyvenv.cfg` and `*.pth` entry in the workspace.
+
+    Compared before and after a workspace-write command; new ones are
+    quarantined by the tool layer.
+    """
+    return _walk_protected(Path(workspace).resolve())[1]
+
+
+def _resolver_binds() -> list[str]:
+    """/etc/resolv.conf is often a symlink into /run, which is not mounted."""
+    target = Path("/etc/resolv.conf")
+    try:
+        real = target.resolve(strict=True)
+    except OSError:
+        return []
+    if real.is_relative_to("/etc"):
+        return []
+    return ["--ro-bind", str(real.parent), str(real.parent)]
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="strict").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _is_dangerous_root(path: Path, workspace: Path) -> bool:
+    """`/`, the home directory or any ancestor of it, or an ancestor of the workspace."""
+    home = Path.home().resolve()
+    return (
+        path == Path(path.anchor)
+        or home == path
+        or home.is_relative_to(path)
+        or workspace.is_relative_to(path)
+    )
+
+
+def _worktree_metadata_binds(workspace: Path) -> list[str]:
+    """Read-only binds for a linked worktree's git directories, only when they prove it.
+
+    The workspace's `.git` FILE is written by whoever can write the workspace, so it
+    names a place; it does not prove one. A bind is made only when the named directory
+    is a real worktree record of exactly this workspace: it sits directly under
+    `<common>/worktrees/`, holds a `HEAD`, a `commondir` naming a repository with a
+    `HEAD` and `objects`, and a `gitdir` file pointing back at this workspace's `.git`.
+    Anything else (a planted `gitdir: ~`, `gitdir: /`, another project's repository)
+    binds nothing, so git simply does not work in that sandbox.
+    """
+    workspace = workspace.resolve()
+    dotgit = workspace / ".git"
+    if not dotgit.is_file():
+        return []
+    text = _read_text(dotgit)
+    if not text.lower().startswith("gitdir:"):
+        return []
+    raw = text[len("gitdir:"):].strip()
+    if not raw:
+        return []
+    gitdir = (workspace / raw).resolve(strict=False)
+    if not gitdir.is_dir() or _is_dangerous_root(gitdir, workspace):
+        return []
+    common_raw = _read_text(gitdir / "commondir")
+    if not common_raw or not (gitdir / "HEAD").is_file():
+        return []
+    common = (gitdir / common_raw).resolve(strict=False)
+    if (
+        not common.is_dir()
+        or _is_dangerous_root(common, workspace)
+        or gitdir.parent != common / "worktrees"
+        or not (common / "HEAD").is_file()
+        or not (common / "objects").is_dir()
+    ):
+        return []
+    back = _read_text(gitdir / "gitdir")
+    if not back or Path(back).resolve(strict=False) != dotgit.resolve(strict=False):
+        return []
+    result: list[str] = []
+    for directory in dict.fromkeys([gitdir, common]):
+        result += ["--ro-bind", str(directory), str(directory)]
+    return result
+
+
+def wrap(argv: Sequence[str], workspace: Path, mode: str, *, network: bool = False) -> list[str]:
+    """The argv that runs `argv` inside the sandbox (unchanged when off)."""
+    if mode not in MODES:
+        raise ValueError(f"sandbox mode must be one of {', '.join(MODES)}")
+    if mode == "off":
+        return list(argv)
+    workspace = workspace.resolve()
+    if workspace == Path("/") or Path.home().resolve().is_relative_to(workspace):
+        raise ValueError(f"refusing to sandbox {workspace}: the workspace may not be / or contain the home directory")
+    binary = shutil.which("bwrap") or "bwrap"
+    command = [binary, "--die-with-parent", "--new-session", "--unshare-all"]
+    if network:
+        command.append("--share-net")
+        command += _resolver_binds()
+    for path in SYSTEM_RO:
+        if os.path.isdir(path):
+            command += ["--ro-bind", path, path]
+    for link in ("bin", "lib", "lib64", "sbin"):
+        target = Path("/") / link
+        if target.is_symlink():
+            command += ["--symlink", os.readlink(target), f"/{link}"]
+        elif target.is_dir():
+            command += ["--ro-bind", str(target), str(target)]
+    command += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    for root in _interpreter_roots():
+        if os.path.isdir(root) and not workspace.is_relative_to(root):
+            command += ["--ro-bind", root, root]
+    bind = "--bind" if mode == "workspace-write" else "--ro-bind"
+    command += [bind, str(workspace), str(workspace)]
+    for protected in _protected_dirs(workspace):
+        command += ["--ro-bind", str(protected), str(protected)]
+    command += _worktree_metadata_binds(workspace)
+    command += ["--chdir", str(workspace), "--"]
+    if network:
+        command += _launcher()
+    return command + list(argv)

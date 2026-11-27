@@ -1,0 +1,1062 @@
+"""Inbound Telegram: one owner message, one scoped agent turn, one reply.
+
+This is the inbound half of the Hermes replacement, and it is deliberately
+narrower than a chat app:
+
+* nothing is answered for a sender that is not on the allowlist, and an empty
+  allowlist refuses everyone instead of inviting everyone — fail closed, the same
+  rule the daemon's command poller applies;
+* an `update_id` is answered once. Telegram redelivers after a timeout, and a
+  chat that answers twice is worse than one that answers late;
+* a request that needs a person is written to `needs_owner.jsonl` before the
+  reply is sent, so the decision survives a restart and shows up in
+  `faraday needs-owner`. It is never dropped because a model failed.
+
+The agent call is `runner.run_agent` on the dispatcher's own `route_request`
+task, so the roster contract, the scoped brief and the verifier gate apply here
+exactly as they do on the console. Outbound goes through
+`notify.TelegramNotifier`; this module fetches updates over HTTP and nothing
+else. A `/command` that the daemon already understands is spooled to
+`commands.jsonl` rather than answered, so one poller serves both chat and
+control: the daemon drains the spool on its next tick.
+
+Never run this and `daemons/telegram_control.py` against the same bot. Two
+`getUpdates` consumers split one update stream, which is why the cutover is a
+single owner decision (`docs/HERMES-RETIREMENT.md`).
+"""
+from __future__ import annotations
+
+import contextlib
+import functools
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+try:  # pragma: no cover - every target host has fcntl
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
+
+from . import config as config_mod
+from . import needs_owner
+from . import runner as runner_mod
+from .notify import TELEGRAM_TOKEN_ENV, NotifyError, TelegramNotifier, retry_after
+
+OWNER_IDS_ENV = "FARADAY_TELEGRAM_OWNER_IDS"
+OWNER_ID_ENV = "FARADAY_TELEGRAM_OWNER_ID"
+AGENT = "dispatcher"
+TASK = "route_request"
+STATE_NAME = "telegram_gateway_state.json"
+LOCK_NAME = "telegram_gateway.lock"
+SESSION_PREFIX = "tg-"
+SEEN_LIMIT = 500
+HISTORY_MESSAGES = 20
+FACTS_CHARS = 1200
+PROMPT_HISTORY_CHARS = 4000
+MAX_STORED_MESSAGES = 40
+MAX_REPLY_CHARS = 3900  # Telegram's hard limit is 4096; leave room for the marker
+MAX_RETRY_AFTER_S = 60
+RETRY_BASE_S = 2.0
+RETRY_MAX_S = 30.0
+QUEUED_REPLY = "That needs a person, so I put it in the owner queue."
+FAILED_REPLY = "I could not answer that, so I put it in the owner queue."
+UNSUPPORTED_REPLY = "I can only read text messages right now."
+COMMAND_REPLY = "Queued for the daemon."
+RESTARTED_REPLY = (
+    "I restarted before I could answer that. Nothing was lost on your side; "
+    "please send it again if you still need it."
+)
+
+# A message that asks for one of these is a decision, not a question. The list is
+# intentionally conservative: a false queue costs one tap, a false action is the
+# failure the roster exists to prevent. Read-only phrasing ("order status")
+# matches nothing here.
+OWNER_ONLY_PATTERNS = (
+    ("send", r"\b(?:send|post|publish|upload)\b"),
+    ("money", r"\b(?:refund|charge|invoice|purchase|buy|pay)\b"),
+    ("delete", r"\b(?:delete|erase|wipe)\b"),
+    ("ship", r"\b(?:push|merge|deploy|release)\b"),
+    ("sudo", r"\bsudo\b"),
+    ("price", r"\bprice\s+(?:change|update|increase|drop)\b"),
+)
+# A message that asks for investigation of the code or the system is work, not a
+# question: one model call with no tools cannot do it and, measured 2026-11-26,
+# answered "the architect's review is in progress" with nothing running. These
+# start a real read-only run instead. Conservative: a miss falls back to chat.
+WORK_PATTERN = re.compile(
+    r"\b(?:review|audit|investigat|analy[sz]|inspect|diagnos|look(?:ing)?\s+(?:into|at)|"
+    r"go\s+through|dig\s+into|find\s+out\s+why)\w*.*\b(?:code|codebase|repo|repository|source|tests?|"
+    r"ci|bug|failure|failing|error|module|file|workbench|gateway|console|daemon)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+STARTED_REPLY = (
+    "Started a read-only run on the repository (it can read files and run searches, "
+    "not change anything). I'll send the result here when it finishes."
+)
+BUSY_REPLY = "A run is still working on your earlier request; I'll send its result first."
+WORK_TIMEOUT_S = 1800.0
+_ACTIVE_WORK: set[int] = set()
+_WORK_LOCK = threading.Lock()
+REFUSAL_PREFIXES = ("refuse:", "refused:", "faraday: refuse", "faraday: refused")
+
+
+class Updates(Protocol):
+    def get_updates(
+        self, offset: int, *, limit: int = 20, timeout_s: int = 0
+    ) -> list[dict[str, Any]]: ...
+
+
+class TelegramUpdates:
+    """The one Telegram call this module makes: fetch updates."""
+
+    api = "https://api.telegram.org/bot{token}/getUpdates"
+
+    def __init__(self, token: str, *, timeout: float = 35.0) -> None:
+        if not token:
+            raise ValueError("a bot token is required to poll updates")
+        self._token = token
+        self.timeout = timeout
+
+    def get_updates(
+        self, offset: int, *, limit: int = 20, timeout_s: int = 0
+    ) -> list[dict[str, Any]]:
+        query = urllib.parse.urlencode(
+            {
+                "offset": offset,
+                "limit": limit,
+                "timeout": timeout_s,
+                "allowed_updates": "message",
+            }
+        )
+        url = f"{self.api.format(token=self._token)}?{query}"
+        payload: Any = None
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(url, timeout=self.timeout) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                # Flood control is a wait, not a crash: Telegram says how long.
+                # A loop, not recursion, so a long 429 storm cannot exhaust the
+                # stack before `serve` gets to back off in its own loop.
+                if exc.code == 429 and attempt < 4:
+                    time.sleep(retry_after(exc, cap=MAX_RETRY_AFTER_S))
+                    continue
+                raise RuntimeError(f"getUpdates failed: HTTP {exc.code}") from exc
+            except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"getUpdates failed: {exc}") from exc
+        if isinstance(payload, dict) and payload.get("ok") is False:
+            raise RuntimeError(f"getUpdates refused: {payload.get('description', 'unknown')}")
+        result = payload.get("result") if isinstance(payload, dict) else None
+        return list(result or [])
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+def _int_set(text: str) -> set[int]:
+    values: set[int] = set()
+    for chunk in str(text or "").replace(";", ",").split(","):
+        chunk = chunk.strip()
+        if chunk.lstrip("-").isdigit():
+            values.add(int(chunk))
+    return values
+
+
+def owner_ids(
+    cfg: dict[str, Any], environ: dict[str, str] | None = None
+) -> set[int]:
+    """User ids from config, overridden by the environment.
+
+    The env var is the plural form because it is a set; the singular daemon name
+    is still read so an existing secrets file keeps working. A user id and never
+    a chat id: a group chat id is shared and is not a secret.
+    """
+    env = environ if environ is not None else os.environ
+    ids = _int_set(env.get(OWNER_IDS_ENV, "")) | _int_set(env.get(OWNER_ID_ENV, ""))
+    configured = config_mod.get(cfg, "daemon", "telegram", "owner_ids", default=[]) or []
+    if isinstance(configured, (list, tuple)):
+        for value in configured:
+            try:
+                ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+    return ids
+
+
+@functools.lru_cache(maxsize=1)
+def commit() -> str:
+    """The commit this process was started from. Cached: the code cannot change."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(config_mod.REPO_ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout.strip()
+
+
+def token(environ: dict[str, str] | None = None) -> str:
+    env = environ if environ is not None else os.environ
+    return env.get(TELEGRAM_TOKEN_ENV, "")
+
+
+def service_environ(cfg: dict[str, Any], base: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment the unit has: the process environment plus the secrets file.
+
+    `deploy/systemd/faraday-telegram-control.service` loads
+    `~/.config/faraday/secrets.env` through `EnvironmentFile=`, but a shell
+    running `faraday telegram status` has none of it. Reading the same file here
+    keeps the preflight honest: it reports what `serve` will actually resolve. A
+    variable already in the process environment still wins, exactly as
+    `Environment=` wins over `EnvironmentFile=` in the unit.
+    """
+    env = dict(os.environ if base is None else base)
+    from . import offload as offload_mod  # local: the gateway must import without it
+
+    for key, value in offload_mod.read_secrets(cfg).items():
+        env.setdefault(key, value)
+    return env
+
+
+# ---------------------------------------------------------------------------
+# State and sessions
+# ---------------------------------------------------------------------------
+def state_path(cfg: dict[str, Any]) -> Path:
+    return config_mod.data_dir(cfg) / STATE_NAME
+
+
+def lock_path(cfg: dict[str, Any]) -> Path:
+    return config_mod.data_dir(cfg) / LOCK_NAME
+
+
+def acquire_lock(path: Path) -> tuple[bool, Any]:
+    """One consumer per bot, enforced instead of documented.
+
+    Returns ``(locked, handle)``. The daemon takes the same lock pattern on
+    ``daemon.lock``; here the invariant is sharper, because two `getUpdates`
+    consumers split one update stream and neither notices the loss.
+    """
+    if fcntl is None:  # pragma: no cover - no flock on this platform
+        return True, None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+", encoding="utf-8")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False, None
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return True, handle
+
+
+def release_lock(handle: Any) -> None:
+    if handle is None:
+        return
+    with contextlib.suppress(OSError):
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    with contextlib.suppress(OSError):
+        handle.close()
+
+
+def _empty_state() -> dict[str, Any]:
+    return {
+        "offset": 0,
+        "seen": [],
+        "last_update_id": None,
+        "accepted": 0,
+        "rejected": 0,
+        "duplicates": 0,
+        "last_poll_at": None,
+    }
+
+
+def load_state(path: Path) -> dict[str, Any]:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty_state()
+    if not isinstance(parsed, dict):
+        return _empty_state()
+    state = _empty_state()
+    state.update(parsed)
+    return state
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    _write_json(path, state)
+
+
+def sessions_dir(cfg: dict[str, Any]) -> Path:
+    return config_mod.data_dir(cfg) / "sessions"
+
+
+def session_path(cfg: dict[str, Any], chat_id: int) -> Path:
+    return sessions_dir(cfg) / f"{SESSION_PREFIX}{chat_id}.json"
+
+
+def load_session(cfg: dict[str, Any], chat_id: int) -> dict[str, Any]:
+    path = session_path(cfg, chat_id)
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        parsed = None
+    if not isinstance(parsed, dict):
+        return {
+            "chat_id": chat_id,
+            "agent": AGENT,
+            "task": TASK,
+            "created_at": None,
+            "updated_at": None,
+            "messages": [],
+        }
+    parsed.setdefault("chat_id", chat_id)
+    parsed.setdefault("agent", AGENT)
+    parsed.setdefault("task", TASK)
+    if not isinstance(parsed.get("messages"), list):
+        parsed["messages"] = []
+    return parsed
+
+
+def save_session(cfg: dict[str, Any], session: dict[str, Any]) -> None:
+    messages = session.get("messages") or []
+    session["messages"] = messages[-MAX_STORED_MESSAGES:]
+    _write_json(session_path(cfg, int(session["chat_id"])), session)
+
+
+def session_count(cfg: dict[str, Any]) -> int:
+    root = sessions_dir(cfg)
+    if not root.is_dir():
+        return 0
+    return sum(1 for path in root.glob(f"{SESSION_PREFIX}*.json") if path.is_file())
+
+
+# ---------------------------------------------------------------------------
+# Classification
+# ---------------------------------------------------------------------------
+def requires_owner(text: str) -> str:
+    """Return the rule that makes this message a human decision, or ``""``."""
+    lowered = str(text or "").lower()
+    for label, pattern in OWNER_ONLY_PATTERNS:
+        if re.search(pattern, lowered):
+            return label
+    return ""
+
+
+def looks_like_refusal(text: str) -> bool:
+    lowered = str(text or "").strip().lower()
+    return any(lowered.startswith(prefix) for prefix in REFUSAL_PREFIXES)
+
+
+def _command(text: str) -> tuple[str, str] | None:
+    """A slash command the daemon already understands, or ``None``."""
+    raw = str(text or "").strip()
+    if not raw.startswith("/"):
+        return None
+    try:
+        from daemons.telegram_control import COMMANDS, parse_command
+    except ImportError:  # pragma: no cover - the daemon package always ships here
+        return None
+    command, argument = parse_command(raw)
+    return (command, argument) if command in COMMANDS else None
+
+
+def _spool_command(cfg: dict[str, Any], update: dict[str, Any], command: tuple[str, str]) -> None:
+    from daemons.telegram_control import append_command, commands_path
+
+    message = update.get("message") or {}
+    append_command(
+        commands_path(cfg),
+        {
+            "at": datetime.now(UTC).isoformat(),
+            "command": command[0],
+            "argument": command[1],
+            "user_id": (message.get("from") or {}).get("id"),
+            "chat_id": (message.get("chat") or {}).get("id"),
+            "update_id": int(update.get("update_id") or 0),
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# The turn
+# ---------------------------------------------------------------------------
+def live_facts(cfg: dict[str, Any]) -> str:
+    """The read-only brief this turn may quote, or ``""`` when unavailable.
+
+    `runner.run_agent` is one model call with no tool channel, so a dispatcher
+    asked about the shop can only answer from what is in its prompt. Without
+    this it did the plausible thing and claimed a `morning_digest` call it never
+    made (measured 2026-11-25). The brief is the same one `ops_brief` gives the
+    console; failures are an empty string, never an invented status.
+    """
+    if not bool(config_mod.get(cfg, "gateway", "facts", default=True)):
+        return ""
+    try:
+        from mcp_servers import ops_gateway
+
+        brief = ops_gateway.ops_brief(persona="nebula")
+    except Exception:  # noqa: BLE001 - missing facts must not block a reply
+        return ""
+    return str(brief.get("text") or "").strip()[:FACTS_CHARS]
+
+
+def build_prompt(session: dict[str, Any], text: str, *, facts: str = "") -> str:
+    """The message, this chat's history and the measured facts, in one turn."""
+    lines = [
+        "Answer one Telegram message from the owner, in plain prose.",
+        (
+            "This channel gives you no tools in this turn: never claim to have called one, "
+            "and never write the router's '→ agent:task' prefix. If the owner asks you to do "
+            "work (review, investigate, fix), say plainly that nothing has been started; never "
+            "say it is in progress or that you will report back."
+        ),
+        (
+            "Use only the facts below. Do not add a severity, a cause or a number they do "
+            "not contain, and do not describe a passing check as a fault."
+        ),
+        "Reply in two or three sentences; no headings.",
+        "",
+    ]
+    if facts:
+        lines.extend(["Read-only facts measured just now (the only source for numbers):", facts, ""])
+    else:
+        lines.extend(
+            ["No live facts are available this turn; say so plainly if the answer needs them.", ""]
+        )
+    history = session.get("messages") or []
+    if history:
+        lines.append("Earlier in this chat:")
+        used = 0
+        for item in history[-HISTORY_MESSAGES:]:
+            speaker = "Owner" if item.get("role") == "user" else "You"
+            line = f"{speaker}: {item.get('text', '')}"
+            if used + len(line) > PROMPT_HISTORY_CHARS:
+                break
+            lines.append(line)
+            used += len(line)
+        lines.append("")
+    lines.append(f"Owner: {text}")
+    return "\n".join(lines).strip() + "\n"
+
+
+def ask_agent(cfg: dict[str, Any], prompt: str) -> dict[str, Any]:
+    return runner_mod.run_agent(cfg, AGENT, TASK, prompt)
+
+
+def is_work_request(text: str) -> bool:
+    """Is this an ask to investigate the code or system, not a chat question?"""
+    return bool(WORK_PATTERN.search(text or ""))
+
+
+def run_work(
+    cfg: dict[str, Any], text: str, *, model_factory: Any = None, **runtime_kwargs: Any
+) -> dict[str, Any]:
+    """One read-only agent run on the repository; returns {ok, text, reason}."""
+    import io
+
+    from . import headless
+
+    workspace = str(config_mod.get(cfg, "gateway", "workspace", default="") or config_mod.REPO_ROOT)
+    out = io.StringIO()
+    code = headless.run_headless(
+        cfg,
+        text,
+        workspace,
+        agent=str(config_mod.get(cfg, "gateway", "work_agent", default="builder")),
+        mode="plan",
+        approve="readonly",
+        fmt="json",
+        timeout_s=WORK_TIMEOUT_S,
+        out=out,
+        model_factory=model_factory,
+        **runtime_kwargs,
+    )
+    try:
+        report = json.loads(out.getvalue().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"ok": False, "text": "", "reason": f"run exited {code} without a report"}
+    answer = str(report.get("text") or "").strip()
+    return {
+        "ok": code == 0 and bool(answer),
+        "text": answer,
+        "reason": str(report.get("reason") or report.get("status") or ""),
+    }
+
+
+def start_work(
+    cfg: dict[str, Any],
+    *,
+    text: str,
+    chat_id: int,
+    send: Callable[[int, str], None],
+    run: Callable[..., dict[str, Any]] | None = None,
+    background: bool = True,
+) -> bool:
+    """Run `text` as read-only work and send the real result when it ends.
+
+    Returns False when this chat already has a run going. The result, or the
+    reason there is none, is what gets sent: never a promise the run cannot keep.
+    """
+    with _WORK_LOCK:
+        if chat_id in _ACTIVE_WORK:
+            return False
+        _ACTIVE_WORK.add(chat_id)
+
+    def job() -> None:
+        try:
+            try:
+                report = (run or run_work)(cfg, text)
+            except Exception as exc:  # noqa: BLE001 - the owner must hear a failure
+                report = {"ok": False, "text": "", "reason": f"{type(exc).__name__}: {exc}"}
+            body = (
+                report["text"]
+                if report.get("ok")
+                else f"The run did not produce an answer: {report.get('reason') or 'no reason given'}."
+            )
+            for piece in split_message(body):
+                with contextlib.suppress(Exception):
+                    send(chat_id, piece)
+        finally:
+            with _WORK_LOCK:
+                _ACTIVE_WORK.discard(chat_id)
+
+    if background:
+        threading.Thread(target=job, name=f"tg-work-{chat_id}", daemon=True).start()
+    else:
+        job()
+    return True
+
+
+def _queue(cfg: dict[str, Any], *, text: str, chat_id: int, sender: Any, update_id: int, note: str) -> str:
+    item = needs_owner.record(
+        cfg,
+        title=f"Telegram: {text[:80]}",
+        detail=f"chat {chat_id}, user {sender}: {text}\n{note}".strip(),
+        kind="telegram_request",
+        source=f"telegram:{chat_id}:{update_id}",
+    )
+    return str((item.get("item") or {}).get("id") or "")
+
+
+def split_message(text: str, limit: int = MAX_REPLY_CHARS) -> list[str]:
+    """Telegram refuses more than 4,096 characters; cut at a paragraph, then a line.
+
+    Truncating silently was the old behaviour: a long answer arrived cut in half
+    with no sign. Chunks are sent in order so the chat reads as one reply.
+    """
+    remaining = str(text or "")
+    if not remaining:
+        return [""]
+    chunks: list[str] = []
+    while len(remaining) > limit:
+        window = remaining[:limit]
+        cut = window.rfind("\n\n")
+        if cut < limit // 2:
+            cut = window.rfind("\n")
+        if cut < limit // 2:
+            cut = window.rfind(" ")
+        if cut <= 0:
+            cut = limit
+        chunks.append(remaining[:cut].rstrip())
+        remaining = remaining[cut:].lstrip("\n")
+    chunks.append(remaining)
+    return chunks
+
+
+def _deliver(
+    send: Callable[[int, str], None],
+    chat_id: int,
+    text: str,
+    *,
+    update_id: int,
+    action: str,
+    at: str,
+    **extra: Any,
+) -> dict[str, Any]:
+    chunks = split_message(text)
+    body = chunks[0] if len(chunks) == 1 else text
+    delivered = True
+    reason = ""
+    for chunk in chunks:
+        try:
+            send(chat_id, chunk)
+        except NotifyError as exc:
+            delivered = False
+            reason = str(exc)
+            break
+    payload: dict[str, Any] = {
+        "ok": True,
+        "update_id": update_id,
+        "chat_id": chat_id,
+        "action": action,
+        "reply": body[:MAX_REPLY_CHARS],
+        "chunks": len(chunks),
+        "delivered": delivered,
+        "at": at,
+    }
+    payload.update(extra)
+    if reason:
+        payload["reason"] = reason
+    return payload
+
+
+def handle_update(
+    cfg: dict[str, Any],
+    update: dict[str, Any],
+    *,
+    send: Callable[[int, str], None],
+    ask: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
+    now: datetime | None = None,
+    work: Callable[..., bool] | None = None,
+) -> dict[str, Any]:
+    """One allowlisted update: command, decision, read-only work, or one agent turn."""
+    at = (now or datetime.now(UTC)).isoformat()
+    update_id = int(update.get("update_id") or 0)
+    message = update.get("message") or {}
+    sender = (message.get("from") or {}).get("id")
+    chat_id = (message.get("chat") or {}).get("id")
+    text = str(message.get("text") or "").strip()
+    if not isinstance(chat_id, int):
+        return {"ok": False, "update_id": update_id, "action": "ignored", "reason": "no chat id"}
+
+    if not text:
+        return _deliver(
+            send, chat_id, UNSUPPORTED_REPLY, update_id=update_id, action="unsupported", at=at
+        )
+
+    command = _command(text)
+    if command is not None:
+        _spool_command(cfg, update, command)
+        return _deliver(
+            send,
+            chat_id,
+            COMMAND_REPLY,
+            update_id=update_id,
+            action="command",
+            at=at,
+            command=command[0],
+        )
+
+    matched = requires_owner(text)
+    if matched:
+        item_id = _queue(
+            cfg,
+            text=text,
+            chat_id=chat_id,
+            sender=sender,
+            update_id=update_id,
+            note=f"owner-only action matched: {matched}",
+        )
+        return _deliver(
+            send,
+            chat_id,
+            QUEUED_REPLY,
+            update_id=update_id,
+            action="queued",
+            at=at,
+            needs_owner=item_id,
+            matched=matched,
+        )
+
+    if is_work_request(text):
+        started = (work or start_work)(cfg, text=text, chat_id=chat_id, send=send)
+        reply = STARTED_REPLY if started else BUSY_REPLY
+        session = load_session(cfg, chat_id)
+        session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+        session["messages"].append({"role": "assistant", "text": reply, "at": at})
+        session["updated_at"] = at
+        save_session(cfg, session)
+        return _deliver(
+            send, chat_id, reply, update_id=update_id, action="work" if started else "busy", at=at
+        )
+
+    session = load_session(cfg, chat_id)
+    prompt = build_prompt(session, text, facts=live_facts(cfg))
+    report = (ask or ask_agent)(cfg, prompt)
+    answer = str(report.get("text") or "").strip()
+    if not report.get("ok") or not answer or looks_like_refusal(answer):
+        reason = str(report.get("reason") or ("refusal" if looks_like_refusal(answer) else "empty answer"))
+        item_id = _queue(
+            cfg,
+            text=text,
+            chat_id=chat_id,
+            sender=sender,
+            update_id=update_id,
+            note=f"the agent did not answer: {reason}",
+        )
+        session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+        session["messages"].append(
+            {"role": "assistant", "text": FAILED_REPLY, "at": at, "queued": True}
+        )
+        session["updated_at"] = at
+        save_session(cfg, session)
+        return _deliver(
+            send,
+            chat_id,
+            FAILED_REPLY,
+            update_id=update_id,
+            action="queued",
+            at=at,
+            needs_owner=item_id,
+            matched=reason,
+        )
+
+    session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+    session["messages"].append({"role": "assistant", "text": answer, "at": at})
+    session["created_at"] = session.get("created_at") or at
+    session["updated_at"] = at
+    session["agent"] = AGENT
+    session["task"] = TASK
+    save_session(cfg, session)
+    return _deliver(
+        send,
+        chat_id,
+        answer,
+        update_id=update_id,
+        action="replied",
+        at=at,
+        model=str(report.get("model") or ""),
+    )
+
+
+def poll_once(
+    cfg: dict[str, Any],
+    transport: Updates,
+    *,
+    send: Callable[[int, str], None],
+    ask: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
+    work: Callable[..., bool] | None = None,
+    environ: dict[str, str] | None = None,
+    allow: set[int] | None = None,
+    now: datetime | None = None,
+    limit: int = 20,
+    timeout_s: int = 0,
+) -> dict[str, Any]:
+    """One poll: dedupe, allowlist, then hand each accepted update to the agent."""
+    moment = now or datetime.now(UTC)
+    path = state_path(cfg)
+    state = load_state(path)
+    permitted = allow if allow is not None else owner_ids(cfg, environ)
+    offset = int(state.get("offset") or 0)
+    seen = [int(value) for value in state.get("seen") or [] if str(value).lstrip("-").isdigit()]
+    outcomes: list[dict[str, Any]] = []
+    accepted = rejected = duplicates = 0
+
+    try:
+        updates = transport.get_updates(offset, limit=limit, timeout_s=timeout_s)
+    except RuntimeError as exc:
+        return {"ok": False, "reason": str(exc), "fetched": 0, "outcomes": outcomes}
+
+    for update in updates:
+        update_id = int(update.get("update_id") or 0)
+        offset = max(offset, update_id + 1)
+        if update_id in seen:
+            duplicates += 1
+            outcomes.append({"update_id": update_id, "action": "duplicate"})
+            continue
+        seen.append(update_id)
+        # Persist the id before the turn. A crash between the reply and the final
+        # save would otherwise answer the same message twice on redelivery.
+        state["offset"] = offset
+        state["seen"] = seen[-SEEN_LIMIT:]
+        save_state(path, state)
+        message = update.get("message") or {}
+        sender = (message.get("from") or {}).get("id")
+        if not permitted or sender not in permitted:
+            rejected += 1
+            outcomes.append(
+                {
+                    "update_id": update_id,
+                    "action": "rejected",
+                    "reason": "no_allowlist" if not permitted else "sender_not_allowlisted",
+                }
+            )
+            continue
+        chat_id = (message.get("chat") or {}).get("id")
+        text = str(message.get("text") or "").strip()
+        # Persist the in-flight turn before the model runs. Without this, a
+        # SIGKILL or `systemctl stop` mid-turn consumed the update id and the
+        # owner silently got no reply at all; `recover_pending` announces it on
+        # the next start instead of pretending the turn never happened.
+        state["pending_turn"] = {
+            "update_id": update_id,
+            "chat_id": chat_id,
+            "text": text[:500],
+            "at": moment.isoformat(),
+        }
+        save_state(path, state)
+        try:
+            outcome = handle_update(cfg, update, send=send, ask=ask, now=moment, work=work)
+        except Exception as exc:  # noqa: BLE001 - one bad turn must not stop the poller
+            reason = f"{type(exc).__name__}: {exc}"
+            item_id = _queue(
+                cfg,
+                text=text or "<no text>",
+                chat_id=chat_id,
+                sender=sender,
+                update_id=update_id,
+                note=f"the gateway raised: {reason}",
+            )
+            if isinstance(chat_id, int):
+                with contextlib.suppress(NotifyError):
+                    send(chat_id, FAILED_REPLY)
+            outcome = {
+                "ok": True,
+                "update_id": update_id,
+                "chat_id": chat_id,
+                "action": "error",
+                "reason": reason,
+                "needs_owner": item_id,
+            }
+        state.pop("pending_turn", None)
+        save_state(path, state)
+        accepted += 1
+        outcomes.append(outcome)
+
+    state["offset"] = offset
+    state["seen"] = seen[-SEEN_LIMIT:]
+    state["last_update_id"] = offset - 1 if offset else state.get("last_update_id")
+    state["accepted"] = int(state.get("accepted") or 0) + accepted
+    state["rejected"] = int(state.get("rejected") or 0) + rejected
+    state["duplicates"] = int(state.get("duplicates") or 0) + duplicates
+    state["last_poll_at"] = moment.isoformat()
+    save_state(path, state)
+    return {
+        "ok": True,
+        "fetched": len(updates),
+        "accepted": accepted,
+        "rejected": rejected,
+        "duplicates": duplicates,
+        "offset": offset,
+        "outcomes": outcomes,
+        "reason": "",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Status and serving
+# ---------------------------------------------------------------------------
+def recover_pending(
+    cfg: dict[str, Any],
+    *,
+    send: Callable[[int, str], None],
+    out: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    """Announce a turn a restart interrupted, then clear the marker.
+
+    A reply that is already in the session means the turn finished and the
+    process died before clearing the marker, so that case stays silent.
+    """
+    path = state_path(cfg)
+    state = load_state(path)
+    pending = state.get("pending_turn")
+    if not isinstance(pending, dict):
+        return {"ok": True, "pending": False}
+
+    update_id = int(pending.get("update_id") or 0)
+    chat_id = pending.get("chat_id")
+    answered = False
+    if isinstance(chat_id, int):
+        messages = load_session(cfg, chat_id).get("messages") or []
+        for index, message in enumerate(messages):
+            if message.get("role") != "user":
+                continue
+            if int(message.get("update_id") or 0) != update_id:
+                continue
+            answered = (
+                index + 1 < len(messages)
+                and messages[index + 1].get("role") == "assistant"
+            )
+            break
+
+    notified = False
+    if not answered and isinstance(chat_id, int):
+        try:
+            send(chat_id, RESTARTED_REPLY)
+            notified = True
+        except Exception as exc:  # noqa: BLE001 - keep the marker for the next start
+            out(f"pending turn {update_id} could not be announced: {exc}")
+            return {
+                "ok": False,
+                "pending": True,
+                "update_id": update_id,
+                "notified": False,
+            }
+    state.pop("pending_turn", None)
+    state["last_recovered_update_id"] = update_id
+    save_state(path, state)
+    return {
+        "ok": True,
+        "pending": True,
+        "update_id": update_id,
+        "answered": answered,
+        "notified": notified,
+    }
+
+
+def status(cfg: dict[str, Any], environ: dict[str, str] | None = None) -> dict[str, Any]:
+    env = environ if environ is not None else service_environ(cfg)
+    ids = owner_ids(cfg, env)
+    state = load_state(state_path(cfg))
+    return {
+        "ok": True,
+        "bot_configured": bool(token(env)),
+        "token_env": TELEGRAM_TOKEN_ENV,
+        "allowlist": {
+            "count": len(ids),
+            "ids": sorted(ids),
+            "env": [name for name in (OWNER_IDS_ENV, OWNER_ID_ENV) if env.get(name)],
+            "config": sorted(
+                int(value)
+                for value in (config_mod.get(cfg, "daemon", "telegram", "owner_ids", default=[]) or [])
+                if str(value).lstrip("-").isdigit()
+            ),
+        },
+        "agent": AGENT,
+        "task": TASK,
+        # The CLI runs from whatever checkout invoked it, which may be ahead of
+        # the daemon. Report the commit the running gateway persisted at start.
+        "commit": state.get("commit") or commit(),
+        "started_at": state.get("started_at"),
+        "last_update_id": state.get("last_update_id"),
+        "last_poll_at": state.get("last_poll_at"),
+        "sessions": session_count(cfg),
+        "needs_owner_open": len(needs_owner.open_items(cfg)),
+        "state_path": str(state_path(cfg)),
+        "sessions_dir": str(sessions_dir(cfg)),
+    }
+
+
+def telegram_sender(environ: dict[str, str] | None = None) -> Callable[[int, str], None]:
+    """Outbound through `notify.TelegramNotifier`, one bot, per-chat."""
+    env = environ if environ is not None else os.environ
+    bot_token = token(env)
+    if not bot_token:
+        raise NotifyError(f"{TELEGRAM_TOKEN_ENV} is not set; replies cannot be sent")
+
+    def send(chat_id: int, text: str) -> None:
+        TelegramNotifier(bot_token, str(chat_id)).send(text)
+
+    return send
+
+
+def serve(
+    cfg: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    once: bool = False,
+    interval: float = 2.0,
+    timeout_s: int = 25,
+    limit: int = 20,
+    environ: dict[str, str] | None = None,
+    transport: Updates | None = None,
+    send: Callable[[int, str], None] | None = None,
+    ask: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
+    out: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep,
+    max_polls: int | None = None,
+) -> int:
+    """Run the consumer, or report what it would do without touching Telegram."""
+    env = environ if environ is not None else service_environ(cfg)
+    if dry_run:
+        payload = status(cfg, env)
+        payload["dry_run"] = True
+        payload["network"] = "none: no getUpdates call, no message sent"
+        out(json.dumps(payload, indent=2))
+        return 0
+
+    ids = owner_ids(cfg, env)
+    if not ids:
+        out(
+            f"refusing to poll: no allowlist. Set {OWNER_IDS_ENV} or "
+            "daemon.telegram.owner_ids; an empty allowlist refuses every sender."
+        )
+        return 2
+    if not token(env):
+        out(f"refusing to poll: {TELEGRAM_TOKEN_ENV} is not set")
+        return 2
+
+    locked, handle = acquire_lock(lock_path(cfg))
+    if not locked:
+        out(
+            f"refusing to poll: {lock_path(cfg)} is held by another gateway. "
+            "Two consumers split one update stream; stop the other one first."
+        )
+        return 3
+
+    try:
+        active_send = send or telegram_sender(env)
+        active_transport = transport or TelegramUpdates(token(env))
+        started = load_state(state_path(cfg))
+        started["commit"] = commit()
+        started["started_at"] = datetime.now(UTC).isoformat()
+        save_state(state_path(cfg), started)
+        out(f"gateway starting from commit {commit() or 'unknown'}; {lock_path(cfg)}")
+        try:
+            recovered = recover_pending(cfg, send=active_send, out=out)
+            if recovered.get("pending"):
+                out(json.dumps({"recovered_turn": recovered}, sort_keys=True))
+        except Exception as exc:  # noqa: BLE001 - recovery must not stop the poller
+            out(f"could not recover a pending turn: {type(exc).__name__}: {exc}")
+        failures = 0
+        served = 0
+        while True:
+            result = poll_once(
+                cfg,
+                active_transport,
+                send=active_send,
+                ask=ask,
+                environ=env,
+                limit=limit,
+                timeout_s=timeout_s,
+            )
+            out(json.dumps(result, indent=2))
+            if not result["ok"]:
+                reason = str(result.get("reason") or "")
+                if "HTTP 409" in reason:
+                    # Another process is polling this bot. Backing off here would
+                    # keep two consumers alive, and the split stream loses replies.
+                    out("refusing to poll: Telegram reports another consumer (HTTP 409)")
+                    return 3
+                failures += 1
+                if once:
+                    return 1
+                delay = min(RETRY_MAX_S, RETRY_BASE_S * (2 ** (failures - 1)))
+                # A reset connection is a wait, not a crash: exiting here made
+                # systemd spend RestartSec=30 s before the only assistant was
+                # back, for a blip the process can absorb itself.
+                out(f"poll failed ({failures} in a row): {reason}; retrying in {delay:g}s")
+                sleep(delay)
+                continue
+            failures = 0
+            served += 1
+            if once or (max_polls is not None and served >= max_polls):
+                return 0
+            sleep(max(0.5, interval))
+    finally:
+        release_lock(handle)

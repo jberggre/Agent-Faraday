@@ -1,0 +1,1680 @@
+"""A bounded, visible agent run loop for the owner workbench.
+
+One worker thread owns one run. Every model turn spends a step and wall-clock
+budget. Read tools run immediately; every write, shell and network tool first
+persists an approval and waits for the owner. The worker only executes after
+that approval is granted, and a refusal/expiry/cancel never reaches the tool.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from .. import budget as budget_mod
+from .. import compact as compact_mod
+from .. import config as config_mod
+from .. import eye_publish
+from .. import hooks as hooks_mod
+from .. import skills as skills_mod
+from .. import paths
+from .. import session as session_mod
+from .. import sprint as sprint_mod
+from .errors import WorkbenchError
+from .events import HEARTBEAT_KIND, EventBus
+from . import agentdefs as agentdefs_mod
+from . import context as context_mod
+from . import sandbox as sandbox_mod
+from . import toolrepair
+from .model import ModelCancelled, ModelError, ModelReply, build_model
+from .store import StoreError, WorkbenchStore, _now
+from .tools import ToolContext, ToolPreview, ToolRegistry, ToolResult, vision_enabled
+
+TERMINAL_EVENTS = ("run.done", "run.failed", "run.cancelled")
+ALLOWED_PERMS = ("smart", "manual")
+HISTORY_MAX_MESSAGES = 20
+HISTORY_MAX_CHARS = 12_000
+HISTORY_MAX_MESSAGE_CHARS = 4_000
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    prompt: str
+    workspace: str
+    agent: str = "builder"
+    mode: str = "build"
+    perms: str = "smart"
+    session_id: str = ""
+    parent_run_id: str = ""
+
+    @classmethod
+    def from_body(cls, body: Any) -> RunRequest:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            raise WorkbenchError(400, "invalid_prompt", "prompt is required")
+        if len(prompt) > 16_000:
+            raise WorkbenchError(
+                413,
+                "prompt_too_large",
+                "prompt is longer than the 16000-character limit",
+            )
+        workspace = str(body.get("workspace") or "").strip()
+        if not workspace:
+            raise WorkbenchError(400, "invalid_workspace", "workspace is required")
+        perms = str(body.get("perms") or "smart").strip().lower()
+        if perms in ("yolo", "yes", "danger"):
+            raise WorkbenchError(
+                400, "invalid_permissions", "yolo is refused; use smart or manual"
+            )
+        if perms not in ALLOWED_PERMS:
+            raise WorkbenchError(
+                400, "invalid_permissions", "permissions must be smart or manual"
+            )
+        mode = str(body.get("mode") or "build").strip().lower()
+        if mode not in ("plan", "build"):
+            raise WorkbenchError(400, "invalid_mode", "mode must be plan or build")
+        return cls(
+            prompt=prompt,
+            workspace=workspace,
+            agent=str(body.get("agent") or "builder").strip() or "builder",
+            mode=mode,
+            perms=perms,
+            session_id=str(body.get("session_id") or "").strip(),
+            parent_run_id=str(body.get("parent_run_id") or "").strip(),
+        )
+
+
+LOOP_WARN = 3  # consecutive failures of one tool before the model is told to stop
+LOOP_STOP = 8  # ...and before the run is ended with a report
+REPEAT_MIN_OUTCOME = 40  # a shorter result is too thin to call a repeat
+_ALERT_REASONS = ("budget", "gpu", "thermal", "policy_refused")
+
+
+def _final_mood(event: str, reason: str) -> str:
+    """The eye's mood for a run's last event."""
+    if event == "run.done":
+        return "pleased"
+    if event == "run.cancelled":
+        return "idle"
+    return "alert" if str(reason).startswith(_ALERT_REASONS) else "concerned"
+
+
+def _bounded_json(value: Any, limit: int = 8000) -> Any:
+    raw = json.dumps(value, default=str)
+    if len(raw) <= limit:
+        return value
+    return {"truncated": True, "bytes": len(raw), "preview": raw[:limit]}
+
+
+def _bounded_history(
+    record: dict[str, Any], current_prompt: str
+) -> list[dict[str, str]]:
+    """The recent turns of a resumed session, newest first in the budget.
+
+    The session transcript is the canonical record, but it can also carry system
+    messages and arbitrary historical shapes. Only plain user/assistant text is
+    replayed, and the current prompt is removed because the worker adds it after
+    the workspace line. This keeps a long session bounded instead of letting the
+    model's context grow with every run.
+    """
+    transcript = [
+        message
+        for message in record.get("transcript") or []
+        if isinstance(message, dict)
+    ]
+    if transcript:
+        last = transcript[-1]
+        if (
+            last.get("role") == "user"
+            and str(last.get("content") or "") == current_prompt
+        ):
+            transcript = transcript[:-1]
+    history: list[dict[str, str]] = []
+    budget = HISTORY_MAX_CHARS
+    for message in reversed(transcript[-HISTORY_MAX_MESSAGES:]):
+        role = message.get("role")
+        content = str(message.get("content") or "").strip()
+        if role not in ("user", "assistant") or not content or budget <= 0:
+            continue
+        content = content[: min(HISTORY_MAX_MESSAGE_CHARS, budget)]
+        history.append({"role": role, "content": content})
+        budget -= len(content)
+    history.reverse()
+    return history
+
+
+@dataclass
+class _Control:
+    request: RunRequest
+    run_id: str
+    workspace: Path
+    session_id: str
+    record: dict[str, Any]
+    model: Any
+    lease_token: str = ""
+    budget: dict[str, Any] = field(default_factory=dict)
+    budget_start_minutes: float = 0.0
+    budget_settled: bool = False
+    budget_blocked: str = ""
+    monitor: Any = None
+    cancel: threading.Event = field(default_factory=threading.Event)
+    approval_event: threading.Event = field(default_factory=threading.Event)
+    approval_decision: bool | None = None
+    approval_id: str = ""
+    # The sandbox this run's commands get, and why it is weaker than configured.
+    sandbox: str = "off"
+    sandbox_note: str = ""
+    finished: bool = False
+    steps: int = 0
+    runtime_s: float = 0.0
+    usage: dict[str, int] = field(default_factory=lambda: {"prompt": 0, "completion": 0})
+    plan_refusals: int = 0
+    fail_streak: dict[str, int] = field(default_factory=dict)
+    repeat_key: str = ""
+    repeat_streak: int = 0
+    started: float = field(default_factory=time.monotonic)
+    thread: threading.Thread | None = None
+
+
+class _GpuBudgetMonitor:
+    """Fold live GPU samples into the daemon's daily budget store.
+
+    The daemon's monitor does the same job for a sprint; the workbench cannot
+    reuse that object because it also writes a sprint heartbeat and renews a
+    sprint lease. It does reuse the policy functions: ``sample_gpu``,
+    ``record_sample`` and ``daily_cap``.
+    """
+
+    def __init__(
+        self,
+        *,
+        cfg: dict[str, Any],
+        path: Path,
+        interval: float,
+        sampler: Callable[[], budget_mod.GpuSample],
+        record: Callable[..., dict[str, Any]],
+        cap: float,
+        on_blocked: Callable[[str], None],
+    ) -> None:
+        self.cfg = cfg
+        self.path = path
+        self.interval = max(0.01, float(interval))
+        self.sampler = sampler
+        self.record = record
+        self.cap = float(cap)
+        self.on_blocked = on_blocked
+        self.errors: list[str] = []
+        self.blocked = False
+        self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._loop, name="workbench-gpu-budget", daemon=True
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=10)
+
+    def beat(self) -> None:
+        try:
+            result = self.record(
+                self.cfg,
+                path=self.path,
+                sample=self.sampler(),
+                seconds=self.interval,
+            )
+        except Exception as exc:  # noqa: BLE001 - accounting must not kill the run
+            self.errors.append(f"{type(exc).__name__}: {exc}")
+            return
+        minutes = float(result.get("minutes") or 0.0)
+        if minutes >= self.cap and not self.blocked:
+            self.blocked = True
+            self.on_blocked(
+                f"{minutes:.0f} GPU minutes reached the daily cap {self.cap:.0f}"
+            )
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.beat()
+
+
+class AgentRuntime:
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        *,
+        store: WorkbenchStore | None = None,
+        bus: EventBus | None = None,
+        registry_factory=None,
+        model_factory=None,
+        mcp=None,
+        max_steps: int | None = None,
+        runtime_s: float | None = None,
+        approval_timeout_s: float | None = None,
+        gpu_sampler: Callable[[], budget_mod.GpuSample] | None = None,
+        gpu_record: Callable[..., dict[str, Any]] | None = None,
+        gpu_sample_s: float | None = None,
+        budget_path: str | os.PathLike[str] | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.store = store or WorkbenchStore()
+        self.store.migrate()
+        self.bus = bus or EventBus(self.store)
+        self.registry_factory = registry_factory or ToolRegistry
+        # The configured provider (Ollama by default, or any OpenAI-compatible
+        # server), with its fallbacks.
+        self.model_factory = model_factory or build_model
+        self.mcp = mcp
+        section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
+        # A coding task reads, searches, edits, tests and retries: twelve steps
+        # and two minutes ended most of them half done. The GPU, thermal and
+        # daily budget gates are what bound the spend, not a tiny step cap.
+        self.max_steps = max(1, int(max_steps or section.get("max_steps", 60)))
+        self.runtime_s = max(0.01, float(runtime_s or section.get("runtime_s", 1800.0)))
+        self._modes = section.get("modes") if isinstance(section.get("modes"), dict) else {}
+        self.approval_timeout_s = max(
+            0.1, float(approval_timeout_s or section.get("approval_timeout_s", 120.0))
+        )
+        self.tool_timeout_s = max(1.0, float(section.get("tool_timeout_s", 60.0)))
+        self.max_output = max(1000, int(section.get("max_output", 16_000)))
+        self.gpu_sampler = gpu_sampler or budget_mod.sample_gpu
+        self.gpu_record = gpu_record or budget_mod.record_sample
+        configured_sample_s = config_mod.get(
+            cfg, "daemon", "sprint", "gpu_sample_s", default=budget_mod.SAMPLE_SECONDS
+        )
+        self.gpu_sample_s = max(0.01, float(gpu_sample_s or configured_sample_s))
+        self._budget_path = (
+            Path(budget_path).expanduser()
+            if budget_path is not None
+            else budget_mod.state_path(cfg)
+        )
+        self._controls: dict[str, _Control] = {}
+        self._workspaces: set[str] = set()
+        self._lock = threading.RLock()
+        configured_lease = config_mod.get(cfg, "daemon", "lease_file")
+        self._gpu_lease_path = (
+            sprint_mod.lease_path(cfg)
+            if configured_lease
+            else paths.home() / "gpu.lease"
+        )
+        self._gpu_token: str | None = None
+        # A new process cannot own an in-flight run from an earlier one; make
+        # that visible instead of leaving a ghost run "running" forever.
+        self.store.reconcile_orphans(os.getpid())
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self, request: RunRequest | dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(request, RunRequest):
+            request = RunRequest.from_body(request)
+        try:
+            workspace = Path(request.workspace).expanduser().resolve(strict=True)
+        except OSError as exc:
+            raise WorkbenchError(
+                400,
+                "invalid_workspace",
+                f"workspace is not available: {request.workspace}: {exc}",
+            ) from exc
+        if not workspace.is_dir():
+            raise WorkbenchError(
+                400, "invalid_workspace", "workspace must be a directory"
+            )
+        key = str(workspace)
+        with self._lock:
+            if key in self._workspaces:
+                raise WorkbenchError(
+                    409, "workspace_busy", "a run already owns this workspace"
+                )
+            if self._gpu_token:
+                raise WorkbenchError(
+                    409, "gpu_busy", "another workbench run owns the GPU lease"
+                )
+            allowed, why, budget = self._preflight_budget()
+            if allowed:
+                self._workspaces.add(key)
+        if not allowed:
+            return self._refused_start(request, workspace, why, budget)
+        lease_token = ""
+        try:
+            try:
+                lease = sprint_mod.acquire(
+                    self._gpu_lease_path,
+                    sprint_mod.INTERACTIVE,
+                    pid=os.getpid(),
+                    ttl_s=max(
+                        300.0,
+                        self.limits(request.mode)[1] + self.approval_timeout_s + 60.0,
+                    ),
+                    interactive=True,
+                )
+            except OSError as exc:
+                raise WorkbenchError(
+                    503, "gpu_unavailable", f"could not take the GPU lease: {exc}"
+                ) from exc
+            lease_token = str(lease.get("token") or "")
+            if not lease.get("ok") or not lease_token:
+                raise WorkbenchError(
+                    409, "gpu_busy", str(lease.get("reason") or "GPU lease unavailable")
+                )
+            with self._lock:
+                self._gpu_token = lease_token
+            try:
+                model = self.model_factory(self.cfg, request.agent)
+            except ModelError:
+                raise
+            except Exception as exc:
+                raise ModelError(f"{type(exc).__name__}: {exc}") from exc
+            if model is None:
+                raise ModelError("model factory returned no model")
+            record, session_id = self._session(request, workspace)
+            run_id = f"run-{uuid.uuid4().hex[:12]}"
+            self.store.create_run(
+                run_id,
+                session_id=session_id,
+                workspace=str(workspace),
+                agent=request.agent,
+                mode=request.mode,
+                perms=request.perms,
+                prompt=request.prompt,
+                status="running",
+                owner_pid=os.getpid(),
+                budget=budget,
+            )
+        except (
+            ModelError,
+            session_mod.SessionError,
+            StoreError,
+            OSError,
+            WorkbenchError,
+        ) as exc:
+            with self._lock:
+                self._workspaces.discard(key)
+            self._release_lease(lease_token)
+            if isinstance(exc, WorkbenchError):
+                raise
+            if isinstance(exc, ModelError):
+                raise WorkbenchError(503, "model_unavailable", str(exc)) from exc
+            raise WorkbenchError(400, "invalid_run", str(exc)) from exc
+        control = _Control(
+            request,
+            run_id,
+            workspace,
+            session_id,
+            record,
+            model,
+            lease_token,
+            budget=budget,
+            budget_start_minutes=float(budget.get("minutes") or 0.0),
+        )
+        control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
+        with self._lock:
+            self._controls[run_id] = control
+        if hasattr(model, "on_fallback"):
+            # A provider switch is visible on the run: the owner should know
+            # when another model (possibly a hosted one) took over.
+            model.on_fallback = lambda info, rid=run_id: self.bus.publish(rid, "run.model_fallback", info)
+        self.bus.publish(
+            run_id,
+            "run.started",
+            {
+                "run_id": run_id,
+                "session_id": session_id,
+                "workspace": str(workspace),
+                "agent": request.agent,
+                "mode": request.mode,
+                "perms": request.perms,
+                "parent_run_id": request.parent_run_id,
+                "prompt": request.prompt[:4000],
+                "budget": budget,
+                "sandbox": control.sandbox,
+                "sandbox_note": control.sandbox_note,
+            },
+        )
+        thread = threading.Thread(
+            target=self._worker,
+            args=(control,),
+            name=f"workbench-{run_id}",
+            daemon=True,
+        )
+        control.thread = thread
+        thread.start()
+        return {
+            "ok": True,
+            "run_id": run_id,
+            "session_id": session_id,
+            "run": self.store.run(run_id) or {},
+        }
+
+    def _preflight_budget(self) -> tuple[bool, str, dict[str, Any]]:
+        """Use the daemon's own start gate, not a workbench-specific copy."""
+        reading = self.gpu_sampler()
+        day = budget_mod.local_day(self.cfg)
+        state = budget_mod.load_state(self.cfg, path=self._budget_path)
+        allowed, why = budget_mod.may_spend_gpu(self.cfg, reading, state=state, day=day)
+        spent = budget_mod.spent_minutes(state, day)
+        cap = budget_mod.daily_cap(self.cfg)
+        budget = {
+            "day": day,
+            "minutes": spent,
+            "cap": cap,
+            "remaining": round(max(0.0, cap - spent), 2),
+            "allowed": allowed,
+            "reason": why,
+            "sample": reading.as_dict(),
+            "checked_at": _now(),
+        }
+        if not allowed:
+            return False, why, budget
+        abort_c = float(config_mod.get(self.cfg, "daemon", "gpu_abort_c", default=78.0))
+        if reading.temp_c is not None and reading.temp_c >= abort_c:
+            why = f"gpu at {reading.temp_c:.0f}C is at or above the {abort_c:.0f}C abort ceiling"
+            budget["allowed"] = False
+            budget["reason"] = why
+            return False, why, budget
+        return True, "", budget
+
+    def _refused_start(
+        self,
+        request: RunRequest,
+        workspace: Path,
+        why: str,
+        budget: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Record a refused start as a failed run, with the daemon's reason."""
+        try:
+            record, session_id = self._session(request, workspace)
+            record = dict(record)
+            transcript = list(record.get("transcript") or [])
+            transcript.append({"role": "assistant", "content": f"Run refused: {why}"})
+            record["transcript"] = transcript
+            record["updated_at"] = _now()
+            session_mod.save_session(record, directory=paths.sessions_dir())
+        except (OSError, session_mod.SessionError) as exc:
+            raise WorkbenchError(400, "invalid_run", str(exc)) from exc
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
+        try:
+            self.store.create_run(
+                run_id,
+                session_id=session_id,
+                workspace=str(workspace),
+                agent=request.agent,
+                mode=request.mode,
+                perms=request.perms,
+                prompt=request.prompt,
+                status="failed",
+                owner_pid=os.getpid(),
+                reason=why,
+                budget=budget,
+            )
+        except (OSError, StoreError) as exc:
+            raise WorkbenchError(400, "invalid_run", str(exc)) from exc
+        eye_publish.report(f"run:{run_id}", "alert")
+        with contextlib.suppress(StoreError):
+            self.bus.publish(
+                run_id,
+                "run.failed",
+                {
+                    "status": "failed",
+                    "reason": why,
+                    "text": f"Run refused: {why}",
+                    "budget": budget,
+                },
+            )
+        return {
+            "ok": True,
+            "run_id": run_id,
+            "session_id": session_id,
+            "run": self.store.run(run_id) or {},
+        }
+
+    def _session(
+        self, request: RunRequest, workspace: Path
+    ) -> tuple[dict[str, Any], str]:
+        if request.session_id:
+            record = session_mod.load_session(
+                request.session_id, directory=paths.sessions_dir()
+            )
+        else:
+            record = {
+                "id": session_mod.new_session_id(),
+                "cwd": str(workspace),
+                "created_at": _now(),
+                "transcript": [],
+            }
+        record = dict(record)
+        record["cwd"] = str(workspace)
+        record["updated_at"] = _now()
+        record["mode"] = request.mode
+        record["perms"] = request.perms
+        transcript = list(record.get("transcript") or [])
+        transcript.append({"role": "user", "content": request.prompt})
+        record["transcript"] = transcript
+        session_mod.save_session(record, directory=paths.sessions_dir())
+        return record, str(record["id"])
+
+    def inspect(self, run_id: str) -> dict[str, Any]:
+        row = self.store.run(run_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        events = self.bus.since(run_id, 0)
+        approvals = []
+        for item in (
+            self.store.connection()
+            .execute(
+                "SELECT * FROM approvals WHERE run_id = ? ORDER BY created_at",
+                (run_id,),
+            )
+            .fetchall()
+        ):
+            try:
+                stored = json.loads(item["payload"] or "{}")
+                payload = stored if isinstance(stored, dict) else {}
+            except (TypeError, ValueError):
+                payload = {}
+            preview = (
+                payload.get("preview")
+                if isinstance(payload.get("preview"), dict)
+                else {}
+            )
+            command = (
+                preview.get("command")
+                if isinstance(preview.get("command"), list)
+                else []
+            )
+            approvals.append(
+                {
+                    "id": item["id"],
+                    "kind": item["kind"],
+                    "target": item["target"],
+                    "status": item["status"],
+                    "created_at": item["created_at"],
+                    "expires_at": item["expires_at"],
+                    "tool": str(payload.get("tool") or ""),
+                    "diff": str(preview.get("diff") or "")[:12_000],
+                    "command": [str(part) for part in command][:64],
+                    "arguments": payload.get("arguments"),
+                    "network": bool(payload.get("network")),
+                    "reason": str(preview.get("reason") or ""),
+                    "sandbox": str(payload.get("sandbox") or ""),
+                    "sandbox_note": str(payload.get("sandbox_note") or ""),
+                }
+            )
+        return {"ok": True, "run": row, "events": events[-200:], "approvals": approvals}
+
+    def events(self, run_id: str, after: int = 0) -> dict[str, Any]:
+        if self.store.run(run_id) is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        events = self.bus.since(run_id, max(0, int(after)))
+        return {
+            "ok": True,
+            "run_id": run_id,
+            "events": events[:1000],
+            "truncated": len(events) > 1000,
+        }
+
+    def stream_events(
+        self, run_id: str, after_id: int = 0, *, heartbeat_s: float | None = None
+    ):
+        if self.store.run(run_id) is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        after_id = max(0, int(after_id))
+
+        def generator():
+            snapshot = self.bus.since(run_id, 0)
+            last_seq = 0
+            for event in snapshot:
+                last_seq = max(last_seq, int(event.get("seq") or 0))
+                if int(event.get("id") or 0) <= after_id:
+                    continue
+                yield event
+                if event.get("kind") in TERMINAL_EVENTS:
+                    return
+            row = self.store.run(run_id)
+            if row is not None and row.get("status") in (
+                "succeeded",
+                "failed",
+                "cancelled",
+            ):
+                return
+            subscription = self.bus.subscribe(
+                run_id, after=last_seq, heartbeat_s=heartbeat_s
+            )
+            try:
+                for event in subscription:
+                    if event.get("kind") == HEARTBEAT_KIND:
+                        yield event
+                        continue
+                    if int(event.get("id") or 0) <= after_id:
+                        continue
+                    yield event
+                    if event.get("kind") in TERMINAL_EVENTS:
+                        return
+            finally:
+                subscription.close()
+
+        return generator()
+
+    def cancel(self, run_id: str) -> dict[str, Any]:
+        row = self.store.run(run_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        with self._lock:
+            control = self._controls.get(run_id)
+        if control is None:
+            return {"ok": True, "cancelled": False, "run": row}
+        control.cancel.set()
+        with self._lock:
+            if control.approval_id:
+                self._set_approval(control.approval_id, "cancelled")
+                control.approval_decision = False
+                control.approval_event.set()
+        if control.thread is not None:
+            control.thread.join(timeout=2.0)
+        current = self.store.run(run_id) or row
+        return {
+            "ok": True,
+            "cancelled": current.get("status") == "cancelled",
+            "run": current,
+        }
+
+    def approve(self, run_id: str, approval_id: str, approved: Any) -> dict[str, Any]:
+        # "skip" declines this one call and lets the run continue: the model is
+        # told the call was refused. False still ends the run (the owner said stop).
+        if not isinstance(approved, bool) and approved != "skip":
+            raise WorkbenchError(
+                400, "invalid_approval", "approved must be true, false or \"skip\""
+            )
+        row = (
+            self.store.connection()
+            .execute(
+                "SELECT * FROM approvals WHERE id = ? AND run_id = ?",
+                (approval_id, run_id),
+            )
+            .fetchone()
+        )
+        if row is None:
+            raise WorkbenchError(
+                404, "not_found", "approval was not found for this run"
+            )
+        if row["status"] == "expired":
+            raise WorkbenchError(
+                410, "approval_expired", "approval expired; nothing ran"
+            )
+        if row["status"] != "pending":
+            raise WorkbenchError(
+                409, "approval_used", f"approval is already {row['status']}"
+            )
+        if self._expired(row["expires_at"]):
+            self._set_approval(approval_id, "expired")
+            raise WorkbenchError(
+                410, "approval_expired", "approval expired; nothing ran"
+            )
+        with self._lock:
+            control = self._controls.get(run_id)
+        if control is None or control.approval_id != approval_id:
+            raise WorkbenchError(
+                409, "approval_stale", "the run is no longer waiting for this approval"
+            )
+        status = "approved" if approved is True else "denied"
+        self._set_approval(approval_id, status)
+        if approved is True or approved == "skip":
+            self._set_status(run_id, "running")
+        with contextlib.suppress(StoreError):
+            self.bus.publish(
+                run_id, "run.approval", {"approval_id": approval_id, "status": status}
+            )
+        control.approval_decision = approved
+        control.approval_event.set()
+        return {
+            "ok": True,
+            "approved": approved,
+            "run_id": run_id,
+            "approval_id": approval_id,
+        }
+
+    def sandbox_mode(self, mode: str) -> str:
+        """The configured sandbox, read-only in plan mode, off when unusable."""
+        return self.sandbox_state(mode)[0]
+
+    def sandbox_state(self, mode: str) -> tuple[str, str]:
+        """(sandbox mode, note): the note says why a configured sandbox is off.
+
+        A missing bwrap used to turn the sandbox off silently; the owner sees
+        the note on the run header and on every approval instead.
+        """
+        wanted = str(
+            config_mod.get(self.cfg, "workbench", "runtime", "sandbox", default="workspace-write")
+        ).strip()
+        if wanted not in sandbox_mod.MODES:
+            wanted = "workspace-write"
+        if wanted == "off":
+            return "off", ""
+        if not sandbox_mod.available():
+            return "off", (
+                f"sandbox {wanted} is configured but bwrap is unavailable; "
+                "commands run without a sandbox"
+            )
+        return ("read-only" if mode == "plan" else wanted), ""
+
+    def limits(self, mode: str) -> tuple[int, float]:
+        """(max_steps, runtime_s) for one mode; a mode may override either."""
+        override = self._modes.get(mode) if isinstance(self._modes.get(mode), dict) else {}
+        steps = max(1, int(override.get("max_steps") or self.max_steps))
+        runtime = max(0.01, float(override.get("runtime_s") or self.runtime_s))
+        return steps, runtime
+
+    # -- worker ------------------------------------------------------------
+    def _worker(self, control: _Control) -> None:
+        request = control.request
+        max_steps, runtime_s = self.limits(request.mode)
+        control.runtime_s = runtime_s
+        state = session_mod.Session(
+            mode=request.mode,
+            perms=request.perms,
+            max_steps=max_steps,
+            runtime_s=runtime_s,
+        )
+        ctx = ToolContext(
+            control.workspace,
+            state,
+            timeout_s=self.tool_timeout_s,
+            max_output=self.max_output,
+            cancel=control.cancel,
+            agent=request.agent,
+            mcp=self.mcp,
+            sandbox=control.sandbox,
+            cfg=self.cfg,
+        )
+        registry = self.registry_factory()
+        object.__setattr__(
+            ctx,
+            "spawn",
+            lambda prompt, definition=None: self._subagent(
+                control, registry, ctx, prompt, max_steps, window, definition
+            ),
+        )
+        tool_names = {
+            str((d.get("function") or {}).get("name") or "")
+            for d in registry.tool_definitions()
+        }
+        cap = float(control.budget.get("cap") or budget_mod.daily_cap(self.cfg))
+        control.monitor = _GpuBudgetMonitor(
+            cfg=self.cfg,
+            path=self._budget_path,
+            interval=self.gpu_sample_s,
+            sampler=self.gpu_sampler,
+            record=self.gpu_record,
+            cap=cap,
+            on_blocked=lambda reason: self._budget_blocked(control, reason),
+        )
+        control.monitor.start()
+        history = _bounded_history(control.record, request.prompt)
+        window = int(compact_mod.budget_for(self.cfg, request.agent) * 0.8)
+        # The system prompt's extras are sized from the window: about a quarter
+        # for instructions, a tenth for the map, a twentieth for skills (chars).
+        window_chars = window * compact_mod.CHARS_PER_TOKEN
+        instructions = context_mod.load_instructions(
+            control.workspace, max_chars=window_chars // 4
+        )
+        system = [
+            "You are Faraday's local workbench agent. Work only inside the supplied workspace. "
+            "Earlier turns from this session are included when available; use them for context. "
+            "Your working directory is the workspace root: every tool and every shell command starts "
+            "there, so use paths relative to it (for example `faraday_ops/x.py`), never the "
+            "workspace's own folder name as a prefix. "
+            "Read tools are allowed immediately; writes, shell commands and network tools require "
+            "the owner's approval. Never push, merge, deploy, or touch paths outside the "
+            "workspace. Commit only with the git_commit tool, and only when the task asks for a "
+            "commit. When finished, answer with the final result and the evidence you measured. "
+            "If the task is a numbered list of steps, end your report with each step marked done, "
+            "blocked or skipped and why. If a step names a file or place you cannot read, say that "
+            "step is blocked; never swap in a different check and present it as the step. "
+            "The answer is a report, not your working: do the checking with tools before you answer, "
+            "never narrate re-checking or second thoughts in it, and never list a defect or claim "
+            "you did not verify against the code. If you could not verify something, say so in one "
+            "line instead of asserting it. Prefer a search to reading a whole large file."
+        ]
+        for name, text in instructions:
+            system.append(f"Project instructions from {name} (follow them):\n{text}")
+        repo = context_mod.repo_map(
+            control.workspace, max_chars=min(context_mod.REPO_MAP_CHARS, window_chars // 10)
+        )
+        if repo:
+            system.append("Repository map (files and top-level symbols):\n" + repo)
+        catalogue = self._skill_catalogue(limit=min(3000, window_chars // 20))
+        if catalogue:
+            system.append(
+                "Skills (load one with skill_load before doing that kind of task):\n" + catalogue
+            )
+        self.bus.publish(
+            control.run_id,
+            "run.context",
+            {
+                "instructions": [name for name, _ in instructions],
+                "repo_map_chars": len(repo),
+                "sandbox": ctx.sandbox,
+                "sandbox_note": control.sandbox_note,
+                "window_tokens": window,
+            },
+        )
+        summarise = None
+        if config_mod.get(self.cfg, "workbench", "runtime", "compact_summary", default=False):
+            summarise = self._summariser(control)
+        goal = {
+            "role": "user",
+            "content": f"Workspace: {control.workspace}\n\n{request.prompt}",
+        }
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": "\n\n".join(system),
+            },
+            *history,
+            goal,
+        ]
+        try:
+            while True:
+                if self._stop_for_budget(control):
+                    return
+                if control.cancel.is_set():
+                    self._finish(control, "cancelled", "owner cancelled the run")
+                    return
+                if control.steps >= max_steps:
+                    self._finish(
+                        control,
+                        "failed",
+                        f"step budget spent ({max_steps})",
+                        text=self._wrap_up(control, messages, "your step budget is spent"),
+                    )
+                    return
+                if time.monotonic() - control.started >= runtime_s:
+                    self._finish(
+                        control, "failed", f"runtime budget spent ({runtime_s:g}s)"
+                    )
+                    return
+                control.steps += 1
+                # system + resumed history + the current goal are the head.
+                messages = context_mod.fit(
+                    messages, window, summarise=summarise, keep_head=context_mod.head_count(messages, goal)
+                )
+                self._mood(control, "thinking")
+                vision = vision_enabled(self.cfg, request.agent)
+                try:
+                    reply = control.model.chat(
+                        messages,
+                        [
+                            d
+                            for d in registry.tool_definitions()
+                            if vision or d["function"]["name"] != "fs_view_image"
+                        ],
+                        on_delta=lambda text: self._delta(control, text),
+                        should_cancel=control.cancel.is_set,
+                    )
+                except ModelCancelled:
+                    if self._stop_for_budget(control):
+                        return
+                    self._finish(control, "cancelled", "owner cancelled the run")
+                    return
+                except ModelError as exc:
+                    self._finish(control, "failed", f"model_error: {exc}")
+                    return
+                except Exception as exc:  # noqa: BLE001 - a model adapter crash is a visible run failure
+                    self._finish(
+                        control, "failed", f"model_error: {type(exc).__name__}: {exc}"
+                    )
+                    return
+                for key in ("prompt", "completion"):
+                    control.usage[key] += int((reply.usage or {}).get(key) or 0)
+                if self._stop_for_budget(control):
+                    return
+                if control.cancel.is_set():
+                    self._finish(control, "cancelled", "owner cancelled the run")
+                    return
+                if time.monotonic() - control.started >= runtime_s:
+                    self._finish(
+                        control, "failed", f"runtime budget spent ({runtime_s:g}s)"
+                    )
+                    return
+                if not reply.tool_calls and reply.text:
+                    prose, recovered = toolrepair.recover(reply.text, tool_names)
+                    if recovered:
+                        reply = ModelReply(prose, recovered, reply.usage)
+                if reply.tool_calls:
+                    # A model may ask for several tools at once; every call is
+                    # run, in order, and answered under its own id. Running only
+                    # the first silently dropped the rest of the model's plan.
+                    calls = list(reply.tool_calls)
+                    ids = [f"call-{control.steps}-{n}" for n in range(len(calls))]
+                    answers: list[dict[str, Any]] = []
+                    seen_images: list[dict[str, str]] = []
+                    for call_id, call in zip(ids, calls, strict=True):
+                        result = self._execute_tool(control, ctx, registry, call)
+                        if result is None:
+                            return
+                        if result.image:
+                            seen_images.append(result.image)
+                        content = result.output or result.error
+                        tool_name = str(call.get("name") or "")
+                        # Only count toward fail_streak when the call could not run
+                        # (exit_code is None) or was refused/timed out. A command
+                        # that ran and exited non-zero is information, not a
+                        # failure to execute.
+                        if result.ok:
+                            streak = 0
+                        elif result.exit_code is not None and not (
+                            result.output or ""
+                        ).lstrip().startswith("bwrap:"):
+                            # Ran to a non-zero exit: leave streak unchanged. The
+                            # sandbox launcher exits 1 itself when the program
+                            # cannot start ("bwrap: execvp cd: ..."); that is a
+                            # call that could not run, so it still counts.
+                            streak = control.fail_streak.get(tool_name, 0)
+                        else:
+                            streak = control.fail_streak.get(tool_name, 0) + 1
+                        control.fail_streak[tool_name] = streak
+                        outcome = (content or "").strip()[:2000]
+                        repeat_key = f"{tool_name}:{'ok' if result.ok else 'fail'}:{outcome}"
+                        if len(outcome) < REPEAT_MIN_OUTCOME:
+                            # A short or empty result (mkdir, git add, "ok") says nothing:
+                            # eight of them in a row is ordinary scaffolding, not a loop.
+                            control.repeat_key = ""
+                            control.repeat_streak = 0
+                        elif repeat_key == control.repeat_key:
+                            control.repeat_streak += 1
+                        else:
+                            control.repeat_key = repeat_key
+                            control.repeat_streak = 1
+                        if streak >= LOOP_WARN:
+                            content += (
+                                f"\n[loop guard: {tool_name} has failed {streak} times in a row. "
+                                "Do not retry it with small variations; change approach, or stop "
+                                "and report what you know.]"
+                            )
+                        elif control.repeat_streak >= LOOP_WARN:
+                            content += (
+                                f"\n[loop guard: {tool_name} returned the same result "
+                                f"{control.repeat_streak} times in a row. Do not retry it with "
+                                "small variations; change approach, or stop and report what you know.]"
+                            )
+                        # Budget warning: tell the model when its step budget is running low.
+                        content = self._warn_budget(control, max_steps, content)
+                        if streak >= LOOP_STOP:
+                            self._finish(
+                                control,
+                                "failed",
+                                f"tool_loop: {tool_name} failed {streak} times in a row",
+                                text=self._wrap_up(control, messages, f"{tool_name} keeps failing"),
+                            )
+                            return
+                        if control.repeat_streak >= LOOP_STOP:
+                            self._finish(
+                                control,
+                                "failed",
+                                f"tool_loop: {tool_name} repeated the same result "
+                                f"{control.repeat_streak} times",
+                                text=self._wrap_up(
+                                    control,
+                                    messages,
+                                    f"{tool_name} keeps returning the same result",
+                                ),
+                            )
+                            return
+                        answers.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call_id,
+                                "name": call.get("name"),
+                                "content": content,
+                            }
+                        )
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": reply.text,
+                            "tool_calls": [
+                                {
+                                    "id": call_id,
+                                    "type": "function",
+                                    "function": {
+                                        "name": call.get("name"),
+                                        "arguments": json.dumps(call.get("arguments") or {}),
+                                    },
+                                }
+                                for call_id, call in zip(ids, calls, strict=True)
+                            ],
+                        }
+                    )
+                    messages.extend(answers)
+                    if seen_images:
+                        messages.append(
+                            {"role": "user", "content": "[the image(s) you asked to see]", "images": seen_images}
+                        )
+                    continue
+                if reply.text:
+                    self._finish(control, "succeeded", "completed", text=reply.text)
+                    return
+                self._finish(control, "failed", "model returned no text or tool call")
+                return
+        except Exception as exc:  # noqa: BLE001 - a worker crash must not leave the run running
+            self._finish(
+                control, "failed", f"runtime_error: {type(exc).__name__}: {exc}"
+            )
+        finally:
+            with contextlib.suppress(Exception):
+                if ctx.procs is not None:
+                    ctx.procs.stop_all()
+            self._settle_budget(control)
+            token = control.lease_token
+            control.lease_token = ""
+            self._release_lease(token)
+            with self._lock:
+                self._controls.pop(control.run_id, None)
+
+    SUBAGENT_STEPS = 15
+
+    def _skill_catalogue(self, limit: int = 3000) -> str:
+        try:
+            rows = skills_mod.list_skills(self.cfg)
+        except Exception:  # noqa: BLE001 - a broken skill tree must not stop a run
+            return ""
+        lines: list[str] = []
+        used = 0
+        for skill in rows:
+            line = f"- {skill.name}: {skill.description[:200]}"
+            if used + len(line) > limit:
+                break
+            lines.append(line)
+            used += len(line) + 1
+        return "\n".join(lines)
+
+    def _tool_hook(
+        self, control: _Control, event: str, name: str, args: dict[str, Any], result: ToolResult | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "hook_event_name": "PreToolUse" if event == "pre_tool" else "PostToolUse",
+            "tool_name": name,
+            "tool_input": args,
+            "cwd": str(control.workspace),
+            "session_id": control.session_id,
+            "run_id": control.run_id,
+        }
+        if result is not None:
+            payload["tool_response"] = result.as_dict()
+        # Hooks run from Faraday's own checkout, never the agent's workspace: a
+        # relative hook path must not resolve to a file the agent can write.
+        return hooks_mod.run(self.cfg, event, payload, cwd=config_mod.REPO_ROOT)
+
+    def _subagent(
+        self,
+        control: _Control,
+        registry: ToolRegistry,
+        parent: ToolContext,
+        prompt: str,
+        max_steps: int,
+        window: int,
+        definition: Any = None,
+    ) -> str:
+        """A read-only helper loop with its own context, answering one question.
+
+        It shares the run's model, lease, sandbox, hooks and budgets: each of its
+        model calls is a step of the run, its tokens are the run's tokens, the
+        run's deadline stops it, its context is fitted like the parent's, and its
+        tool calls are published (marked `subagent`). It sees only read tools
+        and cannot spawn again.
+        """
+        definitions = [
+            d
+            for d in registry.tool_definitions()
+            if registry.spec(d["function"]["name"]).kind == "read"
+            and d["function"]["name"] not in agentdefs_mod.NOT_FOR_SUBAGENTS
+            and (definition is None or d["function"]["name"] in definition.tools)
+        ]
+        allowed = {d["function"]["name"] for d in definitions}
+        sub_ctx = ToolContext(
+            control.workspace,
+            session_mod.Session(mode="plan", perms="manual"),
+            timeout_s=self.tool_timeout_s,
+            max_output=self.max_output,
+            cancel=control.cancel,
+            agent=control.request.agent,
+            mcp=parent.mcp,
+            sandbox=parent.sandbox,
+            cfg=parent.cfg,
+        )
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": "You are a read-only research sub-agent inside Faraday's workbench. "
+                "Use the read tools to answer the question, then reply with a concise answer "
+                "and the file paths that support it. You cannot change anything."
+                + (f"\n\n{agentdefs_mod.untrusted(definition)}" if definition is not None else ""),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        runtime_s = control.runtime_s or self.runtime_s
+        self.bus.publish(control.run_id, "run.subagent", {"prompt": prompt[:2000], "state": "started"})
+        for step in range(self.SUBAGENT_STEPS):
+            if control.cancel.is_set() or control.budget_blocked:
+                return "sub-agent stopped: the run was cancelled or ran out of budget"
+            if control.steps >= max_steps or time.monotonic() - control.started >= runtime_s:
+                return "sub-agent stopped: the run's step or time budget is spent"
+            control.steps += 1
+            messages = context_mod.fit(messages, window)
+            reply = control.model.chat(messages, definitions, should_cancel=control.cancel.is_set)
+            for key in ("prompt", "completion"):
+                control.usage[key] += int((reply.usage or {}).get(key) or 0)
+            if not reply.tool_calls and reply.text:
+                _, recovered = toolrepair.recover(reply.text, allowed)
+                if recovered:
+                    reply = ModelReply("", recovered, reply.usage)
+            if not reply.tool_calls:
+                self.bus.publish(control.run_id, "run.subagent", {"state": "done", "steps": step + 1})
+                return reply.text or "sub-agent returned no answer"
+            ids = [f"sub-{step}-{n}" for n in range(len(reply.tool_calls))]
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": reply.text,
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {
+                                "name": call.get("name"),
+                                "arguments": json.dumps(call.get("arguments") or {}),
+                            },
+                        }
+                        for call_id, call in zip(ids, reply.tool_calls, strict=True)
+                    ],
+                }
+            )
+            for call_id, call in zip(ids, reply.tool_calls, strict=True):
+                name = str(call.get("name") or "")
+                args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+                decision = None
+                if name in allowed:
+                    # The parent's session rules (and the code deny list) apply
+                    # to the sub-agent's reads exactly as to the parent's.
+                    try:
+                        preview = registry.preview(name, args, sub_ctx)
+                        decision = parent.session.check(
+                            registry.spec(name).kind, preview.target
+                        )
+                    except Exception as exc:  # noqa: BLE001 - an invalid call is returned to the model
+                        decision = session_mod.Decision(False, reason=f"{type(exc).__name__}: {exc}")
+                if name not in allowed:
+                    result = ToolResult(False, error=f"{name} is not available to a read-only sub-agent")
+                elif decision is not None and not decision.allowed:
+                    result = ToolResult(False, error=decision.reason or "refused by session policy")
+                else:
+                    pre = self._tool_hook(control, "pre_tool", name, args)
+                    if pre["blocked"]:
+                        result = ToolResult(False, error=pre["message"])
+                    else:
+                        result = registry.call(name, args, sub_ctx)
+                        self._tool_hook(control, "post_tool", name, args, result)
+                self._publish_tool(control, name, args, result, None, subagent=True)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": name,
+                        "content": result.output or result.error,
+                    }
+                )
+        return f"sub-agent stopped after {self.SUBAGENT_STEPS} steps without an answer"
+
+    def _summariser(self, control: _Control):
+        """Summarise dropped turns with the run's own model, without streaming."""
+
+        def summarise(turns: list[dict[str, Any]]) -> str:
+            transcript = "\n".join(
+                f"{m.get('role')}: {str(m.get('content') or '')[:2000]}" for m in turns
+            )
+            reply = control.model.chat(
+                [
+                    {
+                        "role": "system",
+                        "content": "Summarise this agent work log in under 200 words: "
+                        "what was done, what was learned, what is still open.",
+                    },
+                    {"role": "user", "content": transcript[:24_000]},
+                ],
+                [],
+                should_cancel=control.cancel.is_set,
+            )
+            return reply.text
+
+        return summarise
+
+    def _execute_tool(
+        self,
+        control: _Control,
+        ctx: ToolContext,
+        registry: ToolRegistry,
+        call: dict[str, Any],
+    ) -> ToolResult | None:
+        name = str(call.get("name") or "").strip()
+        args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+        try:
+            spec = registry.spec(name)
+            preview = registry.preview(name, args, ctx)
+        except Exception as exc:  # noqa: BLE001 - an invalid tool call is returned to the model
+            result = ToolResult(False, error=f"{type(exc).__name__}: {exc}")
+            self._publish_tool(control, name, args, result, None)
+            return result
+        decision = ctx.session.check(spec.kind, preview.target)
+        if not decision.allowed:
+            result = ToolResult(False, error=decision.reason)
+            self._publish_tool(control, name, args, result, None)
+            # Plan mode is read-only by design, not a violation: tell the model and let
+            # it answer from what it read. Three in one run is a loop, and ends it.
+            if decision.rule == "mode.plan" and control.plan_refusals < 2:
+                control.plan_refusals += 1
+                return ToolResult(
+                    False,
+                    error=f"{decision.reason}. This run is read-only: do not retry, answer "
+                    "from what you can read and say what would need a normal run.",
+                )
+            self._finish(control, "failed", f"policy_refused: {decision.reason}")
+            return None
+        if control.budget_blocked:
+            self._finish(control, "failed", control.budget_blocked)
+            return None
+        pre = self._tool_hook(control, "pre_tool", name, args)
+        if pre["blocked"]:
+            # A hook vetoes one call, the way a refusal would: the model hears
+            # why and the run goes on.
+            result = ToolResult(False, error=pre["message"])
+            self._publish_tool(control, name, args, result, preview)
+            return result
+        if spec.kind != "read":
+            outcome = self._request_approval(control, name, args, preview, ctx.sandbox)
+            if outcome == "skipped":
+                # Network-specific guidance for shell_run/proc_start with network:true
+                _network_tool = name in ("shell_run", "proc_start") and bool(args.get("network"))
+                if _network_tool:
+                    _error_msg = (
+                        "declined: this call needs an approval that was not given. "
+                        "If the command does not need the "
+                        "network (a local script, a test run, a build), run it again with network "
+                        "false or omitted; otherwise continue without it and say what you could not do."
+                    )
+                else:
+                    _error_msg = (
+                        "declined: this call needs an approval that was not given. Do not retry "
+                        "it; continue without it, or finish and say what you could not do."
+                    )
+                result = ToolResult(False, error=_error_msg)
+                self._publish_tool(control, name, args, result, preview)
+                return result
+            if outcome != "approved":
+                return None
+        if spec.kind != "read":
+            self._mood(control, "working")
+        result = registry.call(name, args, ctx)
+        self._tool_hook(control, "post_tool", name, args, result)
+        self._publish_tool(control, name, args, result, preview)
+        if control.budget_blocked:
+            self._finish(control, "failed", control.budget_blocked)
+            return None
+        if control.cancel.is_set() or (result.data or {}).get("cancelled"):
+            self._finish(control, "cancelled", "owner cancelled the run")
+            return None
+        return result
+
+    def _request_approval(
+        self,
+        control: _Control,
+        name: str,
+        args: dict[str, Any],
+        preview: ToolPreview,
+        sandbox: str = "off",
+    ) -> str:
+        approval_id = f"ap-{secrets.token_hex(8)}"
+        timeout = self.approval_timeout_s
+        expires = datetime.now(UTC) + timedelta(seconds=timeout)
+        preview_payload = {**preview.as_dict(), "diff": preview.diff[:12_000]}
+        # The owner (and any automated approver) must see that this call
+        # leaves the sandbox's empty network namespace, and whether it runs
+        # in a sandbox at all.
+        network = preview.action == "network" or (
+            name in ("shell_run", "proc_start") and bool(args.get("network"))
+        )
+        arguments = _bounded_json(args)
+        payload = {
+            "tool": name,
+            "arguments": arguments,
+            "preview": preview_payload,
+            "network": network,
+            "sandbox": sandbox,
+            "sandbox_note": control.sandbox_note,
+        }
+        with self.store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+                (
+                    approval_id,
+                    control.run_id,
+                    preview.action,
+                    preview.target,
+                    json.dumps(payload, default=str),
+                    _now(),
+                    expires.isoformat(),
+                ),
+            )
+        with self._lock:
+            control.approval_id = approval_id
+            control.approval_decision = None
+            control.approval_event.clear()
+        self._set_status(control.run_id, "awaiting_approval")
+        self._mood(control, "listening")
+        self.bus.publish(
+            control.run_id,
+            "run.approval",
+            {
+                "approval_id": approval_id,
+                "tool": name,
+                "kind": preview.action,
+                "target": preview.target,
+                "diff": preview.diff[:12_000],
+                "command": list(preview.command),
+                "expires_at": expires.isoformat(),
+                "arguments": arguments,
+                "reason": preview.reason,
+                "network": network,
+                "sandbox": sandbox,
+                "sandbox_note": control.sandbox_note,
+            },
+        )
+        now = time.monotonic()
+        approval_deadline = now + timeout
+        runtime_s = control.runtime_s or self.runtime_s
+        runtime_deadline = control.started + runtime_s
+        deadline = min(approval_deadline, runtime_deadline)
+        while not control.approval_event.wait(0.1):
+            if control.budget_blocked:
+                self._set_approval(approval_id, "cancelled")
+                self._finish(control, "failed", control.budget_blocked)
+                return "budget"
+            if control.cancel.is_set():
+                self._set_approval(approval_id, "cancelled")
+                self._finish(control, "cancelled", "owner cancelled the run")
+                return "cancelled"
+            if time.monotonic() >= deadline:
+                self._set_approval(approval_id, "expired")
+                self.bus.publish(
+                    control.run_id,
+                    "run.approval",
+                    {"approval_id": approval_id, "status": "expired"},
+                )
+                if runtime_deadline <= approval_deadline:
+                    self._finish(
+                        control, "failed", f"runtime budget spent ({runtime_s:g}s)"
+                    )
+                    return "runtime"
+                self._finish(
+                    control, "failed", "approval_expired: owner did not approve in time"
+                )
+                return "expired"
+        if control.budget_blocked:
+            self._set_approval(approval_id, "cancelled")
+            self._finish(control, "failed", control.budget_blocked)
+            return "budget"
+        if control.cancel.is_set():
+            self._finish(control, "cancelled", "owner cancelled the run")
+            return "cancelled"
+        with self._lock:
+            decision = control.approval_decision
+            control.approval_decision = None
+            control.approval_id = ""
+        if decision is True:
+            self._set_status(control.run_id, "running")
+            return "approved"
+        if decision == "skip":
+            self._set_status(control.run_id, "running")
+            return "skipped"
+        if decision is False:
+            self._finish(control, "failed", "approval_denied: owner refused the tool")
+            return "denied"
+        self._finish(control, "failed", "approval_missing: no decision was recorded")
+        return "missing"
+
+    def _publish_tool(
+        self,
+        control: _Control,
+        name: str,
+        args: dict[str, Any],
+        result: ToolResult,
+        preview: ToolPreview | None,
+        *,
+        subagent: bool = False,
+    ) -> None:
+        data = {
+            "tool": name,
+            "arguments": _bounded_json(args),
+            "result": result.as_dict(),
+            "kind": preview.action if preview else "invalid",
+            "target": preview.target if preview else "",
+        }
+        if subagent:
+            data["subagent"] = True
+        if not result.ok:
+            self._mood(control, "concerned")
+        self.bus.publish(control.run_id, "run.tool", data)
+
+    @staticmethod
+    def _mood(control: _Control, mood: str) -> None:
+        """Tell the eye how this run feels; queued, so the worker never waits."""
+        eye_publish.report(f"run:{control.run_id}", mood)
+
+    def _delta(self, control: _Control, text: str) -> None:
+        chunk = str(text or "")
+        if chunk and not control.cancel.is_set():
+            self._mood(control, "speaking")
+            self.bus.publish_delta(control.run_id, chunk[:4000])
+
+    def _stop_for_budget(self, control: _Control) -> bool:
+        if not control.budget_blocked:
+            return False
+        self._finish(control, "failed", control.budget_blocked)
+        return True
+
+    def _warn_budget(self, control: _Control, max_steps: int, content: str) -> str:
+        """Return *content* with a [budget: ...] note appended when the step budget is running low.
+
+        Two thresholds fire:
+        - at 75 % of the budget (ceil(0.75 × max_steps)) the model is told to
+          finish verification and commit, or report what remains;
+        - at max_steps − 1 a second note says how many steps remain so the
+          model can wrap up before the run is cut off.
+        """
+        import math
+
+        remaining = max_steps - control.steps
+        if remaining <= 0:
+            return content
+        threshold = math.ceil(0.75 * max_steps)
+        # First warning at the 75 % mark.
+        if control.steps == threshold:
+            content += (
+                f"\n[budget: {remaining} {'step' if remaining == 1 else 'steps'} left of {max_steps}. "
+                "Finish verification, commit only if the task asks for a commit, or report what remains.]"
+            )
+        # Second warning at max_steps − 1 so the model can wrap up before the run stops.
+        elif control.steps == max_steps - 1:
+            content += (
+                f"\n[budget: {remaining} {'step' if remaining == 1 else 'steps'} left of {max_steps}. "
+                "Wrap up now; the run will stop after this step.]"
+            )
+        return content
+
+    def _budget_blocked(self, control: _Control, reason: str) -> None:
+        if not control.budget_blocked:
+            control.budget_blocked = reason
+        control.cancel.set()
+
+    def _settle_budget(self, control: _Control) -> dict[str, Any]:
+        """Stop live sampling and fold the final reading into the daemon store."""
+        if control.budget_settled:
+            return control.budget
+        control.budget_settled = True
+        monitor = control.monitor
+        if monitor is not None:
+            monitor.stop()
+        errors = list(getattr(monitor, "errors", []) or [])
+        budget = dict(control.budget)
+        try:
+            result = self.gpu_record(
+                self.cfg,
+                path=self._budget_path,
+                sample=self.gpu_sampler(),
+                seconds=self.gpu_sample_s,
+            )
+            total = float(result.get("minutes") or budget.get("minutes") or 0.0)
+            cap = float(
+                result.get("cap") or budget.get("cap") or budget_mod.daily_cap(self.cfg)
+            )
+            budget.update(
+                {
+                    "minutes": total,
+                    "cap": cap,
+                    "remaining": round(max(0.0, cap - total), 2),
+                    "day": result.get("day") or budget.get("day"),
+                    "sample": result.get("sample") or budget.get("sample"),
+                    "run_minutes": round(
+                        max(0.0, total - control.budget_start_minutes), 2
+                    ),
+                    "recorded_at": _now(),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - accounting failure is visible, not fatal
+            budget["error"] = f"{type(exc).__name__}: {exc}"
+            budget["recorded_at"] = _now()
+        if errors:
+            budget["errors"] = errors
+        control.budget = budget
+        return budget
+
+    def _wrap_up(self, control: _Control, messages: list[dict[str, Any]], why: str) -> str:
+        """One last model call, no tools, so a run that cannot continue still reports.
+
+        Measured 2026-11-26: two open-ended runs spent 60 steps and 3.8M prompt tokens
+        and returned nothing, discarding everything they had found.
+        """
+        ask = (
+            f"Stop: {why}. Reply now with a concise report in this form: what you verified "
+            "(with the evidence), what you tried that failed, and what remains undone. If the task "
+            "had numbered steps, mark each one done, blocked or skipped. "
+            "Do not call tools and do not claim anything you did not verify."
+        )
+        try:
+            reply = control.model.chat(
+                [*messages, {"role": "user", "content": ask}],
+                [],
+                on_delta=lambda text: self._delta(control, text),
+                should_cancel=control.cancel.is_set,
+            )
+        except Exception:  # noqa: BLE001 - a failed wrap-up must not hide the original reason
+            return ""
+        return (reply.text or "").strip()
+
+    def _finish(
+        self, control: _Control, status: str, reason: str, *, text: str = ""
+    ) -> None:
+        with self._lock:
+            if control.finished:
+                return
+            control.finished = True
+        budget = self._settle_budget(control)
+        if text:
+            try:
+                try:
+                    record = session_mod.load_session(
+                        control.session_id, directory=paths.sessions_dir()
+                    )
+                except session_mod.SessionError:
+                    record = dict(control.record)
+                transcript = list(record.get("transcript") or [])
+                transcript.append({"role": "assistant", "content": text})
+                record["transcript"] = transcript
+                record["updated_at"] = _now()
+                session_mod.save_session(record, directory=paths.sessions_dir())
+                control.record = record
+            except (OSError, session_mod.SessionError):
+                pass
+        kind = (
+            "run.done"
+            if status == "succeeded"
+            else "run.cancelled"
+            if status == "cancelled"
+            else "run.failed"
+        )
+        self._mood(control, _final_mood(kind, reason))
+        with contextlib.suppress(StoreError):
+            self.bus.publish(
+                control.run_id,
+                kind,
+                {
+                    "status": status,
+                    "reason": reason,
+                    "text": text[:12_000],
+                    "budget": budget,
+                    "steps": control.steps,
+                    "usage": dict(control.usage),
+                },
+            )
+        self.store.set_outcome(control.run_id, status, reason=reason, budget=budget)
+        with self._lock:
+            self._workspaces.discard(str(control.workspace))
+
+    def _set_status(self, run_id: str, status: str) -> None:
+        now = _now()
+        with self.store.transaction() as connection:
+            connection.execute(
+                "UPDATE runs SET status = ?, updated_at = ?, heartbeat_at = ? WHERE id = ?",
+                (status, now, now, run_id),
+            )
+
+    def _set_approval(self, approval_id: str, status: str) -> None:
+        with self.store.transaction() as connection:
+            connection.execute(
+                "UPDATE approvals SET status = ? WHERE id = ?", (status, approval_id)
+            )
+
+    def _release_lease(self, token: str) -> None:
+        if not token:
+            return
+        with self._lock:
+            if self._gpu_token == token:
+                self._gpu_token = None
+        with contextlib.suppress(OSError):
+            sprint_mod.release(
+                self._gpu_lease_path, sprint_mod.INTERACTIVE, token=token
+            )
+
+    @staticmethod
+    def _expired(value: Any) -> bool:
+        if not value:
+            return False
+        try:
+            expires = datetime.fromisoformat(str(value))
+        except ValueError:
+            return True
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=UTC)
+        return datetime.now(UTC) >= expires

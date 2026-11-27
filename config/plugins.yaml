@@ -1,0 +1,29 @@
+# Local plugin registry for the owner workbench.
+#
+# This file is a schema marker, not an installer. Installed plugin metadata lives
+# in ~/.faraday/state/workbench.db; plugin files live under ~/.faraday/plugins/
+# and are disabled until the owner enables them. Discovery is local-directory
+# only: there is no remote plugin registry or URL install in this phase.
+#
+# A plugin directory contains plugin.json:
+#
+#   {
+#     "id": "local-tools",
+#     "name": "Local tools",
+#     "version": "1.0.0",
+#     "kind": "mcp",                 # mcp | skill | automation
+#     "entrypoint": "server.py",     # relative, inside the plugin directory
+#     "permissions": ["mcp:tools"],  # no shell/root permissions
+#     "env_names": ["TOOL_TOKEN"]    # names only; values stay in the secret store
+#   }
+#
+# Permissions are declarations for the existing MCP, skill-pack and automation
+# boundaries. The registry never imports plugin Python into the control process.
+version: "1.0"
+permissions:
+  - mcp
+  - skill
+  - automation
+  - read
+  - network
+plugins: []

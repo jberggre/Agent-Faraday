@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Private repository: without an explicit contents permission the job token
+# cannot read the repo and checkout fails with "Repository not found".
+permissions:
+  contents: read
+
+jobs:
+  verification-gate:
+    runs-on: ubuntu-latest
+    steps:
+      # v5/v6 are the Node 24 releases: v4/v5 target Node 20, which GitHub now
+      # runs only by forcing the older action onto Node 24 and warns about.
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check mcp_servers faraday_ops tests
+
+      - name: Agent roster contracts
+        run: python -m faraday_ops agents --lint
+
+      # Each server must import and answer on a node with no sensors, no
+      # openscad and no sqlite-vec; "missing" is a reported result, not a crash.
+      - name: MCP server self-tests
+        run: |
+          python mcp_servers/verifier_gate.py --self-test
+          python mcp_servers/system_health.py --self-test
+          python mcp_servers/sqlite_memory.py --self-test
+
+      # Must exit 0 with every provider reported unavailable on a bare runner.
+      - name: Offload doctor
+        run: python -m faraday_ops offload --doctor
+
+      # Only python and the config are required; a runner with no Ollama and no
+      # sandbox must still exit 0 with warnings.
+      - name: Doctor
+        run: python -m faraday_ops doctor
+
+      # Node is preinstalled on ubuntu-latest; the workbench has no build step.
+      - name: Web workbench tests
+        run: node --test web/workbench/test/*.test.mjs
+
+      - name: Test
+        run: python -m pytest tests -q

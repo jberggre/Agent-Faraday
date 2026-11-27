@@ -1,0 +1,20 @@
+[Unit]
+Description=Faraday site watchdog (health, restart policy, alerts)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+# Faraday's own database (faraday.db) sits beside knowledge.db. Pinned to the
+# same directory the other Faraday units resolve from config/config.yaml, so a
+# missing %h/.faraday/data fails loudly instead of silently falling back to a
+# repo-local ./data directory (faraday_ops.config.data_dir).
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+# Secrets live in an env file outside the repository, never in git.
+EnvironmentFile=-%h/.config/faraday/secrets.env
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops supervise --once
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

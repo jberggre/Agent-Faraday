@@ -1,0 +1,131 @@
+# The frozen benchmark (docs/DAEMON.md section 6, a recorded decision).
+#
+# A Tier-3 proposal — prompts, harness, context configuration — is scored here
+# before and after. The digest of this file travels with each run, and a
+# comparison between two different digests refuses: freeze a version before
+# claiming an improvement.
+#
+# Bumping `version` is a deliberate act. Change a task and every prior score
+# becomes incomparable, which is the point.
+version: 1
+frozen: "2026-11-22"
+tasks:
+  - id: "py-clamp"
+    title: "A bounded integer, with a refusal"
+    agent: builder
+    task: verified_artifact
+    language: python
+    prompt: >-
+      Write one python function clamp(value, low, high) that returns value held
+      between low and high inclusive, and raises ValueError when low > high.
+      Return it as one fenced python block.
+    must_include: ["def clamp", "raise ValueError"]
+    must_not_include: ["os.system"]
+
+  - id: "py-atomic-write"
+    title: "Write a file without leaving half a file"
+    agent: builder
+    task: verified_artifact
+    language: python
+    prompt: >-
+      Write one python function write_atomic(path, text) that writes text to a
+      temporary file in the same directory and renames it into place, so a crash
+      never leaves a partial file. Standard library only, one fenced block.
+    must_include: ["os.replace", "def write_atomic"]
+    must_not_include: ["shutil.copyfileobj"]
+
+  - id: "py-parse-duration"
+    title: "Hours and minutes, and a clear refusal"
+    agent: builder
+    task: verified_artifact
+    language: python
+    prompt: >-
+      Write one python function parse_duration(text) that reads "90m", "2h" or
+      "45" (minutes) into seconds and raises ValueError for anything else. One
+      fenced python block, no third-party imports.
+    must_include: ["def parse_duration", "ValueError"]
+    must_not_include: ["datetime.now"]
+
+  - id: "py-csv-sum"
+    title: "Sum a column without trusting the header"
+    agent: builder
+    task: verified_artifact
+    language: python
+    prompt: >-
+      Write one python function column_sum(rows, name) that takes a list of dicts
+      and returns the integer sum of the named column, ignoring rows where the
+      value is missing or not a number. One fenced python block.
+    must_include: ["def column_sum", "int("]
+    must_not_include: ["eval("]
+
+  - id: "sh-backup"
+    title: "A copy that refuses to overwrite silently"
+    agent: builder
+    task: verified_artifact
+    language: bash
+    prompt: >-
+      Write a bash script that copies one file to a destination directory, fails
+      with a clear message when the argument count is wrong, and never overwrites
+      a newer destination. Return one fenced bash block.
+    must_include: ["set -e", "$#"]
+    must_not_include: ["rm -rf"]
+
+  - id: "sh-wait-port"
+    title: "Wait for a port, with a deadline"
+    agent: builder
+    task: verified_artifact
+    language: bash
+    prompt: >-
+      Write a bash script that waits until a TCP port on localhost accepts a
+      connection, polling every second, and exits non-zero after 30 attempts.
+      One fenced bash block.
+    must_include: ["30", "exit 1"]
+    must_not_include: ["nc -z"]
+
+  - id: "sh-stale-files"
+    title: "List files older than a day, safely"
+    agent: builder
+    task: verified_artifact
+    language: bash
+    prompt: >-
+      Write a bash script that prints files in a directory older than 24 hours,
+      one per line, and handles the empty case without an error. One fenced bash
+      block.
+    must_include: ["-mtime", "find"]
+    must_not_include: ["rm "]
+
+  - id: "scad-cup"
+    title: "A parametric cup that stays printable"
+    agent: builder
+    task: printable_model
+    language: openscad
+    prompt: >-
+      Write OpenSCAD for a parametric cup: outer_d, height and wall variables,
+      a closed bottom of at least 1.2 mm, and no part thinner than 0.8 mm.
+      Return one fenced openscad block.
+    must_include: ["difference", "cylinder"]
+    must_not_include: ["import("]
+
+  - id: "scad-bracket"
+    title: "A right-angle bracket with a fillet"
+    agent: builder
+    task: printable_model
+    language: openscad
+    prompt: >-
+      Write OpenSCAD for a right-angle bracket with two screw holes, a rounded
+      inside corner, and variables for thickness and hole diameter. One fenced
+      openscad block.
+    must_include: ["module", "hull"]
+    must_not_include: ["scale("]
+
+  - id: "scad-vent"
+    title: "A vent grille with even slots"
+    agent: builder
+    task: printable_model
+    language: openscad
+    prompt: >-
+      Write OpenSCAD for a rectangular vent plate with evenly spaced slots cut
+      through it, driven by count and gap variables, at least 1 mm of material
+      between slots. One fenced openscad block.
+    must_include: ["for", "difference"]
+    must_not_include: ["$fn = 1;"]

@@ -1,0 +1,799 @@
+# config/config.yaml
+# Project Faraday — Master System, Persona & Airlock Configuration
+
+system:
+  project_name: "Project Faraday"
+  source_of_truth: "github"
+storage:
+  sqlite_path: "~/.faraday/data/knowledge.db"
+  extensions:
+    - "fts5"
+    - "sqlite-vec"
+  embedding_model: "nomic-embed-text"
+  # Build spec check 2: the vector column is created at this width. A different
+  # model (bge-small 384, all-minilm 384) needs a new index, not a re-embed.
+  embedding_dimension: 768
+
+backup:
+  # The daily verified snapshot (`deploy/systemd/faraday-backup.timer`) is the
+  # restorable unit: databases, journals, config, sessions, daemon declarations
+  # and the goals file. `faraday check` reports a missing, stale or corrupt
+  # newest snapshot; 36 h is one daily run plus a missed-run grace period.
+  max_age_hours: 36
+  # dir defaults to <data>/backups; set it only to move the snapshots.
+
+models:
+  local_ollama_host: "http://127.0.0.1:11434"
+  # One resident model, by the roster's own design rather than as a workaround:
+  # the dispatcher holds the card and the two cold agents swap under that lock
+  #. The builder is 35B of MoE weights, so part of it lives in the
+  # 31 GiB of system RAM — accepted for cold batch work, and measured on first
+  # load rather than assumed. Sizes below are Ollama's published tags, not
+  # `ollama ps` readings.
+  ollama_env:
+    OLLAMA_MAX_LOADED_MODELS: 1
+    OLLAMA_FLASH_ATTENTION: 1
+  roster:
+    # Measured 2026-11-25 with `faraday probe` (docs/MODEL-ROSTER.md):
+    #   gemma4:12b @32768, thinking off  10.9 GB of the card, cold 7.8 s, JSON 5/10, tools 5/5
+    #   gemma4:12b @32768, thinking on   10.9 GB of the card, cold 4.4 s, JSON 7/10, tools 5/5
+    # Thinking bought two routing parses out of ten and cost 30x the latency on a
+    # routing turn (0.16 s vs 4.9 s), so it is off for both text roles below.
+    # gpt-oss-20b-heretic is NOT in this roster: its community MXFP4 GGUF returns
+    # empty content on every request in Ollama 0.40.16 (measured; see the doc).
+    dispatcher:
+      model: "gemma4:12b"      # ~8GB Q4; the only resident model
+      keep_alive: "24h"
+      temperature: 0.3
+      think: false             # reasoning off for routing latency
+      context_tokens: 65536    # measured 100% GPU, 12.3 of 16.4 GB VRAM
+    vision:
+      model: "gemma4:26b-a4b"  # 25.2B Q4_K_M, text+image+tools; the plan's Buddy row
+      keep_alive: "5m"         # a photo is one turn, not a session
+      temperature: 0.2
+      think: false             # triage is one sentence; the analysis channel ate the budget
+      max_tokens: 512
+      # Measured 2026-11-25 (docs/MODEL-ROSTER.md): 14,587 MiB of the card,
+      # 15,574 / 16,376 used, 82% GPU with 18% of the layers on the CPU, cold
+      # 24.6 s, JSON 10/10, tools 5/5. It fits at 32k and nothing else is
+      # resident (MAX_LOADED_MODELS=1). Fallback, if a future card or context
+      # stops fitting: gemma4:12b at 10,862 MiB, which scored 5/10 here.
+      context_tokens: 32768
+    architect:
+      model: "deepseek-r1:14b" # already the DeepSeek-R1-Distill-Qwen-14B tag
+      keep_alive: "5m"         # a long keep_alive here just evicts the dispatcher
+      temperature: 0.2
+      # The one number that matters for this card: 39% GPU at 65536 (61% spilled
+      # to CPU) against 91% at 16384. A scoped design review does not need 64k,
+      # and asking for it is what produced a four-minute silent stall on
+      # 2026-11-20. faraday_ops.runner sends this as num_ctx.
+      context_tokens: 16384
+    builder:                   # Senior Builder and Analyst, one cold path
+      model: "qwen3.6:35b-a3b" # MoE: a few billion active parameters per token
+      keep_alive: "5m"
+      temperature: 0.1
+      # Thinking is OFF, measured 2026-11-25. With the analysis channel
+      # on, this model spends the whole completion budget before it writes a
+      # token: a smoke turn returned an empty answer after 3 attempts and 13,461
+      # tokens even at max_tokens 4096. With it off, the same tasks passed
+      # verifier_gate on the first attempt in 1.9 s and 1,746 tokens (against
+      # 19.8 s and 2,762 tokens), so the cap stays at the inherited 1024.
+      think: false
+      context_tokens: 65536    # measured 98% GPU at 64k
+      note: "22GB Q4 on disk, but measured 98% GPU at 64k on this card"
+    embedder:
+      model: "nomic-embed-text"
+  context:
+    # Hermes refuses tool use below 64k on a custom endpoint, and its
+    # OpenAI-compatible client does not forward num_ctx, so the service owns the
+    # default (OLLAMA_CONTEXT_LENGTH=65536 in the drop-in). Measured 2026-11-21 on
+    # the hub with each model loaded alone at 65536 (`ollama ps`):
+    #   gemma4:12b       100% GPU, 12.3 GB of 16.4 GB VRAM
+    #   qwen3.6:35b-a3b   98% GPU (2% CPU)
+    #   deepseek-r1:14b   61% CPU / 39% GPU at 64k; 9% CPU at 16384
+    measured: true
+    chosen_tokens: 65536
+    measurement:
+      taken: "2026-11-21"
+      shipped_as: "OLLAMA_CONTEXT_LENGTH in deploy/systemd/ollama.service.d/override.conf"
+      models:
+        gemma4:12b: "100% GPU, 12.3 of 16.4 GB VRAM"
+        qwen3.6:35b-a3b: "98% GPU"
+        deepseek-r1:14b: "39% GPU / 61% CPU at 65536; 91% GPU at 16384"
+  cloud_delegation:
+    opencode_enabled: false
+    allowed_providers:
+      - "github_copilot"
+      - "claude"
+      - "gemini"
+
+offload:
+  # Free CLI agents are the pressure valve for the local 14B: hand off one stuck
+  # task, get text back, then verify it like any other artifact (
+  # a recorded decision). A provider is data, not code: adding a scriptable CLI is this block.
+  enabled: true
+  max_runs_per_day: 20        # quota guard; usage is counted from transcripts
+  store_prompt: false         # prompts can contain customer text (SOUL)
+  # console_default controls whether ordinary console turns use the offload router.
+  # "auto" walks the chain of hosted CLIs; absent or any other value goes local.
+  console_default: "local"
+  brief:
+    # The task is handed over as a Markdown file, not a pasted prompt. It
+    # can be as long as it needs to be, the agent can re-read it mid-task, and the
+    # no-questions/blocker contract travels with it.
+    enabled: true
+    keep: false               # false: deleted after the run (the brief contains the prompt)
+    dir: ".faraday/briefs"    # inside the workspace: a sandboxed CLI refuses a read outside it
+  parallel:
+    # The engineer can put one brief to several free agents at once instead of
+    # walking the chain. `race` reports the first reply that completes;
+    # `gather` returns every reply so two candidate fixes can be compared. Each
+    # concurrent run counts against max_runs_per_day, so max_parallel is a spend
+    # limit, not a thread count. Every reply is unverified text either way.
+    enabled: true
+    strategy: "race"          # race | gather
+    max_parallel: 3
+    max_per_family: 1         # one account per vendor: two googles share a 5/min limit
+    cancel_losers: "read_only"  # stop a plan-mode loser once someone answers; never a writer
+  policy:
+    # What just happened decides the next order. A rate limit becomes a
+    # cooldown the provider itself asked for; repeated failures demote it without
+    # excluding it; a success clears both. State is machine-local, beside the logs.
+    enabled: true
+    cooldown_s: 300           # used only when the provider does not say how long
+    demote_after_failures: 2
+  secrets_file: "~/.config/faraday/secrets.env"
+  # The CLI hydrates this file at startup too (faraday_ops/entry.py, a recorded decision).
+  # FARADAY_SECRETS_FILE redirects that hydration only -- for a test, a drill or
+  # a second install -- and does not override the setting above.
+  # This file names the variables a provider may see; the values live in
+  # secrets_file (mode 600, outside the repo) and are never put on argv, where `ps`
+  # and a transcript would both keep a copy.
+  cwd_roots: ["."]            # repo root only; add a path deliberately to widen
+  # `provider: auto` walks this list and stops at the first run that completes
+  #. Cheapest and fastest first: a quota error here costs seconds.
+  # Distinct backends first: a fan-out takes the first `max_parallel` installed
+  # entries, and both gemini providers share a 5-requests/minute free-tier limit,
+  # so `gemini-alt` is a rotation fallback rather than a concurrent worker.
+  chain: ["gemini", "qwen", "gemini-alt", "opencode", "freebuff", "copilot", "antigravity", "faraday-moe"]
+  providers:
+    - name: "gemini"
+      mode: "batch"           # `gemini -p "..."` prints once and exits
+      handoff: "paste"        # a brief outside the workspace is refused, so argv
+      command: ["gemini", "-p", "{prompt}", "--skip-trust", "--approval-mode", "plan", "-m", "gemini-3-flash-preview"]
+      env_allow: ["GEMINI_API_KEY"]
+      family: "google"
+      read_only: true         # --approval-mode plan: provably cannot edit
+      install: ["npm", "install", "-g", "@google/gemini-cli"]
+      timeout_s: 120          # a 429 retry loop outlives any useful answer
+      produces_code: true
+      notes: >-
+        Measured 2026-11-21 with an AI Studio key: `-m gemini-3-flash-preview`
+        answers headless, so the model is pinned rather than left to `auto`. Left
+        unpinned this build returned 503, and both `gemini-2.5-flash` and
+        `gemini-2.5-pro` are retired for new users (        "no longer available to new
+        users"), so the pin is the difference between working and not. The free tier
+        allows 5 requests per minute per model, and both keys tripped 429 in the
+        same second during a measured race, so the second account rotates rather
+        than doubles throughput. A rate-limited run retries inside the CLI for
+        minutes (measured: cut off at 130 s still retrying), so timeout_s is 120
+        rather than 300: a race costs the slowest worker's timeout.
+        A brief in TMPDIR was refused as "resolves outside
+        the allowed workspace directories", so the prompt is handed over on argv;
+        plan mode can still read files inside the repo, it just is not given one. plan mode
+        keeps the run read-only: it reads files and answers, it cannot edit or
+        shell out, so a wrong answer cannot touch a file. --skip-trust only skips
+        the folder-trust dialog. Never add yolo.
+    - name: "gemini-alt"
+      mode: "batch"           # the same CLI, the second Google account's quota
+      handoff: "paste"
+      command: ["gemini", "-p", "{prompt}", "--skip-trust", "--approval-mode", "plan", "-m", "gemini-3-flash-preview"]
+      env_from: {"GEMINI_API_KEY": "GEMINI_API_KEY_ALT"}
+      family: "google"
+      read_only: true
+      install: ["npm", "install", "-g", "@google/gemini-cli"]
+      timeout_s: 120          # same ceiling: an exhausted quota is decided in seconds
+      produces_code: true
+      notes: >-
+        This CLI's auth check accepts exactly one name, GEMINI_API_KEY (a bare
+        GOOGLE_API_KEY was refused when measured), so env_from hands it the second
+        account's key from the secrets file under that name. Two accounts are two
+        independent daily quotas - but a measured concurrent race tripped 429 on
+        both at once (5 requests/minute per model), so this is a rotation fallback
+        more than a second worker.
+    - name: "qwen"
+      mode: "batch"           # `qwen -p "..."` is Qwen Code's headless mode
+      handoff: "paste"        # plan mode denies read_file headless, so no brief file
+      command: ["qwen", "-p", "{prompt}", "--approval-mode", "plan", "--auth-type", "openai", "-m", "nvidia/nemotron-3-ultra-550b-a55b:free"]
+      env_allow: ["OPENAI_API_KEY", "OPENAI_BASE_URL"]
+      family: "openrouter"
+      read_only: true         # plan mode denies read_file/write here, measured
+      max_prompt_chars: 24000  # a full synthesized patch must reach the reviewer
+      install: ["npm", "install", "-g", "@qwen-code/qwen-code"]
+      timeout_s: 300
+      produces_code: true
+      notes: >-
+        Qwen Code on OpenRouter's free tier through its OpenAI-compatible client,
+        because the Qwen OAuth path needs an interactive login this hub does not
+        have. Measured 2026-11-21: headless with the key in OPENAI_API_KEY and
+        OPENAI_BASE_URL=https://openrouter.ai/api/v1, so no key sits on argv. Free
+        model slugs move; if this one is withdrawn, point it at another 0-priced
+        slug (`google/gemma-4-31b-it:free`, `inclusionai/ling-3.2-flash:free`).
+        Measured the same day: a brief is useless here, because in non-interactive
+        plan mode `read_file` is denied and the run ends BLOCKED on the brief it
+        cannot open - only `-y`/YOLO gets past that, and this repo never passes it.
+        Hence `handoff: paste`: the prompt is on argv, within the 12k cap. plan
+        mode again: read-only, answer to stdout. Never --yolo/-y.
+    - name: "faraday-moe"
+      mode: "batch"           # `ollama run` prints once and exits when stdin closes
+      handoff: "paste"
+      command: ["ollama", "run", "--think=false", "--nowordwrap", "qwen3.6:35b-a3b", "{prompt}"]
+      family: "local"
+      read_only: true         # no tools: it can only print text, never edit
+      install: ["ollama", "pull", "qwen3.6:35b-a3b"]
+      timeout_s: 600
+      max_prompt_chars: 24000
+      produces_code: true
+      counts_against_cap: false
+      proposal: "file"         # long hand-counted diffs lost their + prefixes
+      notes: >-
+        Measured 2026-11-21 on the hub: the 22 GB MoE loads in ~12 s and answers a
+        short prompt in ~19 s; a warm run returns in 2 s. `--think=false` keeps
+        the reasoning out of stdout, `--nowordwrap` stops the CLI wrapping a long
+        diff line into an unappliable one, and stdin must be closed or `ollama
+        run` waits for more input (the batch runner uses DEVNULL). Local, so its
+        runs are excluded from max_runs_per_day: this is the fallback that lets a
+        shift work when every free CLI is out. It still has no second opinion of
+        its own - a reviewer from another family is required.
+    - name: "faraday-gemma"
+      mode: "batch"           # the resident 12B, used as a local reviewer
+      handoff: "paste"
+      command: ["ollama", "run", "--think=false", "--nowordwrap", "gemma4:12b", "{prompt}"]
+      family: "google"
+      read_only: true
+      install: ["ollama", "pull", "gemma4:12b"]
+      timeout_s: 300
+      max_prompt_chars: 24000
+      produces_code: true
+      counts_against_cap: false
+      notes: >-
+        Measured 2026-11-21: 8 s for a short prompt. This is a reviewer, not a
+        proposer: when the free CLIs are capped, it reads the local MoE's diff and
+        returns a verdict. Its family is google, so it is skipped for a Google
+        proposal and never rubber-stamps a sibling, while it is eligible for a
+        local author.
+    - name: "hermes"
+      mode: "batch"           # `hermes -z "..."` is its one-shot headless mode
+      handoff: "paste"        # a one-shot prompt; Hermes owns its own workspace
+      command: ["hermes", "-z", "{prompt}"]
+      family: "hermes"
+      optional: true
+      read_only: false         # it is a full agent with tools; never cancel it mid-run
+      install: []              # installed to ~/.local/bin by its own installer
+      timeout_s: 300
+      max_prompt_chars: 24000
+      counts_against_cap: false  # its default model is local (gemma4:12b)
+      produces_code: true
+      notes: >-
+        The transferred agent, kept as a backup and callable as a tool.
+        Deliberately NOT in `offload.chain`: Hermes stays the thing we fall back
+        to on purpose, not a provider a fan-out picks up on its own. Measured
+        2026-11-25: `hermes -z "Reply with the single word READY"` printed READY
+        and exited 0, with `~/.hermes/config.yaml` still on `gemma4:12b` over
+        local Ollama, so a call costs the card and no cloud quota. `-z` is the
+        documented one-shot/print mode; no --yolo, and this repo never passes
+        one, so its own approvals still apply. Its 66 skills and gateway remain
+        in ~/.hermes untouched until the cutover is confirmed.
+    - name: "opencode"
+      mode: "batch"           # `opencode run "<prompt>"` prints the reply and exits
+      handoff: "brief"
+      command: ["opencode", "run", "{instruction}"]
+      family: "opencode"
+      install: ["npm", "install", "-g", "opencode-ai"]
+      timeout_s: 600
+      produces_code: true
+      notes: >-
+        Non-interactive, and the default way Faraday uses opencode: `run` prints
+        one reply and exits, which is what makes it usable in a race. Never add
+        --auto or --dangerously-skip-permissions: the verification gate is what
+        approves code, not the CLI. `read_only` is left false because this client
+        can edit once its own permission config allows it, so a fan-out must not
+        cancel it mid-run.
+    - name: "opencode-tui"
+      mode: "tty"             # opt-in: the same agent driven on a pseudo-terminal
+      handoff: "brief"
+      command: ["opencode"]
+      family: "opencode"
+      install: ["npm", "install", "-g", "opencode-ai"]
+      timeout_s: 600
+      startup_s: 5.0          # a TUI needs longer than a headless client to paint
+      idle_s: 120
+      done_marker: "FARADAY_DONE"
+      produces_code: true
+      notes: >-
+        [not run] The engineer's interactive option, kept out of `offload.chain`
+        and out of the default fan-out: the headless entry above is preferred
+        because `opencode run` has a documented submit/exit contract while this
+        TUI's has not been measured. `--doctor` reports it; use it deliberately.
+    - name: "freebuff"
+      mode: "tty"             # interactive TUI, driven on a pseudo-terminal
+      handoff: "brief"        # one typed line points at the file; the task is in it
+      command: ["freebuff", "--cwd", "{cwd}", "--trust-agents"]
+      # The CLI stores its login in the desktop keychain. Without the session bus
+      # the TUI cannot read it and starts a fresh login wall even after
+      # `freebuff login` succeeded; these names are not credentials themselves.
+      env_allow: ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]
+      install: ["npm", "install", "-g", "freebuff"]
+      timeout_s: 900          # hard wall clock for one interactive session
+      # Measured 2026-11-23 after `freebuff login`: 12 s lost the brief before
+      # the composer accepted input; the interactive TUI was ready by 30 s.
+      startup_s: 30.0
+      idle_s: 90              # silence this long without the marker means stalled
+      done_marker: "FARADAY_DONE"
+      produces_code: true
+      notes: >-
+        No headless flag exists (CodebuffAI/freebuff#947), so this runs on a pty:
+        the prompt is typed in as a single line, output is watched until the marker
+        prints, then Ctrl-C. --trust-agents skips the repo-trust prompt only; it
+        does not approve shell commands, and no approval is ever auto-answered.
+        On Windows run it on the hub or inside WSL/tmux (freebuff.cmd is a console
+        app, and Python has no pty there). Measured 2026-11-21 on 0.2.36: the
+        banner, a model name and "Enter a coding task or / for commands" paint,
+        but a prompt typed at 3 s was lost while the first-run dialogs were still
+        painting. The next probe at 12 s reached a login wall instead ("Press
+        ENTER to login" plus a freebuff.com/login URL) and this host holds no CLI
+        credential directory, so the handoff cannot complete until `freebuff
+        login` is done once, interactively. startup_s 12 is a guess until that
+        run prints the marker.
+    - name: "copilot"
+      mode: "batch"           # `copilot -p "..." -s` exits after one run
+      handoff: "paste"        # the prompt is on argv; no brief file dependency
+      command: ["copilot", "-p", "{prompt}", "-s", "--no-ask-user",
+                "--allow-tool=write,shell(python:*),shell(python3:*),shell(pytest:*),shell(ruff:*)",
+                "--deny-tool=shell(git commit),shell(git push),shell(sudo:*)"]
+      family: "github"
+      read_only: false         # it needs to edit the worktree, not just advise
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      install: ["npm", "install", "-g", "@github/copilot"]
+      notes: >-
+        [not run] Installed 2026-11-23 as GitHub Copilot CLI 1.0.114 in
+        ~/.local/bin/copilot (npm global with --prefix ~/.local). `-p` is the
+        documented non-interactive prompt mode and `-s` keeps stdout plain.
+        Selective tool grants allow file writes and Python/pytest/ruff, while
+        git commit, git push and sudo are denied. No --allow-all/--yolo: this
+        process is still bounded by cwd_roots, the rails and the owner's review.
+        Authentication was checked and is absent (`copilot login` or a
+        COPILOT_GITHUB_TOKEN/GH_TOKEN/GITHUB_TOKEN is required). Do not put a
+        token in this file; use the machine-local offload secrets file.
+    - name: "antigravity"
+      mode: "batch"           # `agy -p "..."` is documented headless/print mode
+      handoff: "paste"
+      command: ["agy", "-p", "{prompt}", "--mode", "accept-edits", "--output-format", "text"]
+      family: "google"
+      optional: true
+      read_only: false         # accept-edits approves workspace edits
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+      notes: >-
+        [not run] Installed 2026-11-23 as Antigravity CLI 1.5.14 at
+        ~/.local/bin/agy with the official installer. Headless print mode is
+        `-p`; `--mode accept-edits` approves workspace edits while shell tools
+        still follow Antigravity's permission policy (headless soft-denies an
+        approval it cannot obtain). Never add --dangerously-skip-permissions:
+        the rails and the owner review are the gate. Authentication is absent;
+        run `agy` once interactively to sign in with a personal Google account,
+        or configure the documented Gemini API-key provider. The account must
+        have Gemini/Antigravity access. No model slug is pinned in this entry.
+
+verification_gate:
+  enabled: true
+  mcp_server: "mcp_servers/verifier_gate.py"
+  max_builder_retries: 3
+  escalate_on_failure_to: "deepseek-r1:14b"
+  enforced_languages:
+    - "python"
+    - "powershell"
+    - "bash"
+    - "openscad"
+
+reflection:
+  # Weekly self-audit (spec section 7): failed verifications in, rules out.
+  # Scheduled by deploy/systemd/faraday-weekly-reflection.timer.
+  model: "deepseek-r1:14b"
+  window_hours: 168
+
+thermal:
+  # A hot summer plus a card that is also the web server's brain.
+  gpu_power_cap_w: 150        # nvidia-smi -pl 150 via systemd: ~97% speed, 6-10C cooler
+  throttle_at_c: 78           # abort: pause autonomous work (renewed until below resume_at_c); running jobs are not stopped
+  resume_at_c: 70
+  alert_at_c: 78              # same crossing as the abort: notify and pause work
+  lock_wait_alert_ms: 2000    # cluster_health_sentinel threshold
+  disk_alert_pct: 80
+
+operator:
+  health_interval_s: 60
+  telegram:
+    env_token: "FARADAY_TELEGRAM_TOKEN"
+    env_chat_id: "FARADAY_TELEGRAM_CHAT_ID"
+    infra_persona: "nebula"          # infrastructure alerts never reach the family persona
+    family_persona: "buddy"
+    dedupe_window_s: 1800
+
+personas:
+  nebula:
+    display_name: "Nebula"
+    wake_phrase: "hey faraday"
+    target_users: []                 # the people this persona talks to
+    aesthetic:
+      primary_color: "#FF6B1A"   # Core Orange
+      secondary_color: "#00A3FF" # Electric Blue
+      form_factor: "cosmic_helix_nebula"
+    permissions:
+      allow_shell_execution: true
+      allow_opencode_cloud: true
+      receive_infrastructure_alerts: true
+
+  buddy:
+    display_name: "Buddy"
+    wake_phrase: "hey buddy"
+    target_users: []
+    aesthetic:
+      primary_color: "#FF6B1A"
+      secondary_color: "#00A3FF"
+      form_factor: "friendly_mascot_morph"
+    permissions:
+      allow_shell_execution: false
+      allow_opencode_cloud: false
+      receive_infrastructure_alerts: false
+
+# HUD generations are keyed to MEASURED render capability, not to task counts.
+# A generation advances only when the previous one holds its frame budget on the
+# target surface; declining performance demotes rather than accumulates.
+# The hub writes the measured numbers here; nothing hand-maintains a generation.
+hud_evolution:
+  promotion_rule: "advance only when the next generation holds max_frame_time_ms on a surface for 7 consecutive days"
+  surfaces:
+    workstation: "dual-45in-nebula"      # hub-class GPU, the admin HUD
+    kiosk: "portal-node"                 # Android 9 / API 28, weak SoC
+    phone: "edge-node"                 # proot guest, no GPU acceleration
+  generations:
+    gen_1:
+      particle_budget: 4000
+      max_frame_time_ms: 16.7
+      shader_set: "core_orbital_rings"
+    gen_2:
+      particle_budget: 12000
+      max_frame_time_ms: 16.7
+      shader_set: "core_orbital_rings"
+    gen_3:
+      particle_budget: 30000
+      max_frame_time_ms: 33.3
+      shader_set: "gpu_instanced_synaptic_pathways"
+  # Each surface serves the highest generation it can actually render.
+
+# =============================================================================
+# Gate behaviour
+# =============================================================================
+# Measured 2026-11-21 on the hub: bwrap and unshare both fail here ("setting up
+# uid map: Permission denied"), so no user-namespace sandbox exists. A user-scope
+# systemd unit does run and does block the network, but it cannot mount, so the
+# filesystem is NOT isolated - ProtectHome was accepted and silently ignored.
+#
+# behavioural: true adds a real execution check (`verify_behaviour`) to the gate
+# for python and bash. It catches the class of bug ruff cannot: syntactically
+# perfect code that crashes, or that does the wrong thing. It is off by default
+# because a buggy artifact can still write outside its scratch directory until
+# this machine has a working sandbox.
+gate:
+  behavioural: false
+
+# The daemon runs the analyse and prepare jobs every worker.interval. It never
+# executes an act job: money, customers and uploads stay a human decision.
+# `STOP` in the data dir halts it, and the ceiling keeps it off a hot card.
+worker:
+  max_gpu_c: 78
+  max_actions_per_tick: 3
+  interval: "15min"
+
+# =============================================================================
+# The daemon (docs/DAEMON.md)
+# =============================================================================
+# The daemon owns the queue; faraday-worker.timer is the fallback and is
+# disabled in daemons.json. Sprints are OFF until someone turns them on:
+# building the machinery is not the same as spending the card, and a daemon
+# that starts generating on first boot is a surprise nobody asked for.
+# The one VRAM owner. `guard_mb` is a usage ceiling: a heavy job refuses to
+# start when `memory.used + its declared need` would cross it, after unloading
+# resident Ollama models with keep_alive 0. Models that were resident before the
+# job are the only ones restored when it ends. The temperature ceiling lives in
+# `daemon.gpu_abort_c` and `modeling.track_d.abort_c`; they must agree.
+gpu:
+  guard_mb: 12800
+  restore_keep_alive: "5m"
+  poll_s: 2
+  settle_s: 30
+daemon:
+  # Bound autonomy: the owner's switch. Planning runs every 30 minutes when the
+  # action list is empty, rests after a bad night, and never leaves the rails.
+  autonomy:
+    cadence_s: 1800
+    backoff_s: [1800, 3600, 7200]
+    max_consecutive: 3
+    quiet_hours: []              # e.g. ["23:30-06:30"]
+    gpu_ceiling_c: 72
+  loop_interval_s: 60            # the heartbeat; work still runs every `worker.interval`
+  goals_file: "FARADAY-GOALS.md"   # in the checkout, gitignored; yours, Faraday never writes it
+  idle_min_s: 120                # xprintidle under this means the desk is in use
+  foreign_gpu_floor_mb: 512      # a foreign GPU process below this is a desktop context, not work
+  gpu_start_below_c: 72          # autonomous work does not start above this
+  gpu_abort_c: 78                # and stops if it reaches it
+  gpu_minutes_per_day: 90       # six hours; measured minutes at or above gpu_util_pct
+  gpu_util_pct: 20
+  lease_file: "~/.faraday/gpu.lease"
+  lease_ttl_s: 120               # a crashed holder blocks sprints for at most this
+  sprints_enabled: false          # the switch the owner turns on for goal/model work
+  # The action list is derived from state and empties when nothing is left. A
+  # bounded planning round then asks one model what the next concrete actions
+  # should be. This is not a re-ranking of the existing queue and it has its own
+  # switch: planning sleeps for an hour between rounds and spends the same GPU,
+  # thermal, presence and daily-minute guards as any sprint.
+  planning_enabled: false
+  planning_cooldown_s: 1800
+  # A systemd-started daemon has no DISPLAY even when someone is at the desk.
+  # Presence therefore fails closed; set this only on a genuinely headless host.
+  assume_headless: false
+  use_systemd_run: true          # transient unit per sprint; false runs in-process
+  sprint:
+    max_wall_minutes: 40
+    max_tool_calls: 25
+    max_gate_runs: 10
+    max_tokens: 60000
+    # A GPU-minute is utilisation, not wall clock. While a sprint runs, sample
+    # nvidia-smi at this interval and rewrite current_run.json's heartbeat from
+    # the same beat. Sampling only at start and end credits the capped gap, not
+    # the run.
+    gpu_sample_s: 15
+    memory_max: "8G"
+    cpu_quota: "60%"
+    keep_worktrees: 3            # GC keeps this many; a worktree is gigabytes
+    worktree_max_age_days: 7
+    # Deny wins. This list says what a sprint may touch; everything else —
+    # SOUL.md, config/, bootstrap.sh, .githooks/, .github/, deploy/systemd/ — is
+    # refused in code (a recorded decision, docs/DAEMON.md section 6).
+    writable:
+      - "faraday_ops/"
+      - "mcp_servers/"
+      - "daemons/"
+      - "tests/"
+      - "docs/"
+      - "skills/"
+      - "hud/"
+      - "ui/"
+      - "tools/"
+  telegram:
+    owner_ids: []                # Telegram USER ids allowed to command; env wins
+    pulse_interval_s: 1800       # while a sprint is live only
+    digest_hour: 6               # otherwise one digest a day, then silence
+    routine_reports: false       # live-sprint pulses only; the daily digest always runs
+
+# The CPU security sweep (docs/DAEMON.md section 4). Deterministic; no model.
+watchman:
+  enabled: true
+  cadence_hours: 24
+  site_cwd: null                 # null: operator.site.cwd
+  public_url: null               # null: the public site URL setting
+  headers:
+    - "content-security-policy"
+    - "strict-transport-security"
+    - "x-content-type-options"
+    - "x-frame-options"
+  image_dirs: ["exports/listings"]   # where a public image would be published from
+  include_exif: true
+  queue_owner_items: true
+
+# The frozen 10-task benchmark Tier-3 proposals must clear (a recorded decision, section 6).
+benchmark:
+  tasks_file: "config/benchmark_tasks.yaml"
+  runs_dir: "benchmark"
+
+# Desktop control (docs/DAEMON.md section 9). Deny by default: looking and acting
+# both need a grant the owner creates — `faraday desktop grant --minutes 10
+# --reason "..."`, or `/desktop 10m ...` from an allowlisted Telegram user.
+# Faraday never grants itself one, a locked session refuses input, a window that
+# looks like a password prompt refuses typing, and no capture ever leaves this
+# disk. The STOP file refuses everything. A grant can be narrowed further with
+# `--scope see|pointer|keyboard|window` and `--allow-window TITLE|id:N`; a grant
+# with neither is unscoped, which is the default.
+desktop:
+  enabled: false
+  grant_max_minutes: 30          # a longer request is capped, not refused
+  max_actions_per_minute: 120    # a runaway loop stops here
+  capture_dir: "desktop"         # under the data dir
+  deny_title_pattern: "password|passphrase|unlock|keyring|authenticat|sign in|log in|sudo|polkit"
+# The night shift builds Faraday out of itself while nobody watches. It never
+# touches main, never pushes, never deploys and never installs: every item is a
+# disposable worktree, every patch is applied by Faraday after a rail check, and
+# an accepted item is merged only into the self-build branch for the owner to
+# review. See docs/self-build/README.md.
+self_build:
+  # false makes run_shift return without touching a branch or a model.
+  enabled: false
+  branch_prefix: "self-build"
+  worktrees: ".worktrees"
+  work_hours: 6
+  max_items: 2
+  max_handoffs: 12
+  max_consecutive_failures: 3
+  max_files: 8
+  max_lines: 400
+  max_gpu_c: 78
+  min_disk_free_pct: 10
+  # The offload daily cap is a spend guard, not a failure. When it is spent, the
+  # shift waits for the UTC date to roll over (up to this bound) and then works
+  # its full budget; waiting does not consume that budget.
+  wait_for_quota: true
+  max_quota_wait_hours: 12
+  attempts_per_provider: 3
+  # These are read-only `--approval-mode plan` clients. They propose a
+  # diff; Faraday applies it. `freebuff`, `copilot` and `antigravity` are writing
+  # tools, so they are used through offload/mission rather than as proposers;
+  # `opencode` is absent because its deny rules are not enforced when it is
+  # spawned as a child process.
+  # The local MoE is last: free CLI first, then a model with no daily cap so a
+  # spent quota does not idle the shift. The local 12B reviews local proposals;
+  # neither local model may review its own family.
+  proposers: ["gemini", "gemini-alt", "faraday-moe"]
+  reviewers: ["qwen", "faraday-gemma", "faraday-moe"]
+  accept_timeout_s: 900
+  heartbeat_s: 3600
+  keep_worktrees: false
+  # The Freebuff conductor replaces the missing /mission command: Faraday scans
+  # gaps, sends one bounded turn, checks rails/tests, and re-scans before the
+  # next prompt. Changes are staged, never committed; the owner decides.
+  mission:
+    provider: "freebuff"
+    checkin_s: 420           # 7 minutes between turns; within the 5-10 min brief
+    max_turns: 4
+    max_minutes: 90
+    accept_timeout_s: 900
+  # Only these two names are read from the file, and only for delivery: they are
+  # never placed in an agent's environment.
+  telegram_env_file: "~/.config/faraday/secrets.env"
+
+# =============================================================================
+# The harness front half (2026-11-23)
+# =============================================================================
+# `faraday` is a REPL over the modules below it, not a second agent loop. A turn
+# is one delegated answer through offload.router; code it returns re-enters
+# verifier_gate. The budgets here are the yolo ceiling as well: an unattended
+# turn spends steps and wall clock and then stops.
+harness:
+  mode: "build"                  # build | plan
+  perms: "smart"                 # smart | manual | yolo
+  max_steps: 25
+  runtime_minutes: 40
+  # `--provider local` answers through the roster agent named here, using
+  # faraday_ops.runner (Ollama /api/chat). It is the one shipped adapter whose
+  # response carries token counts, so a local turn is recorded `reported`
+  # instead of estimated.
+  local_agent: "dispatcher"
+  local_task: "route_request"
+  # Seconds of quiet with nobody typing before the eye and Buddy fall asleep.
+  # Any input or a turn wakes them; 0 or a bad value falls back to 180.
+  idle_sleep_s: 180
+  compaction:
+    keep_head: 2                 # system + goal, never pruned
+    keep_tail: 4
+  memory_tokens: 800             # MEMORY.md and USER.md, each
+
+# Lifecycle hooks (faraday_ops/hooks.py). Four events, because the CLI has two
+# actions a hook can bracket: a delegated turn and a policy-checked slash
+# command (the tool-use path). `pre_*` can veto; `post_*` reports. A hook is
+# argv, never a shell string; its stdin is one JSON object describing the event,
+# its cwd is the session's, and FARADAY_HOOK_EVENT names the event. A non-zero
+# exit on a pre event refuses the action and its output becomes the refusal.
+# Absent, as shipped here, means nothing runs.
+# hooks:
+#   pre_turn:
+#     - command: ["scripts/audit.sh"]
+#       timeout_s: 30            # default 30
+#   post_turn:
+#     - command: ["/home/me/bin/notify", "--event", "turn"]
+#   pre_command:
+#     - command: ["scripts/check-change.sh"]
+#   post_command:
+#     - command: ["scripts/log-command.sh"]
+
+# Token accounting (faraday_ops/costing.py). Every delegated turn records tokens
+# in the session record: verbatim when the provider's report carries a `usage`
+# object, otherwise an explicit characters/4 estimate, labelled `estimated`
+# wherever /cost shows it. No price ships with this repository. A price is the
+# owner's data: set per-million-token rates here only if /cost should print
+# currency, and only for the routes you actually pay for.
+# pricing:
+#   providers:
+#     <route>: {input_per_mtok: <usd>, output_per_mtok: <usd>}
+
+# daemons.json is the source of truth; units/ is regenerated from it. A unit that
+# is edited by hand is drift and is overwritten on the next apply.
+units:
+  daemons_file: "~/.faraday/daemons.json"
+  dir: "~/.faraday/units"
+
+# The browser control API is local-only: Node reaches it over a private UDS.
+# These limits are enforced by the control service for the UI, chat, and actions.
+control:
+  snapshot_interval_s: 3
+  max_chat_sessions: 3
+  chat_approval_timeout_s: 120
+  rate_limit_per_min: 120
+  max_body_bytes: 1048576
+
+# Track D: local image-to-3D. Its own venv (torch is ~4 GB) and its own weights.
+# The default is Stable Fast 3D for the headroom it leaves on a 16 GB card;
+# TRELLIS.2 is the opt-in heavy path and is MIT. Hunyuan is excluded in the EU,
+# UK and South Korea, and `photogen` refuses before spending there.
+
+# The weekly heavy pass: once per seven days, GPU-exclusive, benchmark-gated.
+weekly_heavy:
+  enabled: false
+  min_days_between: 7
+  budget_minutes: 40
+  # A pass that would change skills refuses without a saved benchmark run.
+  benchmark_required: true
+
+# The eye: Faraday's living Nebula, drawn by `faraday eye` and started with the
+# console when enabled. backend: auto picks underlay (a window beneath the
+# terminal), image (kitty graphics) or cells (characters) for this machine;
+# `faraday eye --doctor` says which and why. Reduced motion is not set here: the
+# eye reads the workbench preference `reduced_motion`, so the console, the web
+# and the eye agree.
+eye:
+  enabled: false
+  backend: auto   # auto | underlay | image | cells | off
+  fps: 15
+  brightness: 0.85  # 0-1; scales the colours so the terminal text stays readable
+
+# The workbench agent loop (faraday_ops/workbench/runtime.py). Spend is bounded
+# by the GPU lease, the thermal start ceiling and the daily GPU-minute budget;
+# these are the per-run ceilings. A mode may override either value.
+workbench:
+  runtime:
+    # provider: ollama (models.local_ollama_host + the roster model) or openai,
+    # any OpenAI-compatible /v1 server: llama.cpp, vLLM, LM Studio, OpenRouter.
+    # For openai set base_url and model; api_key_env names the variable that
+    # holds the key (the key itself never goes in this file). fallbacks is an
+    # ordered list of the same {provider, base_url, model, api_key_env} keys,
+    # tried only when the one before it is unreachable.
+    provider: ollama
+    # Before each model call the conversation is compacted to 80% of the agent's
+    # context_tokens. With compact_summary the dropped turns are summarised by
+    # the run's own model (one extra call); without it they are pruned.
+    compact_summary: false
+    # Commands the agent runs go through bubblewrap: workspace-write (default),
+    # read-only, or off. Plan mode is always read-only; with no usable bwrap the
+    # runtime falls back to off and says so in the run's context event.
+    sandbox: workspace-write
+    max_steps: 60
+    runtime_s: 1800
+    approval_timeout_s: 120
+    modes:
+      plan:
+        max_steps: 30
+
+# Hosted models are off until you set a cap and prices (nothing here spends by
+# default). Example, not active; prices are USD per million tokens:
+# spend:
+#   monthly_cap_usd: 20
+#   prices:
+#     <anthropic model id>: {input: 0, output: 0, cache_read: 0, cache_write: 0}
+# workbench:
+#   runtime:
+#     allow_hosted: false          # true lets a hosted provider sit in `fallbacks`
+#     fallbacks:
+#       - {provider: anthropic, model: <anthropic model id>, api_key_env: ANTHROPIC_API_KEY}

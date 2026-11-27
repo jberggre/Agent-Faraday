@@ -1,0 +1,32 @@
+#!/bin/sh
+# Faraday's terminal entrypoint.
+#
+# No args opens the REPL; anything else is the normal subcommand surface
+# (`faraday dashboard`, `faraday daemon status`, ...). The repo runs from a
+# virtualenv and is not installed as a package, so this resolves the venv next to
+# the checkout and falls back to the system interpreter.
+set -eu
+# Resolve symlinks before finding the checkout: `~/.local/bin/faraday` is a
+# symlink to this file, and using $0 directly would look for the venv in
+# ~/.venv and silently fall back to the system interpreter.
+SELF=$0
+while [ -L "$SELF" ]; do
+    LINK=$(readlink "$SELF")
+    case "$LINK" in
+        /*) SELF=$LINK ;;
+        *) SELF=$(dirname -- "$SELF")/$LINK ;;
+    esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+if [ -x "$ROOT/.venv/bin/python" ]; then
+    PY="$ROOT/.venv/bin/python"
+else
+    PY=$(command -v python3)
+fi
+if [ "$#" -eq 0 ]; then
+    set -- repl
+fi
+# The checkout is not installed as a package. Put its root on the module path so
+# `python -m faraday_ops` resolves regardless of the caller's working directory.
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PY" -m faraday_ops "$@"

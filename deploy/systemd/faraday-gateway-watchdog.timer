@@ -1,0 +1,13 @@
+[Unit]
+Description=Check the Faraday Telegram gateway every minute
+
+[Timer]
+# Monotonic: first pass shortly after boot, then once a minute. No Persistent=,
+# because a missed run while the machine was off is not a missed poll.
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=10s
+Unit=faraday-gateway-watchdog.service
+
+[Install]
+WantedBy=timers.target

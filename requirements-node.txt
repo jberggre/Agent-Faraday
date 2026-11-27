@@ -1,0 +1,11 @@
+# Faraday node runtime dependencies.
+#
+# A node is a second machine (macOS or Linux) that hosts static sites for the
+# workstation. The agent speaks JSON over HTTP with the standard library and
+# runs Python's own http.server, so PyYAML is the only third-party package: the
+# harness reads config/config.yaml on import. Nothing here needs X11, CUDA,
+# Textual or MCP.
+#
+# Tested with Python 3.12 on Linux; macOS uses the same CPython build rules.
+
+PyYAML==6.0.3

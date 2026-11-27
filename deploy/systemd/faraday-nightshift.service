@@ -1,0 +1,35 @@
+# The night shift's unit body. It is installed verbatim when the declaration in
+# ~/.faraday/daemons.json names `template_dir: deploy/systemd` (see
+# units._template_body); a declaration without that field renders its own
+# service from its command, cadence and timeout, and this file is then only the
+# shipped reference.
+#
+# A declaration that names this directory gets this body's ExecStart and
+# TimeoutStartSec, not the ones it carries itself: removing `template_dir` is
+# what switches it to the render. Keep this body and the render in step when
+# changing either.
+[Unit]
+Description=Faraday night shift (bounded no-commit planning pass)
+Documentation=file://%h/faraday/docs/self-build/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+# A user unit: install under ~/.config/systemd/user/ and drive it with
+# `systemctl --user`. No sudo, and no privilege, is needed for any of this.
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+# Bounded planning pass: read the backlog, choose the night's items and write
+# their plans under Faraday's data dir (<data>/logs). It never creates a
+# worktree or branch, never stages or commits, and sends nothing, so it needs
+# no Telegram secrets and can complete and exit 0 unattended.
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops self-build --no-commit --items 2
+TimeoutStartSec=30min
+Nice=10
+Restart=no
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Faraday photo airlock (SOUL.md).
+#
+# The rule is that no private photograph ever reaches a public
+# surface, and a filename cannot tell you whose face is in a file. So the gate is
+# structural: images may only be staged from the two directories that exist to
+# hold project media. Anything else has to be a deliberate act.
+#
+# It checks image paths only (added, copied, modified or renamed). It does not
+# scan text for names, ids or tokens.
+#
+# Override once, knowingly:  FARADAY_ALLOW_IMAGES=1 git commit ...
+set -euo pipefail
+
+if [ "${FARADAY_ALLOW_IMAGES:-0}" = "1" ]; then
+  exit 0
+fi
+
+allowed_prefixes=("uploads/" "assets/catalog/" "docs/img/" "hud/assets/")
+blocked=()
+
+while IFS= read -r -d '' path; do
+  case "${path,,}" in
+    *.jpg | *.jpeg | *.png | *.webp | *.heic | *.heif | *.gif | *.bmp | *.tif | *.tiff)
+      ok=0
+      for prefix in "${allowed_prefixes[@]}"; do
+        case "$path" in
+          "$prefix"*) ok=1 ;;
+        esac
+      done
+      if [ "$ok" -eq 0 ]; then
+        blocked+=("$path")
+      fi
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [ "${#blocked[@]}" -gt 0 ]; then
+  {
+    echo "pre-commit: images staged outside the allowed media paths:"
+    printf '  %s\n' "${blocked[@]}"
+    echo
+    echo "Allowed: ${allowed_prefixes[*]}"
+    echo "This exists so a private photo cannot reach a public repository by accident."
+    echo "If this file is meant to be here: FARADAY_ALLOW_IMAGES=1 git commit ..."
+  } >&2
+  exit 1
+fi
+
+exit 0

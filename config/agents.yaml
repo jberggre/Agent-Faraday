@@ -1,0 +1,228 @@
+# config/agents.yaml
+# The agent roster as a closed contract.
+#
+# config/config.yaml says which models exist and what the hardware can hold
+# (a recorded decision: one model resident; the roster swaps, it does not stack — a recorded decision). This
+# file says what each agent is FOR: one mandate, the tools it may call, and a
+# numbered set of tasks. Anything outside that list is refused by
+# faraday_ops.agents instead of being improvised — that refusal is what keeps a
+# 16 GB card with three live model policies predictable.
+#
+# Validated by `python -m faraday_ops agents --lint` (CI and bootstrap). Lint
+# checks that every declared skill exists under skills/<agent>/, that the skill's
+# frontmatter agrees with this file, that every tool name is real, and that no
+# agent can reach an owner-only tool.
+
+version: "1.0"
+
+policy:
+  unknown_task: "refuse"        # an invented task id is never run
+  unknown_tool: "refuse"        # a tool outside the task list is never called
+  infra_persona: "nebula"       # SOUL.md
+  # Run by the owner, systemd, or a webhook — never by a model. Lint fails if
+  # any agent lists one of these.
+  owner_only_tools:
+    - ops_site_stop
+    - ops_site_supervise
+    - ops_orders_sync
+    - ops_ledger_record
+    - ops_notify
+    - ops_backup
+    - ops_needs_owner_resolve   # closes an owner decision
+    - ops_needs_owner_notify    # sends Telegram, like ops_notify
+
+agents:
+  dispatcher:
+    display_name: "Front Desk"
+    kind: "model"
+    model: "gemma4:12b"          # ~8 GB Q4, text+image input, 256K ctx on the tag
+    status: "resident"
+    persona_scope: ["nebula", "buddy"]
+    mandate: >-
+      Classify one inbound prompt, answer it from read-only operator tools when
+      the answer already exists, or delegate it to exactly one specialist. It is
+      the resident switchboard; an image is delegated to the vision desk rather
+      than read here. The front desk never writes code, never writes money, and
+      never names an infrastructure fault in the Buddy persona.
+    tools:
+      - ops_health
+      - ops_brief
+      - ops_orders_open
+      - ops_site_status
+      - ops_agents_roster
+      - ops_agents_task
+      - ops_agents_authorize
+      - ops_run_agent
+      - verifier_gate.verify_artifact
+    skills: [route-request, morning-digest]
+    escalation: "architect"
+    max_attempts: 1
+    tasks:
+      - id: "route_request"
+        trigger: "any inbound prompt or wake word"
+        # ops_agents_task is the delegation itself: it returns the specialist's
+        # scoped brief. Without it in this list the front desk is allowed to read
+        # the roster and forbidden to dispatch, which is how a HUD edit ended up
+        # being done by three copies of the front desk instead of the builder
+        # (measured 2026-11-20, a recorded decision).
+        tools: [ops_agents_roster, ops_agents_task, ops_run_agent, verifier_gate.verify_artifact]
+        # The verifier is here for a delegated artifact, not for every reply: a
+        # routing sentence has nothing to verify. Measured 2026-11-25 — the live
+        # gateway queued every ordinary message because "no fenced artifact"
+        # was treated as a failed turn.
+        requires_artifact: false
+        done_when: "one delegation is issued to builder or architect with that agent's brief, or one answer is sourced from a read-only tool result"
+        escalate_when: "no agent owns the request, or two agents claim it"
+      - id: "morning_digest"
+        trigger: "cron 06:00 Etc/GMT+7 (scheduled: morning_ops_digest)"
+        tools: [ops_brief, ops_health, ops_orders_open]
+        done_when: "one persona-appropriate digest is produced from ops_brief"
+        escalate_when: "ops_health reports a CRITICAL finding"
+
+  vision:
+    display_name: "Photo Desk"
+    kind: "model"
+    model: "gemma4:26b-a4b"      # measured 10/10 JSON, 5/5 tools, 14.6 GB of the card at 32k
+    status: "cold"                # loaded on demand, under the same single-resident lock
+    persona_scope: ["nebula", "buddy"]
+    mandate: >-
+      Turn one image into one sentence and one existing task id, and nothing
+      else. It is the only model that reads a photo: no description beyond the
+      sentence, no measurements from pixels, and a person in the frame is
+      refused outright. The photo is processed on this machine and never stored.
+    tools:
+      - ops_orders_open
+    skills: [vision-triage]
+    escalation: "architect"
+    max_attempts: 1
+    tasks:
+      - id: "vision_triage"
+        trigger: "the dispatcher delegates an inbound image, with or without a question"
+        tools: [ops_orders_open]
+        done_when: "the image is one sentence and maps to exactly one existing task id, or is refused"
+        escalate_when: "the image shows a person, or the answer needs measured geometry"
+
+  architect:
+    display_name: "Lead Architect"
+    kind: "model"
+    model: "deepseek-r1:14b"      # already the DeepSeek-R1-Distill-Qwen-14B tag
+    status: "cold"                # 20-60 s load; swaps under the single-resident lock
+    persona_scope: ["nebula"]
+    mandate: >-
+      Decide structure: system design, root cause after the builder fails three
+      times, and the weekly self-audit. The architect proposes diffs and
+      decisions; it does not run shell commands, edit the site, or touch
+      money. A proposal without a measurement is not a proposal.
+    tools:
+      - ops_health
+      - ops_site_status
+      - ops_brief
+      - ops_agents_roster
+      - ops_offload_doctor
+      - ops_margins
+      - ops_needs_owner_list
+    skills: [design-review, failure-root-cause, weekly-audit]
+    escalation: "owner"
+    max_attempts: 2
+    tasks:
+      - id: "design_review"
+        trigger: "a multi-step change, a new module, or an ADR question"
+        tools: [ops_agents_roster]
+        done_when: "a written decision names the cost, the alternative, and what would make us revisit it ( format)"
+        escalate_when: "the decision changes the SOUL, the money path, or hardware"
+      - id: "failure_root_cause"
+        trigger: "verifier_gate returned escalate_to_deepseek_architect, or the same fault repeated twice"
+        tools: [ops_health, ops_site_status]
+        done_when: "the failing invariant is named, and the fix is scoped to the smallest module that owns it"
+        escalate_when: "the cause is outside the repo (hardware, network, Ollama)"
+      - id: "weekly_audit"
+        trigger: "cron 03:00 Sunday Etc/GMT+7 (scheduled: weekly_evolution)"
+        tools: [ops_health, ops_brief, ops_agents_roster, ops_offload_doctor, ops_margins, ops_needs_owner_list]
+        done_when: "each roster agent is kept, changed or retired with the measured contribution behind the call"
+        escalate_when: "an agent should be added or removed (owner approves, a recorded decision)"
+
+  builder:
+    display_name: "Senior Builder & Analyst"
+    kind: "model"
+    model: "qwen3.6:35b-a3b"      # MoE: 35B of weights, a few billion active per token
+    status: "cold"                # ~21 GB Q4; part lives in system RAM, a recorded decision
+    # Thinking is off for this role: its analysis channel ate the completion
+    # budget and returned empty artifacts (measured, a recorded decision).
+    persona_scope: ["nebula"]
+    mandate: >-
+      Produce one artifact — Python, Bash/Termux, PowerShell or OpenSCAD — and
+      prove it with verifier_gate before it is delivered, then do the batch
+      reading that used to belong to a separate analyst: month rollups, the print
+      queue, and one synthesis from outside sources. No artifact leaves
+      unverified, and no artifact is written against a live database, the
+      site, or a broker account.
+    tools:
+      - verifier_gate.verify_artifact
+      - sqlite_memory.rules_search
+      - ops_offload_run
+      - ops_offload_compare
+    skills: [verified-artifact]
+    escalation: "architect"
+    max_attempts: 3
+    tasks:
+      - id: "verified_artifact"
+        trigger: "dispatcher delegates a script or patch request"
+        tools: [sqlite_memory.rules_search, verifier_gate.verify_artifact, ops_offload_run, ops_offload_compare]
+        done_when: "verifier returns verified=true for the delivered content"
+        escalate_when: "attempt 3 still fails, or the task needs a write to a live service"
+
+  embedder:
+    display_name: "Memory Indexer"
+    kind: "utility"
+    model: "nomic-embed-text"
+    status: "batch"
+    persona_scope: ["nebula", "buddy"]
+    mandate: >-
+      Turn text into vectors for knowledge.db. It is not a chat agent: it has no
+      tools, no tasks outside indexing and retrieval, and no opinion about what
+      the text means.
+    tools: [sqlite_memory.memory_index, sqlite_memory.memory_search]
+    skills: [memory-index]
+    escalation: "architect"
+    max_attempts: 2
+    requires:
+      - "mcp_servers/sqlite_memory.py"
+    tasks:
+      - id: "index_batch"
+        trigger: "daily refresh after the knowledge.db snapshot"
+        tools: [sqlite_memory.memory_index]
+        done_when: "every queued document has one row in memory_fts and one vector, or the failure is reported per document"
+        escalate_when: "the embedding service is down or a vector dimension does not match the index"
+      - id: "retrieve_context"
+        trigger: "a caller asks for prior context"
+        tools: [sqlite_memory.memory_search]
+        done_when: "results carry their source row and timestamp; no result is paraphrased"
+        escalate_when: "the query needs reasoning, not retrieval"
+
+  cluster_sentinel:
+    display_name: "Cluster Health Sentinel"
+    kind: "sentinel"
+    model: "none"
+    status: "deterministic"
+    persona_scope: ["nebula"]
+    mandate: >-
+      Watch hub-node temperature and SQLite lock waits, and escalate to the
+      Nebula persona only. It never notifies the household and never restarts a
+      service; that is the watchdog's job, not a sentinel's.
+    tools: [system_health.sqlite_lock_wait, system_health.temperature]
+    skills: [cluster-health]
+    escalation: "dispatcher"
+    max_attempts: 1
+    requires:
+      - "edge/edge_sentinel.py"
+    tasks:
+      - id: "thermal_watch"
+        trigger: "poll every 30 s on edge-node-02"
+        tools: [system_health.temperature]
+        done_when: "one escalation is published above 78 C, and a recovery note below 70 C"
+        escalate_when: "hub_node_temp_c >= 78"
+      - id: "sqlite_lock_watch"
+        trigger: "poll every 30 s on edge-node-02"
+        tools: [system_health.sqlite_lock_wait]
+        done_when: "one escalation is published when lock wait exceeds 2000 ms"
+        escalate_when: "sqlite_lock_wait_ms >= 2000"

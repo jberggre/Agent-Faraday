@@ -1,0 +1,185 @@
+"""Background processes: the table, the three tools, and interpreter parity."""
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from faraday_ops import session as session_mod
+from faraday_ops.workbench import procs as procs_mod
+from faraday_ops.workbench import sandbox as sandbox_mod
+from faraday_ops.workbench.tools import ToolContext, ToolRegistry
+
+PY = sys.executable
+
+
+def _wait(predicate, timeout=20.0):  # a shared CI runner under a full suite needs real headroom
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _table():
+    return procs_mod.ProcessTable()
+
+
+def test_read_returns_output_then_the_exit_code(tmp_path: Path) -> None:
+    table = _table()
+    pid = table.start([PY, "-c", "print('hello')"], tmp_path, dict(os.environ))
+    assert _wait(lambda: table.read(pid)[3] is not None)
+    text, nxt, truncated, code = table.read(pid)
+    assert "hello" in text and code == 0 and truncated is False
+    again, _, _, _ = table.read(pid, since=nxt)
+    assert again == ""
+
+
+def test_ring_buffer_keeps_the_newest_bytes_and_flags_truncation(tmp_path: Path) -> None:
+    table = _table()
+    script = "import sys; sys.stdout.write('a'*100000 + 'END'); sys.stdout.flush()"
+    pid = table.start([PY, "-c", script], tmp_path, dict(os.environ))
+    assert _wait(lambda: table.read(pid)[3] is not None)
+    text, _, truncated, _ = table.read(pid, since=0)
+    assert truncated is True and text.endswith("END") and len(text) <= procs_mod.RING_BYTES
+
+
+def test_stop_kills_the_group_including_children(tmp_path: Path) -> None:
+    table = _table()
+    marker = tmp_path / "child.pid"
+    script = (
+        "import subprocess,sys,time;"
+        f"c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+        f"open(r'{marker}','w').write(str(c.pid));time.sleep(60)"
+    )
+    pid = table.start([PY, "-c", script], tmp_path, dict(os.environ))
+    assert _wait(marker.exists)
+    child = int(marker.read_text())
+    table.stop(pid)
+    assert _wait(lambda: not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split(")")[1][:3])
+
+
+def test_cap_of_four_is_enforced(tmp_path: Path) -> None:
+    table = _table()
+    try:
+        for _ in range(procs_mod.MAX_PROCS):
+            table.start([PY, "-c", "import time; time.sleep(30)"], tmp_path, dict(os.environ))
+        with pytest.raises(procs_mod.ProcError, match="at most"):
+            table.start([PY, "-c", "pass"], tmp_path, dict(os.environ))
+    finally:
+        table.stop_all()
+
+
+def test_unknown_id_is_a_clear_error(tmp_path: Path) -> None:
+    with pytest.raises(procs_mod.ProcError, match="unknown"):
+        _table().stop("p9")
+
+
+needs_sandbox = pytest.mark.skipif(not sandbox_mod.available(), reason="no usable bubblewrap")
+
+
+def _ctx(ws: Path) -> ToolContext:
+    return ToolContext(ws, session_mod.Session(mode="build", perms="smart"), sandbox="workspace-write")
+
+
+@needs_sandbox
+def test_tools_start_read_stop_round_trip(tmp_path: Path) -> None:
+    reg, ctx = ToolRegistry(), _ctx(tmp_path)
+    started = reg.call("proc_start", {"argv": ["python3", "-c", "print('up', flush=True); import time; time.sleep(30)"]}, ctx)
+    assert started.ok, started.error
+    pid = started.data["id"]
+    try:
+        assert _wait(lambda: "up" in reg.call("proc_read", {"id": pid}, ctx).output)
+        assert reg.call("proc_read", {"id": pid}, ctx).data["state"] == "running"
+    finally:
+        stopped = reg.call("proc_stop", {"id": pid}, ctx)
+    assert stopped.ok
+    assert reg.call("proc_read", {"id": pid}, ctx).data["state"].startswith("exited")
+
+
+@needs_sandbox
+def test_shell_run_python3_sees_the_same_pytest_as_test_run(tmp_path: Path) -> None:
+    result = ToolRegistry().call("shell_run", {"argv": ["python3", "-c", "import pytest"]}, _ctx(tmp_path))
+    assert result.ok, result.error
+
+
+def test_proc_start_previews_as_a_shell_approval(tmp_path: Path) -> None:
+    preview = ToolRegistry().preview("proc_start", {"argv": ["python3", "-m", "http.server"]}, _ctx(tmp_path))
+    assert preview.action == "shell" and "http.server" in " ".join(preview.command)
+
+
+def test_unknown_proc_read_is_a_failed_result_not_an_exception(tmp_path: Path) -> None:
+    result = ToolRegistry().call("proc_read", {"id": "p7"}, _ctx(tmp_path))
+    assert result.ok is False and "unknown" in result.error
+
+
+@needs_sandbox
+def test_run_end_kills_processes_it_started(tmp_path: Path) -> None:
+    import io
+
+    from faraday_ops import budget, headless
+    from faraday_ops.workbench.model import FakeModel, ModelReply
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    tag = "sleep-marker-4f1c9"
+    model = FakeModel(
+        [
+            ModelReply(tool_calls=[{"name": "proc_start", "arguments": {"argv": ["python3", "-c", f"import time; time.sleep(60)  # {tag}"]}}]),
+            ModelReply(text="started it"),
+        ]
+    )
+    out = io.StringIO()
+    code = headless.run_headless(
+        {"workbench": {"workspaces": {"roots": [str(tmp_path)]}}},
+        "start a server",
+        str(ws),
+        fmt="json",
+        out=out,
+        model_factory=lambda _c, _a: model,
+        store_path=tmp_path / "wb.db",
+        gpu_sampler=lambda: budget.GpuSample(util_pct=0, temp_c=40, measured=True),
+        budget_path=tmp_path / "budget.json",
+    )
+    assert code == 0, out.getvalue()
+    def survivors() -> list[str]:
+        found = []
+        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                text = cmdline.read_text(errors="ignore")
+            except OSError:  # the process exited between the glob and the read
+                continue
+            if tag in text:
+                found.append(f"{cmdline.parent.name}: {text.replace(chr(0), ' ')[:160]}")
+        return found
+
+    assert _wait(lambda: not survivors()), f"still running after the run ended: {survivors()}"
+
+
+def test_stop_kills_descendants_even_after_the_parent_shell_has_exited(tmp_path: Path) -> None:
+    """`bash -c 'sleep N & echo up'` exits at once while sleep keeps the group and the
+    pipe alive; skipping killpg because poll() is set left it running past the run."""
+    table = _table()
+    pid = table.start(["bash", "-c", "sleep 307 & echo up"], tmp_path, dict(os.environ))
+    assert _wait(lambda: "up" in table.read(pid)[0])
+
+    leader = table._procs[pid].process.pid
+
+    def alive() -> bool:
+        """Is any process still in the group the table started (the leader has exited)?"""
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                fields = stat.read_text().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if fields[0] != "Z" and int(fields[2]) == leader:  # state, ppid, pgrp
+                return True
+        return False
+
+    assert alive()
+    table.stop_all()
+    assert _wait(lambda: not alive())

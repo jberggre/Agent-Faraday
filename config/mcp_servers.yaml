@@ -1,0 +1,55 @@
+# Local stdio MCP servers for the owner workbench.
+#
+# This file is configuration, not a shell: the workbench only starts these
+# fixed commands. `{python}` is replaced with the interpreter running the
+# control service so a venv launch does not depend on PATH.
+#
+# `agents` is the server-level allowlist; the roster's own task/tool contract is
+# checked again before a workbench agent can call a tool. `read_only` lists the
+# tools the owner may test from the MCP page without a mutation preview. Env
+# values are never returned; `env_names` names variables to pass through only.
+
+version: "1.0"
+
+servers:
+  sqlite_memory:
+    command: ["{python}", "mcp_servers/sqlite_memory.py"]
+    cwd: "."
+    prefix: "sqlite_memory."
+    enabled: true
+    agents: ["builder", "embedder"]
+    read_only:
+      - memory_search
+      - memory_get
+      - memory_links
+      - memory_entities
+      - rules_search
+      - rules_similar
+      - memory_stats
+      - verify_failures
+    timeout_s: 10
+    tool_timeout_s: 30
+
+  verifier_gate:
+    command: ["{python}", "mcp_servers/verifier_gate.py"]
+    cwd: "."
+    prefix: "verifier_gate."
+    enabled: true
+    agents: ["dispatcher", "builder"]
+    read_only: []
+    timeout_s: 10
+    tool_timeout_s: 60
+
+  system_health:
+    command: ["{python}", "mcp_servers/system_health.py"]
+    cwd: "."
+    prefix: "system_health."
+    enabled: true
+    agents: ["dispatcher", "architect", "cluster_sentinel"]
+    read_only:
+      - health_snapshot
+      - temperature
+      - sqlite_lock_wait
+      - disk_usage
+    timeout_s: 10
+    tool_timeout_s: 30

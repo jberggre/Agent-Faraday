@@ -1,0 +1,13 @@
+[Unit]
+Description=Faraday daily refresh (WAL checkpoint, PRAGMA optimize, bounded prune)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops refresh
+TimeoutStartSec=600

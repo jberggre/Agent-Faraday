@@ -1,0 +1,97 @@
+# Faraday
+
+Faraday is a local-first agent harness: a terminal console, a browser workbench and a
+headless runner that drive an AI coding agent on your own machine, with writes, shell
+commands and network calls gated by approvals that show the diff or the exact command.
+It runs local models through [Ollama](https://ollama.com), can use hosted models when
+you choose to configure them, and tells you which local models your hardware can
+actually run.
+
+**Status:** early software. It is developed and tested on Linux (x86-64, NVIDIA GPU).
+macOS and Windows code paths exist and are unit-tested against fakes; they have not
+been run on real machines. Anything marked `[planned]` is a design target, not code.
+
+## Quick start (Linux)
+
+```bash
+git clone <this repository> faraday && cd faraday
+./bootstrap.sh                  # creates .venv, installs pinned dependencies, links `faraday`
+faraday doctor                   # what this machine has and lacks, and why
+faraday models suggest           # which local models fit this machine (downloads nothing)
+faraday                          # the terminal console
+faraday dashboard                # the browser workbench, bound to loopback
+faraday run "fix the failing test" --workspace .   # one agent run, no UI
+```
+
+`bootstrap.sh` finishes by running `faraday models suggest`. Nothing is downloaded until
+you run an `ollama pull` command yourself.
+
+## What it does
+
+- **Agent loop with approvals.** Reads are free; in the console and the workbench,
+  writes, shell commands and network calls show a preview (a diff or the exact command)
+  and wait for you, and approvals expire. `faraday run` defaults to
+  `--approve sandboxed`, which grants non-network approvals inside the sandbox without
+  a prompt; `--approve none` waits and then cancels, `--approve readonly` declines
+  everything, and `--mode plan` gives a run that can read and answer but never change
+  anything.
+- **Sandbox.** Agent shell commands run in a bubblewrap sandbox where it is available;
+  `faraday doctor` says whether it is. Without it, commands are refused or unsandboxed
+  depending on the mode, and the run header says so.
+- **Hardware and model advice.** `faraday models suggest` reads your GPU and VRAM,
+  RAM, CPU and disk, recommends one local model per role (worker, router, reasoner,
+  vision, embedder) and says which roles need a hosted model and what login or API key
+  that takes. Catalog entries are labelled `measured` (run on a named card) or
+  `claimed` (from a model card, not run by us); verify any claim with `faraday probe`.
+- **Providers.** Ollama locally; an OpenAI-compatible endpoint and an Anthropic adapter
+  with prompt caching and a monthly spend cap you set — both are unit-tested against
+  fakes and **not run** against a live endpoint here. Hosted fallbacks are off until you
+  enable them and set a cap. An offload router hands a stuck task to a command-line
+  agent you have signed in to.
+- **Tools.** File read, search, patch and multi-edit with a read-before-write rule,
+  a git subset, tests, web fetch and search, background processes, image viewing for
+  vision models, persistent memory notes, MCP servers, and named read-only sub-agents.
+- **Learn from your other assistants.** `faraday learn` asks the command-line assistants you
+  have installed what they know about how you work, shows the cleaned answers (instruction-like
+  lines and anything that looks like a secret are removed and listed) and saves only the facts
+  you tick. Nothing is sent without your approval, and an assistant that cannot be locked down
+  needs a second one. Unit-tested against fake assistants; **not run** against real ones.
+- **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
+  to import or set up is reported and never takes the console, daemon or workbench down.
+- **Two front ends and a headless one.** A Textual console, a browser workbench with
+  an owner-only capability URL, and `faraday run`.
+- **A daemon** that schedules bounded work against goals you write, with GPU-minute
+  and thermal limits, and a Telegram gateway restricted to an allowlist of owner ids.
+- **Desktop driving (X11 only).** Screen, pointer and keyboard behind a grant that you
+  create, that expires and that you can revoke. Typing into password prompts is
+  refused. The full grant-to-keystroke path has had a self-test but no soak: treat it
+  as experimental.
+
+## Safety model
+
+Deny by default. Approvals are previews, not blanket permissions. Secrets come from
+environment variables or a file outside the repository and are kept out of events and
+logs. Anything an agent reads from the web or a repository is untrusted input. Plugins
+run in the Faraday process and can read its environment: install only plugins you
+trust. See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## Configuration
+
+`config/config.yaml` is the default configuration; `config/config.example.yaml` is the
+same file for copying. `faraday doctor` reports a missing or unreadable config as a
+failed check. Add your own models in `~/.faraday/model_catalog.yaml`.
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+ruff check mcp_servers faraday_ops tests
+python -m pytest tests -q
+node --test web/workbench/test/*.test.mjs
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,21 @@
+#!/bin/sh
+# The daemon's service entry point. `faraday-daemon.service` runs this.
+set -eu
+# Resolve symlinks before finding the checkout, so a linked entrypoint still
+# uses the checkout's venv instead of falling back to the system interpreter.
+SELF=$0
+while [ -L "$SELF" ]; do
+    LINK=$(readlink "$SELF")
+    case "$LINK" in
+        /*) SELF=$LINK ;;
+        *) SELF=$(dirname -- "$SELF")/$LINK ;;
+    esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+if [ -x "$ROOT/.venv/bin/python" ]; then
+    PY="$ROOT/.venv/bin/python"
+else
+    PY=$(command -v python3)
+fi
+cd "$ROOT"
+exec "$PY" -m faraday_ops daemon run "$@"

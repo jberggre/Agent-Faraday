@@ -1,0 +1,80 @@
+# Connectors Faraday can add with one click.
+#
+# A connector is a declaration, not code. `kind: builtin` means the capability
+# already exists in Faraday and the button only points at it. `kind: mcp` and
+# `kind: skill` install a local plugin pack into ~/.faraday/plugins; enabling it
+# is still a separate owner action, and any connector that needs a credential
+# says so instead of pretending it is ready.
+connectors:
+  - id: telegram
+    name: Telegram
+    kind: builtin
+    summary: Owner alerts and the inbound gateway.
+    detail: Uses FARADAY_TELEGRAM_TOKEN / FARADAY_TELEGRAM_CHAT_ID.
+  - id: memory
+    name: SQLite memory
+    kind: builtin
+    summary: The knowledge store and its vector index.
+    detail: Built in; see `faraday memory --stats`.
+  - id: github
+    name: GitHub
+    kind: mcp
+    summary: Issues, pull requests and code search.
+    needs: [GITHUB_TOKEN]
+    mcp:
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-github"]
+  - id: filesystem
+    name: Filesystem
+    kind: mcp
+    summary: Read and write files under an allowlisted root.
+    needs: [CONNECTOR_ROOT]
+    mcp:
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "${CONNECTOR_ROOT}"]
+  - id: gmail
+    name: Gmail
+    kind: mcp
+    summary: Search and read mail; sending stays a separate grant.
+    needs: [GMAIL_CREDENTIALS]
+    mcp:
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-gmail"]
+  - id: google-drive
+    name: Google Drive
+    kind: mcp
+    summary: Search and fetch documents.
+    needs: [GOOGLE_APPLICATION_CREDENTIALS]
+    mcp:
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-gdrive"]
+  - id: notion
+    name: Notion
+    kind: mcp
+    summary: Read pages and databases.
+    needs: [NOTION_API_KEY]
+    mcp:
+      command: npx
+      args: ["-y", "@notionhq/notion-mcp-server"]
+  - id: home-assistant
+    name: Home Assistant
+    kind: mcp
+    summary: Lights, sensors and scenes on the LAN.
+    needs: [HA_URL, HA_TOKEN]
+    mcp:
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-home-assistant"]
+  - id: playwright
+    name: Browser (Playwright)
+    kind: mcp
+    summary: Drive a real browser for research and checks.
+    mcp:
+      command: npx
+      args: ["-y", "@playwright/mcp@latest"]
+  - id: docker
+    name: Docker
+    kind: mcp
+    summary: List containers and read logs; no compose writes.
+    mcp:
+      command: npx
+      args: ["-y", "docker-mcp"]

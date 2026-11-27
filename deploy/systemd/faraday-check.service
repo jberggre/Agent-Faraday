@@ -1,0 +1,18 @@
+[Unit]
+Description=Faraday daily health sweep (site, disk, TLS, backup freshness)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+Environment=PYTHONUNBUFFERED=1
+# Pinned like the other units: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+# Telegram credentials live outside the repository, never in git.
+EnvironmentFile=-%h/.config/faraday/secrets.env
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops check
+TimeoutStartSec=300
+Nice=10
+Restart=no

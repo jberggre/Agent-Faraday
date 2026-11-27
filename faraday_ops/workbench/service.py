@@ -1,0 +1,479 @@
+"""The local workbench contract above the store, conversations and runtime."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from .. import agents as agents_mod
+from .. import runner as agent_runner_mod
+from .automations import AutomationService
+from .conversations import ConversationError, ConversationIndex
+from .customization import CustomizationService
+from .errors import WorkbenchError
+from .events import EventBus
+from .mcp import McpError, McpManager
+from .plugins import PluginRegistry
+from .preferences import PreferencesService
+from .runtime import AgentRuntime, RunRequest
+from .settings import SettingsService
+from .store import StoreError, WorkbenchStore
+from .workspaces import WorkspaceError, WorkspaceService, configured_roots
+
+WORKBENCH_VERSION = "0.2"
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class WorkbenchService:
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        *,
+        store: WorkbenchStore | None = None,
+        conversations: ConversationIndex | None = None,
+        runtime: AgentRuntime | None = None,
+        automations: AutomationService | None = None,
+        workspaces: WorkspaceService | None = None,
+        mcp: McpManager | None = None,
+        plugins: PluginRegistry | None = None,
+        settings: SettingsService | None = None,
+        customization: CustomizationService | None = None,
+        agent_runner: Callable[..., dict[str, Any]] | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.store = store or WorkbenchStore()
+        self.store.migrate()
+        self.conversations_index = conversations or ConversationIndex(self.store)
+        # Index canonical sessions once at startup; new runs index only their
+        # own session so starting a run never blocks on a full rescan.
+        self.conversations_index.rebuild()
+        self.preferences_service = PreferencesService(self.store)
+        self.events = EventBus(self.store)
+        self.workspace_service = workspaces
+        if self.workspace_service is None:
+            try:
+                configured = configured_roots(cfg)
+            except WorkspaceError as exc:
+                raise WorkbenchError(400, "invalid_workspace_roots", str(exc)) from exc
+            if configured is not None:
+                self.workspace_service = WorkspaceService(cfg)
+        self.mcp = mcp or McpManager()
+        self.agent_runner = agent_runner or agent_runner_mod.run_agent
+        self.runtime = runtime or AgentRuntime(
+            cfg, store=self.store, bus=self.events, mcp=self.mcp
+        )
+        self.automation_service = automations or AutomationService()
+        self.plugin_registry = plugins or PluginRegistry(self.store)
+        self.settings_service = settings or SettingsService(store=self.store)
+        self.customization_service = customization or CustomizationService(
+            store=self.store
+        )
+
+    def bootstrap(self) -> dict[str, Any]:
+        connection = self.store.connection()
+        count = int(
+            connection.execute("SELECT COUNT(*) FROM conversation_index").fetchone()[0]
+        )
+        approvals = int(
+            connection.execute(
+                "SELECT COUNT(*) FROM approvals WHERE status = 'pending'"
+            ).fetchone()[0]
+        )
+        if self.workspace_service is not None:
+            workspaces = self.workspace_service.list()["rows"]
+        else:
+            workspaces = [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT * FROM workspaces ORDER BY created_at"
+                ).fetchall()
+            ]
+        runs = int(connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
+        recent_runs = [
+            dict(row)
+            for row in connection.execute(
+                "SELECT id, session_id, workspace, agent, mode, perms, status, reason, prompt, created_at, updated_at "
+                "FROM runs ORDER BY created_at DESC LIMIT 5"
+            ).fetchall()
+        ]
+        return {
+            "ok": True,
+            "at": _now(),
+            "version": WORKBENCH_VERSION,
+            "features": {
+                "chat": True,
+                "runs": True,
+                "automations": True,
+                "workspaces": True,
+                "agents": True,
+                "mcp": True,
+                "plugins": True,
+                "settings": True,
+                "customization": True,
+            },
+            "counts": {
+                "conversations": count,
+                "open_approvals": approvals,
+                "workspaces": len(workspaces),
+                "runs": runs,
+            },
+            "workspaces": workspaces,
+            "recent_runs": recent_runs,
+        }
+
+    def conversations(self, query: str = "", limit: int = 30) -> dict[str, Any]:
+        rows = self.conversations_index.search(query, limit)
+        return {
+            "ok": True,
+            "at": _now(),
+            "query": query,
+            "count": len(rows),
+            "rows": rows,
+        }
+
+    def conversation(self, session_id: str) -> dict[str, Any]:
+        result = self.conversations_index.get(session_id)
+        if not result.get("available"):
+            raise WorkbenchError(
+                404,
+                "not_found",
+                str(result.get("detail") or "conversation is not available"),
+            )
+        return {"ok": True, "conversation": result}
+
+    def rename_conversation(self, session_id: str, title: str) -> dict[str, Any]:
+        try:
+            row = self.conversations_index.rename(session_id, title)
+        except ConversationError as exc:
+            raise WorkbenchError(400, "invalid_conversation", str(exc)) from exc
+        return {"ok": True, "conversation": row}
+
+    def export_conversation(
+        self, session_id: str, fmt: str = "markdown"
+    ) -> dict[str, Any]:
+        try:
+            return self.conversations_index.export(session_id, fmt)
+        except ConversationError as exc:
+            raise WorkbenchError(400, "invalid_conversation", str(exc)) from exc
+
+    def trash_conversation(self, session_id: str, confirm: str = "") -> dict[str, Any]:
+        try:
+            return self.conversations_index.trash(session_id, confirm=confirm)
+        except ConversationError as exc:
+            raise WorkbenchError(400, "invalid_conversation", str(exc)) from exc
+
+    def preferences(self) -> dict[str, Any]:
+        try:
+            preferences = self.preferences_service.read()
+        except StoreError as exc:
+            raise WorkbenchError(500, "preferences_unavailable", str(exc)) from exc
+        return {"ok": True, "preferences": preferences}
+
+    def save_preferences(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        try:
+            if body.get("reset") is True:
+                saved = self.preferences_service.reset()
+            else:
+                saved = self.preferences_service.save(body)
+        except StoreError as exc:
+            raise WorkbenchError(400, "invalid_preferences", str(exc)) from exc
+        return {"ok": True, "preferences": saved}
+
+    def start_run(self, body: dict[str, Any]) -> dict[str, Any]:
+        if (
+            isinstance(body, dict)
+            and self.workspace_service is not None
+            and body.get("workspace")
+        ):
+            try:
+                body = {
+                    **body,
+                    "workspace": str(
+                        self.workspace_service.resolve(str(body["workspace"]))
+                    ),
+                }
+            except WorkspaceError as exc:
+                raise WorkbenchError(403, "workspace_not_allowed", str(exc)) from exc
+        result = self.runtime.start(RunRequest.from_body(body))
+        # A new run creates a canonical session; refresh the read-only index so
+        # the Home/chat lists see it immediately without a service restart.
+        with contextlib.suppress(Exception):
+            self.conversations_index.index(str(result.get("session_id") or ""))
+        return result
+
+    def run(self, run_id: str) -> dict[str, Any]:
+        return self.runtime.inspect(run_id)
+
+    def run_events(self, run_id: str, after: int = 0) -> dict[str, Any]:
+        return self.runtime.events(run_id, after)
+
+    def stream_events(
+        self, run_id: str, after_id: int = 0, *, heartbeat_s: float | None = None
+    ):
+        if heartbeat_s is None:
+            return self.runtime.stream_events(run_id, after_id)
+        return self.runtime.stream_events(run_id, after_id, heartbeat_s=heartbeat_s)
+
+    def cancel(self, run_id: str) -> dict[str, Any]:
+        return self.runtime.cancel(run_id)
+
+    def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
+        return self.runtime.approve(run_id, approval_id, approved)
+
+    def automations(self) -> dict[str, Any]:
+        return self.automation_service.list()
+
+    def validate_automation(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.automation_service.validate(body)
+
+    def preview_automation(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.automation_service.preview(body)
+
+    def apply_automation(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.automation_service.apply(body)
+
+    def run_automation(self, name: str) -> dict[str, Any]:
+        return self.automation_service.run_now(name)
+
+    def automation_history(self, name: str, limit: int = 20) -> dict[str, Any]:
+        return self.automation_service.history(name, limit)
+
+    def workspaces(self) -> dict[str, Any]:
+        if self.workspace_service is None:
+            return {
+                "ok": True,
+                "at": _now(),
+                "roots": [],
+                "rows": [],
+                "detail": "no workspace roots are configured",
+            }
+        return self.workspace_service.list()
+
+    def workspace(self, workspace_id: str) -> dict[str, Any]:
+        if self.workspace_service is None:
+            raise WorkbenchError(
+                404, "workspace_not_found", "no workspace roots are configured"
+            )
+        try:
+            return self.workspace_service.get(workspace_id)
+        except WorkspaceError as exc:
+            raise WorkbenchError(404, "workspace_not_found", str(exc)) from exc
+
+    def agents(self) -> dict[str, Any]:
+        try:
+            roster = agents_mod.load_roster()
+        except agents_mod.RosterError as exc:
+            raise WorkbenchError(503, "roster_unavailable", str(exc)) from exc
+        return {
+            "ok": True,
+            "at": _now(),
+            "lint": agents_mod.lint(roster),
+            **roster.as_dict(),
+        }
+
+    def run_agent(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        agent = str(body.get("agent") or "").strip()
+        task = str(body.get("task") or "").strip()
+        prompt = str(body.get("prompt") or "").strip()
+        if not agent or not task:
+            raise WorkbenchError(
+                400, "invalid_agent_request", "agent and task are required"
+            )
+        if not prompt:
+            raise WorkbenchError(400, "invalid_prompt", "prompt is required")
+        if len(prompt) > 16_000:
+            raise WorkbenchError(
+                413,
+                "prompt_too_large",
+                "prompt is longer than the 16000-character limit",
+            )
+        try:
+            roster = agents_mod.load_roster()
+        except agents_mod.RosterError as exc:
+            raise WorkbenchError(503, "roster_unavailable", str(exc)) from exc
+        decision = agents_mod.authorize(roster, agent, task)
+        if not decision.get("allowed"):
+            raise WorkbenchError(
+                403,
+                "agent_scope_refused",
+                str(decision.get("reason") or "agent task refused"),
+            )
+        # A model or runtime refusal is a bad gateway, not a process crash.
+        try:
+            result = self.agent_runner(self.cfg, agent, task, prompt, timeout_s=120.0)
+        except Exception as exc:
+            raise WorkbenchError(
+                502, "agent_run_failed", f"{type(exc).__name__}: {exc}"
+            ) from exc
+        return {
+            "ok": True,
+            "at": _now(),
+            "agent": agent,
+            "task": task,
+            "result": result,
+        }
+
+    def mcp_list(self) -> dict[str, Any]:
+        try:
+            return self.mcp.list()
+        except McpError as exc:
+            raise WorkbenchError(exc.status, exc.code, exc.message) from exc
+
+    def mcp_health(self, server_id: str) -> dict[str, Any]:
+        try:
+            return self.mcp.health(server_id)
+        except McpError as exc:
+            raise WorkbenchError(exc.status, exc.code, exc.message) from exc
+
+    def mcp_tools(self, server_id: str, refresh: bool = False) -> dict[str, Any]:
+        try:
+            return self.mcp.tools(server_id, refresh=refresh)
+        except McpError as exc:
+            raise WorkbenchError(exc.status, exc.code, exc.message) from exc
+
+    def mcp_call(
+        self, server_id: str, tool: str, arguments: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        try:
+            return self.mcp.call(server_id, tool, arguments or {}, owner=True)
+        except McpError as exc:
+            raise WorkbenchError(exc.status, exc.code, exc.message) from exc
+
+    def mcp_reload(self) -> dict[str, Any]:
+        try:
+            return self.mcp.reload()
+        except McpError as exc:
+            raise WorkbenchError(exc.status, exc.code, exc.message) from exc
+
+    def plugins(self) -> dict[str, Any]:
+        return self.plugin_registry.list()
+
+    def plugin(self, plugin_id: str) -> dict[str, Any]:
+        return self.plugin_registry.health(plugin_id)
+
+    def plugin_health(self, plugin_id: str) -> dict[str, Any]:
+        return self.plugin_registry.health(plugin_id)
+
+    def validate_plugin(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        manifest = body.get("manifest")
+        if not isinstance(manifest, dict):
+            path = str(body.get("path") or "").strip()
+            if not path:
+                raise WorkbenchError(
+                    400, "invalid_plugin", "manifest or local path is required"
+                )
+            manifest = path
+        normalized = self.plugin_registry.validate(manifest)
+        return {"ok": True, "at": _now(), "manifest": normalized}
+
+    def install_plugin(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        path = str(body.get("path") or "").strip()
+        if not path:
+            raise WorkbenchError(
+                400, "invalid_plugin", "a local plugin directory path is required"
+            )
+        return self.plugin_registry.install(path)
+
+    def enable_plugin(self, plugin_id: str) -> dict[str, Any]:
+        return self.plugin_registry.enable(plugin_id)
+
+    def disable_plugin(self, plugin_id: str) -> dict[str, Any]:
+        return self.plugin_registry.disable(plugin_id)
+
+    def remove_plugin(self, plugin_id: str) -> dict[str, Any]:
+        return self.plugin_registry.remove(plugin_id)
+
+    def settings(self) -> dict[str, Any]:
+        payload = self.settings_service.read()
+        schema = self.settings_service.schema()
+        payload.update(
+            {
+                "schema": schema["sections"],
+                "confirm": schema["confirm"],
+                "revert_confirm": schema["revert_confirm"],
+            }
+        )
+        return payload
+
+    def settings_schema(self) -> dict[str, Any]:
+        return self.settings_service.schema()
+
+    def validate_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.settings_service.validate(body)
+
+    def preview_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.settings_service.preview(body)
+
+    def apply_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.settings_service.apply(body)
+
+    def settings_revisions(self) -> dict[str, Any]:
+        return self.settings_service.revisions()
+
+    def revert_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self.settings_service.revert(body)
+
+    # -- Task 8B: agent and skill customization -------------------------
+    def customization_roster(self) -> dict[str, Any]:
+        return self.customization_service.roster()
+
+    def customization_skills(self) -> dict[str, Any]:
+        return self.customization_service.skills()
+
+    def customization_skill(self, agent: str, name: str) -> dict[str, Any]:
+        return self.customization_service.read_skill(agent, name)
+
+    def customization_revisions(self) -> dict[str, Any]:
+        return self.customization_service.revisions()
+
+    def validate_roster(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.validate_roster(body.get("draft", body))
+
+    def preview_roster(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.preview_roster(body.get("draft", body))
+
+    def apply_roster(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.apply_roster(body)
+
+    def validate_skill(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.validate_skill(
+            str(body.get("agent") or ""),
+            str(body.get("name") or body.get("skill") or ""),
+            str(body.get("text") or body.get("content") or ""),
+        )
+
+    def preview_skill(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.preview_skill(body)
+
+    def apply_skill(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.apply_skill(body)
+
+    def revert_customization(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        return self.customization_service.revert(body)

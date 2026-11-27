@@ -1,0 +1,180 @@
+"""An OpenAI-compatible /v1/chat/completions provider for the workbench loop."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from faraday_ops.workbench import model as model_mod
+from faraday_ops.workbench.model import ModelError, OpenAICompatModel
+
+CHUNKS = [
+    {"choices": [{"delta": {"role": "assistant", "content": "Hel"}}]},
+    {"choices": [{"delta": {"content": "lo"}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "fs_read", "arguments": "{\"pa"}}]}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\": \"a.py\"}"}}]}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 1, "id": "c2", "type": "function", "function": {"name": "fs_list", "arguments": "{}"}}]}}]},
+    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 11, "completion_tokens": 7}},
+]
+
+
+class _Handler(BaseHTTPRequestHandler):
+    seen: list[dict] = []
+
+    def log_message(self, *args):
+        del args
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length))
+        _Handler.seen.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization")})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for chunk in CHUNKS:
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+@pytest.fixture
+def server():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    _Handler.seen = []
+    yield f"http://127.0.0.1:{httpd.server_address[1]}/v1"
+    httpd.shutdown()
+
+
+def test_streams_text_and_assembles_fragmented_tool_calls(server, monkeypatch):
+    monkeypatch.setenv("TEST_KEY", "sk-test")
+    model = OpenAICompatModel({}, base_url=server, model="qwen", api_key_env="TEST_KEY")
+    deltas: list[str] = []
+    reply = model.chat(
+        [{"role": "user", "content": "hi"}],
+        [{"type": "function", "function": {"name": "fs_read", "parameters": {}}}],
+        on_delta=deltas.append,
+    )
+    assert reply.text == "Hello"
+    assert deltas == ["Hel", "lo"]
+    assert reply.tool_calls == [
+        {"name": "fs_read", "arguments": {"path": "a.py"}},
+        {"name": "fs_list", "arguments": {}},
+    ]
+    assert reply.usage == {"prompt": 11, "completion": 7}
+    seen = _Handler.seen[0]
+    assert seen["path"] == "/v1/chat/completions"
+    assert seen["body"]["stream"] is True
+    assert seen["body"]["tools"][0]["function"]["name"] == "fs_read"
+    assert seen["auth"] == "Bearer sk-test"
+
+
+def test_an_unreachable_endpoint_is_a_model_error():
+    model = OpenAICompatModel({}, base_url="http://127.0.0.1:9/v1", model="x", timeout_s=1)
+    with pytest.raises(ModelError):
+        model.chat([{"role": "user", "content": "hi"}], [])
+
+
+def test_the_factory_picks_the_configured_provider(server):
+    cfg = {"workbench": {"runtime": {"provider": "openai", "base_url": server, "model": "qwen"}}}
+    built = model_mod.build_model(cfg, "builder")
+    assert isinstance(built, OpenAICompatModel)
+    assert built.model == "qwen"
+
+
+def test_a_fallback_answers_when_the_first_provider_is_down(server):
+    cfg = {
+        "workbench": {
+            "runtime": {
+                "provider": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "down",
+                "model_timeout_s": 1,
+                "fallbacks": [{"provider": "openai", "base_url": server, "model": "up"}],
+            }
+        }
+    }
+    built = model_mod.build_model(cfg, "builder")
+    reply = built.chat([{"role": "user", "content": "hi"}], [])
+    assert reply.text == "Hello"
+    assert _Handler.seen[-1]["body"]["model"] == "up"
+
+
+class _Broken(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        del args
+
+    def do_POST(self):
+        self.send_response(500)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"error": "out of memory"}')
+
+
+def test_a_provider_error_does_not_fall_through_to_the_next(server):
+    broken = ThreadingHTTPServer(("127.0.0.1", 0), _Broken)
+    threading.Thread(target=broken.serve_forever, daemon=True).start()
+    try:
+        cfg = {
+            "workbench": {
+                "runtime": {
+                    "provider": "openai",
+                    "base_url": f"http://127.0.0.1:{broken.server_address[1]}/v1",
+                    "model": "local",
+                    "fallbacks": [{"provider": "openai", "base_url": server, "model": "cloud"}],
+                }
+            }
+        }
+        before = len(_Handler.seen)
+        with pytest.raises(ModelError) as failed:
+            model_mod.build_model(cfg, "builder").chat([{"role": "user", "content": "private code"}], [])
+        assert "out of memory" in str(failed.value)
+        assert len(_Handler.seen) == before, "the cloud fallback must not see this request"
+    finally:
+        broken.shutdown()
+
+
+def test_a_fallback_is_announced(server):
+    cfg = {
+        "workbench": {
+            "runtime": {
+                "provider": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "down",
+                "fallbacks": [{"provider": "openai", "base_url": server, "model": "up"}],
+            }
+        }
+    }
+    built = model_mod.build_model(cfg, "builder")
+    seen = []
+    built.on_fallback = seen.append
+    built.chat([{"role": "user", "content": "hi"}], [])
+    assert seen and seen[0]["to"] == "up" and seen[0]["from"] == "down"
+
+
+def test_a_call_that_streams_past_its_wall_clock_cap_fails_with_a_reason(monkeypatch) -> None:
+    import io
+    import urllib.request
+
+    from faraday_ops.workbench import model as model_mod
+
+    chunks = b"".join(b'data: {"choices":[{"delta":{"content":"."}}]}\n' for _ in range(50))
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(model_mod.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Resp(chunks))
+    cfg = {"workbench": {"runtime": {"base_url": "http://127.0.0.1:1/v1", "model": "m", "model_call_s": 5}}}
+    import pytest
+
+    with pytest.raises(model_mod.ModelError, match="wall-clock cap"):
+        model_mod.OpenAICompatModel(cfg, "builder").chat([{"role": "user", "content": "x"}], [])

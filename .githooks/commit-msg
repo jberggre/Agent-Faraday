@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Faraday commit-msg hook — this project carries no AI attribution.
+# Installed via: git config core.hooksPath .githooks
+set -euo pipefail
+
+msg_file="${1:?commit-msg: message file argument missing}"
+
+fail() {
+  echo "commit-msg: ${1}" >&2
+  echo "commit-msg: this repository does not allow AI attribution or co-authorship." >&2
+  echo "commit-msg: remove the trailer and commit again (see AGENTS.md)." >&2
+  exit 1
+}
+
+if grep -qiE '^[[:space:]]*co-authored-by:' "$msg_file"; then
+  fail "Co-Authored-By trailer found."
+fi
+
+if grep -qiE 'generated with (codebuff|claude|copilot|chatgpt|openai|cursor|aider)' "$msg_file"; then
+  fail "'Generated with ...' trailer found."
+fi
+
+if grep -qE '🤖' "$msg_file"; then
+  fail "Bot attribution marker found."
+fi
+
+exit 0

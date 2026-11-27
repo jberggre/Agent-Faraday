@@ -1,0 +1,2928 @@
+"""Command line surface.
+
+    python -m faraday_ops check                 # one health sweep, alert if needed
+    python -m faraday_ops supervise --once      # one watchdog tick (timer-friendly)
+    python -m faraday_ops supervise             # keep watching
+    python -m faraday_ops notify-test           # prove Telegram works
+    python -m faraday_ops agents                # the roster and its tasks
+    python -m faraday_ops agents --lint         # fail on a drifted contract
+    python -m faraday_ops refresh               # daily upkeep (cron 02:30)
+    python -m faraday_ops reflect --dry-run     # weekly self-audit prompt
+    python -m faraday_ops memory --init         # create or migrate knowledge.db
+    python -m faraday_ops offload --doctor      # which free CLI agents are usable
+    python -m faraday_ops offload --scoreboard  # which provider actually lands work
+    python -m faraday_ops needs-owner           # decisions waiting on the owner
+    python -m faraday_ops telegram status       # bot, allowlist, last update, sessions
+    python -m faraday_ops telegram serve        # inbound Telegram: message -> agent -> reply
+    python -m faraday_ops self-build --dry-run   # what the night shift would do
+    python -m faraday_ops self-build --backlog   # the measured backlog, no model
+    python -m faraday_ops completion bash       # tab completion for the faraday command
+    python -m faraday_ops --version             # the version, from the package itself
+    python -m faraday_ops node listen            # hub: wait for a second machine
+    python -m faraday_ops node token             # hub: print the shared token
+    python -m faraday_ops node issue --name mac  # hub: a token that can only act as mac
+    python -m faraday_ops node join --hub URL --name mac   # prompts; or --token-file
+    python -m faraday_ops node serve             # node: register and host sites
+    python -m faraday_ops node deploy --site ./public --node mac  # publish a site
+
+Exit codes: 0 healthy, 1 degraded or failed.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+from . import __version__
+from . import agents as agents_mod
+from . import authwatch as authwatch_mod
+from . import benchmark as benchmark_mod
+from . import color as color_mod
+from . import completion as completion_mod
+from . import conductor as conductor_mod
+from . import config as config_mod
+from . import daemon as daemon_mod
+from . import desktop as desktop_mod
+from . import desktop_probe as desktop_probe_mod
+from .eye import run as eye_run
+from . import goals as goals_mod
+from . import knowledge as knowledge_mod
+from . import needs_owner as needs_owner_mod
+from . import offload as offload_mod
+from . import reflect as reflect_mod
+from . import refresh as refresh_mod
+from . import self_build as self_build_mod
+from . import sprint as sprint_mod
+from . import telemetry as telemetry_mod
+from . import verbosity as verbosity_mod
+from . import watchman as watchman_mod
+from . import work_queue as work_queue_mod
+from . import worker as worker_mod
+from .backup import (
+    BackupError,
+    create_state_snapshot,
+    drill_state_snapshot,
+    latest_state_snapshot,
+    snapshot,
+    verify_state_snapshot,
+)
+from .brief import build_brief
+from .health import Severity, run_checks, worst
+from .notify import (
+    AlertDispatcher,
+    Notifier,
+    NotifyError,
+    RecordingNotifier,
+    TelegramNotifier,
+)
+from .optional import pack
+from .tunnel import TunnelConfig, TunnelSupervisor
+
+
+_ledger_mod = pack("ledger")
+_orders_mod = pack("orders")
+_site_mod = pack("site")
+_shop_cli = pack("shop_cli")
+
+Ledger = getattr(_ledger_mod, "Ledger", None)
+OrderBook = getattr(_orders_mod, "OrderBook", None)
+SiteSupervisor = getattr(_site_mod, "SiteSupervisor", None)
+money = getattr(_ledger_mod, "money", None)
+
+
+def _max_steps_type(value: str) -> int:
+    """Validate --max-steps is an integer in 1..400."""
+    n = int(value)
+    if n < 1 or n > 400:
+        raise argparse.ArgumentTypeError(
+            f"--max-steps must be between 1 and 400; got {n}"
+        )
+    return n
+
+
+def build_notifier(cfg: dict) -> Notifier:
+    settings = config_mod.telegram_settings(cfg)
+    token = os.environ.get(settings["token_env"], "")
+    chat = os.environ.get(settings["chat_env"], "")
+    if token and chat:
+        return TelegramNotifier(token, chat)
+    verbosity_mod.info(
+        f"[faraday] {settings['token_env']}/{settings['chat_env']} not set; "
+        "alerts will be printed, not sent"
+    )
+    return RecordingNotifier()
+
+
+def cmd_check(cfg: dict, args: argparse.Namespace) -> int:
+    specs = config_mod.health_specs(cfg)
+    if not specs:
+        print("[faraday] no health checks could be derived from config", file=sys.stderr)
+        return 1
+    findings = run_checks(specs)
+
+    notifier = build_notifier(cfg)
+    settings = config_mod.telegram_settings(cfg)
+    dispatcher = AlertDispatcher(
+        notifier,
+        persona=str(settings["persona"]),
+        dedupe_window_s=float(settings["dedupe_window_s"]),
+    )
+    result = dispatcher.dispatch(findings)
+    ok = worst([f.severity for f in findings]) is not Severity.CRITICAL
+    if args.json:
+        payload: dict[str, object] = {
+            "ok": ok,
+            "findings": [finding.as_dict() for finding in findings],
+            "alert": result.reason,
+        }
+        if isinstance(notifier, RecordingNotifier) and notifier.messages:
+            payload["printed"] = list(notifier.messages)
+        print(json.dumps(payload, indent=2))
+        return 0 if ok else 1
+
+    for finding in findings:
+        print(f"  [{finding.severity.value:>8}] {finding.check}: {finding.detail}")
+    if isinstance(notifier, RecordingNotifier) and notifier.messages:
+        print("\n" + "\n".join(notifier.messages))
+    if result.reason == "not_delivered":
+        print("[faraday] alert: printed only — no delivery channel configured")
+    else:
+        print(f"[faraday] alert: {result.reason}")
+    return 0 if ok else 1
+
+
+def cmd_supervise(cfg: dict, args: argparse.Namespace) -> int:
+    if SiteSupervisor is None:
+        return 0
+    from . import paths
+    from .watchdog_latch import WatchdogLatch
+
+    notifier = build_notifier(cfg)
+    # The latch owns the one-alert/one-recovery contract. Passing the notifier
+    # to the supervisors as well would send a second message for the same edge.
+    supervisor = SiteSupervisor(config_mod.site_config(cfg), notifier=None)
+    latch = WatchdogLatch(paths.state_file("watchdog-latch.json"), notifier)
+    interval = float(config_mod.get(cfg, "operator", "health_interval_s", default=60) or 60)
+
+    tunnel_cfg_raw = config_mod.get(cfg, "operator", "tunnel")
+    tunnel_supervisor: TunnelSupervisor | None = None
+    if tunnel_cfg_raw:
+        # Absent means no tunnel to watch. A bare `true` still watches the
+        # default unit; a mapping names its own.
+        settings = tunnel_cfg_raw if isinstance(tunnel_cfg_raw, dict) else {}
+        tc = TunnelConfig(
+            unit=str(settings.get("unit") or "cloudflared-tunnel.service"),
+            alert_down_only=True,
+        )
+        tunnel_supervisor = TunnelSupervisor(tc, notifier=None)
+
+    def tick() -> int:
+        site_result = supervisor.supervise_once()
+        print(f"[faraday] site: {site_result.action} — {site_result.detail} (restarts {site_result.restarts})")
+        site_healthy = site_result.action in {"healthy", "started", "restarted", "stopped"}
+        site_transient = site_result.action == "probe_flaky"
+        details = f"site {site_result.action}: {site_result.detail}"
+        condition = f"site={site_result.action}"
+
+        tunnel_healthy = True
+        if tunnel_supervisor is not None:
+            t_res = tunnel_supervisor.tick()
+            print(f"[faraday] tunnel: {t_res.action} — {t_res.detail}")
+            tunnel_healthy = bool(t_res.healthy)
+            details += f"; tunnel {t_res.action}: {t_res.detail}"
+            condition += f";tunnel={t_res.action}"
+
+        if site_transient and tunnel_healthy:
+            # A single probe miss is deliberately not a fault. Keep the latch
+            # failing state unchanged (or healthy) and do not send an edge.
+            transient = latch.observe_transient(details)
+            print(
+                f"[faraday] watchdog: transient (site probe miss; "
+                f"{'still failing' if not transient.healthy else 'not yet failing'})"
+            )
+            return 0 if transient.healthy else 1
+
+        healthy = site_healthy and tunnel_healthy
+        transition = latch.observe(healthy, details, condition=condition)
+        if transition.changed:
+            state = "recovery" if healthy else "alert"
+            delivery = "delivered" if transition.delivered else "not delivered"
+            evidence = (
+                f" (telegram message_id={transition.message_id})"
+                if transition.message_id is not None
+                else ""
+            )
+            print(f"[faraday] watchdog {state}: {delivery}{evidence}")
+        if site_result.action == "restarted" and not transition.changed:
+            # The latch owns edge alerts. A successful restart that does not
+            # close a previously recorded failure still needs a one-off notice;
+            # otherwise the restart is invisible when the first observed tick is
+            # already the successful restart.
+            notice = latch.announce(
+                f"Faraday: {config_mod.SITE_LABEL} restarted — {site_result.detail}"
+            )
+            delivery = "delivered" if notice.delivered else "not delivered"
+            evidence = (
+                f" (telegram message_id={notice.message_id})"
+                if notice.message_id is not None
+                else ""
+            )
+            print(f"[faraday] watchdog restart notice: {delivery}{evidence}")
+        return 0 if healthy else 1
+
+    if getattr(args, "once", False):
+        return tick()
+    try:
+        while True:
+            tick()
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        supervisor.stop()
+        return 0
+
+
+def cmd_notify_test(cfg: dict, args: argparse.Namespace) -> int:
+    notifier = build_notifier(cfg)
+    try:
+        notifier.send("Faraday: notification path is working.")
+    except NotifyError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "delivered": False, "error": str(exc)}, indent=2))
+        else:
+            print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    if not getattr(notifier, "delivers", True):
+        # The whole point of this probe is to prove a human can be reached.
+        settings = config_mod.telegram_settings(cfg)
+        reason = (
+            "not delivered: the message was only printed. Set "
+            f"{settings['token_env']} and {settings['chat_env']}, then run again."
+        )
+        if args.json:
+            print(json.dumps({"ok": False, "delivered": False, "reason": reason}, indent=2))
+        else:
+            print(f"[faraday] {reason}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"ok": True, "delivered": True}, indent=2))
+    else:
+        print("[faraday] test message sent")
+    return 0
+
+
+def cmd_brief(cfg: dict, args: argparse.Namespace) -> int:
+    shop_brief = pack("shop_brief")
+
+    # Always read ledger/order data so the shop_brief pack can use it.
+    if Ledger is None or OrderBook is None or money is None:
+        open_orders: list = []
+        counts: dict[str, int] = {}
+        company_net: str | None = None
+        family_net: str | None = None
+        tax_held: str | None = None
+    else:
+        ledger = Ledger(config_mod.ledger_path(cfg))
+        book = OrderBook(config_mod.order_book_path(cfg))
+        today = date.today()
+        company = ledger.summary("company", year=today.year, month=today.month)
+        family = ledger.summary("family", year=today.year, month=today.month)
+        open_orders = book.open_orders(limit=200)
+        counts = book.counts_by_status()
+        company_net = str(company["net"])
+        family_net = str(family["net"])
+        tax_held = money(int(company["tax_held_cents"]))
+
+    findings = run_checks(config_mod.health_specs(cfg))
+
+    if shop_brief is not None:
+        text = shop_brief.build_brief(
+            persona=args.persona,
+            findings=findings,
+            open_orders=len(open_orders),
+            orders_by_status=counts,
+            company_net=company_net,
+            family_net=family_net,
+            tax_held=tax_held,
+            pending_prints=[o.title for o in open_orders if o.status == "printing"],
+        )
+    else:
+        text = build_brief(
+            persona=args.persona,
+            findings=findings,
+        )
+    sent = False
+    if not args.json:
+        print(text)
+    if getattr(args, "send", False):
+        build_notifier(cfg).send(text)
+        sent = True
+        verbosity_mod.info("[faraday] brief sent")
+    if args.json:
+        print(json.dumps({"persona": args.persona, "text": text, "sent": sent}, indent=2))
+    return 0
+
+
+def _backup_extra_files(cfg: dict) -> list[tuple[Path, str]]:
+    """The harness and owner files a restore needs, excluding every secret.
+
+    Sessions, daemon declarations, routing, the watchdog latch and the goals
+    file live outside the operator data directory. They are copied by explicit
+    path so tokens, leases, sockets and secrets.env can never be swept in.
+    """
+    from . import paths as paths_mod
+
+    home = paths_mod.home()
+    extra: list[tuple[Path, str]] = []
+    for path in sorted((home / "sessions").glob("*.json")):
+        if path.is_file():
+            extra.append((path, f"sessions/{path.name}"))
+    for path in sorted((home / "memories").glob("*.md")):
+        if path.is_file():
+            extra.append((path, f"memories/{path.name}"))
+    for name, relative in (
+        ("daemons.json", "harness/daemons.json"),
+        ("routing.json", "harness/routing.json"),
+    ):
+        path = home / name
+        if path.is_file():
+            extra.append((path, relative))
+    for path in sorted((home / "state").glob("*.json")):
+        if path.is_file():
+            extra.append((path, f"harness/state/{path.name}"))
+    audit = home / "logs" / "control-audit.jsonl"
+    if audit.is_file():
+        extra.append((audit, "journals/harness/control-audit.jsonl"))
+    goals_raw = config_mod.get(cfg, "daemon", "goals_file", default="")
+    if goals_raw:
+        goals = Path(str(goals_raw)).expanduser()
+        if goals.is_file():
+            extra.append((goals, f"goals/{goals.name}"))
+    return extra
+
+
+def cmd_backup(cfg: dict, args: argparse.Namespace) -> int:
+    # One resolver, the same one memory and every daemon use, so a FARADAY_DB
+    # override is never silently ignored by the backup command.
+    explicit = getattr(args, "path", None)
+    data_dir = config_mod.data_dir(cfg)
+    verify_path = getattr(args, "verify", None)
+    drill_path = getattr(args, "drill", None)
+    state = bool(getattr(args, "state", False))
+    if drill_path is not None:
+        if state or explicit or verify_path is not None:
+            print(
+                "[faraday] --drill cannot be combined with --state, --path or --verify",
+                file=sys.stderr,
+            )
+            return 2
+        target = (
+            latest_state_snapshot(data_dir / "backups")
+            if drill_path == "latest"
+            else Path(str(drill_path)).expanduser()
+        )
+        if target is None:
+            print(
+                f"[faraday] no state snapshot in {data_dir / 'backups'}",
+                file=sys.stderr,
+            )
+            return 1
+        result = drill_state_snapshot(target)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    if verify_path is not None:
+        if state or explicit:
+            print(
+                "[faraday] --verify cannot be combined with --state or --path",
+                file=sys.stderr,
+            )
+            return 2
+        target = (
+            latest_state_snapshot(data_dir / "backups")
+            if verify_path == "latest"
+            else Path(str(verify_path)).expanduser()
+        )
+        if target is None:
+            print(
+                f"[faraday] no state snapshot in {data_dir / 'backups'}",
+                file=sys.stderr,
+            )
+            return 1
+        result = verify_state_snapshot(target)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    if state:
+        if explicit:
+            print("[faraday] --state cannot be combined with --path", file=sys.stderr)
+            return 2
+        from . import paths as paths_mod
+
+        try:
+            target = create_state_snapshot(
+                data_dir,
+                config_mod.REPO_ROOT / "config",
+                data_dir / "backups",
+                keep=int(getattr(args, "keep", 7)),
+                extra_databases=[paths_mod.workbench_db()],
+                extra_files=_backup_extra_files(cfg),
+            )
+        except BackupError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(target.as_dict(), indent=2))
+        return 0
+    db = Path(str(explicit)).expanduser() if explicit else knowledge_mod.database_path()
+    try:
+        target = snapshot(db, data_dir / "backups", keep=int(args.keep))
+    except BackupError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    print(f"[faraday] snapshot: {target}")
+    return 0
+
+
+def cmd_agents(cfg: dict, args: argparse.Namespace) -> int:
+    if args.run:
+        name, _, task_id = args.run.partition(":")
+        if not name or not task_id:
+            print("[faraday] --run wants agent:task_id", file=sys.stderr)
+            return 2
+        from . import runner as runner_mod
+
+        result = runner_mod.run_agent(cfg, name, task_id, args.request)
+        if not result["ok"]:
+            print(f"[faraday] {result['reason']}", file=sys.stderr)
+            return 1
+        print(result["text"])
+        return 0
+
+    if args.install_skills:
+        from . import hermes_skills
+
+        try:
+            report = hermes_skills.install(args.dest)
+        except (agents_mod.RosterError, OSError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        for path in report["removed"]:
+            print(f"  [stale] {path}")
+        print(f"[faraday] installed {len(report['written'])} skills into {report['dest']}")
+        return 0
+
+    try:
+        roster = agents_mod.load_roster()
+    except agents_mod.RosterError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+
+    if args.lint:
+        problems = agents_mod.lint(roster)
+        pending = agents_mod.pending_requirements(roster)
+        if args.json:
+            payload = {"ok": not problems, "problems": problems, "planned": pending}
+            print(json.dumps(payload, indent=2))
+            return 1 if problems else 0
+        for problem in problems:
+            print(f"  [FAIL]  {problem}")
+        for item in pending:
+            print(f"  [planned] {item} (declared skill dependency, not in the repo yet)")
+        if problems:
+            return 1
+        tasks = sum(len(agent.tasks) for agent in roster.agents.values())
+        skills = sum(len(agent.skills) for agent in roster.agents.values())
+        print(
+            f"[faraday] roster ok: {len(roster.agents)} agents, {tasks} tasks, "
+            f"{skills} skills, {len(roster.owner_only)} owner-only tools"
+        )
+        return 0
+
+    if args.brief:
+        name, _, task_id = args.brief.partition(":")
+        if not name or not task_id:
+            print("[faraday] --brief takes agent:task_id", file=sys.stderr)
+            return 2
+        try:
+            print(agents_mod.brief(roster, name, task_id))
+        except agents_mod.RosterError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    if args.show:
+        try:
+            agent = roster.get(args.show)
+        except agents_mod.RosterError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(agent.as_dict(), indent=2))
+        return 0
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "agents": [agent.as_dict() for agent in roster.agents.values()],
+                    "owner_only": sorted(roster.owner_only),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    print(f"{'agent':<18} {'kind':<10} {'model':<20} {'tasks':<6} {'tools':<6} skills")
+    for agent in roster.agents.values():
+        print(
+            f"{agent.name:<18} {agent.kind:<10} {agent.model:<20} "
+            f"{len(agent.tasks):<6} {len(agent.tools):<6} {', '.join(agent.skills)}"
+        )
+    print("\nDetailed brief: python -m faraday_ops agents --brief <agent>:<task>")
+    return 0
+
+
+def cmd_refresh(cfg: dict, args: argparse.Namespace) -> int:
+    report = refresh_mod.run(
+        goals_source=goals_mod.goals_path(cfg),
+        goals_backup_dir=config_mod.data_dir(cfg) / "goals-backup",
+    )
+    print(json.dumps(report, indent=2))
+    print(f"[faraday] {refresh_mod.snapshot_report(report)}")
+    return 0 if report["ok"] else 1
+
+
+def cmd_reflect(cfg: dict, args: argparse.Namespace) -> int:
+    try:
+        result = reflect_mod.run(cfg, dry_run=args.dry_run, since_hours=args.since_hours)
+    except (reflect_mod.ReflectionError, config_mod.ConfigError) as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    if args.dry_run:
+        print(result.get("prompt") or "")
+        verbosity_mod.info(
+            f"[faraday] {result.get('reason')} ({result['failures']} failure(s) in window)"
+        )
+        return 0
+    printable = {key: value for key, value in result.items() if key != "prompt"}
+    print(json.dumps(printable, indent=2))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_learn(cfg: dict, args: argparse.Namespace) -> int:
+    from . import learn as learn_mod
+    return learn_mod.run_learn(cfg, args)
+
+
+def cmd_memory(cfg: dict, args: argparse.Namespace) -> int:
+    db = knowledge_mod.database_path()
+    try:
+        if args.forget:
+            with knowledge_mod.Knowledge(db) as knowledge:
+                deleted = knowledge.forget_entity(args.forget)
+            print(json.dumps({"ok": deleted, "entity_id": args.forget}, indent=2))
+            return 0 if deleted else 1
+        if args.merge:
+            parts = args.merge.split()
+            if len(parts) != 2:
+                print(
+                    f'[faraday] --merge takes "FROM TO", e.g. "{knowledge_mod.EXAMPLE_MERGE}"',
+                    file=sys.stderr,
+                )
+                return 2
+            with knowledge_mod.Knowledge(db) as knowledge:
+                result = knowledge.merge_entities(*parts)
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.entity:
+            metadata = None
+            if args.metadata:
+                try:
+                    metadata = json.loads(args.metadata)
+                except json.JSONDecodeError as exc:
+                    print(f"[faraday] --metadata is not JSON: {exc}", file=sys.stderr)
+                    return 2
+                if not isinstance(metadata, dict):
+                    print("[faraday] --metadata must be a JSON object", file=sys.stderr)
+                    return 2
+            with knowledge_mod.Knowledge(db) as knowledge:
+                result = knowledge.upsert_entity(
+                    args.entity, label=args.label, metadata=metadata
+                )
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.link:
+            parts = args.link.split()
+            if len(parts) != 3:
+                print(
+                    '[faraday] --link takes "FROM RELATION TO", e.g. '
+                    f'"{knowledge_mod.EXAMPLE_RELATION}"',
+                    file=sys.stderr,
+                )
+                return 2
+            with knowledge_mod.Knowledge(db) as knowledge:
+                result = knowledge.link(*parts)
+            print(json.dumps(result, indent=2))
+            return 0
+        if args.links:
+            with knowledge_mod.Knowledge(db) as knowledge:
+                rows = knowledge.links(args.links, limit=args.limit)
+            print(json.dumps(rows, indent=2))
+            return 0
+        if args.search:
+            with knowledge_mod.Knowledge(db) as knowledge:
+                rows = knowledge.search_documents(
+                    args.search, persona=args.persona, limit=args.limit
+                )
+            print(json.dumps(rows, indent=2))
+            return 0
+        if args.rules:
+            with knowledge_mod.Knowledge(db) as knowledge:
+                rows = knowledge.search_rules(args.rules, limit=args.limit)
+            print(json.dumps(rows, indent=2))
+            return 0
+        if args.init:
+            stats = knowledge_mod.ensure_schema(db)
+        else:
+            with knowledge_mod.Knowledge(db) as knowledge:
+                stats = knowledge.stats()
+    except knowledge_mod.KnowledgeError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(stats, indent=2))
+    if not stats.get("vector_enabled"):
+        print(
+            "[faraday] sqlite-vec is not loaded: keyword search works, vector search will refuse",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def cmd_offload(cfg: dict, args: argparse.Namespace) -> int:
+    if args.scoreboard:
+        print(json.dumps(offload_mod.scoreboard(cfg, days=args.days), indent=2))
+        return 0
+    if args.doctor:
+        try:
+            report = offload_mod.doctor(cfg)
+        except offload_mod.OffloadError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2))
+        return 0
+
+    if args.install_missing:
+        try:
+            report = offload_mod.install_missing(cfg, dry_run=args.dry_run)
+        except offload_mod.OffloadError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2))
+        failed = [entry for entry in report if entry.get("ran") and not entry.get("ok")]
+        return 1 if failed else 0
+
+    prompt = args.prompt
+    if args.prompt_file:
+        try:
+            prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"[faraday] cannot read prompt file: {exc}", file=sys.stderr)
+            return 1
+    if not args.provider or not prompt:
+        print(
+            "[faraday] offload needs --provider and --prompt or --prompt-file (see --doctor)",
+            file=sys.stderr,
+        )
+        return 2
+
+    lowered = args.provider.strip().lower()
+    if args.parallel or lowered in ("parallel", "fanout", "race", "gather"):
+        only = [part.strip() for part in (args.providers or "").split(",") if part.strip()] or None
+        fan = offload_mod.run_parallel(
+            cfg,
+            prompt,
+            only=only,
+            strategy=args.strategy,
+            cwd=args.cwd,
+            timeout_s=args.timeout,
+            dry_run=args.dry_run,
+        )
+        printable = {key: value for key, value in fan.items() if key != "outcomes"}
+        print(json.dumps(printable, indent=2))
+        for outcome in fan.get("outcomes", []):
+            print(f"--- {outcome.get('provider')} ({outcome.get('reason')})")
+            if outcome.get("stdout"):
+                print(outcome["stdout"])
+        return 0 if fan["ok"] else 1
+
+    result = offload_mod.run(
+        cfg,
+        args.provider,
+        prompt,
+        cwd=args.cwd,
+        timeout_s=args.timeout,
+        dry_run=args.dry_run,
+    )
+    printable = {key: value for key, value in result.items() if key not in ("stdout", "stderr")}
+    print(json.dumps(printable, indent=2))
+    if result.get("stdout"):
+        print(result["stdout"])
+    if result.get("stderr"):
+        print(result["stderr"], file=sys.stderr)
+    return 0 if result["ok"] else 1
+
+
+def cmd_telegram(cfg: dict, args: argparse.Namespace) -> int:
+    from . import gateway as gateway_mod
+
+    if args.action == "serve":
+        return gateway_mod.serve(
+            cfg,
+            dry_run=args.dry_run,
+            once=args.once,
+            interval=args.interval,
+            timeout_s=args.timeout,
+            limit=args.limit,
+        )
+    print(json.dumps(gateway_mod.status(cfg), indent=2))
+    return 0
+
+
+def cmd_needs_owner(cfg: dict, args: argparse.Namespace) -> int:
+    if args.resolve:
+        result = needs_owner_mod.resolve(cfg, args.resolve)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    if args.notify:
+        result = needs_owner_mod.notify_pending(cfg)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    items = needs_owner_mod.open_items(cfg)
+    print(json.dumps({"ok": True, "count": len(items), "items": items}, indent=2))
+    return 0
+
+
+class FaradayParser(argparse.ArgumentParser):
+    """argparse with the same colour policy everywhere help is printed."""
+
+    def format_help(self) -> str:
+        return color_mod.help_text(super().format_help())
+
+
+def _add_global_flags(
+    parser: argparse.ArgumentParser, *, top_level: bool = False
+) -> None:
+    """Wire the verbosity contract into a top-level or subcommand parser.
+
+    Subcommands suppress the defaults so a flag given before the subcommand
+    survives the second parse. `-q`/`-v` are free on every command today.
+    """
+    default = False if top_level else argparse.SUPPRESS
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        default=default,
+        help="suppress informational notices on stderr; results and errors still print",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=default,
+        help="print diagnostic detail on stderr; stdout is unchanged",
+    )
+
+
+def _add_color_flags(
+    parser: argparse.ArgumentParser,
+    *,
+    top_level: bool = False,
+    flag: str = "--color",
+) -> None:
+    """Wire the colour contract into a top-level or subcommand parser.
+
+    A command in `color_mod.OWN_COLOR_COMMANDS` owns `--color` for its own
+    argument, so its mode flag is `--color-mode`; every other command uses
+    `--color`. Subcommands suppress
+    the defaults so either position survives the parse without clobbering the
+    other.
+    """
+    parser.add_argument(
+        flag,
+        choices=list(color_mod.CHOICES),
+        default=None if top_level else argparse.SUPPRESS,
+        help="ANSI colour: auto (default), always or never; --no-color is the alias for never",
+    )
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        default=False if top_level else argparse.SUPPRESS,
+        help="never write ANSI colour (same as --color=never; also honours NO_COLOR)",
+    )
+
+
+def _subparser_action(
+    parser: argparse.ArgumentParser,
+) -> argparse._SubParsersAction | None:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    return None
+
+
+_COMMAND_ORDER = [
+    "site",
+    "check",
+    "supervise",
+    "notify-test",
+    "brief",
+    "backup",
+    "agents",
+    "refresh",
+    "reflect",
+    "memory",
+    "offload",
+    "needs-owner",
+    "telegram",
+    "queue",
+    "autonomy",
+    "self-build",
+    "nightshift",
+    "mission",
+    "daemon",
+    "goals",
+    "cadence",
+    "node",
+    "connectors",
+    "skills",
+    "sprint",
+    "watchman",
+    "pulse",
+    "benchmark",
+    "probe",
+    "desktop",
+    "dashboard",
+    "control",
+    "eye",
+    "doctor",
+    "plugins",
+    "ext",
+    "run",
+    "repl",
+    "units",
+    "auth",
+    "weekly",
+    "drive",
+    "actions",
+    "completion",
+    "version",
+    "help",
+]
+
+
+def _restore_command_order(sub: argparse._SubParsersAction) -> None:
+    """Keep the historic help order when the shop parsers register later."""
+    order = list(_COMMAND_ORDER)
+    for name, after in getattr(_shop_cli, "ORDER_AFTER", {}).items():
+        order.insert(order.index(after) + 1 if after in order else len(order), name)
+    order = [name for name in order if name in sub.choices]
+    if len(order) != len(sub.choices):
+        return
+    choices = {name: sub.choices[name] for name in order}
+    sub.choices.clear()
+    sub.choices.update(choices)
+    helps: dict[str, argparse.Action] = {}
+    for action in sub._choices_actions:
+        helps.setdefault(action.dest, action)
+    sub._choices_actions[:] = [helps[name] for name in order if name in helps]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = FaradayParser(prog="faraday_ops", description="Faraday operator duties")
+    _add_global_flags(parser, top_level=True)
+    parser.add_argument("--config", default=None, help="path to config/config.yaml")
+    _add_color_flags(parser, top_level=True)
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"faraday {__version__}",
+        help="print the faraday version and exit",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+
+    check = sub.add_parser("check", help="run one health sweep")
+    check.add_argument("--json", action="store_true", help="the sweep as JSON")
+
+    supervise = sub.add_parser("supervise", help="watch the site process")
+    supervise.add_argument("--once", action="store_true", help="single tick, for a systemd timer")
+
+
+    notify_test = sub.add_parser("notify-test", help="send a test Telegram message")
+    notify_test.add_argument("--json", action="store_true", help="the probe result as JSON")
+
+    brief = sub.add_parser("brief", help="compose the persona digest")
+    brief.add_argument("--persona", default="nebula", choices=["nebula", "buddy"])
+    brief.add_argument("--send", action="store_true", help="also send it to Telegram")
+    brief.add_argument("--json", action="store_true", help="persona, text and send status as JSON")
+
+    backup = sub.add_parser(
+        "backup", help="snapshot the knowledge database or the full Faraday state"
+    )
+    backup.add_argument("--keep", type=int, default=7, help="snapshots to retain")
+    backup.add_argument(
+        "--path", default=None, help="database to snapshot (default: the resolved knowledge.db)"
+    )
+    backup.add_argument(
+        "--state",
+        action="store_true",
+        help="snapshot databases, journals and config into the data backups directory",
+    )
+    backup.add_argument(
+        "--verify",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="PATH",
+        help="verify a state snapshot (default: the latest one)",
+    )
+    backup.add_argument(
+        "--drill",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="PATH",
+        help=(
+            "restore a state snapshot into a temp dir and prove its databases, "
+            "sessions, declarations and goals read back (default: the latest one)"
+        ),
+    )
+
+
+    agents = sub.add_parser("agents", help="the agent roster, its tasks and its contracts")
+    agents.add_argument("--show", metavar="AGENT", default=None, help="one agent in full")
+    agents.add_argument(
+        "--brief", metavar="AGENT:TASK", default=None,
+        help="the scoped instruction set Hermes would hand that agent",
+    )
+    agents.add_argument("--lint", action="store_true", help="fail on any contract disagreement")
+    agents.add_argument(
+        "--json", action="store_true", help="the roster (with --lint: the report) as JSON"
+    )
+    agents.add_argument(
+        "--install-skills",
+        action="store_true",
+        help="install the skill files in the layout Hermes scans",
+    )
+    agents.add_argument(
+        "--dest",
+        default=None,
+        metavar="DIR",
+        help="skills destination (default: $HERMES_HOME/skills)",
+    )
+    agents.add_argument(
+        "--run",
+        metavar="AGENT:TASK",
+        default=None,
+        help="run that agent's task on its own model, with its scoped brief",
+    )
+    agents.add_argument(
+        "--request",
+        default="",
+        help="the original request handed to --run",
+    )
+
+    sub.add_parser("refresh", help="daily upkeep: WAL checkpoint, optimize, bounded prune")
+
+    reflect = sub.add_parser("reflect", help="weekly self-audit: failures into preventative rules")
+    reflect.add_argument(
+        "--dry-run", action="store_true", help="print the prompt and write nothing"
+    )
+    reflect.add_argument(
+        "--since-hours", type=int, default=168, help="failure window in hours (default 168)"
+    )
+
+    memory = sub.add_parser("memory", help="knowledge.db: create the schema, search, report")
+    memory.add_argument("--init", action="store_true", help="create or migrate the schema")
+    memory.add_argument("--search", metavar="QUERY", default=None, help="search documents")
+    memory.add_argument("--rules", metavar="QUERY", default=None, help="search learned rules")
+    memory.add_argument("--stats", action="store_true", help="print counts (this is the default)")
+    memory.add_argument("--entity", metavar="ID", help=f"register an entity, e.g. {knowledge_mod.EXAMPLE_ENTITY}")
+    memory.add_argument("--label", default="", help="label for --entity")
+    memory.add_argument(
+        "--metadata", default=None, help='JSON object for --entity, e.g. \'{"price_cents": 4500}\''
+    )
+    memory.add_argument(
+        "--link",
+        metavar='"FROM RELATION TO"',
+        help=f'connect two registered entities, e.g. "{knowledge_mod.EXAMPLE_RELATION}"',
+    )
+    memory.add_argument("--links", metavar="ID", help="edges touching one entity")
+    memory.add_argument("--forget", metavar="ID", help="delete an entity and its edges")
+    memory.add_argument(
+        "--merge", metavar='"FROM TO"', help="fold a duplicate id into the canonical one"
+    )
+    memory.add_argument("--persona", default="nebula", choices=["nebula", "buddy"])
+    memory.add_argument("--limit", type=int, default=10)
+
+    learn = sub.add_parser(
+        "learn",
+        help="learn how you work from the assistants you have connected",
+    )
+    learn.add_argument(
+        "--list", action="store_true", help="show providers and lockdown status"
+    )
+    learn.add_argument(
+        "--run",
+        nargs="*",
+        default=None,
+        metavar="PROVIDER",
+        help="interview one or more providers (default: all installed)",
+    )
+    learn.add_argument(
+        "--forget", default=None, metavar="PROVIDER",
+        help="remove a provider's learned facts",
+    )
+
+    offload = sub.add_parser("offload", help="hand a stuck task to a free CLI agent")
+    offload.add_argument(
+        "--doctor", action="store_true", help="what is installed, scriptable and used today"
+    )
+    offload.add_argument(
+        "--provider",
+        default="auto",
+        help="provider name, or auto to walk offload.chain (default: auto)",
+    )
+    offload.add_argument(
+        "--install-missing",
+        action="store_true",
+        help="provision configured CLIs that are not on PATH, then exit",
+    )
+    offload.add_argument("--prompt", default=None, help="the prompt to send")
+    offload.add_argument("--prompt-file", default=None, help="read the prompt from a file")
+    offload.add_argument("--cwd", default=None, help="working directory inside offload.cwd_roots")
+    offload.add_argument("--timeout", type=float, default=None, help="override the provider timeout")
+    offload.add_argument(
+        "--parallel",
+        action="store_true",
+        help="fan one brief out to several free agents at once",
+    )
+    offload.add_argument(
+        "--strategy",
+        choices=["race", "gather"],
+        default=None,
+        help="race: first reply wins; gather: every reply (default: offload.parallel.strategy)",
+    )
+    offload.add_argument(
+        "--providers", default=None, help="comma-separated providers for --parallel (default: offload.chain)"
+    )
+    offload.add_argument("--dry-run", action="store_true", help="print the argv, run nothing")
+    offload.add_argument(
+        "--scoreboard", action="store_true", help="per-provider runs, outcomes and latency"
+    )
+    offload.add_argument("--days", type=int, default=7, help="scoreboard window (default 7)")
+
+
+    needs = sub.add_parser("needs-owner", help="decisions waiting on the owner")
+    needs.add_argument("--list", action="store_true", help="open items (the default)")
+    needs.add_argument("--resolve", metavar="ID", default=None, help="close one item")
+    needs.add_argument("--notify", action="store_true", help="send un-notified items, once")
+
+    telegram = sub.add_parser(
+        "telegram", help="the inbound Telegram gateway: status, serve"
+    )
+    telegram.add_argument(
+        "action", nargs="?", default="status", choices=["status", "serve"]
+    )
+    telegram.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report the resolved configuration; never call the Telegram API",
+    )
+    telegram.add_argument("--once", action="store_true", help="one poll, then exit")
+    telegram.add_argument(
+        "--interval", type=float, default=2.0, help="seconds between polls"
+    )
+    telegram.add_argument("--timeout", type=int, default=25, help="long-poll seconds")
+    telegram.add_argument("--limit", type=int, default=20, help="updates per poll")
+
+
+    queue = sub.add_parser("queue", help="what needs doing next, ranked")
+    queue.add_argument("--tick", action="store_true", help="build the queue and journal one line")
+    queue.add_argument("--execute", action="store_true", help="run the analyse and prepare jobs")
+    queue.add_argument("--act", action="store_true", help="alias for --execute")
+
+    autonomy = sub.add_parser("autonomy", help="what the worker did (the journal)")
+    autonomy.add_argument("--tail", type=int, default=20)
+
+    self_build = sub.add_parser(
+        "self-build", help="run one unattended build shift on a reviewable branch"
+    )
+    self_build.add_argument("--hours", type=float, default=None, help="wall clock for this shift")
+    self_build.add_argument("--items", type=int, default=None, help="how many items to attempt")
+    self_build.add_argument("--dry-run", action="store_true", help="select items, then stop")
+    self_build.add_argument(
+        "--no-commit",
+        action="store_true",
+        help="select and plan into Faraday's data dir; never branch, stage or commit",
+    )
+    self_build.add_argument("--backlog", action="store_true", help="print the measured backlog")
+    self_build.add_argument(
+        "--no-preflight", action="store_true", help="skip the baseline gate sweep"
+    )
+    self_build.add_argument("--root", default=None, help="repository root (default: this checkout)")
+    self_build.add_argument("--base", default=None, help="commit or branch the night starts from")
+
+    night = sub.add_parser(
+        "nightshift", help="toggle and watch the no-commit self-build planning pass"
+    )
+    night.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=["status", "on", "off", "logs"],
+    )
+    night.add_argument("--follow", action="store_true", help="stream the journal")
+    night.add_argument("--lines", type=int, default=80, help="journal lines to show")
+
+    mission = sub.add_parser(
+        "mission", help="conduct a bounded Freebuff improvement mission"
+    )
+    mission.add_argument("--hours", type=float, default=None, help="wall clock for this mission")
+    mission.add_argument("--turns", type=int, default=None, help="Freebuff turns to conduct")
+    mission.add_argument(
+        "--provider", default=None, help="offload provider to conduct (default: config)"
+    )
+    mission.add_argument("--dry-run", action="store_true", help="show candidates, then stop")
+    mission.add_argument("--root", default=None, help="repository root (default: this checkout)")
+    mission.add_argument("--base", default=None, help="commit or branch the mission starts from")
+    mission.add_argument(
+        "--brief",
+        default=None,
+        help="markdown brief in the repo; replaces the scan's candidate list as the task",
+    )
+
+
+    daemon = sub.add_parser("daemon", help="the scheduler: status, doctor, pause, run")
+    daemon.add_argument("--drift", action="store_true", help="compare daemons.json with the units")
+    daemon.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=["status", "doctor", "pause", "resume", "run"],
+    )
+    daemon.add_argument("--duration", default="1h", help="pause length: 2h, 30m, 90s")
+    daemon.add_argument(
+        "--iterations", type=int, default=None, help="run N loops then exit (a test, not a service)"
+    )
+
+    goals = sub.add_parser("goals", help="your goals file: check it, measure it, scaffold it")
+    goals.add_argument("--check", action="store_true", help="parse and report warnings (the default)")
+    goals.add_argument("--status", action="store_true", help="each goal with its measured number")
+    goals.add_argument("--scaffold", action="store_true", help="write the example if nothing is there")
+    goals.add_argument("--backup", action="store_true", help="copy it into the data dir")
+
+    cadence = sub.add_parser("cadence", help="the autonomous loop: cadence, break, facets")
+    cadence.add_argument(
+        "action", nargs="?", default="status", choices=["status", "pause", "resume", "focus", "plan"]
+    )
+    cadence.add_argument("--duration", default="2h", help="pause length: 2h, 30m")
+    cadence.add_argument("--facet", default="", help="one business facet to prefer")
+
+    node = sub.add_parser(
+        "node",
+        help="second machine: token, listen (hub), join/serve (node), list, ping, deploy, sites, stop",
+    )
+    node.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["token", "issue", "listen", "join", "serve", "list", "ping", "deploy", "sites", "stop"],
+    )
+    node.add_argument("--hub", default="", help="hub URL, e.g. http://192.168.1.20:8788")
+    node.add_argument(
+        "--token",
+        default="",
+        help="bearer token on argv (discouraged: lands in shell history and ps; "
+        "prefer --token-file, FARADAY_NODE_TOKEN or the prompt)",
+    )
+    node.add_argument("--token-file", default="", help="read the bearer token from this file")
+    node.add_argument("--name", default="", help="this node's name, or the site name")
+    node.add_argument("--node", default="", help="which registered node to use")
+    node.add_argument(
+        "--host",
+        default="",
+        help="listen address for the hub (default 127.0.0.1; pass a tailscale or LAN address to reach a node)",
+    )
+    node.add_argument("--port", type=int, default=0, help="hub port (default 8788)")
+    node.add_argument("--site", default="", help="site directory to deploy")
+    node.add_argument("--bind", default="127.0.0.1", help="deploy: address the node's static server binds (default 127.0.0.1; pass 0.0.0.0 to expose the site on your network)")
+    node.add_argument("--wait", type=float, default=45.0, help="seconds to wait for the node")
+    node.add_argument("--once", action="store_true", help="serve: poll one job and return")
+    node.add_argument("--rotate", action="store_true", help="token: replace the current token")
+
+    connectors = sub.add_parser("connectors", help="one-click connectors: list, install")
+    connectors.add_argument("action", nargs="?", default="list", choices=["list", "install"])
+    connectors.add_argument("id", nargs="?", default="", help="connector id")
+
+    skills = sub.add_parser("skills", help="procedural skills: list, show, search, import")
+    skills.add_argument(
+        "action", nargs="?", default="list", choices=["list", "show", "search", "import"]
+    )
+    skills.add_argument("name", nargs="?", default="")
+    skills.add_argument("--query", default="")
+    skills.add_argument("--source", default="")
+    skills.add_argument("--dest", default="")
+    skills.add_argument("--overwrite", action="store_true")
+
+    sprint = sub.add_parser("sprint", help="one bounded, leased sprint")
+    sprint.add_argument("--next", action="store_true", help="run the top eligible job")
+    sprint.add_argument("--dry-run", action="store_true", help="show the candidates, run nothing")
+    sprint.add_argument(
+        "--job-file", default=None, help="run one job from JSON (the supervised child entry)"
+    )
+    sprint.add_argument("--result", default=None, help="write the outcome JSON here")
+
+    watch = sub.add_parser("watchman", help="the deterministic security sweep")
+    watch.add_argument("--dry-run", action="store_true", help="findings only; queue nothing")
+    watch.add_argument("--notify", action="store_true", help="send the summary to Telegram")
+
+    pulse = sub.add_parser("pulse", help="the daemon's pulse while working, or its digest")
+    pulse.add_argument("--kind", choices=["pulse", "digest"], default=None)
+    pulse.add_argument("--send", action="store_true", help="deliver it over Telegram")
+
+
+    bench = sub.add_parser("benchmark", help="the frozen 10-task benchmark")
+    bench.add_argument("--list", action="store_true", help="the frozen task ids and digest")
+    bench.add_argument("--run", action="store_true", help="score every task with the roster")
+    bench.add_argument("--answers", default=None, help="JSON of id->answer, for an offline score")
+    bench.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), default=None)
+    bench.add_argument(
+        "--agentic",
+        action="store_true",
+        help="the agent-loop benchmark: real workspaces, the workbench loop, a check per task",
+    )
+    bench.add_argument("--task", action="append", default=None, help="with --agentic: only this task id")
+
+    probe = sub.add_parser("probe", help="measure one model on this card: load, VRAM, JSON, tools")
+    probe.add_argument("--model", required=True, help="an Ollama tag, e.g. gpt-oss-heretic:20b")
+    probe.add_argument("--context", type=int, default=32768, help="num_ctx to load at")
+    probe.add_argument("--trials", type=int, default=5, help="attempts per JSON schema and tool call")
+    probe.add_argument("--think", choices=["on", "off"], default=None, help="reasoning, when the model has it")
+    probe.add_argument("--smoke", action="store_true", help="one real turn per roster agent")
+    probe.add_argument("--out", default=None, help="directory for the JSON report")
+    probe.add_argument("--markdown", action="store_true", help="also print the table a doc can quote")
+    probe.add_argument("--timeout", type=float, default=600.0)
+
+    desk = sub.add_parser("desktop", help="see and drive this desktop, inside an owner grant")
+    desk.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=[
+            "status",
+            "windows",
+            "grant",
+            "revoke",
+            "look",
+            "click",
+            "type",
+            "key",
+            "focus",
+            "scroll",
+            "drag",
+            "selftest",
+        ],
+    )
+    desk.add_argument("--minutes", type=float, default=10.0, help="grant length")
+    desk.add_argument("--reason", default="", help="why the grant exists (required)")
+    desk.add_argument("--actor", default="cli", help="who asked; recorded in the grant")
+    desk.add_argument(
+        "--scope",
+        action="append",
+        choices=list(desktop_mod.SCOPES),
+        default=None,
+        help="what the grant may do at all; repeatable (default: unscoped)",
+    )
+    desk.add_argument(
+        "--allow-window",
+        action="append",
+        default=None,
+        metavar="TITLE|id:N",
+        help="a window that may receive input, by title/class substring or id; repeatable",
+    )
+    desk.add_argument("--x", type=int, default=0)
+    desk.add_argument("--y", type=int, default=0)
+    desk.add_argument("--button", type=int, default=1, help="1 left, 2 middle, 3 right")
+    desk.add_argument("--count", type=int, default=1, help="clicks (double click is 2)")
+    desk.add_argument("--clicks", type=int, default=3, help="wheel notches; negative is down")
+    desk.add_argument("--text", default="", help="text to type")
+    desk.add_argument("--combo", default="", help="keysym chord, e.g. ctrl+l")
+    desk.add_argument("--window", type=int, default=None, help="window id for focus")
+    desk.add_argument("--path", default=None, help="where to save the capture")
+    desk.add_argument("--region", default=None, help="capture region x,y,w,h")
+    desk.add_argument("--to", type=int, nargs=2, default=None, metavar=("X", "Y"), help="drag end")
+
+    dashboard = sub.add_parser(
+        "dashboard",
+        help="serve this repository's workbench web app on loopback (or the Textual plane)",
+    )
+    dashboard.add_argument(
+        "--textual",
+        action="store_true",
+        help="run the Textual control plane instead of the web workbench",
+    )
+    dashboard.add_argument(
+        "--no-open",
+        action="store_true",
+        help="print the workbench URL without launching a browser",
+    )
+    dashboard.add_argument(
+        "--port", type=int, default=0, help="port for the loopback host (0 picks a free one)"
+    )
+    dashboard.add_argument(
+        "--url",
+        default=None,
+        help=(
+            f"open an existing workbench mount (for example the {config_mod.SITE_LABEL}) "
+            "instead of serving this checkout"
+        ),
+    )
+    dashboard.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="ID",
+        help="resume a saved session, or the most recent one when ID is omitted",
+    )
+
+    control = sub.add_parser("control", help="the local browser control API over a Unix socket")
+    control.add_argument(
+        "--install", action="store_true", help="add/refresh the faraday-control.service unit"
+    )
+    control.add_argument(
+        "--dry-run", action="store_true", help="with --install, render without writing or starting"
+    )
+    control.add_argument("--socket", default=None, help="override the Unix socket path")
+    control.add_argument("--token-file", default=None, help="override the bearer token path")
+
+    eye = sub.add_parser("eye", help="draw Faraday's living Nebula (the eye); --doctor says what works here")
+    eye_run.add_arguments(eye)
+
+    site_cmd = sub.add_parser(
+        "site", help="websites Faraday builds, hosts and watches (each with a health dashboard)"
+    )
+    site_sub = site_cmd.add_subparsers(dest="site_action", required=True)
+    site_new = site_sub.add_parser("new", help="scaffold a site with /api/health and dashboard.html")
+    site_new.add_argument("name", help="the site's name, e.g. \"Cactus Cards\"")
+    site_new.add_argument("--dir", default=None, help="where to create it (default: ~/Sites/<slug>)")
+    site_new.add_argument("--port", type=int, default=None, help="loopback port (default: next free from 8200)")
+    site_new.add_argument("--no-register", action="store_true", help="do not add it to the health sweep")
+    site_list = site_sub.add_parser("list", help="the registered sites")
+    site_list.add_argument("--json", action="store_true")
+    site_rm = site_sub.add_parser("remove", help="stop watching a site (files are kept)")
+    site_rm.add_argument("slug")
+
+    models = sub.add_parser("models", help="which local models fit this machine, and what needs a hosted model")
+    models_sub = models.add_subparsers(dest="models_action", required=True, metavar="ACTION")
+    suggest = models_sub.add_parser("suggest", help="read this machine's hardware and recommend a local model per role")
+    suggest.add_argument("--json", action="store_true", help="machine-readable output")
+    suggest.add_argument("--context", type=int, default=32768, help="context tokens to plan for (default 32768)")
+    models_sub.add_parser("catalog", help="every model the advisor knows, with its evidence")
+    sub.add_parser("doctor", help="what this machine has and lacks for Faraday; exits 1 only if something required is missing")
+    sub.add_parser("plugins", help="installed plugins: what loaded, what failed and why")
+    ext = sub.add_parser("ext", help="run a command a plugin provides")
+    ext.add_argument("ext_command", help="the plugin command name")
+    ext.add_argument("ext_args", nargs=argparse.REMAINDER)
+
+    run = sub.add_parser(
+        "run",
+        help="one workbench agent run (tools, sandbox, approvals) without the console",
+    )
+    run.add_argument("prompt", help="the task, or - to read it from stdin")
+    run.add_argument("--workspace", default=".", help="project directory (default: here)")
+    run.add_argument("--agent", default="builder")
+    run.add_argument(
+        "--approve",
+        choices=["none", "sandboxed", "readonly"],
+        default="sandboxed",
+        help=(
+            "sandboxed grants every non-network approval (needs bubblewrap); none grants "
+            "nothing; readonly declines every approval so the run can only read and answer"
+        ),
+    )
+    run.add_argument("--mode", choices=["build", "plan"], default="build", help="plan is read-only")
+    run.add_argument("--format", dest="run_format", choices=["text", "json", "jsonl"], default="text")
+    run.add_argument("--timeout", type=float, default=1800.0)
+    run.add_argument(
+        "--max-steps",
+        type=_max_steps_type,
+        default=None,
+        metavar="N",
+        help=(
+            "maximum agent steps for the run (1-400; default: use the configured "
+            "value, or 60 if none is set)"
+        ),
+    )
+
+    repl = sub.add_parser("repl", help="the interactive terminal screen")
+    repl.add_argument("--exec", dest="exec_line", default=None, help="run one line and exit")
+    repl.add_argument(
+        "-p",
+        "--print",
+        dest="print_prompt",
+        default=None,
+        metavar="PROMPT",
+        help=(
+            "one provider turn with no tools, printed (same as --exec); `-` reads "
+            "the prompt from stdin. For the agent loop use `faraday run`"
+        ),
+    )
+    repl.add_argument(
+        "--format",
+        dest="exec_format",
+        choices=("text", "json", "stream"),
+        default="text",
+        help=(
+            "with --exec/-p: text (the answer), json (one object) or stream "
+            "(JSON lines: one per chunk, then a final object)"
+        ),
+    )
+    repl.add_argument("--provider", default="", help="pin the route")
+    repl.add_argument(
+        "--mode",
+        choices=("plan", "build"),
+        default=None,
+        help="start in plan (read-only) or build mode; resuming keeps the saved mode",
+    )
+    repl.add_argument(
+        "--perms",
+        choices=("smart", "manual", "yolo"),
+        default=None,
+        help="start with these approval tiers; resuming keeps the saved tiers",
+    )
+    repl.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="RULE",
+        help=(
+            "let a matching target skip the ask; repeatable, `kind:substring` "
+            "(kind is read, write, shell or network) or a bare substring"
+        ),
+    )
+    repl.add_argument(
+        "--deny",
+        action="append",
+        default=[],
+        metavar="RULE",
+        help=(
+            "refuse a matching target before any tier; repeatable, same shape "
+            "as --allow, and checked first"
+        ),
+    )
+    repl.add_argument("--cwd", default=None)
+    pick = repl.add_mutually_exclusive_group()
+    pick.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="ID",
+        help="resume a saved session, or the most recent one when ID is omitted",
+    )
+    pick.add_argument(
+        "--fork",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="ID",
+        help=(
+            "start a new session from a copy of this one's transcript, mode and "
+            "allow/deny rules, then continue it; the source is left untouched"
+        ),
+    )
+    repl.add_argument(
+        "--no-tui",
+        action="store_true",
+        help="use the line prompt instead of the full-screen harness",
+    )
+    repl.add_argument(
+        "--backdrop",
+        choices=("off", "nebula", "buddy"),
+        default=None,
+        help=(
+            "art under the console: off, the nebula or Buddy (default: the "
+            "stored workbench preference; Ctrl+N cycles)"
+        ),
+    )
+    repl.add_argument(
+        "--transparent",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "paint no background, so a translucent terminal profile shows the "
+            "desktop through the console (default: on; --no-transparent keeps "
+            "the console's own dark background)"
+        ),
+    )
+
+    unit = sub.add_parser("units", help="render daemons.json into systemd --user units")
+    unit.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["list", "drift", "apply", "seed", "upsert", "sync-site"],
+    )
+    unit.add_argument("--dry-run", action="store_true", help="write files but run no systemctl")
+    unit.add_argument(
+        "--files-only",
+        action="store_true",
+        help="drift: compare rendered files only; do not ask systemd or check shipped units",
+    )
+    unit.add_argument(
+        "--apply",
+        action="store_true",
+        help="sync-site: write daemons.json and reconcile the unit (default is a dry run)",
+    )
+    unit.add_argument("--force", action="store_true", help="replace an existing daemons.json on seed")
+    unit.add_argument(
+        "--reconcile",
+        action="store_true",
+        help="start/enable declared units even when no unit file changed",
+    )
+    unit.add_argument("--file", default=None, help="a daemon JSON object for upsert")
+
+    auth = sub.add_parser("auth", help="provider credential watchdog")
+    auth.add_argument("--status", action="store_true", help="probe without alerting")
+    auth.add_argument("--notify", action="store_true", help="send one alert per state crossing")
+
+
+    weekly = sub.add_parser(
+        "weekly", help="the once-a-week heavy pass; read-only unless --live"
+    )
+    weekly.add_argument("--status", action="store_true", help="report the window and baseline only")
+    weekly.add_argument("--dry-run", action="store_true", help="inspect the plan without taking the card")
+    weekly.add_argument("--force", action="store_true", help="ignore the seven-day window (with --live)")
+    weekly.add_argument("--live", action="store_true", help="take the lease and run the frozen benchmark")
+
+
+    drv = sub.add_parser("drive", help="supervised desktop driving inside an owner grant")
+    drv.add_argument(
+        "action", nargs="?", default="status", choices=["status", "begin", "stop", "clear"]
+    )
+    drv.add_argument("--goal", default="")
+    drv.add_argument("--minutes", type=float, default=None)
+    drv.add_argument("--steps", type=int, default=None)
+    drv.add_argument("--reason", default="")
+
+    acts = sub.add_parser("actions", help="DESKTOP_ACTIONS.md playbooks")
+    acts.add_argument("name", nargs="?", default=None)
+    acts.add_argument("--cwd", default=None)
+
+    completion = sub.add_parser(
+        "completion", help="print a shell completion script for bash, zsh or fish"
+    )
+    completion.add_argument(
+        "shell", choices=list(completion_mod.SHELLS), help="shell to generate for"
+    )
+
+    sub.add_parser("version", help="print the faraday version")
+
+    help_cmd = sub.add_parser("help", help="show help for a command, like git help")
+    help_cmd.add_argument(
+        "command_path",
+        nargs="*",
+        metavar="COMMAND",
+        help="command path; omit for the top-level help",
+    )
+
+    # One wiring pass, not a per-command copy: every registered command accepts
+    # the verbosity flags and its colour flags after its own name as well as
+    # before it. A command that keeps `--color` for its own argument takes
+    # `--color-mode` for the process colour policy.
+    if _shop_cli is not None:
+        _shop_cli.register(sub, _COMMANDS)
+    _restore_command_order(sub)
+
+    def wire(name: str, child: argparse.ArgumentParser) -> None:
+        _add_global_flags(child)
+        _add_color_flags(
+            child, flag="--color-mode" if name in color_mod.OWN_COLOR_COMMANDS else "--color"
+        )
+        # Nested commands (`site new`, `memory ...`) are commands too: the README
+        # promises -q/-v after any command's name, and only the first level worked.
+        for action in child._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for nested_name, nested in action.choices.items():
+                    wire(nested_name, nested)
+
+    for name, child in sub.choices.items():
+        wire(name, child)
+    return parser
+
+
+def cmd_help(cfg: dict, args: argparse.Namespace) -> int:
+    """Print the same bytes `<command> --help` prints, from the same parser."""
+    parser = build_parser()
+    target: argparse.ArgumentParser = parser
+    names = [str(name) for name in (getattr(args, "command_path", None) or [])]
+    for index, name in enumerate(names):
+        action = _subparser_action(target)
+        if action is None or name not in action.choices:
+            bad = " ".join(names[: index + 1])
+            print(
+                f"[faraday] unknown command {bad!r}; run 'faraday --help' to list commands",
+                file=sys.stderr,
+            )
+            return 2
+        target = action.choices[name]
+    sys.stdout.write(target.format_help())
+    return 0
+
+
+def cmd_version(cfg: dict, args: argparse.Namespace) -> int:
+    """One line, no config, no chatter: the version the package declares."""
+    print(f"faraday {__version__}")
+    return 0
+
+
+def cmd_completion(cfg: dict, args: argparse.Namespace) -> int:
+    """The script is the whole output: a redirect is the install step."""
+    print(completion_mod.render(args.shell, build_parser()), end="")
+    return 0
+
+
+def cmd_queue(cfg: dict, args: argparse.Namespace) -> int:
+    if args.execute or args.act:
+        result = worker_mod.run_tick(cfg)
+    elif args.tick:
+        result = work_queue_mod.tick(cfg, dry_run=True)
+    else:
+        focus = str(daemon_mod.load_state(cfg).get("focus") or "")
+        result = work_queue_mod.queue(cfg, goals_file=goals_mod.load(cfg), focus=focus)
+    print(json.dumps(result, indent=2))
+    return 0 if result["ok"] else 1
+
+
+def cmd_self_build(cfg: dict, args: argparse.Namespace) -> int:
+    """One unattended shift, or the backlog it would choose from."""
+    if args.backlog:
+        payload = self_build_mod.gaps_mod.scan(cfg, root=args.root)
+        print(json.dumps(payload, indent=2))
+        return 0
+    result = self_build_mod.run_shift(
+        cfg,
+        root=args.root,
+        hours=args.hours,
+        max_items=args.items,
+        dry_run=args.dry_run,
+        no_commit=args.no_commit,
+        do_preflight=not args.no_preflight,
+        base_ref=args.base,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_nightshift(cfg: dict, args: argparse.Namespace) -> int:
+    """The owner's switch and window into the no-commit planning pass."""
+    from . import units as units_mod
+
+    try:
+        specs = units_mod.load()
+    except units_mod.UnitError as exc:
+        print(
+            json.dumps(
+                {"ok": False, "reason": f"cannot read daemon declarations: {exc}"},
+                indent=2,
+            )
+        )
+        return 1
+    declared = True
+    try:
+        spec = units_mod.find(specs, "nightshift")
+    except units_mod.UnitError:
+        declared = False
+        spec = units_mod.parse_daemon(units_mod.DEFAULT_NIGHTSHIFT)
+
+    if args.action == "logs":
+        argv = [
+            "journalctl",
+            "--user",
+            "-u",
+            "faraday-nightshift.service",
+            "-n",
+            str(max(1, args.lines)),
+            "--no-pager",
+        ]
+        if args.follow:
+            argv.append("-f")
+        try:
+            completed = subprocess.run(argv, check=False)
+        except OSError as exc:
+            print(f"[faraday] cannot read the journal: {exc}", file=sys.stderr)
+            return 1
+        return completed.returncode
+
+    if args.action == "status":
+        if not declared:
+            result = {
+                "ok": True,
+                "declared": False,
+                "enabled": False,
+                "reason": "nightshift is not declared; `faraday nightshift on` adds it disabled-by-default then enables it",
+                "declaration": spec.as_dict(),
+            }
+            print(json.dumps(result, indent=2, default=str))
+            return 0
+        rows = units_mod.runtime([spec])
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "declared": True,
+                    "enabled": spec.enabled,
+                    "declaration": spec.as_dict(),
+                    "runtime": rows[0] if rows else None,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        return 0
+
+    enabled = args.action == "on"
+    specs = units_mod.ensure(specs, spec)
+    specs = units_mod.set_enabled(specs, "nightshift", enabled)
+    try:
+        path = units_mod.save(specs)
+    except (OSError, units_mod.UnitError) as exc:
+        print(f"[faraday] cannot save the declaration: {exc}", file=sys.stderr)
+        return 1
+    stopped = None
+    if not enabled:
+        # `apply` removes the manager link but intentionally leaves a running
+        # unit alone; an explicit off must also stop it.
+        stopped = units_mod.stop(spec)
+    try:
+        report = units_mod.apply(specs, reconcile=True, only={"nightshift"})
+    except (OSError, subprocess.SubprocessError, units_mod.UnitError) as exc:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "enabled": enabled,
+                    "stopped": stopped,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                },
+                indent=2,
+            )
+        )
+        return 1
+    result = {
+        "ok": not report.failed and (stopped is None or bool(stopped.get("ok"))),
+        "enabled": enabled,
+        "path": str(path),
+        "report": report.as_dict(),
+        "stopped": stopped,
+    }
+    if not result["ok"] and stopped is not None and not stopped.get("ok"):
+        result["reason"] = "nightshift declaration saved, but the running unit did not stop"
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result["ok"] else 1
+
+
+def cmd_daemon(cfg: dict, args: argparse.Namespace) -> int:
+    """The operator surface for the scheduler, and its service entry point."""
+    if getattr(args, "drift", False):
+        from . import units as units_mod
+
+        # `--drift` is the doctor: it answers the file question and the three
+        # only the manager can answer (enabled, running, failed).
+        result = units_mod.drift(units_mod.load(), check_manager=True)
+        print(json.dumps(result, indent=2, default=str))
+        return 0 if result.get("ok") else 1
+    if args.action == "status":
+        result = daemon_mod.status(cfg)
+    elif args.action == "doctor":
+        result = daemon_mod.doctor(cfg)
+    elif args.action == "pause":
+        result = daemon_mod.pause(cfg, args.duration)
+    elif args.action == "resume":
+        result = daemon_mod.resume(cfg)
+    else:
+        result = daemon_mod.run_loop(cfg, iterations=args.iterations)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_desktop(cfg: dict, args: argparse.Namespace) -> int:
+    """Look and act only inside a grant; the module refuses everything else."""
+    if args.action == "status":
+        result = desktop_mod.status(cfg)
+    elif args.action == "windows":
+        result = desktop_mod.windows(cfg)
+        if result.get("ok"):
+            result["focused_window"] = next(
+                (item for item in result["windows"] if item.get("focused")), None
+            )
+    elif args.action == "grant":
+        result = desktop_mod.grant(
+            cfg,
+            args.minutes,
+            args.reason,
+            actor=args.actor,
+            scopes=args.scope,
+            windows=args.allow_window,
+        )
+    elif args.action == "revoke":
+        result = desktop_mod.revoke(cfg, actor=args.actor)
+    elif args.action == "look":
+        region = None
+        if args.region:
+            try:
+                values = tuple(int(part) for part in args.region.split(","))
+            except ValueError:
+                print("[faraday] --region wants four numbers: x,y,w,h", file=sys.stderr)
+                return 2
+            if len(values) != 4:
+                print("[faraday] --region wants four numbers: x,y,w,h", file=sys.stderr)
+                return 2
+            region = values  # type: ignore[assignment]
+        result = desktop_mod.screenshot(cfg, path=args.path, region=region)
+    elif args.action == "click":
+        result = desktop_mod.click(cfg, args.x, args.y, button=args.button, count=args.count)
+    elif args.action == "type":
+        result = desktop_mod.type_text(cfg, args.text)
+    elif args.action == "key":
+        result = desktop_mod.key(cfg, args.combo)
+    elif args.action == "focus":
+        result = desktop_mod.focus(cfg, args.window)
+    elif args.action == "scroll":
+        result = desktop_mod.scroll(cfg, args.x, args.y, clicks=args.clicks)
+    elif args.action == "selftest":
+        # Real XTEST against a window this process creates, inside the live grant.
+        result = desktop_probe_mod.run_selftest(cfg, text=args.text or desktop_probe_mod.DEFAULT_TEXT)
+    else:
+        if not args.to:
+            print("[faraday] drag wants --to X Y", file=sys.stderr)
+            return 2
+        result = desktop_mod.drag(cfg, (args.x, args.y), (args.to[0], args.to[1]), button=args.button)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_goals(cfg: dict, args: argparse.Namespace) -> int:
+    """`--check` is the honest default: a typo is named, never acted on."""
+    if args.scaffold:
+        result = goals_mod.scaffold(cfg)
+    elif args.backup:
+        result = goals_mod.backup(cfg)
+    elif args.status:
+        result = goals_mod.status(cfg)
+    else:
+        loaded = goals_mod.load(cfg)
+        result = {"ok": loaded.ok, **loaded.as_dict()}
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def _write_result(path: str, payload: dict) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
+    os.replace(temporary, target)
+
+
+def cmd_sprint(cfg: dict, args: argparse.Namespace) -> int:
+    if args.job_file:
+        # The supervised child entry: one job in, one outcome out. The parent
+        # reads this file, so the unit cannot "succeed" by printing to a log.
+        try:
+            job = json.loads(Path(args.job_file).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[faraday] cannot read job file: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(job, dict):
+            print("[faraday] job file must contain one job object", file=sys.stderr)
+            return 2
+        result = sprint_mod.run_sprint(cfg, job)
+        if args.result:
+            _write_result(args.result, result)
+        print(json.dumps(result, indent=2, default=str))
+        return 0 if result.get("outcome") != "blocked" else 1
+
+    focus = str(daemon_mod.load_state(cfg).get("focus") or "")
+    plan = sprint_mod.candidate_jobs(cfg, focus=focus)
+    if args.dry_run or not args.next:
+        print(json.dumps(plan, indent=2, default=str))
+        return 0
+    job = plan.get("top")
+    if not job:
+        print(json.dumps({"ok": False, "reason": plan.get("reason") or "no eligible job"}, indent=2))
+        return 1
+    result = sprint_mod.run_supervised(cfg, job)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_watchman(cfg: dict, args: argparse.Namespace) -> int:
+    report = watchman_mod.sweep(cfg)
+    if not args.dry_run:
+        report["queued"] = watchman_mod.queue_owner(cfg, report)
+    print(json.dumps(report, indent=2, default=str))
+    if args.notify:
+        critical = int(report["counts"].get("critical") or 0)
+        text = (
+            f"Faraday watchman — {report['counts']['findings']} finding(s), "
+            f"{critical} critical, {report['counts']['unavailable']} check(s) unavailable."
+        )
+        notifier = build_notifier(cfg)
+        try:
+            notifier.send(text)
+        except NotifyError as exc:
+            print(f"[faraday] notify failed: {exc}", file=sys.stderr)
+    return 1 if int(report["counts"].get("critical") or 0) else 0
+
+
+def cmd_pulse(cfg: dict, args: argparse.Namespace) -> int:
+    payload = telemetry_mod.build(cfg, kind=args.kind)
+    if args.send and payload.get("text"):
+        payload["delivery"] = telemetry_mod.deliver(cfg, payload["text"], notifier=build_notifier(cfg))
+    print(json.dumps(payload, indent=2, default=str))
+    return 0
+
+
+def _agentic_benchmark(cfg: dict, args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from . import agent_bench
+    from . import paths as paths_mod
+
+    tasks = agent_bench.load_tasks()
+    if not args.run:
+        result = {
+            "ok": True,
+            "digest": agent_bench.digest(tasks),
+            "version": tasks.get("version"),
+            "tasks": [task["id"] for task in tasks["tasks"]],
+        }
+        print(json.dumps(result, indent=2))
+        return 0
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    root = paths_mod.subdir("bench") / f"agentic-{stamp}"
+    try:
+        report = agent_bench.run(cfg, tasks, work_root=root / "work", only=args.task)
+    except agent_bench.BenchError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    target = root / "report.json"
+    target.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report["saved"] = str(target)
+    print(json.dumps(report, indent=2, default=str))
+    return 0
+
+
+def cmd_benchmark(cfg: dict, args: argparse.Namespace) -> int:
+    if getattr(args, "agentic", False):
+        return _agentic_benchmark(cfg, args)
+    if args.compare:
+        before = json.loads(Path(args.compare[0]).read_text(encoding="utf-8"))
+        after = json.loads(Path(args.compare[1]).read_text(encoding="utf-8"))
+        result = benchmark_mod.compare(before, after)
+    else:
+        try:
+            frozen = benchmark_mod.load_tasks(benchmark_mod.tasks_path(cfg))
+        except (OSError, ValueError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        if not args.run and not args.answers:
+            result = {
+                "ok": True,
+                "digest": frozen["digest"],
+                "version": frozen["version"],
+                "frozen": frozen["frozen"],
+                "tasks": [task["id"] for task in frozen["tasks"]],
+            }
+        else:
+            answers = None
+            if args.answers:
+                answers = json.loads(Path(args.answers).read_text(encoding="utf-8"))
+            result = benchmark_mod.run(cfg, tasks=frozen, answers=answers)
+            result["saved"] = str(benchmark_mod.save(cfg, result))
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_probe(cfg: dict, args: argparse.Namespace) -> int:
+    """Measure one model on this card before the roster promises anything."""
+    from . import probe as probe_mod
+
+    think = None if args.think is None else args.think == "on"
+    try:
+        report = probe_mod.run(
+            cfg,
+            args.model,
+            context=int(args.context),
+            trials=int(args.trials),
+            think=think,
+            with_smoke=bool(args.smoke),
+            timeout=float(args.timeout),
+        )
+    except probe_mod.ProbeError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    report["saved"] = str(probe_mod.save(cfg, report, directory=args.out))
+    print(json.dumps(report, indent=2, default=str))
+    if args.markdown:
+        print("\n" + probe_mod.markdown(report))
+    return 0
+
+
+def cmd_mission(cfg: dict, args: argparse.Namespace) -> int:
+    """Conduct Freebuff; never commit, merge or push."""
+    result = conductor_mod.run_mission(
+        cfg,
+        root=args.root,
+        hours=args.hours,
+        max_turns=args.turns,
+        provider=args.provider,
+        dry_run=args.dry_run,
+        base_ref=args.base,
+        brief=args.brief,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_autonomy(cfg: dict, args: argparse.Namespace) -> int:
+    """What the worker did, most recent last. The answer to "what ran overnight"."""
+    path = work_queue_mod.journal_path(cfg)
+    lines = []
+    if path.is_file():
+        raw = path.read_text(encoding="utf-8").splitlines()[-max(1, args.tail) :]
+        for line in raw:
+            try:
+                lines.append(json.loads(line))
+            except json.JSONDecodeError:
+                lines.append({"unparsed": line})
+    summary = worker_mod.overnight(cfg, path=path)
+    print(json.dumps({"ok": True, "path": str(path), "summary": summary, "lines": lines}, indent=2))
+    return 0
+
+
+WORKBENCH_DEFAULT_URL = "http://127.0.0.1:8123/"
+
+
+def dashboard_url(cfg: dict, override: str | None = None) -> str:
+    """The web workbench URL: the site origin plus `/faraday/`."""
+    if override:
+        base = str(override).strip()
+    else:
+        base = str(config_mod.get(cfg, "operator", "site", "url", default="") or "").strip()
+    base = base or WORKBENCH_DEFAULT_URL
+    if not base.endswith("/"):
+        base += "/"
+    return base + "faraday/"
+
+
+def dashboard_answers(url: str, timeout: float = 3.0) -> tuple[bool, str]:
+    """Is the host that serves the workbench up?
+
+    A 401 or a login redirect means the site is answering and the owner
+    gate is doing its job, so those count as up. An unmeasured connection is
+    not a pass (AGENTS.md).
+    """
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return True, f"HTTP {response.status}"
+    except urllib.error.HTTPError as exc:
+        return exc.code < 500, f"HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        # A refused connection is a named refusal, not a traceback.
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
+    """Serve the workbench web app here, or start the Textual plane with --textual.
+
+    The default serves this repository's `web/workbench` bundle on loopback, so
+    the command does not depend on the site mount in another checkout.
+    `--url` keeps that mount as an alternative rather than a requirement.
+    """
+    if getattr(args, "textual", False):
+        from .dashboard import app as dashboard_app
+
+        return dashboard_app.run(cfg, resume_id=getattr(args, "resume", None))
+    no_open = bool(getattr(args, "no_open", False))
+    override = getattr(args, "url", None)
+    if override:
+        url = dashboard_url(cfg, override)
+        reachable, detail = dashboard_answers(url)
+        if not reachable:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "mount",
+                        "url": url,
+                        "reason": f"the workbench mount is not answering ({detail})",
+                        "hint": (
+                            "drop --url to serve this checkout on loopback, "
+                            "or use `faraday dashboard --textual`"
+                        ),
+                    },
+                    indent=2,
+                )
+            )
+            return 1
+        opened = False
+        if not no_open:
+            import webbrowser
+
+            opened = bool(webbrowser.open(url))
+        print(
+            json.dumps(
+                {"ok": True, "mode": "mount", "url": url, "opened": opened, "detail": detail},
+                indent=2,
+            ),
+            flush=True,
+        )
+        return 0 if opened or no_open else 1
+
+    from .workbench import host as host_mod
+
+    host = host_mod.WorkbenchHost(port=int(getattr(args, "port", 0) or 0))
+    try:
+        launch = host.start()
+    except host_mod.HostError as exc:
+        print(json.dumps({"ok": False, "mode": "local", "reason": str(exc)}, indent=2))
+        return 1
+    control = host.control_ready()
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "mode": "local",
+                "url": launch,
+                "url_plain": host.url(launch=False),
+                "control": control,
+                "stop": "Ctrl+C",
+            },
+            indent=2,
+        ),
+        flush=True,
+    )
+    if not all(control.values()):
+        print(
+            "[faraday] the control service is not reachable; the shell loads but its API refuses",
+            file=sys.stderr,
+            flush=True,
+        )
+    if not no_open:
+        import webbrowser
+
+        webbrowser.open(launch)
+    try:
+        host.wait()
+    except KeyboardInterrupt:
+        print("\n[faraday] workbench host stopped")
+    finally:
+        host.close()
+    return 0
+
+
+def cmd_control(cfg: dict, args: argparse.Namespace) -> int:
+    if args.install:
+        from .control import install as control_install
+
+        result = control_install.install(
+            cfg, dry_run=args.dry_run, socket_path=args.socket, token_path=args.token_file
+        )
+        print(json.dumps(result, indent=2, default=str))
+        return 0 if result.get("ok") else 1
+    from .control import server as control_server
+
+    return control_server.run(cfg, socket_path=args.socket, token_path=args.token_file)
+
+
+def cmd_eye(cfg: dict, args: argparse.Namespace) -> int:
+    return eye_run.run(cfg, args)
+
+
+def cmd_site(cfg: dict, args: argparse.Namespace) -> int:
+    from . import sites as sites_mod
+
+    del cfg
+    try:
+        if args.site_action == "list":
+            rows = sites_mod.load()
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                for row in rows or []:
+                    print(f"  {row['slug']:<24} {row['url']:<28} {row['path']}")
+                if not rows:
+                    print("[faraday] no sites yet: faraday site new \"Name\"")
+            return 0
+        if args.site_action == "remove":
+            removed = sites_mod.unregister(args.slug)
+            print(f"[faraday] {'stopped watching' if removed else 'no registered site'} {args.slug}")
+            return 0 if removed else 1
+        slug = sites_mod.slugify(args.name)
+        taken = {int(row.get("port") or 0) for row in sites_mod.load()}
+        port = args.port
+        if port is None:
+            port = next(candidate for candidate in range(8200, 9000) if candidate not in taken)
+        if not args.no_register:
+            sites_mod.check_available(args.name, port)
+        target = Path(args.dir).expanduser() if args.dir else Path.home() / "Sites" / slug
+        site = sites_mod.scaffold(args.name, target, port=port)
+        if not args.no_register:
+            sites_mod.register(site)
+    except sites_mod.SiteError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    print(f"[faraday] created {site['name']} in {site['path']}")
+    print(f"  run it:      cd {site['path']} && PORT={site['port']} node server/server.mjs")
+    print(f"  site:        {site['url']}")
+    print(f"  dashboard:   {site['dashboard_url']}  (loopback only)")
+    print("  host it:     mkdir -p ~/.config/systemd/user && "
+          f"cp {site['path']}/deploy/{site['unit']} ~/.config/systemd/user/ && "
+          f"systemctl --user daemon-reload && systemctl --user enable --now {site['unit']}")
+    if not args.no_register:
+        print("  watched by:  faraday check")
+    return 0
+
+
+def cmd_models(cfg: dict, args: argparse.Namespace) -> int:
+    from . import hardware, modelplan
+
+    del cfg
+    catalog = modelplan.load_catalog()
+    if args.models_action == "catalog":
+        print(modelplan.render_catalog(catalog))
+        return 0
+    plan = modelplan.recommend(hardware.detect(), catalog, context=max(2048, int(args.context)))
+    if args.json:
+        print(json.dumps(modelplan.as_dict(plan, catalog.updated), indent=2))
+    else:
+        print(modelplan.render(plan))
+    return 0
+
+
+def cmd_doctor(cfg: dict, args: argparse.Namespace) -> int:
+    from . import doctor
+    from . import paths
+    from .learn import should_offer, mark_offered
+
+    # Dispatched before the config loads so a missing or broken config is a
+    # reported failed check, not an exit before the doctor runs.
+    try:
+        cfg = config_mod.load(args.config)
+    except config_mod.ConfigError as exc:
+        cfg = {"_config_error": str(exc)}
+    report = doctor.run_doctor(cfg)
+    print(json.dumps(report, indent=2))
+    # stdout stays pure JSON, and only a person at a terminal gets the offer: a timer or CI run
+    # of the doctor must not use it up.
+    if sys.stderr.isatty() and should_offer(cfg, home=paths.home()):
+        print("[faraday] run `faraday learn` to capture what your assistants know about you", file=sys.stderr)
+        try:
+            mark_offered(paths.home())
+        except OSError:
+            pass  # read-only home: skip silently
+    return 0 if report["ok"] else 1
+
+
+def cmd_plugins(cfg: dict, args: argparse.Namespace) -> int:
+    from . import plugin_api
+
+    del args
+    registry = plugin_api.load_plugins(cfg)
+    print(
+        json.dumps(
+            {
+                "ok": all(r["ok"] for r in registry.report),
+                "loaded": [r for r in registry.report if r["ok"]],
+                "failed": [r for r in registry.report if not r["ok"]],
+                "commands": sorted(registry.commands),
+                "tools": sorted(registry.tools),
+                "jobs": sorted(registry.jobs),
+                "checks": sorted(registry.checks),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_ext(cfg: dict, args: argparse.Namespace) -> int:
+    from . import plugin_api
+
+    entry = plugin_api.load_plugins(cfg).commands.get(args.ext_command)
+    if entry is None:
+        print(f"[faraday] no plugin command {args.ext_command!r}; see `faraday plugins`", file=sys.stderr)
+        return 2
+    try:
+        return int(entry.handler(list(args.ext_args)) or 0)
+    except Exception as exc:  # noqa: BLE001 - a plugin's crash is one line, not a trace
+        print(f"[faraday] plugin command {entry.name!r} ({entry.plugin}) failed: {exc}", file=sys.stderr)
+        return 1
+
+
+def cmd_run(cfg: dict, args: argparse.Namespace) -> int:
+    from . import headless
+    from . import repl as repl_mod
+
+    prompt = repl_mod._read_stdin() if args.prompt == "-" else args.prompt
+    return headless.run_headless(
+        cfg,
+        prompt,
+        args.workspace,
+        agent=args.agent,
+        mode=args.mode,
+        approve=args.approve,
+        fmt=args.run_format,
+        timeout_s=args.timeout,
+        max_steps=args.max_steps,
+    )
+
+
+def cmd_repl(cfg: dict, args: argparse.Namespace) -> int:
+    from . import repl as repl_mod
+
+    if args.exec_line is not None and args.print_prompt is not None:
+        print("[faraday] use either --exec or -p, not both", file=sys.stderr)
+        return 2
+    line = args.print_prompt if args.print_prompt is not None else args.exec_line
+    if args.exec_format != "text" and line is None:
+        print("[faraday] --format needs --exec or -p", file=sys.stderr)
+        return 2
+    return repl_mod.run(
+        cfg,
+        exec_line=line,
+        exec_format=args.exec_format,
+        provider=args.provider or "",
+        cwd=args.cwd,
+        no_tui=args.no_tui,
+        resume_id=args.resume,
+        fork=args.fork,
+        mode=args.mode,
+        perms=args.perms,
+        allow=args.allow,
+        deny=args.deny,
+        backdrop=args.backdrop,
+        transparent=True if args.transparent is None else args.transparent,
+    )
+
+
+def cmd_units(cfg: dict, args: argparse.Namespace) -> int:
+    """daemons.json is the declaration; the units are rendered from it."""
+    from . import units as units_mod
+
+    if args.action == "sync-site":
+        result = units_mod.sync_site(
+            cfg,
+            dry_run=not args.apply or args.dry_run,
+            daemons_path=args.file,
+            run=not args.dry_run,
+        )
+        print(json.dumps(result, indent=2, default=str))
+        return 0 if result.get("ok", True) else 1
+    if args.action == "seed":
+        result = units_mod.seed(overwrite=args.force)
+    else:
+        specs = units_mod.load()
+        if args.action == "list":
+            result = {"ok": True, "daemons": [spec.as_dict() for spec in specs]}
+        elif args.action == "drift":
+            # The operator command is the honest one: compare the declaration,
+            # the manager, and the units this checkout ships. `--files-only`
+            # keeps the old cheap mode for a script that has no user bus.
+            result = units_mod.drift(
+                specs,
+                check_manager=not args.files_only,
+                check_shipped=not args.files_only,
+            )
+        elif args.action == "apply":
+            report = units_mod.apply(specs, run=not args.dry_run, reconcile=args.reconcile)
+            # A failed enable/start/restart is not a successful apply.
+            result = {"ok": not report.failed, **report.as_dict()}
+        else:
+            if not args.file:
+                print("[faraday] upsert needs --file <daemon.json>", file=sys.stderr)
+                return 2
+            payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            spec = units_mod.parse_daemon(payload)
+            units_mod.save(units_mod.upsert(specs, spec))
+            result = {"ok": True, "daemon": spec.name, "path": str(units_mod.paths.daemons_file())}
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok", True) else 1
+
+
+def cmd_auth(cfg: dict, args: argparse.Namespace) -> int:
+    if args.status:
+        result = authwatch_mod.status(cfg)
+    else:
+        result = authwatch_mod.run(cfg, notifier=build_notifier(cfg), notify=args.notify)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_weekly(cfg: dict, args: argparse.Namespace) -> int:
+    from . import weekly as weekly_mod
+
+    # The default is a read-only report. A pass that can unload the owner's
+    # resident model is an explicit `--live`, not something a bare command does.
+    if args.force and not args.live:
+        result: dict = {
+            "ok": False,
+            "reason": "--force applies only with --live; the default weekly command is read-only",
+        }
+    elif args.status or not (args.dry_run or args.live):
+        result = weekly_mod.status(cfg)
+        result["mode"] = "read-only"
+        result["next"] = "pass --live to run the pass, or --dry-run to inspect it"
+    elif args.dry_run:
+        result = weekly_mod.run(cfg, dry_run=True, force=args.force)
+    else:
+        result = weekly_mod.run(cfg, live=True, force=args.force)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_drive(cfg: dict, args: argparse.Namespace) -> int:
+    from . import drive as drive_mod
+
+    if args.action == "begin":
+        result = drive_mod.begin(
+            cfg, goal=args.goal, minutes=args.minutes, steps=args.steps
+        )
+    else:
+        result = drive_mod.action(cfg, args.action, reason=args.reason)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_actions(cfg: dict, args: argparse.Namespace) -> int:
+    from . import playbooks as playbooks_mod
+
+    if args.name:
+        book = playbooks_mod.find(args.cwd or ".", args.name)
+        result = {"ok": book is not None, "playbook": book.as_dict() if book else None}
+    else:
+        found = playbooks_mod.discover(args.cwd or ".")
+        result = {
+            "ok": found.get("ok"),
+            "path": found.get("path"),
+            "playbooks": [book.as_dict() for book in found.get("books") or []],
+            "reason": found.get("reason"),
+        }
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_cadence(cfg: dict, args: argparse.Namespace) -> int:
+    """Inspect or steer the autonomous loop without opening the dashboard."""
+    from . import autonomy as autonomy_mod
+    from . import daemon as daemon_mod
+
+    if args.action == "status":
+        result = autonomy_mod.status(cfg)
+        result["paused"] = bool(daemon_mod.is_paused(cfg))
+    elif args.action == "pause":
+        result = daemon_mod.pause(cfg, args.duration)
+    elif args.action == "resume":
+        result = daemon_mod.resume(cfg)
+    elif args.action == "focus":
+        facet = str(args.facet or "").strip().lower()
+        if facet and facet not in autonomy_mod.FACETS:
+            print(f"[faraday] unknown facet {facet!r}", file=sys.stderr)
+            return 2
+        state = daemon_mod.load_state(cfg)
+        state["focus"] = facet
+        daemon_mod.save_state(cfg, state)
+        result = {"ok": True, "focus": facet}
+    else:
+        from . import sprint as sprint_mod
+
+        result = sprint_mod.maybe_run(cfg, daemon_mod.load_state(cfg), blocking=False)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok", True) else 1
+
+
+def _node_files(directory: Path) -> list[dict[str, str]]:
+    """Every regular file under a site directory, text or base64."""
+    from .node import agent as agent_mod
+
+    if not directory.is_dir():
+        raise SystemExit(f"[faraday] {directory} is not a directory")
+    files: list[dict[str, str]] = []
+    total = 0
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(directory).as_posix()
+        data = path.read_bytes()
+        if len(data) > agent_mod.MAX_FILE_BYTES:
+            raise SystemExit(f"[faraday] {relative} is larger than a deploy may carry")
+        total += len(data)
+        if total > agent_mod.MAX_TOTAL_BYTES:
+            raise SystemExit("[faraday] this site is larger than a deploy may carry")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            files.append({"path": relative, "base64": base64.b64encode(data).decode("ascii")})
+        else:
+            files.append({"path": relative, "text": text})
+    if not files:
+        raise SystemExit(f"[faraday] {directory} has no files to deploy")
+    return files
+
+
+NODE_TOKEN_ENV = "FARADAY_NODE_TOKEN"
+
+
+def _node_token_arg(args: argparse.Namespace) -> str:
+    """A token the caller supplied: --token-file, then the environment, then argv.
+
+    Argv still works so old scripts do not break, but it leaves the secret in
+    shell history and in `ps`, so it warns.
+    """
+    token_file = str(getattr(args, "token_file", "") or "")
+    if token_file:
+        try:
+            return Path(token_file).expanduser().read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise SystemExit(f"[faraday] cannot read --token-file {token_file}: {exc}") from exc
+    from_env = os.environ.get(NODE_TOKEN_ENV, "").strip()
+    if from_env:
+        return from_env
+    argv_token = str(getattr(args, "token", "") or "")
+    if argv_token:
+        print(
+            "[faraday] warning: --token on the command line lands in shell history and ps; "
+            f"use --token-file or {NODE_TOKEN_ENV} instead",
+            file=sys.stderr,
+        )
+    return argv_token
+
+
+def _node_client(args: argparse.Namespace):
+    from .node import hub as hub_mod
+    from .node import identity as node_identity
+
+    # A joined node remembers its hub and token, so no flag has to be retyped there.
+    joined = node_identity.load_node_config()
+    base = str(
+        args.hub
+        or os.environ.get("FARADAY_NODE_HUB")
+        or joined.get("hub")
+        or "http://127.0.0.1:8788"
+    )
+    # A joined node's token belongs to its hub; a token file in the same home is
+    # the hub-side secret and must not shadow it.
+    token = _node_token_arg(args) or str(joined.get("token") or "") or node_identity.read_token()
+    if not token:
+        raise SystemExit("[faraday] no node token: run `faraday node token` on the hub first")
+    return hub_mod.HubClient(base, token)
+
+
+def _node_target(client, args: argparse.Namespace) -> str:
+    wanted = str(getattr(args, "node", "") or "").strip().lower()
+    if wanted:
+        return wanted
+    names = [row.get("name") for row in client.nodes() if row.get("name")]
+    if len(names) == 1:
+        return str(names[0])
+    raise SystemExit(
+        "[faraday] choose a node with --node; connected: " + (", ".join(names) or "none")
+    )
+
+
+def cmd_node(cfg: dict, args: argparse.Namespace) -> int:
+    """Install-side of a second machine: token, listen, join, serve, and work."""
+    from .node import agent as agent_mod
+    from .node import hub as hub_mod
+    from .node import identity as node_identity
+
+    action = args.action
+    if action == "token":
+        token = node_identity.ensure_token(rotate=bool(args.rotate))
+        print(json.dumps({"ok": True, "token": token, "path": str(node_identity.token_path())}, indent=2))
+        return 0
+
+    if action == "issue":
+        name = node_identity.clean_name(args.name)
+        if not name:
+            print("[faraday] --name <node> is required", file=sys.stderr)
+            return 2
+        token = node_identity.issue_node_token(name)
+        print(json.dumps({"ok": True, "node_id": name, "token": token}, indent=2))
+        return 0
+
+    if action == "listen":
+        # Loopback unless the owner names an interface: the hub is plain HTTP.
+        host = str(args.host or "127.0.0.1")
+        port = int(args.port or node_identity.DEFAULT_PORT)
+        server = hub_mod.HubServer(host=host, port=port)
+        try:
+            bound_host, bound_port = server.start()
+        except OSError as exc:
+            print(f"[faraday] cannot listen on {host}:{port} ({exc})", file=sys.stderr)
+            return 1
+        print(
+            f"[faraday] node hub listening on {bound_host}:{bound_port}\n"
+            f"  addresses: {', '.join(node_identity.urls_for(bound_port))}\n"
+            f"  token:     {node_identity.token_path()} (owner token; stays on this machine)\n"
+            "  on the Mac: faraday node join --hub <address> --name mac   (prompts for the token;\n"
+            "             it is exchanged for a token that can only act as that node)\n"
+            "             faraday node serve\n"
+            "  a node on another machine needs --host <tailscale or LAN address> here",
+            flush=True,
+        )
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\n[faraday] node hub stopped", flush=True)
+        finally:
+            server.close()
+        return 0
+
+    if action == "join":
+        if not args.hub:
+            print("[faraday] --hub is required, for example http://192.168.1.20:8788", file=sys.stderr)
+            return 2
+        token = _node_token_arg(args)
+        if not token:
+            import getpass
+
+            token = getpass.getpass("faraday node token: ").strip()
+        if not token:
+            print("[faraday] a node needs the hub token", file=sys.stderr)
+            return 2
+        name = node_identity.clean_name(args.name, node_identity.default_node_name())
+        hub_url = str(args.hub).rstrip("/")
+        # The owner token is exchanged for one that can only act as this node,
+        # so the token that can enqueue deploys never lands on the node's disk.
+        client = hub_mod.HubClient(hub_url, token)
+        try:
+            node_token = str(client.issue(name).get("token") or "")
+        except hub_mod.HubError as exc:
+            if getattr(exc, "status", None) != 403:
+                print(
+                    f"[faraday] cannot reach the hub to exchange the token ({exc}); nothing saved. "
+                    "Re-run join when `faraday node listen` is up.",
+                    file=sys.stderr,
+                )
+                return 1
+            # Not the owner token: accept it only if it was issued for this node.
+            try:
+                who = client.whoami()
+            except hub_mod.HubError as whoami_exc:
+                print(f"[faraday] the hub refused the token: {whoami_exc}", file=sys.stderr)
+                return 1
+            if who.get("role") != "node" or who.get("node_id") != name:
+                print(
+                    f"[faraday] that token was issued for node {who.get('node_id')!r}, not {name!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            node_token = token
+        if not node_token:
+            print("[faraday] the hub did not issue a node token", file=sys.stderr)
+            return 1
+        record = {
+            "hub": hub_url,
+            "token": node_token,
+            "name": name,
+            "joined_at": node_identity.now(),
+        }
+        target = node_identity.save_node_config(record)
+        reachable = True
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "name": name,
+                    "hub": record["hub"],
+                    "config": str(target),
+                    "hub_reachable": reachable,
+                    "next": "faraday node serve",
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if action == "serve":
+        stored = node_identity.load_node_config()
+        hub_url = str(args.hub or stored.get("hub") or os.environ.get("FARADAY_NODE_HUB") or "")
+        token = _node_token_arg(args) or str(stored.get("token") or "") or node_identity.read_token()
+        name = str(args.name or stored.get("name") or "")
+        if not hub_url or not token:
+            print(
+                "[faraday] no hub yet: run `faraday node join --hub <url>` first",
+                file=sys.stderr,
+            )
+            return 2
+        node = agent_mod.Agent(hub_url, token, name=name or None)
+        try:
+            record = node.register()
+        except Exception as exc:  # noqa: BLE001 - the loop retries after this
+            print(f"[faraday] the hub is not reachable yet ({exc}); retrying in the loop", file=sys.stderr)
+            record = {}
+        print(
+            f"[faraday] node {node.name} → {hub_url}\n"
+            f"  platform {platform.system()} {platform.machine()} · python {platform.python_version()}\n"
+            "  Ctrl+C stops serving; sites keep running until `faraday node stop`",
+            flush=True,
+        )
+        if record:
+            print(json.dumps(record.get("node") or record, indent=2), flush=True)
+        if args.once:
+            try:
+                if node.registered is None:
+                    node.register()
+                node.poll_once()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[faraday] {exc}", file=sys.stderr)
+                return 1
+            return 0
+        try:
+            node.run(on_error=lambda message: print(f"[faraday] {message}", file=sys.stderr))
+        except KeyboardInterrupt:
+            print("\n[faraday] node stopped", flush=True)
+        return 0
+
+    # Argument mistakes answer before any network call does.
+    if action == "deploy" and not args.site:
+        print("[faraday] --site <directory> is required", file=sys.stderr)
+        return 2
+    if action == "stop" and not args.name:
+        print("[faraday] --name <site> is required", file=sys.stderr)
+        return 2
+
+    client = _node_client(args)
+    try:
+        if action == "list":
+            try:
+                rows = client.nodes()
+            except hub_mod.HubError as exc:
+                rows = list(node_identity.load_registry().get("nodes", {}).values())
+                print(f"[faraday] the hub is not answering ({exc}); showing the last registry", file=sys.stderr)
+            print(json.dumps({"ok": True, "nodes": rows}, indent=2, default=str))
+            return 0
+        target = _node_target(client, args)
+        if action == "ping":
+            result = client.run(target, "ping", timeout=float(args.wait))
+        elif action == "sites":
+            result = client.run(target, "sites", timeout=float(args.wait))
+        elif action == "deploy":
+            directory = Path(args.site).expanduser().resolve()
+            site_name = node_identity.clean_name(args.name, directory.name)
+            files = _node_files(directory)
+            result = client.run(
+                target,
+                "deploy",
+                {"site": site_name, "files": files, "bind": args.bind},
+                timeout=max(float(args.wait), 120.0),
+            )
+            result["site"] = result.get("site") or site_name
+        else:  # stop
+            result = client.run(target, "stop", {"site": args.name}, timeout=float(args.wait))
+        print(json.dumps({"ok": True, "node": target, **result}, indent=2, default=str))
+        return 0
+    except (hub_mod.HubError, agent_mod.NodeError) as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+
+
+def cmd_connectors(cfg: dict, args: argparse.Namespace) -> int:
+    from . import connectors as connectors_mod
+
+    if args.action == "install":
+        result = connectors_mod.install(args.id)
+    else:
+        result = {"ok": True, "rows": connectors_mod.rows()}
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_skills(cfg: dict, args: argparse.Namespace) -> int:
+    from . import paths as paths_mod
+    from . import skills as skills_mod
+
+    if args.action == "show":
+        skill = skills_mod.find(cfg, args.name)
+        if skill is None:
+            print(f"[faraday] no skill {args.name!r}", file=sys.stderr)
+            return 2
+        result = skill.as_dict(body=True)
+    elif args.action == "search":
+        query = args.query or args.name
+        result = {"ok": True, "query": query, "rows": [s.as_dict() for s in skills_mod.search(cfg, query)]}
+    elif args.action == "import":
+        result = skills_mod.import_tree(
+            args.source, args.dest or str(paths_mod.skills_dir()), overwrite=args.overwrite
+        )
+    else:
+        report = skills_mod.report(cfg)
+        report["rows"] = [s.as_dict() for s in skills_mod.list_skills(cfg)]
+        result = {"ok": True, **report}
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok", True) else 1
+
+
+_COMMANDS = {
+    "dashboard": cmd_dashboard,
+    "cadence": cmd_cadence,
+    "connectors": cmd_connectors,
+    "node": cmd_node,
+    "skills": cmd_skills,
+    "control": cmd_control,
+    "repl": cmd_repl,
+    "run": cmd_run,
+    "plugins": cmd_plugins,
+    "doctor": cmd_doctor,
+    "models": cmd_models,
+    "site": cmd_site,
+    "ext": cmd_ext,
+    "eye": cmd_eye,
+    "units": cmd_units,
+    "auth": cmd_auth,
+    "weekly": cmd_weekly,
+    "drive": cmd_drive,
+    "actions": cmd_actions,
+    "check": cmd_check,
+    "supervise": cmd_supervise,
+    "notify-test": cmd_notify_test,
+    "brief": cmd_brief,
+    "backup": cmd_backup,
+    "agents": cmd_agents,
+    "refresh": cmd_refresh,
+    "reflect": cmd_reflect,
+    "memory": cmd_memory,
+    "learn": cmd_learn,
+    "offload": cmd_offload,
+    "needs-owner": cmd_needs_owner,
+    "telegram": cmd_telegram,
+    "queue": cmd_queue,
+    "self-build": cmd_self_build,
+    "nightshift": cmd_nightshift,
+    "mission": cmd_mission,
+    "autonomy": cmd_autonomy,
+    "daemon": cmd_daemon,
+    "goals": cmd_goals,
+    "sprint": cmd_sprint,
+    "watchman": cmd_watchman,
+    "pulse": cmd_pulse,
+    "benchmark": cmd_benchmark,
+    "probe": cmd_probe,
+    "desktop": cmd_desktop,
+    "completion": cmd_completion,
+    "version": cmd_version,
+    "help": cmd_help,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv_list = list(sys.argv[1:] if argv is None else argv)
+    # Settle colour before argparse can print help, and before --help exits.
+    color_mod.configure(*color_mod.from_argv(argv_list))
+    args = build_parser().parse_args(argv_list)
+    verbosity_mod.configure(args.quiet, args.verbose)
+    verbosity_mod.detail(
+        f"[faraday] command={args.command} color={color_mod.mode()} "
+        f"config={args.config or 'default'}"
+    )
+    if args.command in ("version", "completion", "help", "doctor", "models"):
+        # Packaging metadata, the parser's own scripts and its help are not
+        # operator duties: none reads config or secrets, so an installed copy
+        # answers anywhere.
+        return _COMMANDS[args.command]({}, args)
+    try:
+        cfg = config_mod.load(args.config)
+    except config_mod.ConfigError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    return _COMMANDS[args.command](cfg, args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

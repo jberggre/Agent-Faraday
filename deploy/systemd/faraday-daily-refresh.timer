@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Faraday daily refresh at 02:30 Etc/GMT+7
+
+[Timer]
+# this timer schedules this ahead of the 06:00 morning digest
+# (build spec section 7 says 06:00;  a recorded decision records the delta).
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+AccuracySec=1min
+Unit=faraday-daily-refresh.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,162 @@
+# The models `faraday models suggest` can recommend, and the evidence for each.
+#
+# `measured` entries were run on the stated card (docs/MODEL-ROSTER.md); `claimed`
+# entries come from the Ollama library and model cards and have NOT been run by
+# Faraday: verify them with `faraday probe --model <id>` before relying on them.
+# `quality` is an editorial rank within a role (higher is better), not a score.
+# `context_gb_32k` is the context-memory cost at 32k tokens; sizes are Q4 downloads.
+# Add your own models in ~/.faraday/model_catalog.yaml (same format; an id there
+# replaces the shipped entry).
+version: 1
+updated: "2026-11-26"
+
+roles:
+  worker: "agentic coding and tool use: the model that does the work"
+  router: "fast routing and structured JSON, used on every message"
+  reasoner: "slow, careful review and design thinking"
+  vision: "reads screenshots and photos"
+  embedder: "text embeddings for memory search"
+
+# What to use when no local model fits a role, or when a stronger one is wanted.
+# Faraday never stores a key; `faraday auth` shows what is configured.
+hosted:
+  worker:
+    - {provider: "Anthropic Claude", needs: "an Anthropic API key (ANTHROPIC_API_KEY) with a monthly spend cap set in Faraday", setup: "faraday auth"}
+    - {provider: "Google Gemini", needs: "a Google account login through the Gemini CLI, or an AI Studio key", setup: "faraday auth"}
+    - {provider: "GitHub Copilot", needs: "a GitHub Copilot subscription and `copilot` login", setup: "faraday auth"}
+  router:
+    - {provider: "Google Gemini", needs: "a Google account login through the Gemini CLI, or an AI Studio key", setup: "faraday auth"}
+  reasoner:
+    - {provider: "Anthropic Claude", needs: "an Anthropic API key (ANTHROPIC_API_KEY)", setup: "faraday auth"}
+  vision:
+    - {provider: "Google Gemini", needs: "a Google account login through the Gemini CLI, or an AI Studio key", setup: "faraday auth"}
+  embedder:
+    - {provider: "an OpenAI-compatible embeddings endpoint", needs: "a base URL and key", setup: "faraday auth"}
+
+models:
+  - id: "qwen3.6:35b-a3b"
+    roles: {worker: 90}
+    weights_gb: 22
+    context_gb_32k: 1.5
+    moe: true
+    tools: true
+    license: "Apache-2.0"
+    measured_fit: {card_vram_mb: 16376, context: 65536, gpu_pct: 98}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "config/config.yaml models.roster.builder", note: "98% on the GPU at 64k context; passed the agentic benchmark tasks"}
+
+  - id: "gemma4:26b-a4b"
+    roles: {vision: 85, worker: 60}
+    weights_gb: 18
+    context_gb_32k: 2.5
+    moe: true
+    tools: true
+    vision: true
+    license: "see model card"
+    measured_fit: {card_vram_mb: 16376, context: 32768, gpu_pct: 82}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "docs/MODEL-ROSTER.md", note: "JSON 10/10, tools 5/5, 82% GPU / 18% CPU at 32k; cold load 24.6 s"}
+
+  - id: "gpt-oss:20b"
+    roles: {router: 80, worker: 40}
+    weights_gb: 13
+    context_gb_32k: 0.4
+    moe: true
+    tools: true
+    license: "Apache-2.0"
+    measured_fit: {card_vram_mb: 16376, context: 32768, gpu_pct: 91}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "docs/MODEL-ROSTER.md", note: "JSON 6/6, tools 3/3, 91% GPU at 32k; coding strength not measured and reported weak by independent harnesses"}
+
+  - id: "gemma4:12b"
+    roles: {router: 55}
+    weights_gb: 8
+    context_gb_32k: 2.0
+    moe: false
+    tools: true
+    license: "see model card"
+    measured_fit: {card_vram_mb: 16376, context: 32768, gpu_pct: 100}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "docs/MODEL-ROSTER.md", note: "10.9 GB at 32k; JSON 5/10 (picks the wrong owner), tools 5/5"}
+
+  - id: "deepseek-r1:14b"
+    roles: {reasoner: 60}
+    weights_gb: 9
+    context_gb_32k: 4.0
+    moe: false
+    tools: false
+    license: "MIT"
+    evidence: {status: claimed, source: "Ollama library", note: "used as the architect in this repo's roster; no tool calling, so it cannot be a worker"}
+
+  - id: "nomic-embed-text"
+    roles: {embedder: 80}
+    weights_gb: 0.27
+    context_gb_32k: 0.0
+    moe: false
+    tools: false
+    license: "Apache-2.0"
+    measured_fit: {card_vram_mb: 16376, context: 8192, gpu_pct: 100}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "config/config.yaml models.roster.embedder", note: "the embedder this repo runs"}
+
+  # Smaller and larger tiers. Sizes and tags are from the Ollama library at the time
+  # of writing and have not been run by Faraday.
+  - id: "qwen3:30b-a3b"
+    roles: {worker: 75}
+    weights_gb: 19
+    context_gb_32k: 3.1
+    moe: true
+    tools: true
+    license: "Apache-2.0"
+    evidence: {status: claimed, source: "Ollama library", note: "mixture of experts; spills to RAM below about 24 GB of VRAM"}
+
+  - id: "qwen3:14b"
+    roles: {worker: 65}
+    weights_gb: 9.3
+    context_gb_32k: 5.2
+    moe: false
+    tools: true
+    license: "Apache-2.0"
+    evidence: {status: claimed, source: "Ollama library", note: "dense; needs about 16 GB of VRAM for a long context"}
+
+  - id: "qwen3:8b"
+    roles: {worker: 55, router: 50}
+    weights_gb: 5.2
+    context_gb_32k: 4.8
+    moe: false
+    tools: true
+    license: "Apache-2.0"
+    evidence: {status: claimed, source: "Ollama library", note: "the usual pick for an 8 GB card; expect weaker agentic coding"}
+
+  - id: "qwen3:4b"
+    roles: {worker: 40, router: 45}
+    weights_gb: 2.6
+    context_gb_32k: 4.8
+    moe: false
+    tools: true
+    license: "Apache-2.0"
+    evidence: {status: claimed, source: "Ollama library", note: "for small machines; use a hosted worker for real coding"}
+
+  - id: "llama3.2:3b"
+    roles: {router: 35}
+    weights_gb: 2.0
+    context_gb_32k: 3.5
+    moe: false
+    tools: true
+    license: "Llama 3.2 Community"
+    evidence: {status: claimed, source: "Ollama library", note: "a minimal router; JSON reliability unmeasured"}
+
+  - id: "gemma3:12b"
+    roles: {vision: 60}
+    weights_gb: 8.1
+    context_gb_32k: 3.0
+    moe: false
+    tools: false
+    vision: true
+    license: "see model card"
+    evidence: {status: claimed, source: "Ollama library", note: "reads images; no tool calling"}
+
+  - id: "gemma3:4b"
+    roles: {vision: 40}
+    weights_gb: 3.3
+    context_gb_32k: 2.0
+    moe: false
+    tools: false
+    vision: true
+    license: "see model card"
+    evidence: {status: claimed, source: "Ollama library", note: "small vision model for 8 GB machines"}

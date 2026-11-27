@@ -1,0 +1,19 @@
+# Faraday runs on a Linux hub but is edited on Windows workstations.
+# Keep every tracked text file LF so scripts from a fresh clone stay executable
+# and `bash -n` does not choke on a CRLF shebang.
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.json  text eol=lf
+
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.stl   binary
+*.3mf   binary
+*.db    binary

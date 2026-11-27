@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Faraday state backup daily at 03:15 Etc/GMT+7
+
+[Timer]
+# After the 02:30 refresh has checkpointed the databases, and before the
+# 06:00 morning digest, so the day starts with a verified copy on disk.
+OnCalendar=*-*-* 03:15:00
+Persistent=true
+AccuracySec=1min
+Unit=faraday-backup.service
+
+[Install]
+WantedBy=timers.target

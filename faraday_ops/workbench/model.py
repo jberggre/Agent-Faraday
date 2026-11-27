@@ -1,0 +1,588 @@
+"""The workbench model boundary.
+
+The runtime never calls Ollama directly. It receives one object with a single
+``chat`` method; the real adapter streams from the configured local endpoint,
+and tests inject a scripted implementation. A missing host or model is a named
+configuration error, not a process crash.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from .. import config as config_mod
+
+DEFAULT_HOST = "http://127.0.0.1:11434"
+DEFAULT_TIMEOUT_S = 120.0
+# One call's wall-clock cap. The socket timeout only fires on silence, so a model
+# that streams reasoning tokens for ten minutes never trips it (measured
+# 2026-11-26: a read-only review run sat in one call until it was cancelled).
+DEFAULT_CALL_S = 300.0
+
+
+def _call_deadline(cfg: dict[str, Any]) -> float:
+    section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
+    try:
+        seconds = float(section.get("model_call_s") or DEFAULT_CALL_S)
+    except (TypeError, ValueError):
+        seconds = DEFAULT_CALL_S
+    return time.monotonic() + max(5.0, seconds)
+
+
+def _check_deadline(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise ModelError(
+            "the model call ran past its wall-clock cap (workbench.runtime.model_call_s); "
+            "it was still generating without finishing a reply"
+        )
+
+
+class ModelError(RuntimeError):
+    """The model is unconfigured, unreachable, or returned an invalid stream."""
+
+
+class ModelUnavailable(ModelError):
+    """The endpoint could not be reached at all (refused, timed out, DNS).
+
+    Only this falls through to a fallback provider: an error the provider
+    returned (bad request, missing model, out of memory) says something about
+    the request, and must not silently send the same context elsewhere.
+    """
+
+
+def _transport_error(exc: BaseException, what: str) -> ModelError:
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            detail = exc.read(2000).decode("utf-8", "replace").strip()
+        except (OSError, ValueError):
+            detail = ""
+        return ModelError(f"{what} returned HTTP {exc.code}: {detail or exc.reason}")
+    return ModelUnavailable(f"{what} is unreachable: {exc}")
+
+
+class ModelCancelled(ModelError):
+    """The owner cancelled the run while the model was working."""
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    text: str = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    usage: dict[str, int] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"text": self.text, "tool_calls": self.tool_calls, "usage": self.usage}
+
+
+class FakeModel:
+    """A deterministic model used by the runtime tests and local demos."""
+
+    def __init__(self, responses: list[ModelReply] | None = None) -> None:
+        self.responses = list(responses or [])
+        self.calls: list[dict[str, Any]] = []
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        on_delta: Callable[[str], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> ModelReply:
+        self.calls.append({"messages": messages, "tools": tools})
+        if should_cancel is not None and should_cancel():
+            raise ModelCancelled("run cancelled before the model reply")
+        if not self.responses:
+            raise ModelError("fake model has no scripted reply left")
+        reply = self.responses.pop(0)
+        if reply.text and on_delta is not None:
+            on_delta(reply.text)
+        return reply
+
+
+def _ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copy messages with Ollama's object-form tool arguments.
+
+    The runtime keeps the canonical OpenAI shape (JSON-string arguments).
+    Ollama validates the same field as an object and returns HTTP 400 for a
+    string, so the conversion belongs in this adapter.
+    """
+    normalized: list[dict[str, Any]] = []
+    for message in messages:
+        if isinstance(message, dict) and message.get("images"):
+            # Ollama wants bare base64 strings, not {mime, b64} objects.
+            message = {**message, "images": [i["b64"] for i in message["images"]]}
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
+        if not isinstance(calls, list):
+            normalized.append(message)
+            continue
+        converted: list[Any] = []
+        for call in calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(function, dict):
+                converted.append(call)
+                continue
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError:
+                    arguments = {}
+            if not isinstance(arguments, dict):
+                arguments = {}
+            converted.append({**call, "function": {**function, "arguments": arguments}})
+        normalized.append({**message, "tool_calls": converted})
+    return normalized
+
+
+def _tool_calls(raw: Any) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return calls
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        function = (
+            entry.get("function") if isinstance(entry.get("function"), dict) else entry
+        )
+        name = str(function.get("name") or "").strip()
+        if not name:
+            continue
+        arguments = function.get("arguments", {})
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                arguments = {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        calls.append({"name": name, "arguments": arguments})
+    return calls
+
+
+class OllamaModel:
+    """Streaming ``/api/chat`` adapter for the configured local Ollama host."""
+
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        agent: str = "builder",
+        *,
+        host: str | None = None,
+        model: str | None = None,
+        timeout_s: float | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.agent = agent
+        self.host = str(
+            host
+            or config_mod.get(cfg, "models", "local_ollama_host", default=DEFAULT_HOST)
+            or DEFAULT_HOST
+        ).rstrip("/")
+        self.model = str(
+            model
+            or config_mod.get(cfg, "workbench", "runtime", "model", default="")
+            or config_mod.get(cfg, "models", "roster", agent, "model", default="")
+            or ""
+        ).strip()
+        configured_timeout = config_mod.get(
+            cfg, "workbench", "runtime", "model_timeout_s", default=None
+        )
+        self.timeout_s = max(
+            1.0, float(timeout_s or configured_timeout or DEFAULT_TIMEOUT_S)
+        )
+        if not self.host.startswith(("http://", "https://")):
+            raise ModelError("models.local_ollama_host must be an http(s) URL")
+        if not self.model or self.model.lower() == "none":
+            raise ModelError(f"no model is configured for agent {agent!r}")
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        on_delta: Callable[[str], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> ModelReply:
+        if should_cancel is not None and should_cancel():
+            raise ModelCancelled("run cancelled before the model request")
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "stream": True,
+            "messages": _ollama_messages(messages),
+            "options": {
+                "temperature": float(
+                    config_mod.get(
+                        self.cfg,
+                        "models",
+                        "roster",
+                        self.agent,
+                        "temperature",
+                        default=0.1,
+                    )
+                ),
+                "num_ctx": int(
+                    config_mod.get(
+                        self.cfg,
+                        "models",
+                        "roster",
+                        self.agent,
+                        "context_tokens",
+                        default=16384,
+                    )
+                ),
+            },
+        }
+        # The roster's `think` is a measured setting (a recorded decision: with the analysis
+        # channel on, qwen3.6 spends the whole budget before writing a token). The
+        # workbench never sent it, so its agent ran with the model's default.
+        think = config_mod.get(self.cfg, "workbench", "runtime", "think", default=None)
+        if think is None:
+            think = config_mod.get(self.cfg, "models", "roster", self.agent, "think", default=None)
+        if isinstance(think, bool):
+            payload["think"] = think
+        if tools:
+            payload["tools"] = tools
+        request = urllib.request.Request(
+            f"{self.host}/api/chat",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        text: list[str] = []
+        calls: list[dict[str, Any]] = []
+        usage: dict[str, int] = {}
+        deadline = _call_deadline(self.cfg)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                for raw in response:
+                    if should_cancel is not None and should_cancel():
+                        raise ModelCancelled(
+                            "run cancelled while the model was streaming"
+                        )
+                    _check_deadline(deadline)
+                    if not raw.strip():
+                        continue
+                    try:
+                        packet = json.loads(raw.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        raise ModelError(
+                            f"Ollama returned a malformed stream: {exc}"
+                        ) from exc
+                    if packet.get("error"):
+                        raise ModelError(f"Ollama error: {packet['error']}")
+                    message = (
+                        packet.get("message")
+                        if isinstance(packet.get("message"), dict)
+                        else {}
+                    )
+                    chunk = str(message.get("content") or "")
+                    if chunk:
+                        text.append(chunk)
+                        if on_delta is not None:
+                            on_delta(chunk)
+                    calls.extend(_tool_calls(message.get("tool_calls")))
+                    usage = {
+                        "prompt": int(
+                            packet.get("prompt_eval_count") or usage.get("prompt", 0)
+                        ),
+                        "completion": int(
+                            packet.get("eval_count") or usage.get("completion", 0)
+                        ),
+                    }
+                    if packet.get("done"):
+                        break
+        except ModelCancelled:
+            raise
+        except (OSError, urllib.error.URLError) as exc:
+            raise _transport_error(exc, "the local model") from exc
+        except ValueError as exc:
+            raise ModelError(f"the local model returned an invalid response: {exc}") from exc
+        return ModelReply("".join(text), calls, usage)
+
+
+def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The runtime's canonical shape is already OpenAI's; keep only its keys."""
+    allowed = {"role", "content", "tool_calls", "tool_call_id", "name"}
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        item = {k: v for k, v in message.items() if k in allowed}
+        if item.get("content") is None:
+            item["content"] = ""
+        if message.get("images"):
+            item["content"] = [{"type": "text", "text": str(item["content"])}] + [
+                {"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['b64']}"}}
+                for i in message["images"]
+            ]
+        out.append(item)
+    return out
+
+
+class OpenAICompatModel:
+    """Streaming ``/chat/completions`` adapter for any OpenAI-compatible server.
+
+    llama.cpp's server, vLLM, LM Studio, OpenRouter and most hosted providers
+    speak this protocol, so one adapter reaches all of them with native tool
+    calls. Tool-call arguments arrive as string fragments keyed by index and are
+    assembled before parsing. The key is read from an environment variable,
+    never from the config file.
+    """
+
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        agent: str = "builder",
+        *,
+        base_url: str | None = None,
+        model: str | None = None,
+        api_key_env: str | None = None,
+        timeout_s: float | None = None,
+        temperature: float | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.agent = agent
+        section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
+        self.base_url = str(base_url or section.get("base_url") or "").rstrip("/")
+        self.model = str(
+            model
+            or section.get("model")
+            or config_mod.get(cfg, "models", "roster", agent, "model", default="")
+            or ""
+        ).strip()
+        self.api_key_env = str(api_key_env or section.get("api_key_env") or "").strip()
+        self.timeout_s = max(
+            1.0, float(timeout_s or section.get("model_timeout_s") or DEFAULT_TIMEOUT_S)
+        )
+        self.temperature = float(
+            temperature
+            if temperature is not None
+            else config_mod.get(cfg, "models", "roster", agent, "temperature", default=0.1)
+        )
+        if not self.base_url.startswith(("http://", "https://")):
+            raise ModelError("workbench.runtime.base_url must be an http(s) URL")
+        if not self.model:
+            raise ModelError(f"no model is configured for agent {agent!r}")
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        on_delta: Callable[[str], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> ModelReply:
+        if should_cancel is not None and should_cancel():
+            raise ModelCancelled("run cancelled before the model request")
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "temperature": self.temperature,
+            "messages": _openai_messages(messages),
+        }
+        if tools:
+            payload["tools"] = tools
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        key = os.environ.get(self.api_key_env, "").strip() if self.api_key_env else ""
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        request = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        text: list[str] = []
+        fragments: list[dict[str, Any]] = []
+        usage: dict[str, int] = {}
+        try:
+            deadline = _call_deadline(self.cfg)
+            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                for raw in response:
+                    if should_cancel is not None and should_cancel():
+                        raise ModelCancelled("run cancelled while the model was streaming")
+                    _check_deadline(deadline)
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        packet = json.loads(data)
+                    except json.JSONDecodeError as exc:
+                        raise ModelError(f"the provider returned a malformed stream: {exc}") from exc
+                    if isinstance(packet.get("error"), dict | str):
+                        raise ModelError(f"provider error: {packet['error']}")
+                    if isinstance(packet.get("usage"), dict):
+                        usage = {
+                            "prompt": int(packet["usage"].get("prompt_tokens") or 0),
+                            "completion": int(packet["usage"].get("completion_tokens") or 0),
+                        }
+                    for choice in packet.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        chunk = delta.get("content")
+                        if isinstance(chunk, str) and chunk:
+                            text.append(chunk)
+                            if on_delta is not None:
+                                on_delta(chunk)
+                        fragments.extend(delta.get("tool_calls") or [])
+        except ModelCancelled:
+            raise
+        except (OSError, urllib.error.URLError) as exc:
+            raise _transport_error(exc, "the model endpoint") from exc
+        except ValueError as exc:
+            raise ModelError(f"the model endpoint returned an invalid response: {exc}") from exc
+        return ModelReply("".join(text), _assemble_tool_calls(fragments), usage)
+
+
+def _assemble_tool_calls(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Join streamed tool-call deltas by index.
+
+    Arguments arrive in pieces and are concatenated. A name is sent once by
+    OpenAI, but some servers repeat it in every delta, so it is assigned, never
+    appended.
+    """
+    partial: dict[int, dict[str, str]] = {}
+    for fragment in fragments:
+        index = int(fragment.get("index") or 0)
+        slot = partial.setdefault(index, {"name": "", "arguments": ""})
+        function = fragment.get("function") or {}
+        if function.get("name"):
+            slot["name"] = str(function["name"])
+        if function.get("arguments"):
+            slot["arguments"] += str(function["arguments"])
+    return _tool_calls(
+        [
+            {"function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"}}
+            for _, slot in sorted(partial.items())
+        ]
+    )
+
+
+class FallbackModel:
+    """Try each model in order until one answers.
+
+    Only an unreachable or failing provider falls through; a reply that already
+    streamed text to the owner is never retried elsewhere, because the second
+    answer would be appended to the first on screen.
+    """
+
+    def __init__(self, models: list[Any]) -> None:
+        if not models:
+            raise ModelError("no model is configured")
+        self.models = models
+        # Set by the runtime: told each time a later provider takes over.
+        self.on_fallback: Callable[[dict[str, Any]], None] | None = None
+
+    def chat(self, messages, tools, *, on_delta=None, should_cancel=None) -> ModelReply:
+        errors: list[str] = []
+        for model in self.models:
+            streamed = False
+
+            def relay(chunk: str) -> None:
+                nonlocal streamed
+                streamed = True
+                if on_delta is not None:
+                    on_delta(chunk)
+
+            if errors and self.on_fallback is not None:
+                self.on_fallback(
+                    {
+                        "from": getattr(self.models[len(errors) - 1], "model", "?"),
+                        "to": getattr(model, "model", "?"),
+                        "reason": errors[-1],
+                    }
+                )
+            try:
+                return model.chat(messages, tools, on_delta=relay, should_cancel=should_cancel)
+            except ModelCancelled:
+                raise
+            except ModelUnavailable as exc:
+                if streamed:
+                    raise
+                errors.append(f"{getattr(model, 'model', '?')}: {exc}")
+        raise ModelError("every provider failed: " + "; ".join(errors))
+
+
+PROVIDERS = {"ollama": OllamaModel, "openai": OpenAICompatModel, "anthropic": None}
+
+
+def _is_hosted(spec: dict[str, Any]) -> bool:
+    """Does this provider send the prompt off the machine (and cost money)?"""
+    provider = str(spec.get("provider") or "ollama").strip().lower()
+    if provider == "anthropic":
+        return True
+    if provider == "openai":
+        host = urllib.parse.urlparse(str(spec.get("base_url") or "")).hostname or ""
+        return host not in ("", "localhost", "127.0.0.1", "::1")
+    return False
+
+
+def _one(cfg: dict[str, Any], agent: str, spec: dict[str, Any]) -> Any:
+    provider = str(spec.get("provider") or "ollama").strip().lower()
+    if provider == "anthropic":
+        from .anthropic_model import AnthropicModel
+        from .spend import SpendLedger
+
+        return AnthropicModel(
+            cfg,
+            agent,
+            base_url=spec.get("base_url"),
+            model=spec.get("model"),
+            api_key_env=spec.get("api_key_env"),
+            timeout_s=spec.get("model_timeout_s"),
+            ledger=SpendLedger(cfg),
+        )
+    factory = PROVIDERS.get(provider)
+    if factory is None:
+        raise ModelError(f"unknown provider {provider!r}; one of {', '.join(PROVIDERS)}")
+    if factory is OpenAICompatModel:
+        return OpenAICompatModel(
+            cfg,
+            agent,
+            base_url=spec.get("base_url"),
+            model=spec.get("model"),
+            api_key_env=spec.get("api_key_env"),
+            timeout_s=spec.get("model_timeout_s"),
+        )
+    return OllamaModel(
+        cfg, agent, host=spec.get("host"), model=spec.get("model"), timeout_s=spec.get("model_timeout_s")
+    )
+
+
+def build_model(cfg: dict[str, Any], agent: str = "builder") -> Any:
+    """The configured provider, wrapped with its fallbacks when there are any."""
+    section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
+    primary = _one(cfg, agent, section)
+    fallbacks = section.get("fallbacks") if isinstance(section.get("fallbacks"), list) else []
+    chain = [primary]
+    skipped: list[str] = []
+    for spec in fallbacks:
+        if not isinstance(spec, dict):
+            skipped.append(f"{spec!r}: not a mapping")
+            continue
+        merged = {"model_timeout_s": section.get("model_timeout_s"), **spec}
+        if _is_hosted(merged) and not section.get("allow_hosted"):
+            skipped.append(f"{spec.get('provider') or '?'}: hosted fallback needs workbench.runtime.allow_hosted: true")
+            continue
+        try:
+            chain.append(_one(cfg, agent, merged))
+        except ModelError as exc:
+            # A typo in a fallback must not take down a working primary.
+            skipped.append(f"{spec.get('provider') or '?'}: {exc}")
+    if len(chain) == 1:
+        primary.skipped_fallbacks = skipped
+        return primary
+    wrapped = FallbackModel(chain)
+    wrapped.skipped_fallbacks = skipped
+    wrapped.model = getattr(primary, "model", "")
+    return wrapped

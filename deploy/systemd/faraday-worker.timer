@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Faraday worker every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Unit=faraday-worker.service
+
+[Install]
+WantedBy=timers.target

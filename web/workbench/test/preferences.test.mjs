@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  DEFAULT_PREFERENCES,
+  SECTIONS,
+  WIDGETS,
+  moveItem,
+  normalizePreferences,
+  resetPreferences,
+} from "../state.js";
+
+test("defaults are wallpaper-off with every section and widget", () => {
+  const prefs = normalizePreferences({});
+  assert.equal(prefs.wallpaper, "off");
+  assert.deepEqual(prefs.sidebar, [...SECTIONS]);
+  assert.deepEqual(prefs.home_widgets, [...WIDGETS]);
+  assert.deepEqual(prefs.collapsed, []);
+  assert.equal(prefs.reduced_motion, false);
+  assert.deepEqual(DEFAULT_PREFERENCES.sidebar, SECTIONS);
+});
+
+test("accepts an ordered subset without inventing entries", () => {
+  const prefs = normalizePreferences({
+    sidebar: ["settings", "home"],
+    collapsed: ["website"],
+    home_widgets: ["quick_actions", "control"],
+    wallpaper: "buddy",
+    reduced_motion: true,
+  });
+  assert.deepEqual(prefs.sidebar, ["settings", "home"]);
+  assert.deepEqual(prefs.home_widgets, ["quick_actions", "control"]);
+  assert.equal(prefs.wallpaper, "buddy");
+});
+
+test("rejects unknown keys, duplicates, unknown widgets, and bad wallpaper", () => {
+  assert.throws(() => normalizePreferences({ arbitrary_html: "<b>x</b>" }), /unknown preference key/);
+  assert.throws(() => normalizePreferences({ sidebar: ["home", "home"] }), /duplicates/);
+  assert.throws(() => normalizePreferences({ home_widgets: ["control", "markdown"] }), /unknown entries/);
+  assert.throws(() => normalizePreferences({ wallpaper: "video" }), /off, nebula or buddy/);
+  assert.throws(() => normalizePreferences({ reduced_motion: "yes" }), /boolean/);
+});
+
+test("reset returns a fresh stable order, not shared mutable arrays", () => {
+  const first = resetPreferences();
+  first.sidebar.reverse();
+  const second = resetPreferences();
+  assert.deepEqual(second.sidebar, [...SECTIONS]);
+  assert.notEqual(first.sidebar, second.sidebar);
+});
+
+test("moveItem reorders and leaves invalid moves unchanged", () => {
+  assert.deepEqual(moveItem(["a", "b", "c"], 0, 2), ["b", "c", "a"]);
+  assert.deepEqual(moveItem(["a", "b"], 1, 1), ["a", "b"]);
+  assert.deepEqual(moveItem(["a", "b"], 0, 9), ["a", "b"]);
+});

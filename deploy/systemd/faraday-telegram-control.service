@@ -1,0 +1,31 @@
+[Unit]
+# Inbound Telegram (faraday_ops/gateway.py): an owner message becomes one
+# dispatcher turn and one reply. Slash commands the daemon understands are
+# spooled to commands.jsonl instead, so one poller serves both chat and
+# control — and two pollers on one bot would split the update stream.
+#
+Description=Faraday inbound Telegram gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/faraday/secrets.env
+# FARADAY_TELEGRAM_TOKEN (the bot) plus an allowlist are both required:
+# FARADAY_TELEGRAM_OWNER_IDS, or daemon.telegram.owner_ids in config. With no
+# allowlist the service exits 2 without polling anyone.
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops telegram serve
+Restart=always
+RestartSec=30
+# Exit 2 is a configuration refusal (no token, or no allowlist) and exit 3 is
+# "another consumer holds the lock". Restarting either is a loop that hides the
+# cause: a mistyped secrets file would otherwise mean 2,880 failed starts a day.
+RestartPreventExitStatus=2 3
+
+[Install]
+WantedBy=default.target

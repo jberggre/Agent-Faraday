@@ -1,0 +1,12 @@
+# Faraday hub runtime dependencies.
+# Pinned: bootstrap.sh is expected to run on a freshly installed Ubuntu, and an
+# unpinned install would silently produce a different system each time.
+# Tested on Python 3.12 (Linux); the hub targets 3.12+.
+
+mcp==2.3.0
+Pillow==13.0.0
+PyYAML==6.0.3
+numpy==2.5.5          # the eye's Helix renderer, glyph atlas and underlays (ui/cli_hud/helix.py, faraday_ops/eye)
+python-xlib==0.33    # X11 screen/pointer/keyboard (desktop grants; pure Python, no root)
+textual==8.2.8        # the dashboard: 4 panes, DataTable, RichLog, headless run_test
+rich==14.2.0           # direct console and RichText rendering in the operator and dashboard

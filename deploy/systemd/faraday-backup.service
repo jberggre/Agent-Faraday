@@ -1,0 +1,20 @@
+[Unit]
+Description=Faraday state backup (databases, journals, config; verified)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops backup --state --keep 7
+TimeoutStartSec=600
+Nice=10
+Restart=no
+
+# Off-machine copying is owner-gated. The only supported hook is an
+# ExecStartPost= drop-in that copies the verified snapshot directory; this
+# unit ships no destination and no credentials. The Python entry point is
+# create_state_snapshot(offsite_hook=...), which runs after verification.

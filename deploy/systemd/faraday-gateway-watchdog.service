@@ -1,0 +1,18 @@
+[Unit]
+Description=Faraday gateway watchdog (alerts when the Telegram poller stops)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+Environment=PYTHONUNBUFFERED=1
+# Pinned like the other units: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+# The alert channel is the owner's Telegram, outside the repository.
+EnvironmentFile=-%h/.config/faraday/secrets.env
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops.gateway_watchdog
+TimeoutStartSec=90
+Nice=10
+Restart=no

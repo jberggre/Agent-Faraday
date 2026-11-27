@@ -1,0 +1,16 @@
+[Unit]
+Description=Faraday worker tick (deterministic jobs; decisions go to needs-owner)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/faraday
+# Pinned in every faraday unit: a missing %h/.faraday/data must fail loudly
+# instead of falling back to a repo-local ./data directory.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops queue --execute
+TimeoutStartSec=300
+# A tick that kills the card is worse than a tick that misses. The worker also
+# checks this itself; the unit is the belt to that braces.
+Nice=10
