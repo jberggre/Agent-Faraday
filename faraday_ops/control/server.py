@@ -608,6 +608,9 @@ class ControlHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
         if not self._authorized():
+            # Read a small body first so the client sees the 401, not a broken pipe. The per-connection
+            # socket timeout already bounds how long a stalled sender can hold this thread.
+            self._drain_body()
             self._json(401, {"ok": False, "error": "unauthorized"})
             return
         if path in READ_ROUTES and path not in WRITE_ROUTES:

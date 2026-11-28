@@ -287,3 +287,33 @@ def test_a_rejected_request_is_answered_only_after_its_body_has_been_read(tmp_pa
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_an_unauthorised_request_is_also_answered_only_after_its_body_has_been_read(tmp_path: Path, monkeypatch) -> None:
+    """The 401 path had the same early answer: a client sending a body with a wrong token got a broken pipe."""
+    import socket
+
+    _owner_data_dir(monkeypatch, tmp_path)
+    server, socket_path, _token_path, thread = _start(tmp_path)
+    try:
+        body = b'{"padding": "' + b"x" * 400 + b'"}'
+        head = (
+            "POST /v1/autonomy HTTP/1.1\r\nHost: control\r\nAuthorization: Bearer not-the-token\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        ).encode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.connect(str(socket_path))
+            client.sendall(head + body[:100])
+            client.settimeout(0.4)
+            try:
+                early = client.recv(4096)
+            except TimeoutError:
+                early = b""
+            assert early == b"", "the server answered 401 before it had read the whole request"
+            client.settimeout(5.0)
+            client.sendall(body[100:])
+            assert client.recv(4096).startswith(b"HTTP/1.1 401")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
