@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import stat
 import unicodedata
 from collections.abc import Callable
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import agents as agents_mod
+from .. import budget as budget_mod
+from .. import offload
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
 from .automations import AutomationService
@@ -152,6 +155,87 @@ class WorkbenchService:
             row["prompt"] = str(row.get("prompt") or "")[:500]
         return {"ok": True, "at": _now(), "runs": rows}
 
+    def setup(self) -> dict[str, Any]:
+        connection = self.store.connection()
+        has_projects = (
+            connection.execute("SELECT 1 FROM projects LIMIT 1").fetchone() is not None
+        )
+        has_runs = (
+            connection.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is not None
+        )
+        configured = {
+            name: provider
+            for name, provider in offload.providers(self.cfg).items()
+            if not getattr(provider, "blocked_reason", "")
+        }
+        health = offload.provider_health(self.cfg)
+        installed = {
+            name: shutil.which(provider.binary) is not None
+            for name, provider in configured.items()
+        }
+        has_helper = any(
+            installed[name] and not (health.get(name) or {}).get("needs_login")
+            for name in configured
+        )
+        installable = [
+            provider.name for provider in configured.values() if provider.install
+        ]
+        steps = [
+            {
+                "id": "project",
+                "label": "Add a project",
+                "done": has_projects,
+                "hint": ""
+                if has_projects
+                else "Create a project to give Faraday a place to work.",
+            },
+            {
+                "id": "helper",
+                "label": "Connect an AI helper",
+                "done": has_helper,
+                "hint": ""
+                if has_helper
+                else f"Install one of: {', '.join(installable)}",
+            },
+            {
+                "id": "build",
+                "label": "Ask for your first build",
+                "done": has_runs,
+                "hint": ""
+                if has_runs
+                else "Open a project and tell Faraday what to build.",
+            },
+        ]
+        needs = [
+            {
+                "id": f"signin:{provider.name}",
+                "kind": "signin",
+                "label": (
+                    f"{provider.name.replace('-', ' ').title()} needs you to sign in"
+                ),
+                "how": provider.login_hint
+                or f"Open a terminal, run {provider.binary} once and follow the sign-in steps.",
+            }
+            for name, provider in configured.items()
+            if installed[name] and (health.get(name) or {}).get("needs_login")
+        ]
+        gpu_day = budget_mod.local_day(self.cfg)
+        gpu_state = budget_mod.load_state(self.cfg)
+        gpu_remaining = max(
+            0.0,
+            budget_mod.daily_cap(self.cfg) - budget_mod.spent_minutes(gpu_state, gpu_day),
+        )
+        if gpu_remaining < 10:
+            needs.append(
+                {
+                    "id": "budget",
+                    "kind": "budget",
+                    "label": "Computer time is nearly used up",
+                    "how": "Add more time from the Dashboard.",
+                }
+            )
+        return {"ok": True, "steps": steps, "needs": needs}
+
     def conversations(self, query: str = "", limit: int = 30) -> dict[str, Any]:
         rows = self.conversations_index.search(query, limit)
         return {
@@ -251,7 +335,7 @@ class WorkbenchService:
         return self.runtime.cancel(run_id)
 
     def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
-        return self.runtime.approve(run_id, approval_id, approved)
+        return self.runtime.approve(run_id, approval_id, approved, remember=True)
 
     def automations(self) -> dict[str, Any]:
         return self.automation_service.list()

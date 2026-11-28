@@ -122,7 +122,12 @@ def test_failed_provider_falls_back_and_records_attempts(
         return next(reports)
 
     monkeypatch.setattr(delegate.offload_mod, "run", run)
+    # A fallback only gets the prompt when the owner already allowed it in this project.
+    cfg["data_dir"] = str(tmp_path / "data")
     ctx = _context(tmp_path, cfg)
+    from faraday_ops.workbench import consent
+
+    consent.grant(cfg, str(ctx.workspace.resolve()), "reader")
     result = ToolRegistry().call("delegate", {"prompt": "plain task"}, ctx)
     assert result.ok and result.output == "[answered by reader]\nanswer"  # the model must be able to say who answered
     assert result.data["provider"] == "reader"

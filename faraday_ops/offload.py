@@ -208,6 +208,9 @@ class Provider:
     # True only when the CLI provably cannot edit (e.g. `--approval-mode plan`).
     # A loser that cannot write may be cancelled the moment another answers.
     read_only: bool = False
+    # Set when the provider's terms forbid being driven by another program. A blocked
+    # provider is never launched, however it is reached.
+    blocked_reason: str = ""
     # Local models have no vendor quota. Their runs neither spend nor are blocked
     # by max_runs_per_day, which exists for the free cloud CLIs.
     # True when the provider runs a model on this machine's GPU even though its `family` names a
@@ -230,6 +233,7 @@ class Provider:
     done_marker: str = DEFAULT_DONE_MARKER
     submit_suffix: str = "\r"
     exit_keys: str = "\x03"
+    login_hint: str = ""
 
     @property
     def binary(self) -> str:
@@ -315,6 +319,11 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             raise OffloadError(
                 f"provider {name}: env_from must be a mapping of child variable to secret key"
             )
+        login_hint = spec.get("login_hint", "")
+        if login_hint is None:
+            login_hint = ""
+        if not isinstance(login_hint, str):
+            raise OffloadError(f"provider {name}: login_hint must be a string")
         probe = spec.get("probe")
         parsed[name] = Provider(
             name=name,
@@ -340,11 +349,13 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             strengths=_task_list(name, "strengths", spec.get("strengths")),
             weak_at=_task_list(name, "weak_at", spec.get("weak_at")),
             read_only=bool(spec.get("read_only", False)),
+            blocked_reason=str(spec.get("blocked_reason") or "").strip()[:300],
             local_gpu=bool(spec.get("local_gpu", False)),
             counts_against_cap=bool(spec.get("counts_against_cap", True)),
             optional=bool(spec.get("optional", False)),
             proposal=proposal,
             install=tuple(str(item) for item in (spec.get("install") or ())),
+            login_hint=login_hint[:200],
             notes=str(spec.get("notes") or ""),
             startup_s=float(spec.get("startup_s", 3.0)),
             idle_s=float(spec.get("idle_s", 90.0)),
@@ -549,6 +560,10 @@ def resolve_chain(cfg: dict[str, Any], override: Sequence[str] | None = None) ->
             f"offload.chain names unknown providers: {', '.join(unknown)} "
             f"(configured: {', '.join(sorted(known))})"
         )
+    # A provider whose terms forbid automated use is never part of a walk.
+    names = [entry for entry in names if not known[entry].blocked_reason]
+    if not names:
+        raise OffloadError("offload.chain has no usable provider")
     return names
 
 
@@ -992,7 +1007,10 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
     }
     for provider in providers(cfg).values():
         binary = shutil.which(provider.binary)
-        if provider.mode == "interactive":
+        if provider.blocked_reason:
+            reason = f"blocked: {provider.blocked_reason}"
+            usable = False
+        elif provider.mode == "interactive":
             reason = provider.notes or "interactive client: no scriptable entry point"
             usable = False
         elif provider.mode == "tty" and _is_windows():
@@ -1022,7 +1040,7 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
                 "binary": binary,
                 "installed": binary is not None,
                 "usable": usable,
-                "version": _probe(provider) if binary else None,
+                "version": _probe(provider) if binary and not provider.blocked_reason else None,
                 "produces_code": provider.produces_code,
                 "handoff": provider.handoff,
                 "family": provider.family,
@@ -1055,7 +1073,7 @@ def install_missing(
         pending = [
             (provider.name, list(provider.install))
             for provider in providers(cfg).values()
-            if provider.install and shutil.which(provider.binary) is None
+            if provider.install and shutil.which(provider.binary) is None and not provider.blocked_reason
         ]
         if pending and not confirm(pending):
             return [
@@ -1063,6 +1081,8 @@ def install_missing(
                 for name, argv in pending
             ]
     for provider in providers(cfg).values():
+        if provider.blocked_reason:
+            continue
         if shutil.which(provider.binary) is not None:
             reports.append({"provider": provider.name, "installed": True, "ran": False})
             continue
@@ -1904,6 +1924,11 @@ def run(
         "cancel": cancel,
         "on_delta": on_delta,
     }
+    barred = providers(cfg).get(name)
+    if barred is not None and barred.blocked_reason:
+        refused = _empty_result(name)
+        refused["reason"] = f"blocked: {barred.blocked_reason}"
+        return refused
     local = None if dry_run or not enabled(cfg) else _local_provider(cfg, name)
     if local is None:
         return _run_one_retrying(cfg, name, prompt, **kwargs)
@@ -2046,6 +2071,10 @@ def _run_one(
         text = _validate_prompt(provider, prompt)
     except (OffloadError, KeyError) as exc:
         result["reason"] = str(exc)
+        return result
+
+    if provider.blocked_reason:
+        result["reason"] = f"blocked: {provider.blocked_reason}"
         return result
 
     result["prompt_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()

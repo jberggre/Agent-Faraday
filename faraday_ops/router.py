@@ -117,6 +117,8 @@ def probe(cfg: dict[str, Any], name: str, *, timeout_s: float = 8.0) -> dict[str
     provider = configured.get(name)
     if provider is None:
         return {"name": name, "ok": False, "reason": f"no provider named {name!r}"}
+    if provider.blocked_reason:
+        return {"name": name, "ok": False, "reason": f"blocked: {provider.blocked_reason}"}
     secrets = offload_mod.read_secrets(cfg)
     missing = offload_mod.missing_env(provider, secrets)
     binary = shutil.which(provider.binary)
@@ -223,6 +225,9 @@ def plan(
         provider = configured.get(name)
         if provider is None:
             skipped.append({"name": name, "reason": "not configured"})
+            continue
+        if provider.blocked_reason:
+            skipped.append({"name": name, "reason": f"blocked: {provider.blocked_reason}"})
             continue
         if not provider.produces_code and "no-code" in wanted:
             skipped.append({"name": name, "reason": "does not produce code"})

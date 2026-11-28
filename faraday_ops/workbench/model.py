@@ -352,9 +352,13 @@ class OpenAICompatModel:
         api_key_env: str | None = None,
         timeout_s: float | None = None,
         temperature: float | None = None,
+        ledger: Any = None,
     ) -> None:
         self.cfg = cfg
         self.agent = agent
+        # Set for a hosted provider: the call is checked against the spend cap first
+        # and recorded after, the same as the Anthropic adapter.
+        self.ledger = ledger
         section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
         self.base_url = str(base_url or section.get("base_url") or "").rstrip("/")
         self.model = str(
@@ -376,6 +380,8 @@ class OpenAICompatModel:
             raise ModelError("workbench.runtime.base_url must be an http(s) URL")
         if not self.model:
             raise ModelError(f"no model is configured for agent {agent!r}")
+        if ledger is None and _is_hosted({"provider": "openai", "base_url": self.base_url}):
+            raise ModelError("hosted models need a spend ledger")
 
     def chat(
         self,
@@ -387,6 +393,13 @@ class OpenAICompatModel:
     ) -> ModelReply:
         if should_cancel is not None and should_cancel():
             raise ModelCancelled("run cancelled before the model request")
+        if self.ledger is not None:
+            from .spend import SpendRefused
+
+            try:
+                self.ledger.check(self.model)
+            except SpendRefused as exc:
+                raise ModelError(str(exc)) from exc
         payload: dict[str, Any] = {
             "model": self.model,
             "stream": True,
@@ -447,6 +460,15 @@ class OpenAICompatModel:
             raise _transport_error(exc, "the model endpoint") from exc
         except ValueError as exc:
             raise ModelError(f"the model endpoint returned an invalid response: {exc}") from exc
+        if self.ledger is not None:
+            if not usage.get("prompt") and not usage.get("completion"):
+                # Some hosts send no usage. Charge a rough estimate (about 3 characters a
+                # token) rather than nothing, so the cap still holds.
+                usage = {
+                    "prompt": len(json.dumps(payload["messages"])) // 3,
+                    "completion": sum(len(piece) for piece in text) // 3,
+                }
+            self.ledger.record(self.model, usage)
         return ModelReply("".join(text), _assemble_tool_calls(fragments), usage)
 
 
@@ -522,13 +544,22 @@ class FallbackModel:
 PROVIDERS = {"ollama": OllamaModel, "openai": OpenAICompatModel, "anthropic": None}
 
 
-def _is_hosted(spec: dict[str, Any]) -> bool:
-    """Does this provider send the prompt off the machine (and cost money)?"""
+def _is_hosted(spec: dict[str, Any], section: dict[str, Any] | None = None) -> bool:
+    """Does this provider send the prompt off the machine (and cost money)?
+
+    An OpenAI-compatible provider with no URL of its own uses the runtime section's, so
+    that URL decides.
+    """
     provider = str(spec.get("provider") or "ollama").strip().lower()
     if provider == "anthropic":
         return True
+    if provider == "ollama":
+        # A remote Ollama server is a different machine, even though it costs nothing.
+        host = urllib.parse.urlparse(str(spec.get("host") or "")).hostname or ""
+        return host not in ("", "localhost", "127.0.0.1", "::1")
     if provider == "openai":
-        host = urllib.parse.urlparse(str(spec.get("base_url") or "")).hostname or ""
+        url = spec.get("base_url") or (section or {}).get("base_url") or ""
+        host = urllib.parse.urlparse(str(url)).hostname or ""
         return host not in ("", "localhost", "127.0.0.1", "::1")
     return False
 
@@ -552,6 +583,8 @@ def _one(cfg: dict[str, Any], agent: str, spec: dict[str, Any]) -> Any:
     if factory is None:
         raise ModelError(f"unknown provider {provider!r}; one of {', '.join(PROVIDERS)}")
     if factory is OpenAICompatModel:
+        from .spend import SpendLedger
+
         return OpenAICompatModel(
             cfg,
             agent,
@@ -559,6 +592,7 @@ def _one(cfg: dict[str, Any], agent: str, spec: dict[str, Any]) -> Any:
             model=spec.get("model"),
             api_key_env=spec.get("api_key_env"),
             timeout_s=spec.get("model_timeout_s"),
+            ledger=SpendLedger(cfg) if _is_hosted(spec, config_mod.get(cfg, "workbench", "runtime", default={}) or {}) else None,
         )
     return OllamaModel(
         cfg, agent, host=spec.get("host"), model=spec.get("model"), timeout_s=spec.get("model_timeout_s")
@@ -577,7 +611,7 @@ def build_model(cfg: dict[str, Any], agent: str = "builder") -> Any:
             skipped.append(f"{spec!r}: not a mapping")
             continue
         merged = {"model_timeout_s": section.get("model_timeout_s"), **spec}
-        if _is_hosted(merged) and not section.get("allow_hosted"):
+        if _is_hosted(merged, section) and not section.get("allow_hosted"):
             skipped.append(f"{spec.get('provider') or '?'}: hosted fallback needs workbench.runtime.allow_hosted: true")
             continue
         try:

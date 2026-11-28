@@ -116,7 +116,7 @@ offload:
   # task, get text back, then verify it like any other artifact (
   # a recorded decision). A provider is data, not code: adding a scriptable CLI is this block.
   enabled: true
-  max_runs_per_day: 20        # quota guard; usage is counted from transcripts (raised from 20 once Faraday's agent could delegate itself)
+  max_runs_per_day: 20         # 0 = no cap (owner decision 2026-11-28: the provider token caps are the limit). The public export sets its own cap of 20.
   store_prompt: false         # prompts can contain customer text (SOUL)
   # console_default controls whether ordinary console turns use the offload router.
   # "auto" walks the chain of hosted CLIs; absent or any other value goes local.
@@ -159,12 +159,13 @@ offload:
   # Distinct backends first: a fan-out takes the first `max_parallel` installed
   # entries, and both gemini providers share a 5-requests/minute free-tier limit,
   # so `gemini-alt` is a rotation fallback rather than a concurrent worker.
-  chain: ["gemini", "qwen", "gemini-alt", "opencode", "freebuff", "copilot", "antigravity", "faraday-moe"]
+  chain: ["gemini", "qwen", "gemini-alt", "opencode", "copilot", "antigravity", "faraday-moe"]
   providers:
     - name: "gemini"
       mode: "batch"           # `gemini -p "..."` prints once and exits
       handoff: "paste"        # a brief outside the workspace is refused, so argv
       command: ["gemini", "-p", "{prompt}", "--skip-trust", "--approval-mode", "plan", "-m", "gemini-3-flash-preview"]
+      login_hint: "Open a terminal and run gemini once, then follow the sign-in steps."
       env_allow: ["GEMINI_API_KEY"]
       family: "google"
       read_only: true         # --approval-mode plan: provably cannot edit
@@ -192,6 +193,7 @@ offload:
       mode: "batch"           # the same CLI, the second Google account's quota
       handoff: "paste"
       command: ["gemini", "-p", "{prompt}", "--skip-trust", "--approval-mode", "plan", "-m", "gemini-3-flash-preview"]
+      login_hint: "Open a terminal and run gemini once, then follow the sign-in steps."
       env_from: {"GEMINI_API_KEY": "GEMINI_API_KEY_ALT"}
       family: "google"
       read_only: true
@@ -294,6 +296,7 @@ offload:
       mode: "batch"           # `opencode run "<prompt>"` prints the reply and exits
       handoff: "brief"
       command: ["opencode", "run", "{instruction}"]
+      login_hint: "Open a terminal and run opencode once, then follow the sign-in steps."
       family: "opencode"
       install: ["npm", "install", "-g", "opencode-ai"]
       timeout_s: 600
@@ -313,6 +316,7 @@ offload:
       mode: "tty"             # opt-in: the same agent driven on a pseudo-terminal
       handoff: "brief"
       command: ["opencode"]
+      login_hint: "Open a terminal and run opencode once, then follow the sign-in steps."
       family: "opencode"
       install: ["npm", "install", "-g", "opencode-ai"]
       timeout_s: 600
@@ -326,9 +330,14 @@ offload:
         because `opencode run` has a documented submit/exit contract while this
         TUI's has not been measured. `--doctor` reports it; use it deliberately.
     - name: "freebuff"
+      # Freebuff's free mode is for a person typing in a terminal. A request from another
+      # program was refused on 2026-11-28 and recorded as strike 3 of 5 on the owner's
+      # account; 5 strikes suspend it. So Faraday never launches it. Use it by hand.
+      blocked_reason: "Freebuff free mode is only for a person typing in a terminal; automated use earns strikes against the account"
       mode: "tty"             # interactive TUI, driven on a pseudo-terminal
       handoff: "brief"        # one typed line points at the file; the task is in it
       command: ["freebuff", "--cwd", "{cwd}", "--trust-agents"]
+      login_hint: "Open a terminal and run freebuff once, then follow the sign-in steps."
       # The CLI stores its login in the desktop keychain. Without the session bus
       # the TUI cannot read it and starts a fresh login wall even after
       # `freebuff login` succeeded; these names are not credentials themselves.
@@ -361,6 +370,7 @@ offload:
       command: ["copilot", "-p", "{prompt}", "-s", "--no-ask-user",
                 "--allow-tool=write,shell(python:*),shell(python3:*),shell(pytest:*),shell(ruff:*),shell({venv_bin}/python:*),shell({venv_bin}/pytest:*),shell({venv_bin}/ruff:*),shell(node:*)",
                 "--deny-tool=shell(git commit),shell(git push),shell(sudo:*)"]
+      login_hint: "Open a terminal and run copilot, then follow the sign-in steps."
       family: "github"
       read_only: false         # it needs to edit the worktree, not just advise
       timeout_s: 900
@@ -384,6 +394,7 @@ offload:
                 "--permission-mode", "acceptEdits",
                 "--allowedTools", "Bash({venv_bin}/python:*)", "Bash({venv_bin}/pytest:*)", "Bash({venv_bin}/ruff:*)",
                 "--disallowedTools", "Bash(git push:*)", "Bash(git commit:*)", "Bash(sudo:*)"]
+      login_hint: "Open a terminal and run claude once, then follow the sign-in steps."
       family: "anthropic"
       optional: true
       read_only: false         # acceptEdits lets it edit the worktree
@@ -413,6 +424,7 @@ offload:
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--mode", "accept-edits", "--output-format", "text",
                 "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+      login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
       family: "google"
       optional: true
       read_only: false         # accept-edits approves workspace edits
@@ -869,7 +881,7 @@ workbench:
   delegate:
     enabled: true             # expose the delegate tool to workbench runs
     max_per_run: 6            # limit external assistant calls within one run
-    auto_approve: read_only   # sandboxed runs auto-approve answer-only delegations
+    auto_approve: ask         # ask: unattended runs delegate only to helpers you already allowed in that project; read_only; all
 
 # Hosted models are off until you set a cap and prices (nothing here spends by
 # default). Example, not active; prices are USD per million tokens:

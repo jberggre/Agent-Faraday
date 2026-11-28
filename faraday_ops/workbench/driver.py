@@ -12,6 +12,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from . import consent as consent_mod
+
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
 
@@ -59,21 +61,30 @@ def drive(
                     workbench.get("delegate") or {} if isinstance(workbench, dict) else {}
                 )
                 auto_approve = (
-                    delegate_cfg.get("auto_approve", "read_only")
+                    delegate_cfg.get("auto_approve", "ask")
                     if isinstance(delegate_cfg, dict)
-                    else "read_only"
+                    else "ask"
                 )
                 target = str(approval.get("target") or "")
+                provider = target.split(":", 1)[-1].strip().lower()
                 allowed = auto_approve == "all" or (
-                    auto_approve == "read_only" and target.startswith("ask:")
+                    auto_approve == "read_only"
+                    and target.startswith("ask:")
+                    and provider not in consent_mod.NEVER_REMEMBERED
                 )
+                if not allowed and auto_approve == "ask" and target.startswith("ask:"):
+                    allowed = consent_mod.granted(
+                        getattr(runtime, "cfg", {}) or {},
+                        str(payload["run"].get("workspace") or ""),
+                        provider,
+                    )
                 if allowed:
                     runtime.approve(run_id, approval["id"], True)
                 else:
                     detail = (
                         "write delegation requires owner approval"
                         if target.startswith("build:")
-                        else "delegate auto-approval is disabled or invalid"
+                        else f"{provider} needs your approval before the prompt leaves this machine"
                     )
                     refused.append(f"delegate: {detail}")
                     runtime.approve(run_id, approval["id"], "skip")

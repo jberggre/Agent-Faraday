@@ -28,6 +28,8 @@ def choose(
         candidate = configured.get(name)
         if candidate is None:
             return "not configured"
+        if getattr(candidate, "blocked_reason", ""):
+            return f"blocked: {candidate.blocked_reason}"
         if candidate.mode == "interactive":
             return "interactive providers cannot run unattended"
         if writing and candidate.read_only:

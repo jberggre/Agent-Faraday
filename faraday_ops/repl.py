@@ -653,7 +653,10 @@ def _mission(state: ReplState, args: list[str]) -> dict[str, Any]:
     same entrypoint as `faraday mission`, exposed where the owner is already
     typing. A bare `/mission` only reads settings, so it cannot spend a run.
     """
-    from . import conductor as conductor_mod
+    try:
+        from . import conductor as conductor_mod
+    except ImportError:
+        return {"ok": False, "output": "/mission is not part of this build.", "exit": False}
 
     settings = conductor_mod.settings(state.cfg)
     if not args or args[0].lower() in ("status", "show"):
@@ -1164,7 +1167,10 @@ def _handle(
                 "exit": False,
             }
         if command == "/drive":
-            from . import drive as drive_mod
+            try:
+                from . import drive as drive_mod
+            except ImportError:
+                return {"ok": False, "output": "/drive is not part of this build.", "exit": False}
 
             goal = " ".join(args).strip()
             if not goal:

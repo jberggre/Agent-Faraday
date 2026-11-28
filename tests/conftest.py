@@ -55,6 +55,9 @@ def _isolated_faraday_env(monkeypatch, tmp_path, request):
     # A queue tick must never reach the network from the suite. Tests that want
     # research turn it back on explicitly and inject a provider.
     monkeypatch.setenv("FARADAY_RESEARCH", "off")
+    # CI runners often cannot create the user namespace bubblewrap needs, and a build run
+    # on Linux refuses to start without a sandbox. The sandbox tests clear this.
+    monkeypatch.setenv("FARADAY_ALLOW_NO_SANDBOX", "1")
     # `python -m faraday_ops` hydrates ~/.config/faraday/secrets.env before the
     # CLI runs, and that path is outside FARADAY_HOME. Without this, a test that
     # spawns the CLI inherits the owner's Telegram token and sends real alerts

@@ -1027,7 +1027,10 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
         target=target,
         diff=f"{prompt[:4000]}\n{warning}",
         command=(first,),
-        reason=f"the prompt leaves this machine for {', '.join(names[:3])}, tried in this order until one answers",
+        reason=(
+            f"the prompt leaves this machine for {first}; if it fails it may also go to "
+            f"{', '.join(names[1:3]) or 'no one else'}, but only helpers you have already allowed in this project"
+        ),
     )
 
 
@@ -1046,6 +1049,13 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         raise ToolError(f"delegate reached the per-run limit of {maximum}")
 
     names = delegate.choose(ctx.cfg, need, provider, task)[:3]
+    # The approval covers the first helper. A fallback only gets the prompt when the
+    # owner has already allowed that helper in this project (Antigravity never counts).
+    from . import consent as consent_mod
+
+    names = names[:1] + [
+        name for name in names[1:] if consent_mod.granted(ctx.cfg, str(ctx.workspace.resolve()), name)
+    ]
     object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
     started = time.perf_counter()
     attempts: list[dict[str, Any]] = []

@@ -490,3 +490,32 @@ test("a decided GPU approval shows the outcome, not the buttons", () => {
   assert.match(html, /Allowed/);
   assert.doesNotMatch(html, /Add time/);
 });
+
+test("a failed turn with an extend offer shows an Add time button", () => {
+  const html = panel({
+    turns: [turn({ status: "failed", reason: "no time", extend: { minutes: 30 } })],
+  });
+  assert.match(html, /data-action="build-extend"/);
+  assert.match(html, /data-run-id="run-1"/);
+  assert.match(html, /Add 30 minutes and try again/);
+});
+
+test("the Add time button needs a failed turn and an offer, and escapes its values", () => {
+  assert.doesNotMatch(panel({ turns: [turn({ status: "failed" })] }), /build-extend/);
+  assert.doesNotMatch(panel({ turns: [turn({ status: "done", extend: { minutes: 30 } })] }), /build-extend/);
+  const hostile = panel({
+    turns: [turn({ id: 'x"><b>', status: "failed", extend: { minutes: '30"><script>' } })],
+  });
+  assert.doesNotMatch(hostile, /<script>|<b>/);
+  assert.doesNotMatch(panel({ turns: [turn({ status: "failed", extend: { minutes: 0 } })] }), /build-extend/);
+});
+
+test("a missing sandbox is explained in the server's own plain words", () => {
+  const text = "Faraday keeps commands in a sandbox, and bubblewrap is not usable here. Install it and try again.";
+  assert.equal(friendlyRunError(new Error(text)), text);
+});
+
+test("the Add time button carries no state that a second click could reuse", () => {
+  const html = panel({ turns: [turn({ status: "failed", extend: { minutes: 60 } })] });
+  assert.equal((html.match(/data-action="build-extend"/g) || []).length, 1);
+});

@@ -394,23 +394,20 @@ def _events_bus(tmp_path: Path, **kwargs):
 
 def test_twenty_thousand_deltas_do_not_prune_tool_evidence(tmp_path: Path) -> None:
     store, bus = _events_bus(tmp_path)
+    prunes: list[int] = []
+    original = bus._prune
+    bus._prune = lambda connection, run_id: (prunes.append(1), original(connection, run_id))[1]
     bus.publish("run-1", "run.started", {})
     bus.publish("run-1", "run.tool", {"tool": "shell_run"})
-    timings: list[float] = []
     for n in range(20_000):
-        started = time.perf_counter()
         bus.publish("run-1", "run.delta", {"text": str(n)})
-        timings.append(time.perf_counter() - started)
     kinds = [event["kind"] for event in bus.since("run-1")]
     assert kinds[:2] == ["run.started", "run.tool"]
     assert len(kinds) <= bus.max_events_per_run + bus.prune_every
-    # Pruning is no longer O(events) per insert: publishing at the cap costs
-    # about what it did on an empty run (it was ~4x more before).
-    # Microsecond timings on a shared runner are noisy: compare the early median with the
-    # BEST of three late medians, so one slow window cannot fail an unchanged build.
-    early = sorted(timings[:2000])[1000]
-    late = min(sorted(timings[-(2000 * k) : len(timings) - 2000 * (k - 1)])[1000] for k in (1, 2, 3))
-    assert late < early * 2.5, (early, late)
+    # Pruning is batched: it runs once per `prune_every` inserts, never on every insert. This is
+    # checked by counting prune calls, not by timing microsecond publishes (a shared CI runner
+    # failed the old 2.5x timing ratio on an unchanged build, 2026-11-28).
+    assert 1 <= len(prunes) <= (20_002 // bus.prune_every) + 1, (len(prunes), bus.prune_every)
 
 
 def test_deltas_are_coalesced_and_flushed_before_the_next_event(tmp_path: Path) -> None:

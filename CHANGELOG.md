@@ -5,6 +5,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- On Linux a build run refuses to start without bubblewrap and says how to install it. It used to run unsandboxed with only a note.
+- An unattended run delegates only to helpers you have allowed in that project. A yes in the app is remembered for that project, and Antigravity asks every time.
+- A hosted OpenAI-compatible provider (OpenRouter and similar) now needs `spend.monthly_cap_usd` and a price, like the Anthropic one.
+- A machine with no GPU driver can run Faraday; it is told that nothing can pause a model for heat. A driver that is installed but silent still refuses.
+- The unattended build commands (`self-build`, `mission`, `drive`) are not part of this build.
+- The app offers an Add time button when a run is refused because the day's computer time is used up.
+
 ### Added
 - A `delegate` tool: a run can hand a bounded task to another command-line assistant you have
   installed (read-only providers for questions, write-capable ones for self-contained edits),

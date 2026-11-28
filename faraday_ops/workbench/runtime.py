@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -341,6 +342,9 @@ class _GpuBudgetMonitor:
             self.beat()
 
 
+_PENDING_LEASE = "pending"  # reserves the GPU slot between the budget check and the lease
+
+
 class AgentRuntime:
     def __init__(
         self,
@@ -433,6 +437,7 @@ class AgentRuntime:
             raise WorkbenchError(
                 400, "invalid_workspace", "workspace must be a directory"
             )
+        self._require_sandbox(request.mode)
         key = str(workspace)
         with self._lock:
             if key in self._workspaces:
@@ -446,6 +451,9 @@ class AgentRuntime:
             allowed, why, budget = self._preflight_budget()
             if allowed:
                 self._workspaces.add(key)
+                # Reserve the GPU slot while still holding the lock, so a second start
+                # cannot pass the check above before this one has its lease.
+                self._gpu_token = _PENDING_LEASE
         if not allowed:
             return self._refused_start(request, workspace, why, budget)
         lease_token = ""
@@ -494,64 +502,77 @@ class AgentRuntime:
                 owner_pid=os.getpid(),
                 budget=budget,
             )
-        except (
-            ModelError,
-            session_mod.SessionError,
-            StoreError,
-            OSError,
-            WorkbenchError,
-        ) as exc:
+        except Exception as exc:
             with self._lock:
                 self._workspaces.discard(key)
+                if self._gpu_token == _PENDING_LEASE:
+                    self._gpu_token = None
             self._release_lease(lease_token)
             if isinstance(exc, WorkbenchError):
                 raise
             if isinstance(exc, ModelError):
                 raise WorkbenchError(503, "model_unavailable", str(exc)) from exc
-            raise WorkbenchError(400, "invalid_run", str(exc)) from exc
-        control = _Control(
-            request,
-            run_id,
-            workspace,
-            session_id,
-            record,
-            model,
-            lease_token,
-            budget=budget,
-            budget_start_minutes=float(budget.get("minutes") or 0.0),
-        )
-        control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
-        with self._lock:
-            self._controls[run_id] = control
-        if hasattr(model, "on_fallback"):
-            # A provider switch is visible on the run: the owner should know
-            # when another model (possibly a hosted one) took over.
-            model.on_fallback = lambda info, rid=run_id: self.bus.publish(rid, "run.model_fallback", info)
-        self.bus.publish(
-            run_id,
-            "run.started",
-            {
-                "run_id": run_id,
-                "session_id": session_id,
-                "workspace": str(workspace),
-                "agent": request.agent,
-                "mode": request.mode,
-                "perms": request.perms,
-                "parent_run_id": request.parent_run_id,
-                "prompt": request.prompt[:4000],
-                "budget": budget,
-                "sandbox": control.sandbox,
-                "sandbox_note": control.sandbox_note,
-            },
-        )
-        thread = threading.Thread(
-            target=self._worker,
-            args=(control,),
-            name=f"workbench-{run_id}",
-            daemon=True,
-        )
-        control.thread = thread
-        thread.start()
+            if isinstance(exc, session_mod.SessionError | StoreError | OSError):
+                raise WorkbenchError(400, "invalid_run", str(exc)) from exc
+            raise WorkbenchError(500, "start_failed", f"{type(exc).__name__}: {exc}") from exc
+        try:
+            control = _Control(
+                request,
+                run_id,
+                workspace,
+                session_id,
+                record,
+                model,
+                lease_token,
+                budget=budget,
+                budget_start_minutes=float(budget.get("minutes") or 0.0),
+            )
+            control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
+            with self._lock:
+                self._controls[run_id] = control
+            if hasattr(model, "on_fallback"):
+                # A provider switch is visible on the run: the owner should know
+                # when another model (possibly a hosted one) took over.
+                model.on_fallback = lambda info, rid=run_id: self.bus.publish(rid, "run.model_fallback", info)
+            self.bus.publish(
+                run_id,
+                "run.started",
+                {
+                    "run_id": run_id,
+                    "session_id": session_id,
+                    "workspace": str(workspace),
+                    "agent": request.agent,
+                    "mode": request.mode,
+                    "perms": request.perms,
+                    "parent_run_id": request.parent_run_id,
+                    "prompt": request.prompt[:4000],
+                    "budget": budget,
+                    "sandbox": control.sandbox,
+                    "sandbox_note": control.sandbox_note,
+                    "gpu_note": (
+                        ""
+                        if budget.get("gated", True)
+                        else "This computer gives no temperature reading, so Faraday cannot pause a local "
+                        "model when it gets hot. Keep an eye on the fans."
+                    ),
+                },
+            )
+            thread = threading.Thread(
+                target=self._worker,
+                args=(control,),
+                name=f"workbench-{run_id}",
+                daemon=True,
+            )
+            control.thread = thread
+            thread.start()
+        except Exception as exc:
+            with self._lock:
+                self._controls.pop(run_id, None)
+                self._workspaces.discard(key)
+            self._release_lease(lease_token)
+            with contextlib.suppress(Exception):
+                self.store.set_outcome(run_id, "failed", reason=f"start_failed: {exc}", budget=budget)
+            raise WorkbenchError(500, "start_failed", f"{type(exc).__name__}: {exc}") from exc
         return {
             "ok": True,
             "run_id": run_id,
@@ -569,6 +590,12 @@ class AgentRuntime:
         allowed, why = budget_mod.may_spend_gpu(
             self.cfg, reading, state=state, day=day, cap=cap
         )
+        if not reading.measured and not getattr(reading, "driver_present", False):
+            # No GPU driver at all (a Mac, an AMD or CPU-only machine): there is nothing to
+            # gate on, so the run starts with a note. A driver that is installed but silent
+            # still refuses, because that card could be hot.
+            spent_ok = spent < cap
+            allowed, why = spent_ok, "" if spent_ok else f"{spent:.0f} of {cap:.0f} minutes already spent today"
         budget = {
             "day": day,
             "minutes": spent,
@@ -576,6 +603,7 @@ class AgentRuntime:
             "remaining": round(max(0.0, cap - spent), 2),
             "allowed": allowed,
             "reason": why,
+            "gated": bool(reading.measured),
             "sample": reading.as_dict(),
             "checked_at": _now(),
         }
@@ -818,7 +846,11 @@ class AgentRuntime:
             "run": current,
         }
 
-    def approve(self, run_id: str, approval_id: str, approved: Any) -> dict[str, Any]:
+    def approve(
+        self, run_id: str, approval_id: str, approved: Any, *, remember: bool = False
+    ) -> dict[str, Any]:
+        # `remember` is only for an owner clicking yes: an automated approval must not
+        # become a standing consent for that project.
         # "skip" declines this one call and lets the run continue: the model is
         # told the call was refused. False still ends the run (the owner said stop).
         if not isinstance(approved, bool) and approved != "skip":
@@ -858,6 +890,10 @@ class AgentRuntime:
             )
         status = "approved" if approved is True else "denied"
         self._set_approval(approval_id, status)
+        if remember and approved is True and row["kind"] == "delegate" and str(row["target"] or "").startswith("ask:"):
+            from . import consent as consent_mod
+
+            consent_mod.grant(self.cfg, str(control.workspace), str(row["target"]).split(":", 1)[1])
         if approved is True or approved == "skip":
             self._set_status(run_id, "running")
         with contextlib.suppress(StoreError):
@@ -876,6 +912,27 @@ class AgentRuntime:
     def sandbox_mode(self, mode: str) -> str:
         """The configured sandbox, read-only in plan mode, off when unusable."""
         return self.sandbox_state(mode)[0]
+
+    def _require_sandbox(self, mode: str) -> None:
+        """On Linux a write-capable run does not start without its sandbox.
+
+        Setting `workbench.runtime.sandbox: off` is the explicit way to run without one.
+        """
+        if mode == "plan" or not sys.platform.startswith("linux"):
+            return
+        if os.environ.get("FARADAY_ALLOW_NO_SANDBOX") == "1":
+            return  # an explicit, per-process opt-out (the test suite sets it)
+        wanted = str(
+            config_mod.get(self.cfg, "workbench", "runtime", "sandbox", default="workspace-write")
+        ).strip()
+        if wanted == "off" or sandbox_mod.available():
+            return
+        raise WorkbenchError(
+            503,
+            "sandbox_unavailable",
+            "Faraday keeps commands in a sandbox, and bubblewrap is not usable here. "
+            "Install it (`sudo apt install bubblewrap`) and try again.",
+        )
 
     def sandbox_state(self, mode: str) -> tuple[str, str]:
         """(sandbox mode, note): the note says why a configured sandbox is off.
@@ -906,6 +963,21 @@ class AgentRuntime:
 
     # -- worker ------------------------------------------------------------
     def _worker(self, control: _Control) -> None:
+        """Run one run to its end; whatever goes wrong, the run settles and the slot frees."""
+        try:
+            self._worker_body(control)
+        except Exception as exc:  # noqa: BLE001 - a crash before the body's own handler
+            with contextlib.suppress(Exception):
+                self._finish(control, "failed", f"worker_error: {type(exc).__name__}: {exc}")
+        finally:
+            token = control.lease_token
+            control.lease_token = ""
+            self._release_lease(token)
+            with self._lock:
+                self._workspaces.discard(str(control.workspace))
+                self._controls.pop(control.run_id, None)
+
+    def _worker_body(self, control: _Control) -> None:
         request = control.request
         max_steps, runtime_s = self.limits(request.mode)
         control.runtime_s = runtime_s
@@ -2070,9 +2142,11 @@ class AgentRuntime:
                     "usage": dict(control.usage),
                 },
             )
-        self.store.set_outcome(control.run_id, status, reason=reason, budget=budget)
-        with self._lock:
-            self._workspaces.discard(str(control.workspace))
+        try:
+            self.store.set_outcome(control.run_id, status, reason=reason, budget=budget)
+        finally:
+            with self._lock:
+                self._workspaces.discard(str(control.workspace))
 
     def _set_status(self, run_id: str, status: str) -> None:
         now = _now()

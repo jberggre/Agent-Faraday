@@ -482,7 +482,6 @@ def test_shipped_chain_is_complete_and_safe():
         "qwen",
         "gemini-alt",
         "opencode",
-        "freebuff",
         "copilot",
         "antigravity",
         "faraday-moe",
@@ -786,10 +785,9 @@ def test_shipped_doctor_describes_freebuff_as_a_pty_provider():
     assert by_name["opencode"]["mode"] == "batch"
     freebuff = by_name["freebuff"]
     assert freebuff["mode"] == "tty"
-    if freebuff["installed"]:
-        assert freebuff["usable"] is (os.name != "nt")
-    else:
-        assert "not on PATH" in freebuff["reason"]
+    # Its terms allow only a person at a terminal, so Faraday never launches it.
+    assert freebuff["usable"] is False
+    assert freebuff["reason"].startswith("blocked:")
 
 
 # -- parallel dispatch ---------------------------------------------

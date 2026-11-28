@@ -42,10 +42,41 @@ export function shellProps(state = {}) {
   };
 }
 
+function renderSetupChecklist(setup) {
+  const steps = Array.isArray(setup?.steps) ? setup.steps : [];
+  if (!steps.length) return "";
+  const rows = steps.map((step) => {
+    const done = step?.done === true;
+    const hint = String(step?.hint ?? "");
+    return `<li class="fa-app-setup-step${done ? " is-done" : ""}">
+      <span class="fa-app-setup-mark" aria-hidden="true">${done ? "✓" : "○"}</span>
+      <span><strong>${escapeHtml(step?.label ?? "")}</strong>${!done && hint ? `<small class="fa-app-setup-hint">${escapeHtml(hint)}</small>` : ""}</span>
+    </li>`;
+  }).join("");
+  return `<section class="fa-app-setup" aria-label="Get started">
+    <h2>Get started</h2>
+    <ol>${rows}</ol>
+  </section>`;
+}
+
+function renderSetupNeeds(setup, strip = false) {
+  const needs = Array.isArray(setup?.needs) ? setup.needs : [];
+  if (!needs.length) return "";
+  const rows = needs.map((need) => `<li>
+    <strong>${escapeHtml(need?.label ?? "")}</strong>
+    <span>${escapeHtml(need?.how ?? "")}</span>
+  </li>`).join("");
+  return `<section class="fa-app-needs${strip ? " fa-app-needs--strip" : ""}" aria-label="Needs you">
+    <h2>Needs you</h2>
+    <ul>${rows}</ul>
+  </section>`;
+}
+
 export function renderShell({
   route = EMPTY_ROUTE,
   projects = [],
   status = null,
+  setup = null,
   addPath = "",
   addingProject = false,
   found = [],
@@ -99,6 +130,9 @@ export function renderShell({
   const note = foundCards || !noteText
     ? ""
     : `<p class="fa-app-find-note">${escapeHtml(noteText)}</p>`;
+  const setupChecklist = renderSetupChecklist(setup);
+  const setupNeeds = renderSetupNeeds(setup);
+  const setupNeedsStrip = renderSetupNeeds(setup, true);
   const buildMessage = projectPath
     ? renderBuildPanel({
         project: { name: projectName || projectPath, path: projectPath },
@@ -110,6 +144,8 @@ export function renderShell({
       })
     : `<div class="fa-app-start">
          <h1>Start something</h1>
+       ${setupChecklist}
+       ${setupNeeds}
          <form class="fa-app-create" data-action="create-project">
            <label class="fa-app-start-label" for="new-project-name">What are you building?</label>
            <input id="new-project-name" type="text" name="name" placeholder="Name your project, for example My bakery site" autocomplete="off" aria-label="Project name" value="${escapeAttr(newName)}">
@@ -147,7 +183,7 @@ export function renderShell({
         </nav>
         <main class="fa-app-workspace">
           <section class="${projectPath ? "fa-app-build-pane" : "fa-app-build-empty"}" aria-label="Build">
-            ${buildMessage}
+            ${projectPath ? setupNeedsStrip : ""}${buildMessage}
           </section>
         </main>
         <aside class="fa-app-changes" aria-label="Changes">

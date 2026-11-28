@@ -496,6 +496,16 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 .fa-app-build-empty p { margin: 0; font-size: 0.875rem; line-height: 1.6; }
 .fa-app-start { display: grid; gap: 14px; }
 .fa-app-start h1 { margin: 0; font-size: 1.35rem; }
+.fa-app-setup, .fa-app-needs { padding: 14px; border: 1px solid var(--fw-line); border-radius: 8px; background: var(--fw-panel-strong); }
+.fa-app-setup h2, .fa-app-needs h2 { margin: 0 0 8px; font-size: 1rem; }
+.fa-app-setup ol, .fa-app-needs ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.fa-app-setup-step { display: flex; align-items: flex-start; gap: 9px; font-size: 0.875rem; line-height: 1.5; }
+.fa-app-setup-mark { width: 18px; flex: 0 0 18px; color: var(--fw-muted); text-align: center; }
+.fa-app-setup-step.is-done .fa-app-setup-mark { color: var(--fw-accent); }
+.fa-app-setup-hint { display: block; margin-top: 2px; color: var(--fw-muted); font-size: 0.875rem; line-height: 1.4; }
+.fa-app-needs li { display: grid; gap: 3px; font-size: 0.875rem; line-height: 1.45; }
+.fa-app-needs--strip { margin-bottom: 12px; padding: 10px 12px; }
+.fa-app-needs--strip h2 { margin-bottom: 4px; }
 .fa-app-start-label { display: block; margin: 0 0 6px; color: var(--fw-text); font-size: 0.875rem; }
 .fa-app-create input { width: 100%; min-height: 40px; padding: 9px 10px; }
 .fa-app-find-note { margin: 0; color: var(--fw-text); font-size: 0.875rem; line-height: 1.5; }

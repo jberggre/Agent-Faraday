@@ -49,7 +49,6 @@ from . import benchmark as benchmark_mod
 from . import budget as budget_mod
 from . import color as color_mod
 from . import completion as completion_mod
-from . import conductor as conductor_mod
 from . import config as config_mod
 from . import daemon as daemon_mod
 from . import desktop as desktop_mod
@@ -62,7 +61,6 @@ from . import offload as offload_mod
 from . import reflect as reflect_mod
 from . import refresh as refresh_mod
 from . import retention as retention_mod
-from . import self_build as self_build_mod
 from . import sprint as sprint_mod
 from . import telemetry as telemetry_mod
 from . import verbosity as verbosity_mod
@@ -1830,8 +1828,17 @@ def cmd_queue(cfg: dict, args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 1
 
 
+def _not_in_this_build(name: str) -> int:
+    print(f"faraday {name} is not part of this build.", file=sys.stderr)
+    return 2
+
+
 def cmd_self_build(cfg: dict, args: argparse.Namespace) -> int:
     """One unattended shift, or the backlog it would choose from."""
+    try:
+        from . import self_build as self_build_mod
+    except ImportError:
+        return _not_in_this_build("self-build")
     if args.backlog:
         payload = self_build_mod.gaps_mod.scan(cfg, root=args.root)
         print(json.dumps(payload, indent=2))
@@ -2210,6 +2217,10 @@ def cmd_probe(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_mission(cfg: dict, args: argparse.Namespace) -> int:
     """Conduct Freebuff; never commit, merge or push."""
+    try:
+        from . import conductor as conductor_mod
+    except ImportError:
+        return _not_in_this_build("mission")
     result = conductor_mod.run_mission(
         cfg,
         root=args.root,
@@ -2655,7 +2666,10 @@ def cmd_weekly(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_drive(cfg: dict, args: argparse.Namespace) -> int:
-    from . import drive as drive_mod
+    try:
+        from . import drive as drive_mod
+    except ImportError:
+        return _not_in_this_build("drive")
 
     if args.action == "begin":
         result = drive_mod.begin(

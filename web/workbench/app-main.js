@@ -14,6 +14,7 @@ const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
   projects: [],
   status: null,
+  setup: null,
   errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
   draft: "",
@@ -111,6 +112,19 @@ async function loadStatus() {
   render();
 }
 
+async function loadSetup() {
+  try {
+    const payload = await api.get("/workbench/setup");
+    if (!Array.isArray(payload.steps) || !Array.isArray(payload.needs)) {
+      throw new Error("The setup response was invalid.");
+    }
+    state.setup = payload;
+  } catch {
+    state.setup = null;
+  }
+  render();
+}
+
 function navigate(route) {
   const hash = appRouteHash(route);
   if (globalThis.location.hash === hash) {
@@ -184,6 +198,7 @@ function syncActiveRunState(active, payload) {
   }
   state.errors.chat = status === "failed" ? terminalNote(status, reason) : "";
   closeBuildRun();
+  void loadSetup();
   render();
   return true;
 }
@@ -216,6 +231,7 @@ function applyBuildEvent(active, event) {
     }
     state.errors.chat = status === "failed" ? friendlyRunError(event.data?.reason || "Faraday could not finish.") : "";
     closeBuildRun();
+    void loadSetup();
   }
   render();
 }
@@ -370,6 +386,7 @@ async function sendBuildMessage() {
         files: [],
         approvals: [],
         sessionId: String(payload.session_id || previousSession || ""),
+        extend: payload.extend && Number(payload.extend.minutes) > 0 ? { minutes: Number(payload.extend.minutes) } : null,
       },
     ];
     if (state.route.project !== path) {
@@ -387,6 +404,28 @@ async function sendBuildMessage() {
     state.errors.chat = friendlyRunError(error);
     render();
   }
+}
+
+// A run the server refused for lack of computer time offers one click: add the time, then send it again.
+async function extendAndRetry(runId) {
+  const path = String(state.route.project || "");
+  const turns = state.turnsByProject[path] || [];
+  const failed = turns.find((item) => item?.runId === runId && item.extend);
+  if (!failed || state.chatBusy || state.extending) return;
+  state.extending = true;
+  try {
+    await api.post("/gpu/extend", {});
+  } catch (error) {
+    // The button stays, so the person can try again.
+    state.extending = false;
+    state.errors.chat = friendlyRunError(error);
+    render();
+    return;
+  }
+  state.extending = false;
+  state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => (item === failed ? { ...item, extend: null } : item));
+  state.draft = failed.prompt;
+  await sendBuildMessage();
 }
 
 async function decideBuildApproval(runId, approvalId, approved) {
@@ -489,6 +528,7 @@ async function addFoundProject(path) {
     state.route = { tab: "build", project: path };
     state.lastProject = path;
     clearActionErrors();
+    void loadSetup();
     render();
     navigate(state.route);
     void touchProject(path);
@@ -545,6 +585,7 @@ root?.addEventListener("submit", async (event) => {
       state.projects = payload.projects;
       state.addPath = "";
       clearActionErrors();
+      void loadSetup();
     } catch (error) {
       state.errors.add = requestError(error);
     } finally {
@@ -575,6 +616,7 @@ root?.addEventListener("submit", async (event) => {
     state.route = { tab: "build", project: path };
     state.lastProject = path;
     clearActionErrors();
+    void loadSetup();
     render();
     navigate(state.route);
     void touchProject(path);
@@ -588,10 +630,14 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-tab], [data-project-path]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.action === "build-approve") {
     void decideBuildApproval(target.dataset.runId || "", target.dataset.approvalId || "", target.dataset.approved === "true");
+    return;
+  }
+  if (target.dataset.action === "build-extend") {
+    void extendAndRetry(target.dataset.runId || "");
     return;
   }
   if (target.dataset.action === "build-stop") {
@@ -638,6 +684,7 @@ async function removeProject(path) {
     if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");
     state.projects = payload.projects;
     clearActionErrors();
+    void loadSetup();
     if (state.route.project === path) {
       closeBuildRun();
       state.lastProject = "";
@@ -659,5 +706,7 @@ globalThis.addEventListener?.("hashchange", () => {
 render();
 void loadProjects();
 void loadStatus();
+void loadSetup();
 void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);
+globalThis.setInterval(() => void loadSetup(), 60_000);

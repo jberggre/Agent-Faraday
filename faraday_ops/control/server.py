@@ -57,6 +57,7 @@ READ_ROUTES = {
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
     "/v1/workbench/projects/discover",
+    "/v1/workbench/setup",
     "/v1/workbench/agents",
     "/v1/workbench/mcp",
     "/v1/workbench/plugins",
@@ -428,6 +429,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/workbench/bootstrap":
             self._workbench_call(self.server.workbench.bootstrap)
+            return
+        if path == "/v1/workbench/setup":
+            self._workbench_call(self.server.workbench.setup)
             return
         if path == "/v1/workbench/runs":
             try:

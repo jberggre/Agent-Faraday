@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import { appRouteHash, parseAppRoute, renderShell } from "../app-shell.js";
 
+const projectPath = "/work/project";
+
 test("parses each App route", () => {
   assert.deepEqual(parseAppRoute("#/build"), { tab: "build", project: "" });
   assert.deepEqual(parseAppRoute("#/build/%2Fhome%2Fowner%2Fproject"), {
@@ -191,4 +193,69 @@ test("the start card says which folders Find projects looks in and that nothing 
 test("the explanation is not shown once a project is selected", () => {
   const html = renderShell({ route: { tab: "build", project: "/work/a" }, projects: [{ name: "a", path: "/work/a" }] });
   assert.doesNotMatch(html, /only reads folder names/i);
+});
+
+test("the start card renders the setup checklist for none, some and all completed steps", () => {
+  const steps = [
+    { id: "project", label: "Add a project", done: false, hint: "Create a project first." },
+    { id: "helper", label: "Connect an AI helper", done: false, hint: "Install one of: copilot" },
+    { id: "build", label: "Ask for your first build", done: false, hint: "Send a message." },
+  ];
+  const none = renderShell({ setup: { steps, needs: [] } });
+  assert.match(none, /<h2>Get started<\/h2>/);
+  assert.equal((none.match(/fa-app-setup-step is-done/g) || []).length, 0);
+  assert.equal((none.match(/fa-app-setup-hint/g) || []).length, 3);
+
+  const some = renderShell({ setup: { steps: [{ ...steps[0], done: true }, ...steps.slice(1)], needs: [] } });
+  assert.match(some, /fa-app-setup-step is-done/);
+  assert.equal((some.match(/fa-app-setup-hint/g) || []).length, 2);
+
+  const all = renderShell({ setup: { steps: steps.map((step) => ({ ...step, done: true })), needs: [] } });
+  assert.equal((all.match(/fa-app-setup-step is-done/g) || []).length, 3);
+  assert.doesNotMatch(all, /fa-app-setup-hint/);
+});
+
+test("setup checklist text and hints are escaped", () => {
+  const html = renderShell({
+    setup: {
+      steps: [{ id: "project", label: '<img src=x onerror="bad">', done: false, hint: "Do <this> & that" }],
+      needs: [],
+    },
+  });
+  assert.match(html, /&lt;img src=x onerror=&quot;bad&quot;&gt;/);
+  assert.match(html, /Do &lt;this&gt; &amp; that/);
+  assert.doesNotMatch(html, /<img src=x/);
+});
+
+test("setup needs render as a card before the start form and a slim strip above selected-project chat", () => {
+  const setup = {
+    steps: [],
+    needs: [{ id: "signin:copilot", kind: "signin", label: "Copilot needs you to sign in", how: "Open a terminal and run copilot once." }],
+  };
+  const empty = renderShell({ setup });
+  assert.match(empty, /<h2>Needs you<\/h2>/);
+  assert.match(empty, /Copilot needs you to sign in/);
+  assert.ok(empty.indexOf("Needs you") < empty.indexOf('data-action="create-project"'));
+
+  const selected = renderShell({
+    route: { tab: "build", project: projectPath },
+    projects: [{ name: "Example", path: projectPath }],
+    setup,
+  });
+  assert.match(selected, /class="fa-app-needs fa-app-needs--strip"/);
+  assert.ok(selected.indexOf("Needs you") < selected.indexOf("What should we build"));
+  assert.doesNotMatch(selected, /<h2>Get started<\/h2>/);
+});
+
+test("null setup leaves the existing start and selected-project panels unchanged", () => {
+  const empty = renderShell({ setup: null });
+  assert.doesNotMatch(empty, /Get started|Needs you/);
+  assert.match(empty, /<h1>Start something<\/h1>/);
+  const selected = renderShell({
+    route: { tab: "build", project: projectPath },
+    projects: [{ name: "Example", path: projectPath }],
+    setup: null,
+  });
+  assert.doesNotMatch(selected, /Get started|Needs you/);
+  assert.match(selected, /What should we build in Example\?/);
 });

@@ -244,9 +244,13 @@ function renderTurn(turn) {
     ? `<p class="fa-app-turn-error">${escapeHtml(reasonText)}</p>`
     : "";
   const approvals = (Array.isArray(value.approvals) ? value.approvals : []).map(renderApprovalCard).join("");
+  const minutes = Number(asObject(value.extend).minutes);
+  const extend = status === "failed" && Number.isFinite(minutes) && minutes > 0
+    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-extend" data-run-id="${escapeAttr(value.runId || value.id || "")}">Add ${escapeHtml(String(Math.round(minutes)))} minutes and try again</button></div>`
+    : "";
   return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
-    ${answer}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}
+    ${answer}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}
   </article>`;
 }
 
@@ -300,6 +304,7 @@ export function friendlyRunError(error) {
   if (lowered.includes("gpu") && (lowered.includes("allowance") || lowered.includes("budget"))) {
     return "Today's computer time is used up. You can add more time from the Dashboard.";
   }
+  if (lowered.includes("bubblewrap")) return text;
   if (lowered.includes("too hot") || lowered.includes("thermal")) {
     return "The computer is running hot, so Faraday paused. Try again in a few minutes.";
   }
