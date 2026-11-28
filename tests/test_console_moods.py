@@ -69,6 +69,10 @@ def test_a_scripted_turn_drives_the_eye_through_every_mood(monkeypatch):
             await pilot.pause()
             panel = app.query_one("#art-panel", WallpaperPanel)
             assert panel.mode == "nebula"
+            # While the test drives turns, the eye must not be allowed to doze: on a loaded runner
+            # even the first turn can take longer than the short window. It is shortened again
+            # only for the deliberate quiet period below.
+            app._mood.idle_after = 30.0
 
             composer = app.query_one("#composer")
             composer.value = "stream this answer"
@@ -90,6 +94,7 @@ def test_a_scripted_turn_drives_the_eye_through_every_mood(monkeypatch):
             assert "coding" in moods
 
             # Quiet long enough for the shortened idle window to pass.
+            app._mood.idle_after = 0.4
             for _ in range(40):
                 await pilot.pause(0.05)
                 if panel.scene.mood == "sleeping":

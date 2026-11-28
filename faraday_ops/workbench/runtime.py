@@ -236,6 +236,7 @@ class _Control:
     budget_start_minutes: float = 0.0
     budget_settled: bool = False
     budget_blocked: str = ""
+    budget_wait: str = ""
     monitor: Any = None
     cancel: threading.Event = field(default_factory=threading.Event)
     approval_event: threading.Event = field(default_factory=threading.Event)
@@ -310,11 +311,17 @@ class _GpuBudgetMonitor:
             self.errors.append(f"{type(exc).__name__}: {exc}")
             return
         minutes = float(result.get("minutes") or 0.0)
+        self.cap = float(result.get("cap") or self.cap)  # the effective cap: today's extension counts
         if minutes >= self.cap and not self.blocked:
             self.blocked = True
             self.on_blocked(
                 f"{minutes:.0f} GPU minutes reached the daily cap {self.cap:.0f}"
             )
+
+    def rearm(self, cap: float) -> None:
+        """After an extension: watch for the new cap."""
+        self.cap = float(cap)
+        self.blocked = False
 
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
@@ -972,6 +979,8 @@ class AgentRuntime:
             while True:
                 if self._stop_for_budget(control):
                     return
+                if control.budget_wait and self._stop_for_gpu_budget(control):
+                    return
                 if control.cancel.is_set():
                     self._finish(control, "cancelled", "owner cancelled the run")
                     return
@@ -1008,6 +1017,8 @@ class AgentRuntime:
                 except ModelCancelled:
                     if self._stop_for_budget(control):
                         return
+                    if control.budget_wait and self._stop_for_gpu_budget(control):
+                        return
                     self._finish(control, "cancelled", "owner cancelled the run")
                     return
                 except ModelError as exc:
@@ -1021,6 +1032,8 @@ class AgentRuntime:
                 for key in ("prompt", "completion"):
                     control.usage[key] += int((reply.usage or {}).get(key) or 0)
                 if self._stop_for_budget(control):
+                    return
+                if control.budget_wait and self._stop_for_gpu_budget(control):
                     return
                 if control.cancel.is_set():
                     self._finish(control, "cancelled", "owner cancelled the run")
@@ -1508,8 +1521,11 @@ class AgentRuntime:
                         control, "failed", f"runtime budget spent ({runtime_s:g}s)"
                     )
                     return "runtime"
+                reason = "approval_expired: owner did not approve in time"
+                if control.budget_wait:
+                    reason += "; run `faraday gpu extend` to add minutes"
                 self._finish(
-                    control, "failed", "approval_expired: owner did not approve in time"
+                    control, "failed", reason
                 )
                 return "expired"
         if control.budget_blocked:
@@ -1530,7 +1546,10 @@ class AgentRuntime:
             self._set_status(control.run_id, "running")
             return "skipped"
         if decision is False:
-            self._finish(control, "failed", "approval_denied: owner refused the tool")
+            reason = "approval_denied: owner refused the tool"
+            if control.budget_wait:
+                reason += "; run `faraday gpu extend` to add minutes"
+            self._finish(control, "failed", reason)
             return "denied"
         self._finish(control, "failed", "approval_missing: no decision was recorded")
         return "missing"
@@ -1575,6 +1594,168 @@ class AgentRuntime:
         self._finish(control, "failed", control.budget_blocked)
         return True
 
+    def _stop_for_gpu_budget(self, control: _Control) -> bool:
+        """When the GPU budget is reached, ask the owner to extend it instead of failing the run.
+
+        Returns True when the run should stop (denied, expired, cancelled, or the extension failed),
+        False when it may carry on (the owner approved and today's allowance was extended).
+        """
+        if not control.budget_wait:
+            return False
+        try:
+            step = float(config_mod.get(self.cfg, "daemon", "gpu_extend_step_minutes", default=60))
+        except (TypeError, ValueError):
+            step = 60.0
+        if not step > 0:
+            step = 60.0
+        reason = (
+            f"Daily GPU budget reached: {self._gpu_minutes_used(control):.0f} of {self._effective_cap(control):.0f} "
+            f"minutes used. Extend today by {step:g} minutes? This costs wear on the card "
+            "(more heat and fan time), not money."
+        )
+        hint = "run `faraday gpu extend` to add minutes"
+        approval_id = self._request_gpu_extend(control, step, reason)
+        outcome = self._wait_for_gpu_approval(control, approval_id)
+        if outcome != "approved":
+            why = {
+                "denied": "the owner declined to extend it",
+                "skipped": "extensions are not granted automatically",
+                "expired": "no one answered in time",
+            }.get(outcome, "the extension was not granted")
+            self._finish(control, "failed", f"{control.budget_wait}; {why}; {hint}")  # a no-op if the wait already ended the run
+            return True
+        try:
+            summary = budget_mod.extend(self.cfg, step, path=self._budget_path)
+        except (ValueError, budget_mod.BudgetError, OSError) as exc:
+            self._finish(control, "failed", f"{control.budget_wait}; the extension failed ({exc}); {hint}")
+            return True
+        control.budget_wait = ""
+        control.budget_blocked = ""
+        if control.monitor is not None:
+            control.monitor.rearm(summary["cap"])
+        self.bus.publish(control.run_id, "run.gpu_extended", {"cap": summary["cap"], "minutes_added": step})
+        return False
+
+    def _gpu_minutes_used(self, control: _Control) -> float:
+        """Today's measured GPU minutes from the budget file."""
+        try:
+            state = budget_mod.load_state(self.cfg, path=self._budget_path)
+            return budget_mod.spent_minutes(state, budget_mod.local_day(self.cfg))
+        except Exception:  # noqa: BLE001 - only used for the wording of the prompt
+            return float(control.budget.get("minutes") or 0.0)
+
+    def _effective_cap(self, control: _Control) -> float:
+        """Today's allowance including any extension (daily_cap already adds it)."""
+        try:
+            return budget_mod.daily_cap(self.cfg, path=self._budget_path)
+        except Exception:  # noqa: BLE001 - only used for the wording of the prompt
+            return float(control.budget.get("cap") or 0.0)
+
+    def _request_gpu_extend(
+        self, control: _Control, step: int, reason: str
+    ) -> str | None:
+        """Create a gpu-kind approval and return its id."""
+        approval_id = f"ap-{secrets.token_hex(8)}"
+        timeout = self.approval_timeout_s
+        expires = datetime.now(UTC) + timedelta(seconds=timeout)
+        preview_payload = {
+            "action": "gpu",
+            "target": "today's GPU budget",
+            "diff": reason,
+            "command": [],
+        }
+        payload = {
+            "tool": "gpu_budget",
+            "arguments": {"minutes": step},
+            "preview": preview_payload,
+            "network": False,
+            "sandbox": control.sandbox,
+            "sandbox_note": control.sandbox_note,
+        }
+        with self.store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+                (
+                    approval_id,
+                    control.run_id,
+                    "gpu",
+                    "today's GPU budget",
+                    json.dumps(payload, default=str),
+                    _now(),
+                    expires.isoformat(),
+                ),
+            )
+        with self._lock:
+            control.approval_id = approval_id
+            control.approval_decision = None
+            control.approval_event.clear()
+        self._set_status(control.run_id, "awaiting_approval")
+        self._mood(control, "listening")
+        self.bus.publish(
+            control.run_id,
+            "run.approval",
+            {
+                "approval_id": approval_id,
+                "tool": "gpu_budget",
+                "kind": "gpu",
+                "target": "today's GPU budget",
+                "diff": reason[:12_000],
+                "command": [],
+                "expires_at": expires.isoformat(),
+                "arguments": {"minutes": step},
+                "reason": reason,
+                "network": False,
+                "sandbox": control.sandbox,
+                "sandbox_note": control.sandbox_note,
+            },
+        )
+        return approval_id
+
+    def _wait_for_gpu_approval(self, control: _Control, approval_id: str) -> str:
+        """Wait for a gpu-kind approval decision.
+
+        Unlike the regular approval wait loop, this does NOT cancel on
+        ``control.budget_blocked`` because that is exactly what we are asking
+        about.
+        """
+        timeout = self.approval_timeout_s
+        now = time.monotonic()
+        approval_deadline = now + timeout
+        runtime_s = control.runtime_s or self.runtime_s
+        runtime_deadline = control.started + runtime_s
+        deadline = min(approval_deadline, runtime_deadline)
+        while not control.approval_event.wait(0.1):
+            if control.cancel.is_set():
+                self._set_approval(approval_id, "cancelled")
+                self._finish(control, "cancelled", "owner cancelled the run")
+                return "cancelled"
+            if time.monotonic() >= deadline:
+                self._set_approval(approval_id, "expired")
+                self.bus.publish(
+                    control.run_id,
+                    "run.approval",
+                    {"approval_id": approval_id, "status": "expired"},
+                )
+                if runtime_deadline <= approval_deadline:
+                    self._finish(
+                        control, "failed", f"runtime budget spent ({runtime_s:g}s)"
+                    )
+                    return "runtime"
+                return "expired"
+        with self._lock:
+            decision = control.approval_decision
+            control.approval_decision = None
+            control.approval_id = ""
+        if decision is True:
+            self._set_status(control.run_id, "running")
+            return "approved"
+        if decision == "skip":
+            self._set_status(control.run_id, "running")
+            return "skipped"
+        if decision is False:
+            return "denied"
+        return "missing"
+
     def _warn_budget(self, control: _Control, max_steps: int, content: str) -> str:
         """Return *content* with a [budget: ...] note appended when the step budget is running low.
 
@@ -1605,9 +1786,8 @@ class AgentRuntime:
         return content
 
     def _budget_blocked(self, control: _Control, reason: str) -> None:
-        if not control.budget_blocked:
-            control.budget_blocked = reason
-        control.cancel.set()
+        if not control.budget_wait:
+            control.budget_wait = reason
 
     def _settle_budget(self, control: _Control) -> dict[str, Any]:
         """Stop live sampling and fold the final reading into the daemon store."""

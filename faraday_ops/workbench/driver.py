@@ -59,6 +59,11 @@ def drive(
             elif approval.get("network") or approval.get("kind") == "network":
                 refused.append(f"network: {tool}")
                 runtime.approve(run_id, approval["id"], "skip")
+            elif approve == "sandboxed" and approval.get("kind") == "gpu":
+                # GPU budget extensions must never be auto-granted: the owner
+                # must explicitly extend so they know the card is wearing.
+                refused.append(f"gpu: {tool}")
+                runtime.approve(run_id, approval["id"], "skip")
             else:
                 runtime.approve(run_id, approval["id"], True)
         if time.monotonic() > deadline:
