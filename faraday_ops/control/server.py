@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import collections
 import hmac
+import contextlib
 import json
 import logging
 import os
@@ -610,12 +611,15 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._json(401, {"ok": False, "error": "unauthorized"})
             return
         if path in READ_ROUTES and path not in WRITE_ROUTES:
+            self._drain_body()
             self._json(405, {"ok": False, "error": "this route is read-only"})
             return
         if path not in WRITE_ROUTES and not self._workbench_mutation(path):
+            self._drain_body()
             self._json(404, {"ok": False, "error": f"unknown route {path}"})
             return
         if not self.server.allow_post():
+            self._drain_body()
             self._json(
                 429, {"ok": False, "error": "too many control requests; wait a minute"}
             )
@@ -888,6 +892,26 @@ class ControlHandler(BaseHTTPRequestHandler):
             )
         else:
             self._json(200, payload)
+
+    def _drain_body(self, limit: int = 65_536) -> None:
+        """Read and discard a request body before answering without using it.
+
+        Answering early and leaving the body unread breaks the client (a broken pipe instead of the
+        status) and, on a kept-alive connection, turns the leftover bytes into the next request. A body
+        too large to drain closes the connection instead of being read.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            return
+        if length <= 0:
+            return
+        if length > limit:
+            self.close_connection = True
+            return
+        with contextlib.suppress(OSError):
+            self.rfile.read(length)
 
     def _read_json(self) -> dict[str, Any]:
         raw_length = self.headers.get("Content-Length")

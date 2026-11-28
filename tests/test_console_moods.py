@@ -114,7 +114,8 @@ def test_a_scripted_turn_drives_the_eye_through_every_mood(monkeypatch):
     start = moods.index("thinking")
     assert moods[start : start + 3] == ["thinking", "speaking", "listening"]
     assert moods.index("coding") > start
-    assert moods.index("sleeping") > moods.index("coding")
+    # The eye may also doze before the first input on a slow start, so compare the LAST sleep.
+    assert max(i for i, mood in enumerate(moods) if mood == "sleeping") > moods.index("coding")
     assert moods[-1] in ("listening", "thinking")
 
 

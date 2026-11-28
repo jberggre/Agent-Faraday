@@ -253,3 +253,37 @@ def test_the_connectors_route_installs_a_pack_and_names_the_missing_env(tmp_path
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_a_rejected_request_is_answered_only_after_its_body_has_been_read(tmp_path: Path, monkeypatch) -> None:
+    """An early answer that leaves the body unread breaks the client (EPIPE) and, on a kept-alive
+    connection, makes the leftover bytes the start of the next request."""
+    import socket
+
+    _owner_data_dir(monkeypatch, tmp_path)
+    server, socket_path, token_path, thread = _start(tmp_path)
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+        body = b'{"padding": "' + b"x" * 400 + b'"}'
+        head = (
+            f"POST /v1/desktop HTTP/1.1\r\nHost: control\r\nAuthorization: Bearer {token}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        ).encode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(1.0)
+            client.connect(str(socket_path))
+            client.sendall(head + body[:100])  # the route is read-only, but the client is mid-body
+            client.settimeout(0.4)
+            try:
+                early = client.recv(4096)
+            except TimeoutError:
+                early = b""
+            assert early == b"", "the server answered before it had read the whole request"
+            client.settimeout(5.0)
+            client.sendall(body[100:])
+            answer = client.recv(4096)
+            assert answer.startswith(b"HTTP/1.1 405"), answer[:60]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
