@@ -79,6 +79,7 @@ class ToolContext:
     # Checkpoint store and run id for pre-write snapshots; None/"" when disabled.
     checkpoints: Any = None
     run_id: str = ""
+    delegate_count: int = 0
 
     def __post_init__(self) -> None:
         root = Path(self.workspace).expanduser()
@@ -948,6 +949,99 @@ def _agent_spawn(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output="\n\n".join(f"[{i}] {a}" for i, a in enumerate(answers, 1)))
 
 
+def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None]:
+    prompt = args.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ToolError("prompt is required and must be a non-empty string")
+    if len(prompt) > 8000:
+        raise ToolError("prompt must be no longer than 8000 characters")
+    need = args.get("need", [])
+    allowed = {"vision", "code", "write", "tools", "local"}
+    if not isinstance(need, list) or not all(
+        isinstance(item, str) and item in allowed for item in need
+    ):
+        raise ToolError("need must be an array containing only vision, code, write, tools, local")
+    provider = args.get("provider")
+    if provider is not None and (not isinstance(provider, str) or not provider.strip()):
+        raise ToolError("provider must be a non-empty string when supplied")
+    return prompt, need, provider
+
+
+def _delegate_config(ctx: ToolContext) -> dict[str, Any]:
+    workbench = ctx.cfg.get("workbench") or {}
+    section = workbench.get("delegate") or {} if isinstance(workbench, dict) else {}
+    return section if isinstance(section, dict) else {}
+
+
+def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
+    from . import delegate
+
+    prompt, need, provider = _delegate_args(args)
+    names = delegate.choose(ctx.cfg, need, provider)
+    first = names[0]
+    target = f"build:{first}" if "write" in need else f"ask:{first}"
+    warning = (
+        f"WRITE-CAPABLE: may edit files in {ctx.workspace}"
+        if "write" in need
+        else "answers only; cannot change files"
+    )
+    return ToolPreview(
+        action="delegate",
+        target=target,
+        diff=f"{prompt[:4000]}\n{warning}",
+        command=(first,),
+        reason=f"the prompt leaves this machine for {', '.join(names[:3])}, tried in this order until one answers",
+    )
+
+
+def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from .. import offload as offload_mod
+    from . import delegate
+
+    prompt, need, provider = _delegate_args(args)
+    section = _delegate_config(ctx)
+    try:
+        maximum = int(section.get("max_per_run", 6))
+    except (TypeError, ValueError) as exc:
+        raise ToolError("workbench.delegate.max_per_run must be an integer") from exc
+    if maximum < 0:
+        raise ToolError("workbench.delegate.max_per_run cannot be negative")
+    if ctx.delegate_count >= maximum:
+        raise ToolError(f"delegate reached the per-run limit of {maximum}")
+
+    names = delegate.choose(ctx.cfg, need, provider)[:3]
+    object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
+    started = time.perf_counter()
+    attempts: list[dict[str, Any]] = []
+    for name in names:
+        report = offload_mod.run(ctx.cfg, name, prompt, cwd=str(ctx.workspace))
+        ok = bool(report.get("ok"))
+        reason = str(report.get("reason") or "").replace("\r", " ").replace("\n", " ")[:500]
+        attempts.append({"provider": name, "ok": ok, "reason": reason})
+        if ok:
+            output, truncated = _bounded(str(report.get("stdout") or ""), MAX_OUTPUT)
+            output = f"[answered by {name}]\n{output}"
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            return ToolResult(
+                True,
+                output=output,
+                duration_ms=duration_ms,
+                truncated=truncated,
+                data={
+                    "provider": name,
+                    "attempts": attempts,
+                    "duration_ms": duration_ms,
+                },
+            )
+
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    details = "\n".join(
+        f"{attempt['provider']}: {attempt['reason'] or 'failed'}" for attempt in attempts
+    )
+    failure = _fail(f"all delegation providers failed:\n{details}")
+    return ToolResult(False, error=failure.error, duration_ms=duration_ms)
+
+
 def _argv(args: dict[str, Any]) -> list[str]:
     if args.get("shell") is True:
         raise ToolError("shell=True is refused; provide argv")
@@ -1792,6 +1886,27 @@ def _specs() -> dict[str, ToolSpec]:
             "read",
             _agent_spawn,
         ),
+        "delegate": ToolSpec(
+            "delegate",
+            "Hand a bounded task to an eligible configured command-line assistant. Its answer or edits "
+            "are unverified and require your review.",
+            _schema(
+                {
+                    "prompt": {"type": "string", "minLength": 1, "maxLength": 8000},
+                    "need": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["vision", "code", "write", "tools", "local"],
+                        },
+                    },
+                    "provider": {"type": "string", "minLength": 1},
+                },
+                ("prompt",),
+            ),
+            "delegate",
+            _delegate,
+        ),
         "fs_patch": ToolSpec(
             "fs_patch",
             "Replace one occurrence in a workspace file (whitespace-tolerant). Read the file first.",
@@ -1894,6 +2009,8 @@ class ToolRegistry:
         spec = self.spec(name)
         if not isinstance(args, dict):
             raise ToolError("tool arguments must be an object")
+        if spec.kind == "delegate":
+            return _delegate_preview(ctx, args)
         if spec.kind == "write":
             if name == "git_commit":
                 paths, message = _git_commit_paths(ctx, args, preview=True)
@@ -2001,7 +2118,14 @@ class ToolRegistry:
             image=result.image,
         )
 
-    def tool_definitions(self) -> list[dict[str, Any]]:
+    def tool_definitions(self, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        workbench = (cfg or {}).get("workbench") or {}
+        delegate_config = workbench.get("delegate") or {} if isinstance(workbench, dict) else {}
+        delegate_enabled = (
+            delegate_config.get("enabled", True)
+            if isinstance(delegate_config, dict)
+            else True
+        )
         return [
             {
                 "type": "function",
@@ -2012,4 +2136,5 @@ class ToolRegistry:
                 },
             }
             for spec in self.specs()
+            if spec.name != "delegate" or delegate_enabled
         ]

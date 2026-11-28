@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .. import paths
+from .. import budget as budget_mod, paths
 from ..workbench.service import WorkbenchError, WorkbenchService
 from . import actions as actions_mod
 from . import api, view
@@ -50,6 +50,7 @@ READ_ROUTES = {
     "/v1/sessions",
     "/v1/connectors",
     "/v1/autonomy",
+    "/v1/gpu",
     "/v1/desktop",
     "/v1/desktop/capture",
     "/v1/workbench/automations",
@@ -67,6 +68,7 @@ READ_ROUTES = {
 WRITE_ROUTES = {
     "/v1/connectors/install",
     "/v1/autonomy",
+    "/v1/gpu/extend",
     "/v1/chat",
     "/v1/chat/stream",
     "/v1/chat/approve",
@@ -338,6 +340,9 @@ class ControlHandler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._json(401, {"ok": False, "error": "unauthorized"})
             return
+        if path == "/v1/gpu/extend":
+            self._json(405, {"ok": False, "error": "this route only accepts POST"})
+            return
         query = parse_qs(parsed.query)
         if path == "/v1/health":
             self._json(
@@ -395,6 +400,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/autonomy":
             self._json(200, api.autonomy_payload(self.server.cfg))
+            return
+        if path == "/v1/gpu":
+            self._json(200, api.gpu_payload(self.server.cfg))
             return
         if path == "/v1/desktop":
             self._json(200, api.desktop_status(self.server.cfg))
@@ -637,6 +645,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             if path == "/v1/autonomy":
                 self._json(200, api.autonomy_action(self.server.cfg, body))
                 return
+            if path == "/v1/gpu/extend":
+                self._json(200, api.gpu_extend(self.server.cfg, body))
+                return
             if path == "/v1/chat/stream":
                 self._stream_chat(body)
                 return
@@ -753,6 +764,15 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         except (chat_mod.ChatError, actions_mod.ActionError) as exc:
             self._json(exc.status, {"ok": False, "error": str(exc)})
+            return
+        except budget_mod.BudgetError as exc:
+            self._json(
+                409,
+                {
+                    "ok": False,
+                    "error": {"code": "budget_unreadable", "message": str(exc)},
+                },
+            )
             return
         except ValueError as exc:
             # A bad autonomy action or facet is the request's fault, not a crash.

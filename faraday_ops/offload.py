@@ -107,6 +107,21 @@ CANCEL_MODES = ("never", "read_only")
 QUOTA_RE = re.compile(r"(429|quota|rate[ _-]?limit)", re.IGNORECASE)
 RETRY_MS_RE = re.compile(r"retryDelayMs[\"']?\s*[:=]\s*(\d+)", re.IGNORECASE)
 RETRY_IN_RE = re.compile(r"retry in\s+(\d+)", re.IGNORECASE)
+AUTH_PATTERNS = (
+    re.compile(r"authentication required", re.IGNORECASE),
+    re.compile(r"please (visit|set).*(log ?in|auth)", re.IGNORECASE),
+    re.compile(r"not (logged|signed) in", re.IGNORECASE),
+    re.compile(r"login required", re.IGNORECASE),
+    re.compile(r"unauthori[sz]ed", re.IGNORECASE),
+    re.compile(r"invalid api key", re.IGNORECASE),
+    re.compile(r"api key (is )?(missing|not set|invalid)", re.IGNORECASE),
+    re.compile(r"set an auth method", re.IGNORECASE),
+)
+LOGIN_RETRY_S = 1800.0  # a "needs sign-in" flag lapses after this, so a provider the owner has since signed in to is tried again
+AUTH_SCAN_MAX_CHARS = 2000  # a bare auth error is short; a long failed run's output can mention "Unauthorized" for other reasons
+AUTH_SECRET_RE = re.compile(
+    r"(?i)(api[\s_-]?key|access[\s_-]?token|password|secret)\s*[:=]\s*\S+"
+)
 
 # Everything the child may inherit unless its provider entry adds more. Secrets
 # are absent by construction: this is an allowlist, so a new FARADAY_* variable
@@ -660,6 +675,25 @@ def quota_retry_after_s(text: str) -> float | None:
     return None
 
 
+def _auth_failure_line(result: dict[str, Any], sensitive: Sequence[str] = ()) -> str | None:
+    """Return a short, redacted authentication diagnostic for a failed run."""
+    if result.get("ok") or result.get("timed_out") or result.get("cancelled"):
+        return None
+    text = "\n".join(str(result.get(key) or "") for key in ("stdout", "stderr"))
+    if len(text) > AUTH_SCAN_MAX_CHARS:
+        return None
+    for line in text.splitlines():
+        if not any(pattern.search(line) for pattern in AUTH_PATTERNS):
+            continue
+        safe_line = line
+        for value in sensitive:
+            if value:
+                safe_line = safe_line.replace(value, "[redacted]")
+        safe_line = AUTH_SECRET_RE.sub(r"\1=[redacted]", safe_line)
+        return safe_line[:100]
+    return None
+
+
 def looks_rate_limited(result: dict[str, Any]) -> bool:
     """A failed run whose own words say "quota" or "429"."""
     if result.get("ok"):
@@ -720,8 +754,13 @@ def record_outcome(
         entry["failures"] = 0
         entry["last_ok"] = moment.isoformat()
         entry.pop("cooldown_until", None)
+        entry.pop("needs_login", None)
+        entry.pop("needs_login_at", None)
     else:
         entry["failures"] = int(entry.get("failures") or 0) + 1
+        if str(result.get("reason") or "").startswith("needs sign-in: "):
+            entry["needs_login"] = True
+            entry["needs_login_at"] = moment.isoformat()
         if looks_rate_limited(result):
             text = "\n".join(
                 str(result.get(key) or "") for key in ("stderr", "stdout")
@@ -731,6 +770,17 @@ def record_outcome(
             entry["quota"] = int(entry.get("quota") or 0) + 1
     save_state(cfg, state, log_dir)
     return entry
+
+
+def _login_lapsed(entry: dict[str, Any], moment: datetime) -> bool:
+    """True when a needs-sign-in flag is older than LOGIN_RETRY_S (or undated), so the provider gets another try."""
+    try:
+        flagged = datetime.fromisoformat(str(entry.get("needs_login_at") or ""))
+    except ValueError:
+        return True
+    if flagged.tzinfo is None:
+        flagged = flagged.replace(tzinfo=UTC)
+    return (moment - flagged).total_seconds() >= LOGIN_RETRY_S
 
 
 def provider_health(
@@ -753,6 +803,7 @@ def provider_health(
             "failures": int(entry.get("failures") or 0),
             "latency_ms": entry.get("latency_ms"),
             "quota": int(entry.get("quota") or 0),
+            "needs_login": bool(entry.get("needs_login")) and not _login_lapsed(entry, moment),
         }
     return health
 
@@ -781,10 +832,16 @@ def apply_policy(
     healthy: list[str] = []
     demoted: list[str] = []
     cooled: list[str] = []
+    needs_login: list[str] = []
     reasons: dict[str, str] = {}
     for name in ordered:
         entry = health.get(name) or {}
-        if entry.get("cooldown_s", 0) > 0:
+        if entry.get("needs_login"):
+            needs_login.append(name)
+            reasons[name] = (
+                f"needs sign-in ({name}); sign in, then run a task to clear this"
+            )
+        elif entry.get("cooldown_s", 0) > 0:
             cooled.append(name)
             reasons[name] = f"cooldown {entry['cooldown_s']}s after a rate limit"
         elif entry.get("failures", 0) >= settings["demote_after_failures"]:
@@ -793,8 +850,10 @@ def apply_policy(
         else:
             healthy.append(name)
     if not healthy:
-        return ordered, {}
-    return healthy + demoted + cooled, reasons
+        non_login = [name for name in ordered if name not in needs_login]
+        login_reasons = {name: reasons[name] for name in needs_login}
+        return non_login + needs_login, login_reasons
+    return healthy + demoted + cooled + needs_login, reasons
 
 
 def _normalise_reply(text: str) -> str:
@@ -904,6 +963,11 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
         else:
             reason = "ready"
             usable = True
+        if report["health"].get(provider.name, {}).get("needs_login"):
+            reason = (
+                f"needs sign-in ({provider.name}); sign in, then run a task to clear this"
+            )
+            usable = False
         report["providers"].append(
             {
                 "name": provider.name,
@@ -1419,6 +1483,11 @@ def run_chain(
     attempts: list[dict[str, Any]] = report["attempts"]
     last: dict[str, Any] | None = None
     for name in names:
+        if notes.get(name, "").startswith("needs sign-in"):
+            attempts.append(
+                {"provider": name, "ok": False, "skipped": notes[name]}
+            )
+            continue
         provider = known[name]
         if shutil.which(provider.binary) is None:
             attempts.append({"provider": name, "ok": False, "skipped": "not installed"})
@@ -1494,8 +1563,23 @@ def _log_result(
     result: dict[str, Any],
     prompt: str,
     log_dir: str | os.PathLike[str] | None,
+    env: dict[str, str] | None = None,
 ) -> None:
     """Write the transcript. A failure to log is reported, never swallowed."""
+    if not result.get("ok"):
+        auth_result = dict(result)
+        for key in ("stdout", "stderr"):
+            auth_result[key] = str(auth_result.get(key) or "").replace(prompt, "[redacted]")
+        sensitive = [prompt, *read_secrets(cfg).values()]
+        source_env = env if env is not None else os.environ
+        sensitive.extend(
+            value
+            for key, value in source_env.items()
+            if re.search(r"(?:KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL)", key, re.IGNORECASE)
+        )
+        auth_line = _auth_failure_line(auth_result, sensitive)
+        if auth_line is not None:
+            result["reason"] = f"needs sign-in: {auth_line}"
     store_prompt = bool(_offload_cfg(cfg).get("store_prompt", False))
     try:
         transcript = _write_transcript(
@@ -1932,7 +2016,7 @@ def _run_one(
             _discard_brief(cfg, brief_path)
             return result
         result.update(outcome)
-        _log_result(cfg, result, text, log_dir)
+        _log_result(cfg, result, text, log_dir, env)
         _discard_brief(cfg, brief_path)
         return result
 
@@ -1953,7 +2037,7 @@ def _run_one(
         result["stdout"] = _truncate(
             str(outcome.get("stdout") or ""), STDOUT_HEAD, keep="head"
         )[0]
-        _log_result(cfg, result, text, log_dir)
+        _log_result(cfg, result, text, log_dir, env)
         _discard_brief(cfg, brief_path)
         return result
 
@@ -2019,7 +2103,7 @@ def _run_one(
         cancelled=cancelled,
         brief_body=brief_body,
     )
-    _log_result(cfg, result, text, log_dir)
+    _log_result(cfg, result, text, log_dir, env)
     _discard_brief(cfg, brief_path)
     return result
 
@@ -2139,6 +2223,9 @@ def run_parallel(
     report["policy"] = notes
     available: list[str] = []
     for name in ordered:
+        if notes.get(name, "").startswith("needs sign-in"):
+            report["skipped"].append({"provider": name, "reason": notes[name]})
+            continue
         if shutil.which(known[name].binary) is None:
             report["skipped"].append({"provider": name, "reason": "not installed"})
             continue

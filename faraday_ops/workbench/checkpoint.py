@@ -161,6 +161,7 @@ class CheckpointStore:
             {
                 "run_id": run_id,
                 "step": step,
+                "workspace": str(ws),
                 "at": datetime.now(UTC).isoformat(),
                 "paths": entries,
                 "skipped": skipped,
@@ -200,6 +201,17 @@ class CheckpointStore:
             )
         return found
 
+    def workspace_of(self, run_id: str) -> Path | None:
+        """The directory this run's snapshots were taken in, or None when none was recorded."""
+        run_dir = self._run_dir(run_id)
+        for number in self._step_numbers(run_dir):
+            manifest_path = run_dir / str(number) / "manifest.json"
+            if manifest_path.is_file():
+                recorded = json.loads(manifest_path.read_text(encoding="utf-8")).get("workspace")
+                if recorded:
+                    return Path(recorded)
+        return None
+
     def restore(
         self, run_id: str, workspace: Path, *, step: int | None = None, force: bool = False
     ) -> dict[str, Any]:
@@ -210,6 +222,11 @@ class CheckpointStore:
         """
         run_dir = self._run_dir(run_id)
         ws = Path(workspace).resolve()
+        recorded = self.workspace_of(run_id)
+        if recorded is not None and recorded.resolve() != ws and not force:
+            raise CheckpointError(
+                f"this run's snapshots were taken in {recorded}, not {ws}; restore there, or pass force to override"
+            )
         numbers = self._step_numbers(run_dir)
         floor = numbers[0] if step is None and numbers else (step or 0)
         restored: list[str] = []
@@ -232,21 +249,22 @@ class CheckpointStore:
                     continue
                 snapshot = run_dir / str(number) / "files" / rel if entry["status"] == "saved" else None
                 if snapshot is not None and not snapshot.is_file():
-                    snapshot = None  # the copy is gone: the best undo left is to remove what the run wrote
+                    # The backup is gone. Removing the file would destroy what the owner had; refuse instead.
+                    refused_here += 1
+                    refused.append({"path": rel, "reason": "snapshot missing: cannot restore this file", "diff": ""})
+                    continue
                 goal = _sha256(snapshot) if snapshot is not None else ABSENT
                 current = _current_sha(target)
                 if current == goal:
                     continue  # already back where it was
                 left = entry.get("sha256")
-                if not force and left is not None and current != left:
+                if not force and (left is None or current != left):
                     refused_here += 1
-                    refused.append(
-                        {
-                            "path": rel,
-                            "reason": "deleted since the run" if current == ABSENT else "modified since the run",
-                            "diff": _diff(snapshot, target),
-                        }
-                    )
+                    if left is None:
+                        reason = "the run did not finish recording this write, so later edits cannot be told apart"
+                    else:
+                        reason = "deleted since the run" if current == ABSENT else "modified since the run"
+                    refused.append({"path": rel, "reason": reason, "diff": _diff(snapshot, target)})
                     continue
                 if snapshot is None:
                     target.unlink(missing_ok=True)

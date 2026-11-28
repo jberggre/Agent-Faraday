@@ -92,3 +92,9 @@ def test_only_the_newest_backups_are_kept(tmp_path: Path) -> None:
         _spent(tmp_path, float(i + 1))
         budget.reset_today(CFG, path=_state(tmp_path), now=NOON + timedelta(minutes=i))
     assert len(list(tmp_path.glob("daemon_budget.json.bak-*"))) == budget.KEEP_BACKUPS
+
+
+@pytest.mark.parametrize("raw,expected", [(None, 60.0), (0, 60.0), (-5, 60.0), ("abc", 60.0), (float("nan"), 60.0), (15, 15.0), ("30", 30.0)])
+def test_the_extend_step_setting_falls_back_to_an_hour_when_it_is_nonsense(raw, expected) -> None:
+    assert budget.extend_step({"daemon": {"gpu_extend_step_minutes": raw}}) == expected
+    assert budget.extend_step({}) == 60.0

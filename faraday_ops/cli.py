@@ -580,7 +580,7 @@ def cmd_learn(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_gpu(cfg: dict, args: argparse.Namespace) -> int:
     """Today's GPU-minute budget: look at it, extend it by a step, or start the day over."""
-    step = float(config_mod.get(cfg, "daemon", "gpu_extend_step_minutes", default=60))
+    step = budget_mod.extend_step(cfg)
 
     def show(summary: dict) -> None:
         print(json.dumps({**summary, "extend_step_minutes": step}, indent=2))
@@ -605,6 +605,68 @@ def cmd_gpu(cfg: dict, args: argparse.Namespace) -> int:
         return 2
     show(budget_mod.reset_today(cfg))
     return 0
+
+
+def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
+    """List checkpointed runs, or undo one run's approved writes in a workspace."""
+    from . import paths as paths_mod
+    from .workbench.checkpoint import CheckpointError, CheckpointStore
+
+    root = paths_mod.home() / "rollback"
+    store = CheckpointStore(root)
+    try:
+        if args.action == "list":
+            if args.run_id is None:
+                runs = []
+                if root.is_dir():
+                    for run_dir in root.iterdir():
+                        if not run_dir.is_dir():
+                            continue
+                        steps = store.steps(run_dir.name)
+                        if steps:
+                            runs.append(
+                                {
+                                    "run_id": run_dir.name,
+                                    "steps": len(steps),
+                                    "newest": max(step["at"] for step in steps),
+                                }
+                            )
+                runs.sort(key=lambda run: run["newest"], reverse=True)
+                print(json.dumps({"runs": runs}, indent=2))
+                return 0
+            steps = store.steps(args.run_id)
+            if not (root / args.run_id).is_dir() or not steps:
+                print(f"[faraday] rollback: unknown run id: {args.run_id}", file=sys.stderr)
+                return 2
+            print(json.dumps({"run_id": args.run_id, "steps": steps}, indent=2))
+            return 0
+
+        if not args.run_id:
+            print("[faraday] rollback restore needs a run id", file=sys.stderr)
+            return 2
+        if not (root / args.run_id).is_dir() or not store.steps(args.run_id):
+            print(f"[faraday] rollback: unknown run id: {args.run_id}", file=sys.stderr)
+            return 2
+        if args.workspace is not None:
+            workspace = Path(args.workspace).expanduser()
+        else:  # the directory the run was in, if it recorded one; otherwise here
+            workspace = store.workspace_of(args.run_id) or Path(".")
+        if not workspace.is_dir():
+            print(f"[faraday] rollback: workspace is not a directory: {workspace}", file=sys.stderr)
+            return 2
+        result = store.restore(args.run_id, workspace, step=args.step, force=args.force)
+        print(json.dumps(result, indent=2))
+        if result["refused"]:
+            print(
+                f"[faraday] rollback: {len(result['refused'])} file(s) refused; "
+                "pass --force to override",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+    except CheckpointError as exc:
+        print(f"[faraday] rollback: {exc}", file=sys.stderr)
+        return 2
 
 
 def cmd_memory(cfg: dict, args: argparse.Namespace) -> int:
@@ -1083,6 +1145,21 @@ def build_parser() -> argparse.ArgumentParser:
     gpu.add_argument("action", nargs="?", default="status", choices=["status", "extend", "reset"])
     gpu.add_argument("minutes", nargs="?", type=float, default=None, help="minutes to add (extend; default: the configured step)")
     gpu.add_argument("--yes", action="store_true", help="confirm a reset")
+
+    rollback = sub.add_parser(
+        "rollback", help="list snapshot runs or undo a run's file writes"
+    )
+    rollback.add_argument("action", choices=["list", "restore"])
+    rollback.add_argument("run_id", nargs="?", default=None, help="the run to inspect or undo")
+    rollback.add_argument(
+        "--step", type=int, default=None, metavar="N", help="restore only steps N and later"
+    )
+    rollback.add_argument(
+        "--force", action="store_true", help="overwrite files changed since the run"
+    )
+    rollback.add_argument(
+        "--workspace", default=None, help="project directory to restore into (default: where the run was)"
+    )
 
     offload = sub.add_parser("offload", help="hand a stuck task to a free CLI agent")
     offload.add_argument(
@@ -2920,6 +2997,7 @@ _COMMANDS = {
     "reflect": cmd_reflect,
     "memory": cmd_memory,
     "gpu": cmd_gpu,
+    "rollback": cmd_rollback,
     "learn": cmd_learn,
     "offload": cmd_offload,
     "needs-owner": cmd_needs_owner,

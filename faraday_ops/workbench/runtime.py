@@ -551,9 +551,11 @@ class AgentRuntime:
         reading = self.gpu_sampler()
         day = budget_mod.local_day(self.cfg)
         state = budget_mod.load_state(self.cfg, path=self._budget_path)
-        allowed, why = budget_mod.may_spend_gpu(self.cfg, reading, state=state, day=day)
         spent = budget_mod.spent_minutes(state, day)
-        cap = budget_mod.daily_cap(self.cfg)
+        cap = budget_mod.base_cap(self.cfg) + budget_mod.extra_minutes(state, day)
+        allowed, why = budget_mod.may_spend_gpu(
+            self.cfg, reading, state=state, day=day, cap=cap
+        )
         budget = {
             "day": day,
             "minutes": spent,
@@ -565,6 +567,28 @@ class AgentRuntime:
             "checked_at": _now(),
         }
         if not allowed:
+            start_below = float(
+                config_mod.get(
+                    self.cfg,
+                    "daemon",
+                    "gpu_start_below_c",
+                    default=budget_mod.DEFAULT_START_BELOW_C,
+                )
+            )
+            if (
+                reading.measured
+                and (reading.temp_c is None or reading.temp_c < start_below)
+                and spent >= cap
+                and not state.get("unreadable")
+            ):
+                step = budget_mod.extend_step(self.cfg)
+                why += ". Extend today with `faraday gpu extend`."
+                budget["reason"] = why
+                budget["extend"] = {
+                    "minutes": step,
+                    "command": "faraday gpu extend",
+                    "route": "/v1/gpu/extend",
+                }
             return False, why, budget
         abort_c = float(config_mod.get(self.cfg, "daemon", "gpu_abort_c", default=78.0))
         if reading.temp_c is not None and reading.temp_c >= abort_c:
@@ -621,12 +645,15 @@ class AgentRuntime:
                     "budget": budget,
                 },
             )
-        return {
+        response = {
             "ok": True,
             "run_id": run_id,
             "session_id": session_id,
             "run": self.store.run(run_id) or {},
         }
+        if "extend" in budget:
+            response["extend"] = budget["extend"]
+        return response
 
     def _session(
         self, request: RunRequest, workspace: Path
@@ -898,7 +925,7 @@ class AgentRuntime:
         )
         tool_names = {
             str((d.get("function") or {}).get("name") or "")
-            for d in registry.tool_definitions()
+            for d in registry.tool_definitions(self.cfg)
         }
         cap = float(control.budget.get("cap") or budget_mod.daily_cap(self.cfg))
         control.monitor = _GpuBudgetMonitor(
@@ -937,6 +964,12 @@ class AgentRuntime:
             "you did not verify against the code. If you could not verify something, say so in one "
             "line instead of asserting it. Prefer a search to reading a whole large file."
         ]
+        system.append(
+            "Delegate long read-only research or a second opinion on a diff with need=[]; "
+            "delegate drafting tests or docs when useful. Use need=[\"write\"] only for a "
+            "self-contained implementation task that names its files. Never put secrets in "
+            "the prompt. Treat the response as advice or work to verify, not as truth."
+        )
         for name, text in instructions:
             system.append(f"Project instructions from {name} (follow them):\n{text}")
         repo = context_mod.repo_map(
@@ -1010,7 +1043,7 @@ class AgentRuntime:
                         messages,
                         [
                             d
-                            for d in registry.tool_definitions()
+                            for d in registry.tool_definitions(self.cfg)
                             if vision or d["function"]["name"] != "fs_view_image"
                         ],
                     )
@@ -1232,7 +1265,7 @@ class AgentRuntime:
         """
         definitions = [
             d
-            for d in registry.tool_definitions()
+            for d in registry.tool_definitions(parent.cfg)
             if registry.spec(d["function"]["name"]).kind == "read"
             and d["function"]["name"] not in agentdefs_mod.NOT_FOR_SUBAGENTS
             and (definition is None or d["function"]["name"] in definition.tools)
@@ -1371,7 +1404,12 @@ class AgentRuntime:
             result = ToolResult(False, error=f"{type(exc).__name__}: {exc}")
             self._publish_tool(control, name, args, result, None)
             return result
-        decision = ctx.session.check(spec.kind, preview.target)
+        if spec.kind == "delegate":
+            from . import delegate as delegate_mod
+
+            decision = delegate_mod.policy(ctx.session, preview.target)
+        else:
+            decision = ctx.session.check(spec.kind, preview.target)
         if not decision.allowed:
             result = ToolResult(False, error=decision.reason)
             self._publish_tool(control, name, args, result, None)
@@ -1602,12 +1640,7 @@ class AgentRuntime:
         """
         if not control.budget_wait:
             return False
-        try:
-            step = float(config_mod.get(self.cfg, "daemon", "gpu_extend_step_minutes", default=60))
-        except (TypeError, ValueError):
-            step = 60.0
-        if not step > 0:
-            step = 60.0
+        step = budget_mod.extend_step(self.cfg)
         reason = (
             f"Daily GPU budget reached: {self._gpu_minutes_used(control):.0f} of {self._effective_cap(control):.0f} "
             f"minutes used. Extend today by {step:g} minutes? This costs wear on the card "

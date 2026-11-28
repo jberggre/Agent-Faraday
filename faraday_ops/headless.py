@@ -107,7 +107,10 @@ def run_headless(
         runtime.cancel(run_id)
         payload = runtime.inspect(run_id)
     row = payload["run"]
+    timed_out = bool(payload.get("timed_out"))
     status = str(row["status"])
+    if timed_out and status not in ("succeeded", "failed", "cancelled"):
+        status = "cancelled"  # cancel was sent but has not landed; a run that really finished keeps its own outcome
     events = payload.get("events") or []
     terminal = next(
         (e for e in reversed(events) if e["kind"] in ("run.done", "run.failed", "run.cancelled")),
@@ -115,29 +118,31 @@ def run_headless(
     )["data"]
     steps = int(terminal.get("steps") or 0)
     text = str(terminal.get("text") or terminal.get("reason") or row.get("reason") or "")
-    if status == "succeeded":
-        code = 0
-    elif status == "cancelled":
+    if timed_out and status == "cancelled":
+        timeout_text = f"timed out after {timeout_s:g}s"
+        text = f"{timeout_text}: {text}" if text else timeout_text
+    if status == "cancelled":
         code = 3
+    elif status == "succeeded":
+        code = 0
     else:
         code = 2 if steps == 0 else 1
     if fmt == "json":
-        print(
-            json.dumps(
-                {
-                    "ok": code == 0,
-                    "status": status,
-                    "run_id": run_id,
-                    "steps": steps,
-                    "tokens": terminal.get("usage") or {},
-                    "refused": refused,
-                    "text": text,
-                    "exit": code,
-                },
-                default=str,
-            ),
-            file=out,
-        )
+        report = {
+            "ok": code == 0,
+            "status": status,
+            "run_id": run_id,
+            "steps": steps,
+            "tokens": terminal.get("usage") or {},
+            "refused": refused,
+            "text": text,
+            "exit": code,
+        }
+        if timed_out and status == "cancelled":
+            report["timed_out"] = True
+        if payload.get("cancel_pending"):
+            report["cancel_pending"] = True
+        print(json.dumps(report, default=str), file=out)
     elif fmt == "text":
         streamed = any(e["kind"] == "run.delta" for e in events)
         if not streamed and text:

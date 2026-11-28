@@ -5,6 +5,23 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A `delegate` tool: a run can hand a bounded task to another command-line assistant you have
+  installed (read-only providers for questions, write-capable ones for self-contained edits),
+  falling back through up to three. It needs approval because the prompt leaves the machine;
+  an unattended `faraday run --approve sandboxed` grants only answer-only delegations unless
+  `workbench.delegate.auto_approve` says otherwise. Plan mode refuses it.
+- `faraday rollback list|restore`: undo a run's file writes from its snapshots, refusing files
+  you edited since unless `--force`.
+- The control API serves `GET /v1/gpu` and an owner-only `POST /v1/gpu/extend`, and a run refused
+  at the start because the day's GPU allowance is spent now says how to extend it.
+- `faraday offload --doctor`, the router and the delegate tool skip a provider that is not signed
+  in (a short, bare authentication failure flags it); the flag lapses after 30 minutes or on the
+  next success.
+
+### Fixed
+- A `faraday run` that hit `--timeout` left its run recorded as "running"; it is now cancelled.
+
 ## [0.1.0] - 2026-11-28
 
 First tagged release. Early software: developed and tested on Linux (x86-64, NVIDIA

@@ -630,3 +630,59 @@ def test_steps_ignores_stray_directories(tmp_path: Path) -> None:
     _run_step(store, "r", ws, {"a.txt": "y"})
     (tmp_path / "root" / "r" / "notes").mkdir()
     assert [s["step"] for s in store.steps("r")] == [1]
+
+
+# ---------------------------------------------------------------------------
+# Defects found by an independent review of the first rollback version
+# ---------------------------------------------------------------------------
+
+def test_a_missing_snapshot_refuses_instead_of_deleting_the_file(tmp_path: Path) -> None:
+    import shutil
+
+    from faraday_ops.workbench.checkpoint import CheckpointStore
+
+    ws = tmp_path / "ws"
+    _write(ws / "keep.txt", "original\n")
+    store = CheckpointStore(tmp_path / "root")
+    step = store.begin("r", ws, ["keep.txt"])
+    _write(ws / "keep.txt", "changed by the run\n")
+    store.finish("r", step, ws)
+    shutil.rmtree(tmp_path / "root" / "r" / str(step) / "files")  # the backup copy is lost
+
+    result = store.restore("r", ws)
+    assert (ws / "keep.txt").read_text() == "changed by the run\n"  # nothing deleted, nothing guessed
+    assert [r["path"] for r in result["refused"]] == ["keep.txt"] and "snapshot missing" in result["refused"][0]["reason"]
+
+
+def test_a_write_that_was_never_finished_is_not_undone_over_the_owners_edit(tmp_path: Path) -> None:
+    from faraday_ops.workbench.checkpoint import CheckpointStore
+
+    ws = tmp_path / "ws"
+    _write(ws / "a.txt", "original\n")
+    store = CheckpointStore(tmp_path / "root")
+    store.begin("r", ws, ["a.txt"])  # finish() is never called: the process died mid-write
+    (ws / "a.txt").write_text("the owner kept working on it\n")
+
+    result = store.restore("r", ws)
+    assert (ws / "a.txt").read_text() == "the owner kept working on it\n"
+    assert "did not finish" in result["refused"][0]["reason"]
+    assert store.restore("r", ws, force=True)["restored"] == ["a.txt"]
+    assert (ws / "a.txt").read_text() == "original\n"
+
+
+def test_a_checkpoint_is_bound_to_the_workspace_it_was_taken_in(tmp_path: Path) -> None:
+    from faraday_ops.workbench.checkpoint import CheckpointError, CheckpointStore
+
+    ws, other = tmp_path / "ws", tmp_path / "other"
+    _write(ws / "a.txt", "v1\n")
+    _write(other / "a.txt", "v-other\n")
+    store = CheckpointStore(tmp_path / "root")
+    step = store.begin("r", ws, ["a.txt"])
+    _write(ws / "a.txt", "v2\n")
+    store.finish("r", step, ws)
+
+    assert store.workspace_of("r") == ws.resolve()
+    with pytest.raises(CheckpointError, match="taken in"):
+        store.restore("r", other)
+    assert (other / "a.txt").read_text() == "v-other\n"
+    assert store.restore("r", ws)["restored"] == ["a.txt"]

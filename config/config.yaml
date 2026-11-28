@@ -112,7 +112,7 @@ offload:
   # task, get text back, then verify it like any other artifact (
   # a recorded decision). A provider is data, not code: adding a scriptable CLI is this block.
   enabled: true
-  max_runs_per_day: 20        # quota guard; usage is counted from transcripts
+  max_runs_per_day: 20        # quota guard; usage is counted from transcripts (raised from 20 once Faraday's agent could delegate itself)
   store_prompt: false         # prompts can contain customer text (SOUL)
   # console_default controls whether ordinary console turns use the offload router.
   # "auto" walks the chain of hosted CLIs; absent or any other value goes local.
@@ -792,6 +792,10 @@ workbench:
     modes:
       plan:
         max_steps: 30
+  delegate:
+    enabled: true             # expose the delegate tool to workbench runs
+    max_per_run: 6            # limit external assistant calls within one run
+    auto_approve: read_only   # sandboxed runs auto-approve answer-only delegations
 
 # Hosted models are off until you set a cap and prices (nothing here spends by
 # default). Example, not active; prices are USD per million tokens:

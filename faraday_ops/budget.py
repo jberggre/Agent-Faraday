@@ -312,6 +312,15 @@ def base_cap(cfg: dict[str, Any]) -> float:
     return float(config_mod.get(cfg, "daemon", "gpu_minutes_per_day", default=DEFAULT_DAILY_MINUTES))
 
 
+def extend_step(cfg: dict[str, Any]) -> float:
+    """Minutes one "extend" adds (`daemon.gpu_extend_step_minutes`); anything unusable means an hour."""
+    try:
+        step = float(config_mod.get(cfg, "daemon", "gpu_extend_step_minutes", default=60))
+    except (TypeError, ValueError):
+        return 60.0
+    return step if math.isfinite(step) and step > 0 else 60.0
+
+
 def extra_minutes(state: dict[str, Any], day: str) -> float:
     """Minutes the owner added to `day` by extending it; an extension never outlives its day."""
     if state.get("day") != day or state.get("unreadable"):

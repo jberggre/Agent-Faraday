@@ -53,6 +53,30 @@ def drive(
             if approve == "readonly":
                 refused.append(f"{tool}: read-only run")
                 runtime.approve(run_id, approval["id"], "skip")
+            elif approval.get("kind") == "delegate":
+                workbench = getattr(runtime, "cfg", {}).get("workbench") or {}
+                delegate_cfg = (
+                    workbench.get("delegate") or {} if isinstance(workbench, dict) else {}
+                )
+                auto_approve = (
+                    delegate_cfg.get("auto_approve", "read_only")
+                    if isinstance(delegate_cfg, dict)
+                    else "read_only"
+                )
+                target = str(approval.get("target") or "")
+                allowed = auto_approve == "all" or (
+                    auto_approve == "read_only" and target.startswith("ask:")
+                )
+                if allowed:
+                    runtime.approve(run_id, approval["id"], True)
+                else:
+                    detail = (
+                        "write delegation requires owner approval"
+                        if target.startswith("build:")
+                        else "delegate auto-approval is disabled or invalid"
+                    )
+                    refused.append(f"delegate: {detail}")
+                    runtime.approve(run_id, approval["id"], "skip")
             # The approval's own record is authoritative. Its event is published a
             # moment after the row exists, and a poll in that gap used to see no
             # `network` flag and grant a shell_run that had asked for the network.
@@ -68,7 +92,16 @@ def drive(
                 runtime.approve(run_id, approval["id"], True)
         if time.monotonic() > deadline:
             runtime.cancel(run_id)
-            final = runtime.inspect(run_id)
-            stream()
-            return final
+            cancel_deadline = time.monotonic() + 10
+            while True:
+                final = runtime.inspect(run_id)
+                stream()
+                if final["run"]["status"] in TERMINAL:
+                    final["timed_out"] = True
+                    return final
+                if time.monotonic() >= cancel_deadline:
+                    final["timed_out"] = True
+                    final["cancel_pending"] = True
+                    return final
+                time.sleep(0.05)
         time.sleep(0.05)

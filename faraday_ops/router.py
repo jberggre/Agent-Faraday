@@ -224,6 +224,16 @@ def plan(
             )
             continue
         entry = health.get(name) or {}
+        if entry.get("needs_login"):
+            skipped.append(
+                {
+                    "name": name,
+                    "reason": (
+                        f"needs sign-in ({name}); sign in, then run a task to clear this"
+                    ),
+                }
+            )
+            continue
         if int(entry.get("cooldown_s") or 0) > 0:
             skipped.append(
                 {"name": name, "reason": f"cooldown {entry['cooldown_s']}s"}

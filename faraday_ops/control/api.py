@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import agents as agents_mod
+from .. import budget as budget_mod
 from .. import config as config_mod
 from .. import knowledge as knowledge_mod
 from .. import paths
@@ -173,6 +174,34 @@ def autonomy_action(cfg: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]
     else:
         raise ValueError("autonomy action must be pause, resume, focus or plan")
     return {**autonomy_payload(cfg), "result": result}
+
+
+def _gpu_extend_step(cfg: dict[str, Any]) -> float:
+    return budget_mod.extend_step(cfg)
+
+
+def gpu_payload(cfg: dict[str, Any]) -> dict[str, Any]:
+    day = budget_mod.local_day(cfg)
+    state = budget_mod.load_state(cfg)
+    spent = budget_mod.spent_minutes(state, day)
+    cap = budget_mod.daily_cap(cfg)
+    return {
+        "day": day,
+        "spent": spent,
+        "cap": cap,
+        "extra": budget_mod.extra_minutes(state, day),
+        "remaining": round(max(0.0, cap - spent), 2),
+        "extend_step_minutes": _gpu_extend_step(cfg),
+    }
+
+
+def gpu_extend(cfg: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    step = _gpu_extend_step(cfg)
+    minutes = (body or {}).get("minutes", step)
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
+        raise ValueError("minutes must be a number")
+    summary = budget_mod.extend(cfg, minutes)
+    return {**summary, "extend_step_minutes": step}
 
 
 LIVE_MAX_WIDTH = 1920

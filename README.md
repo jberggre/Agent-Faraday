@@ -56,6 +56,11 @@ you run an `ollama pull` command yourself.
   lines and anything that looks like a secret are removed and listed) and saves only the facts
   you tick. Nothing is sent without your approval, and an assistant that cannot be locked down
   needs a second one. Unit-tested against fake assistants; **not run** against real ones.
+- **Delegation.** A run can hand a bounded task to another command-line assistant you have
+  installed through the `delegate` tool, with approval because the prompt leaves your machine.
+  Exercised live once, against Gemini; the other providers are unit-tested against fakes and
+  **not run** by us. `faraday rollback` undoes a run's file writes from the snapshots taken
+  before each approved write.
 - **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
   to import or set up is reported and never takes the console, daemon or workbench down.
 - **Two front ends and a headless one.** A Textual console, a browser workbench with
