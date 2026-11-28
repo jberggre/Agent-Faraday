@@ -72,6 +72,18 @@ def _with_interview_command(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     return {**cfg, "offload": offload_cfg}
 
 
+def _allow_cwd(cfg: dict, workdir: str) -> dict:
+    """A copy of `cfg` whose offload roots also allow the interview's scratch folder.
+
+    Offload refuses a working directory outside `offload.cwd_roots`, and the scratch folder
+    lives in the system temp directory, so a live interview was refused outright. Only this
+    one call's copy is widened, to this one empty folder.
+    """
+    offload_cfg = dict(cfg.get("offload") or {})
+    offload_cfg["cwd_roots"] = [*(offload_cfg.get("cwd_roots") or []), workdir]
+    return {**cfg, "offload": offload_cfg}
+
+
 def interview(
     cfg: dict[str, Any],
     provider: str,
@@ -97,7 +109,9 @@ def interview(
 
     workdir = tempfile.mkdtemp(prefix="faraday-learn-")
     try:
-        report = runner(_with_interview_command(cfg, provider), provider, QUESTION, cwd=workdir, timeout_s=300.0)
+        report = runner(
+            _allow_cwd(_with_interview_command(cfg, provider), workdir), provider, QUESTION, cwd=workdir, timeout_s=300.0
+        )
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     if not report.get("ok"):

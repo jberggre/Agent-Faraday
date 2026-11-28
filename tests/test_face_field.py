@@ -324,3 +324,44 @@ class TestCommuneReadOnce:
         field.step(0.1)
         assert calls == [0.0, 1.5]
         assert field._commune_overlay._active is True
+
+
+# --- colour, not just glyphs: an independent review found the default face rendered nearly black
+# because the copy used at every steady state dropped the palette (2026-11-28).
+import numpy as _np  # noqa: E402
+import pytest as _pytest  # noqa: E402
+
+from faraday_ops.face_field import FaceField as _FaceField  # noqa: E402
+from faraday_ops.face_phases import PHASE_ORDER as _PHASES  # noqa: E402
+
+_MOOD_FOR_PHASE = {
+    "idle": "idle", "wonder": "listening", "thinking": "thinking", "affection": "pleased",
+    "excited": "speaking", "melancholy": "concerned", "overheating": "alert", "sleeping": "sleeping",
+}
+
+
+def _settled(persona: str, mood: str) -> _np.ndarray:
+    field = _FaceField(60, 20, persona=persona)
+    field.set_mood(mood)
+    for _ in range(40):
+        field.step(0.05)
+    return field.cells()[1]
+
+
+@_pytest.mark.parametrize("persona", ["nebula", "buddy", "vesper"])
+@_pytest.mark.parametrize("phase", _PHASES)
+def test_every_persona_and_phase_has_visible_colour(persona: str, phase: str) -> None:
+    colours = _settled(persona, _MOOD_FOR_PHASE[phase])
+    lit = float((colours.sum(axis=2) > 0).mean())
+    # sleeping is meant to be dim; every other phase must show a clearly lit face
+    assert lit >= (0.08 if phase == "sleeping" else 0.2), f"{persona}/{phase}: {lit:.1%} of cells lit"
+    assert colours.mean() >= (3.0 if phase == "sleeping" else 8.0), f"{persona}/{phase}: mean {colours.mean():.1f}"
+
+
+def test_the_default_face_is_not_far_dimmer_than_the_old_helix() -> None:
+    from ui.cli_hud.helix import HelixField
+
+    helix = HelixField(60, 20)
+    helix.step(0.1)
+    face = _settled("nebula", "idle")
+    assert face.mean() >= 0.25 * helix.cells()[1].mean()

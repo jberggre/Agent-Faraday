@@ -509,6 +509,25 @@ def _operands(args: list[str]) -> list[str]:
     return out
 
 
+# git options that come before the subcommand and take a separate value; the value must not be
+# read as the subcommand (`git -C . push --force` was not seen as a push, 2026-11-28).
+_GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"})
+
+
+def _git_subcommand(args: list[str]) -> tuple[str, list[str]]:
+    """The git subcommand and the arguments after it, skipping global options and their values."""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in _GIT_VALUE_OPTIONS:
+            index += 2
+        elif arg.startswith("-"):
+            index += 1
+        else:
+            return arg, args[index + 1 :]
+    return "", []
+
+
 def _argv_rule(argv: list[str]) -> str | None:
     """The deny rule one argv breaks, by its command name and normalised flags."""
     name = os.path.basename(argv[0])
@@ -539,7 +558,8 @@ def _argv_rule(argv: list[str]) -> str | None:
     if name == "systemctl" and "--user" not in args:
         return "systemctl"
     if name == "git":
-        operands = _operands(args)
+        sub, rest = _git_subcommand(args)
+        operands = ([sub] if sub else []) + _operands(rest)
         if operands[:1] == ["push"]:
             forced = "--force" in long_flags or "f" in _short_flags(args)
             if forced or any(arg.startswith("+") for arg in operands[1:]):

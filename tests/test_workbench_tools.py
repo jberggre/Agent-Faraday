@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import threading
@@ -425,7 +426,11 @@ def test_git_commit_nothing_left_returns_hash_only(tmp_path: Path) -> None:
     assert result.ok, result.output + result.error
     # Output should be exactly the short hash (no trailing newline beyond strip)
     assert "not committed:" not in result.output
-    assert result.output.strip() == result.output.strip()
+    # exactly a short commit hash: hex only, nothing else on the line
+    assert re.fullmatch(r"[0-9a-f]{7,40}", result.output.strip()), result.output
+    assert result.output.strip() == subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.strip()[: len(result.output.strip())]
 
 
 def test_git_commit_lists_untracked_not_ignored(tmp_path: Path) -> None:

@@ -164,6 +164,7 @@ def _phase_params_copy(p: PhaseParameters) -> PhaseParameters:
         wonder_weight=p.wonder_weight,
         affection_weight=p.affection_weight,
         melancholy_weight=p.melancholy_weight,
+        palette=p.palette,
     )
 
 

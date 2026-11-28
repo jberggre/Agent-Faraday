@@ -307,3 +307,33 @@ def test_consent_error_survives_being_reraised_inside_a_context_manager():
 
     with pytest.raises(learn_interview.ConsentError), guard():
         learn_interview.interview(_make_cfg(), "gemini", approved=False)
+
+
+# ---------------------------------------------------------------------------
+# The interview's scratch folder must be allowed by the offload root check. A live run was
+# refused ("cwd ... is outside the allowed offload roots") because only the repo root is allowed
+# and the scratch folder lives in the system temp directory (found by review, 2026-11-28).
+# ---------------------------------------------------------------------------
+
+def test_the_scratch_folder_is_allowed_by_the_config_the_runner_receives():
+    from faraday_ops import offload
+
+    seen = {}
+
+    def runner(cfg, provider, prompt, *, cwd, timeout_s):
+        seen["cwd"] = cwd
+        seen["roots"] = list(offload._offload_cfg(cfg).get("cwd_roots") or [])
+        return {"ok": True, "stdout": "x"}
+
+    cfg = _make_cfg(read_only_provider=True)
+    learn_interview.interview(cfg, "gemini", approved=True, runner=runner)
+    assert seen["cwd"] in seen["roots"]
+
+
+def test_the_callers_config_is_not_widened():
+    from faraday_ops import offload
+
+    cfg = _make_cfg(read_only_provider=True)
+    before = list(offload._offload_cfg(cfg).get("cwd_roots") or [])
+    learn_interview.interview(cfg, "gemini", approved=True, runner=_FakeRunner(return_value={"ok": True, "stdout": "x"}))
+    assert list(offload._offload_cfg(cfg).get("cwd_roots") or []) == before

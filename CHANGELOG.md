@@ -59,6 +59,12 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 - A `faraday run` that hit `--timeout` left its run recorded as "running"; it is now cancelled.
+- The default face was almost black because its palette was dropped when parameters were copied; colour is
+  now tested for every face and phase.
+- `git -C <dir> push --force` and `git -c <key=value> push` were not recognised by the deny list that
+  refuses a forced push; the subcommand is now found after git's global options.
+- The `learn` interview could not run a live provider because its scratch folder was outside the offload
+  roots; that one folder is now allowed for that one call.
 - A run no longer ends as succeeded while its own todo list is unfinished, nor fails on one empty model
   reply; an empty reply the server marks truncated shrinks the next window. A run that only reads for
   twelve steps in a row is told to write something or delegate.
