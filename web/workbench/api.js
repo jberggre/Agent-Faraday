@@ -91,7 +91,7 @@ export class WorkbenchApi {
         }
       }
       if (!response.ok || payload?.ok === false) {
-        throw new ApiError(errorMessage(payload, response.status), response.status, payload?.error?.code || "");
+        throw new ApiError(errorMessage(payload, response.status), response.status, payload?.error?.code || payload?.code || "");
       }
       return payload;
     } catch (error) {

@@ -1,0 +1,373 @@
+import { escapeAttr, escapeHtml } from "./ui.js";
+import { isActiveRunStatus, mergeApproval } from "./state.js";
+
+const FILE_TOOLS = new Set(["fs_write", "fs_patch", "fs_edit", "fs_multi_edit"]);
+const READ_TOOLS = new Set(["fs_read", "read_file", "fs_list", "fs_search", "grep", "glob"]);
+const SHELL_TOOLS = new Set(["shell_run", "proc_start", "test_run"]);
+const TERMINAL_STATUSES = {
+  "run.done": "done",
+  "run.failed": "failed",
+  "run.cancelled": "cancelled",
+};
+
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function cloneTurns(turns) {
+  return (Array.isArray(turns) ? turns : []).map((item) => {
+    const value = asObject(item);
+    return {
+      ...value,
+      steps: [...(Array.isArray(value.steps) ? value.steps : [])],
+      files: [...(Array.isArray(value.files) ? value.files : [])],
+      approvals: [...(Array.isArray(value.approvals) ? value.approvals : [])],
+    };
+  });
+}
+
+function targetIndex(turns, runId) {
+  if (runId) {
+    const index = turns.findIndex((item) => String(item.id || "") === runId || String(item.runId || "") === runId);
+    if (index >= 0) return index;
+  }
+  return turns.length ? turns.length - 1 : -1;
+}
+
+function writtenFiles(data) {
+  const tool = String(data.tool || "");
+  if (!FILE_TOOLS.has(tool)) return [];
+  const args = asObject(data.arguments);
+  const candidates = [args.path, args.file, args.file_path, data.target];
+  const files = [];
+  for (const candidate of candidates) {
+    const path = String(candidate ?? "").trim();
+    if (path && !files.includes(path)) files.push(path);
+  }
+  return files;
+}
+
+export function collectChangedFiles(turns) {
+  const seen = new Set();
+  const files = [];
+  for (const item of [...(Array.isArray(turns) ? turns : [])].reverse()) {
+    const turn = asObject(item);
+    for (const path of [...(Array.isArray(turn.files) ? turn.files : [])].reverse()) {
+      const value = String(path ?? "");
+      if (value && !seen.has(value)) {
+        seen.add(value);
+        files.push(value);
+      }
+    }
+  }
+  return files;
+}
+
+export function applyRunEvent(turns, event) {
+  const current = Array.isArray(turns) ? turns : [];
+  if (!event || typeof event !== "object") return current;
+  const kind = String(event.kind || "");
+  const data = asObject(event.data);
+  const runId = String(event.run_id || data.run_id || "");
+
+  if (kind === "run.started") {
+    const next = cloneTurns(current);
+    const id = runId || String(data.run_id || "");
+    const index = id ? next.findIndex((item) => String(item.id || "") === id || String(item.runId || "") === id) : -1;
+    if (index >= 0) {
+      next[index] = {
+        ...next[index],
+        prompt: String(next[index].prompt || "") || String(data.prompt || ""),
+        status: "running",
+        sessionId: String(next[index].sessionId || "") || String(data.session_id || ""),
+      };
+      return next;
+    }
+    if (!id && !data.prompt) return current;
+    return [
+      ...next,
+      {
+        id: id || `run-${next.length + 1}`,
+        prompt: String(data.prompt || ""),
+        status: "running",
+        text: "",
+        steps: [],
+        files: [],
+        approvals: [],
+        sessionId: String(data.session_id || ""),
+      },
+    ];
+  }
+
+  if (kind === "run.delta") {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    if (index < 0) return current;
+    next[index].text = `${String(next[index].text || "")}${String(data.text || "")}`;
+    if (!TERMINAL_STATUSES[kind]) next[index].status = "streaming";
+    return next;
+  }
+
+  if (kind === "run.tool") {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    if (index < 0) return current;
+    next[index].steps.push({
+      tool: String(data.tool || ""),
+      target: String(data.target || ""),
+      ok: asObject(data.result).ok === true,
+    });
+    for (const path of writtenFiles(data)) {
+      if (!next[index].files.includes(path)) next[index].files.push(path);
+    }
+    return next;
+  }
+
+  if (kind === "run.approval") {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    if (index < 0) return current;
+    const id = String(data.approval_id || data.id || "");
+    if (!id) return current;
+    const status = String(data.status || "pending");
+    const change = { ...data, approval_id: id, status };
+    if (runId && !change.run_id) change.run_id = runId;
+    next[index].approvals = mergeApproval(next[index].approvals, change);
+    if (status === "pending") next[index].status = "awaiting_approval";
+    else if (status === "approved") next[index].status = "running";
+    return next;
+  }
+
+  if (TERMINAL_STATUSES[kind]) {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    if (index < 0) return current;
+    next[index].status = TERMINAL_STATUSES[kind];
+    if (data.reason !== undefined) next[index].reason = String(data.reason || "");
+    if (data.text && !String(next[index].text || "")) next[index].text = String(data.text);
+    if (data.session_id && !next[index].sessionId) next[index].sessionId = String(data.session_id);
+    return next;
+  }
+
+  return current;
+}
+
+function stepLabel(step) {
+  const tool = String(step?.tool || "");
+  const target = String(step?.target || "");
+  if (FILE_TOOLS.has(tool)) return target ? `Changed ${target}` : "Changed a file";
+  if (READ_TOOLS.has(tool) || tool === "fs_read_file") return "Read a file";
+  if (SHELL_TOOLS.has(tool)) return "Ran a command";
+  if (tool === "web_fetch" || tool === "web_search") return "Looked something up";
+  return "Took an action";
+}
+
+function renderSteps(steps) {
+  const rows = steps.map((step) => {
+    const value = asObject(step);
+    const tone = value.ok === true ? "is-ok" : "is-bad";
+    return `<li class="${tone}">${escapeHtml(stepLabel(value))}</li>`;
+  });
+  if (!rows.length) return "";
+  return `<div class="fa-app-steps"><strong>Steps</strong><ul>${rows.join("")}</ul></div>`;
+}
+
+function approvalText(approval) {
+  const tool = String(approval?.tool || "");
+  const kind = String(approval?.kind || "");
+  const target = String(approval?.target || "");
+  if (FILE_TOOLS.has(tool) || kind === "write") {
+    return target ? `Faraday wants to change ${target}` : "Faraday wants to change a file";
+  }
+  if (SHELL_TOOLS.has(tool) || ["shell", "network", "gpu"].includes(kind)) {
+    return "Faraday wants to run a command";
+  }
+  return target ? `Faraday wants to use ${target}` : "Faraday wants your permission";
+}
+
+function decidedText(status) {
+  if (status === "approved") return "Allowed";
+  if (status === "denied") return "Not now";
+  if (status === "expired" || status === "cancelled") return "No longer available";
+  return status;
+}
+
+function renderApprovalCard(approval) {
+  const value = asObject(approval);
+  const id = String(value.id || value.approval_id || "");
+  const runId = String(value.run_id || value.runId || "");
+  const target = String(value.target || "");
+  const status = String(value.status || "pending");
+  const pending = status === "pending";
+  const actions = pending
+    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button></div>`
+    : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}</p>`;
+  return `<section class="fa-app-approval${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
+    <p class="fa-app-approval-question">${escapeHtml(approvalText(value))}</p>
+    ${target ? `<p class="fa-app-approval-target">${escapeHtml(target)}</p>` : ""}
+    ${actions}
+  </section>`;
+}
+
+function renderTurn(turn) {
+  const value = asObject(turn);
+  const status = String(value.status || "queued");
+  const note = {
+    queued: "Faraday is starting…",
+    running: "Faraday is working…",
+    streaming: "Faraday is working…",
+    awaiting_approval: "Waiting for your answer",
+    done: "Done",
+    cancelled: "Stopped",
+  }[status];
+  const answer = String(value.text || "")
+    ? `<div class="fa-app-turn-answer">${escapeHtml(value.text)}</div>`
+    : note && ["queued", "running", "streaming", "awaiting_approval"].includes(status)
+      ? `<p class="fa-app-turn-note">${escapeHtml(note)}</p>`
+      : "";
+  const reasonText = String(value.reason || "").trim();
+  const terminalNote = status === "failed" ? reasonText || "Something went wrong." : note;
+  const statusLine = ["done", "cancelled", "failed"].includes(status)
+    ? `<p class="fa-app-turn-status">${escapeHtml(terminalNote)}</p>`
+    : "";
+  const reason = status !== "failed" && status !== "cancelled" && status !== "done" && reasonText
+    ? `<p class="fa-app-turn-error">${escapeHtml(reasonText)}</p>`
+    : "";
+  const approvals = (Array.isArray(value.approvals) ? value.approvals : []).map(renderApprovalCard).join("");
+  return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}">
+    <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
+    ${answer}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}
+  </article>`;
+}
+
+export function renderBuildPanel({
+  project = {},
+  turns = [],
+  draft = "",
+  busy = false,
+  error = "",
+  approvals = [],
+} = {}) {
+  const name = String(project?.name || project?.path || "this project");
+  const rows = Array.isArray(turns) ? turns : [];
+  const conversation = rows.length
+    ? rows.map(renderTurn).join("")
+    : '<p class="fa-app-turn-empty">Tell Faraday what you would like to build.</p>';
+  const seen = new Set();
+  for (const item of rows) {
+    for (const value of Array.isArray(asObject(item).approvals) ? asObject(item).approvals : []) {
+      seen.add(String(asObject(value).id || asObject(value).approval_id || ""));
+    }
+  }
+  const extra = (Array.isArray(approvals) ? approvals : [])
+    .filter((value) => !seen.has(String(asObject(value).id || asObject(value).approval_id || "")))
+    .map(renderApprovalCard)
+    .join("");
+  const errorHtml = error ? `<p class="fa-app-build-error" role="alert">${escapeHtml(error)}</p>` : "";
+  return `<div class="fa-app-chat">
+    <h1 class="fa-app-chat-title">What should we build in ${escapeHtml(name)}?</h1>
+    <div class="fa-app-conversation" aria-live="polite">${conversation}${extra}</div>
+    ${errorHtml}
+    <form class="fa-app-composer" data-action="build-send">
+      <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
+      <textarea id="build-prompt" name="prompt" rows="3" maxlength="16000" placeholder="Tell Faraday what to build…"${busy ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
+      <div class="fa-app-composer-row">
+        <button type="submit" class="fa-app-primary" data-action="build-send"${busy ? " disabled" : ""}>Send</button>
+        ${busy ? '<button type="button" class="fa-app-secondary" data-action="build-stop">Stop</button>' : ""}
+      </div>
+      <p class="fa-app-composer-note">Enter sends · Shift+Enter adds a line.</p>
+    </form>
+  </div>`;
+}
+
+// Run refusals and failures arrive in the server's words. A person needs to know what to do.
+export function friendlyRunError(error) {
+  const text = String(error instanceof Error ? error.message : error ?? "").trim();
+  const lowered = text.toLowerCase();
+  if (lowered.includes("already owns this workspace")) {
+    return "Faraday is still working on this project. Wait for it to finish, or press Stop.";
+  }
+  if (lowered.includes("gpu") && (lowered.includes("allowance") || lowered.includes("budget"))) {
+    return "Today's computer time is used up. You can add more time from the Dashboard.";
+  }
+  if (lowered.includes("too hot") || lowered.includes("thermal")) {
+    return "The computer is running hot, so Faraday paused. Try again in a few minutes.";
+  }
+  return text ? `Something went wrong: ${text}` : "Something went wrong. Please try again.";
+}
+
+function runTimestamp(value) {
+  const parsed = Date.parse(String(value || ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizedRunRow(row) {
+  const value = asObject(row);
+  const id = String(value.id || value.run_id || "");
+  const workspace = String(value.workspace || value.path || "");
+  const status = String(value.status || "").toLowerCase();
+  if (!id || !workspace || !status) return null;
+  return {
+    ...value,
+    id,
+    workspace,
+    status,
+    prompt: String(value.prompt || ""),
+    reason: String(value.reason || ""),
+    created_at: String(value.created_at || ""),
+    updated_at: String(value.updated_at || value.created_at || ""),
+    session_id: String(value.session_id || ""),
+  };
+}
+
+export function pickActiveRun(runs, projectPath) {
+  const path = String(projectPath || "");
+  if (!path) return null;
+  const rows = (Array.isArray(runs) ? runs : [])
+    .map(normalizedRunRow)
+    .filter((row) => row && row.workspace === path)
+    .sort((a, b) => runTimestamp(b.updated_at) - runTimestamp(a.updated_at) || runTimestamp(b.created_at) - runTimestamp(a.created_at));
+  const active = rows.find((row) => isActiveRunStatus(row.status));
+  if (active) return active;
+  return rows.find((row) => !isActiveRunStatus(row.status)) || null;
+}
+
+function runStatusToTurnStatus(status) {
+  const value = String(status || "").toLowerCase();
+  if (value === "succeeded" || value === "done") return "done";
+  if (value === "failed") return "failed";
+  if (value === "cancelled") return "cancelled";
+  if (value === "awaiting_approval") return "awaiting_approval";
+  if (value === "queued") return "queued";
+  return "running";
+}
+
+export function turnFromRun(runPayload) {
+  const payload = asObject(runPayload);
+  const run = asObject(payload.run);
+  const runId = String(run.id || run.run_id || "");
+  let turns = [
+    {
+      id: runId || "run",
+      prompt: String(run.prompt || ""),
+      status: runStatusToTurnStatus(run.status),
+      text: "",
+      steps: [],
+      files: [],
+      approvals: [],
+      sessionId: String(run.session_id || ""),
+    },
+  ];
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  for (const event of events) turns = applyRunEvent(turns, event);
+  const index = targetIndex(turns, runId);
+  if (index >= 0) {
+    const turn = turns[index];
+    if (!turn.prompt && run.prompt) turn.prompt = String(run.prompt);
+    if (!turn.sessionId && run.session_id) turn.sessionId = String(run.session_id);
+    const hasTerminal = events.some((event) => TERMINAL_STATUSES[String(asObject(event).kind || "")]);
+    if (!hasTerminal) turn.status = runStatusToTurnStatus(run.status);
+    if (run.reason && !turn.reason) turn.reason = String(run.reason);
+  }
+  return turns[index >= 0 ? index : 0];
+}

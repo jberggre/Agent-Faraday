@@ -1,5 +1,12 @@
 import { WorkbenchApi } from "./api.js";
-import { appRouteHash, parseAppRoute, renderShell } from "./app-shell.js";
+import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
+import { applyRunEvent, friendlyRunError, pickActiveRun, turnFromRun } from "./app-chat.js";
+import { isActiveRunStatus, mergeApproval } from "./state.js";
+
+const BUILD_EVENT_KINDS = ["run.started", "run.delta", "run.tool", "run.approval", "run.done", "run.failed", "run.cancelled"];
+const TERMINAL_BUILD_EVENT_KINDS = new Set(["run.done", "run.failed", "run.cancelled"]);
+const TERMINAL_RUN_STATUSES = new Set(["succeeded", "done", "failed", "cancelled"]);
+const BUILD_POLL_MS = 2000;
 
 const root = document.querySelector("#faraday-app");
 const api = new WorkbenchApi();
@@ -7,26 +14,78 @@ const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
   projects: [],
   status: null,
-  errors: { projects: "", status: "", touch: "", add: "", remove: "" },
+  errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
+  turnsByProject: {},
+  draft: "",
+  chatBusy: false,
+  activeRun: null,
   lastProject: "",
   addPath: "",
   addingProject: false,
+  found: [],
+  finding: false,
+  creating: false,
+  newName: "",
+  findNote: "",
+  pendingFocusNewProject: false,
 };
+
+// The page is rebuilt on every render (a streamed answer renders many times a second).
+// Without this, whoever is typing loses the caret on each one.
+function captureFocus() {
+  const element = globalThis.document?.activeElement;
+  if (!element || !root.contains(element) || !("selectionStart" in element)) return null;
+  return { id: element.id, name: element.name, start: element.selectionStart, end: element.selectionEnd };
+}
+
+function restoreFocus(saved) {
+  if (!saved) return;
+  const escape = (value) => (globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value);
+  const next = (saved.id && root.querySelector(`#${escape(saved.id)}`))
+    || (saved.name && root.querySelector(`[name="${escape(saved.name)}"]`));
+  if (!next || next.disabled) return;
+  next.focus();
+  try {
+    next.setSelectionRange(saved.start, saved.end);
+  } catch {
+    // an input type without a selection range keeps its default caret
+  }
+}
 
 function render() {
   if (!root) return;
   if (state.route.project) state.lastProject = state.route.project;
-  root.innerHTML = renderShell(state);
+  const savedFocus = captureFocus();
+  root.innerHTML = renderShell(shellProps(state));
   const errorLine = root.querySelector("#app-error");
-  const errors = Object.values(state.errors).filter(Boolean);
+  const errors = Object.entries(state.errors)
+    .filter(([key, value]) => key !== "chat" && value)
+    .map(([, value]) => value);
+  if (state.errors.chat) errors.push(state.errors.chat);
   if (errorLine) {
     errorLine.textContent = errors.join(" ");
     errorLine.hidden = errors.length === 0;
+  }
+  if (state.pendingFocusNewProject) {
+    state.pendingFocusNewProject = false;
+    root.querySelector("#new-project-name")?.focus();
+  } else {
+    restoreFocus(savedFocus);
   }
 }
 
 function requestError(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+function friendlyCreateError(error) {
+  const code = String(error?.code || "");
+  if (code === "workspace_not_allowed" || code === "invalid_projects_home") {
+    return "Faraday has no folder for projects yet. Ask for help in Settings.";
+  }
+  if (code === "project_exists") return "A project with that name already exists. Try another name.";
+  if (code === "invalid_project_name") return "Use letters or numbers in the name.";
+  return requestError(error);
 }
 
 async function loadProjects() {
@@ -62,11 +121,310 @@ function navigate(route) {
   globalThis.location.hash = hash;
 }
 
-// A successful action clears the messages left by earlier failed ones (add, open, remove).
+// A successful action clears the messages left by earlier failed ones.
 function clearActionErrors() {
   state.errors.add = "";
   state.errors.touch = "";
   state.errors.remove = "";
+  state.errors.create = "";
+  state.errors.find = "";
+  state.errors.found = "";
+}
+
+function closeBuildRun() {
+  const active = state.activeRun;
+  if (!active) return;
+  active.stopped = true;
+  if (active.stream) {
+    active.stream.close();
+    active.stream = null;
+  }
+  if (active.poll) {
+    clearTimeout(active.poll);
+    active.poll = null;
+  }
+  state.activeRun = null;
+  state.chatBusy = false;
+}
+
+function closeBuildRunForProject(path) {
+  if (state.activeRun && state.activeRun.project !== path) closeBuildRun();
+}
+
+function terminalTurnStatus(status) {
+  const value = String(status || "").toLowerCase();
+  if (value === "failed") return "failed";
+  if (value === "cancelled") return "cancelled";
+  return "done";
+}
+
+function terminalNote(status, reason = "") {
+  const value = String(status || "").toLowerCase();
+  if (value === "failed") return friendlyRunError(reason || "Faraday could not finish.");
+  if (value === "cancelled") return "Stopped.";
+  return "Done.";
+}
+
+function syncActiveRunState(active, payload) {
+  if (!active || active.stopped || state.activeRun !== active) return false;
+  const status = String(payload?.run?.status || "").toLowerCase();
+  if (!TERMINAL_RUN_STATUSES.has(status)) return false;
+  const runId = String(payload?.run?.id || active.id || "");
+  const reason = String(payload?.run?.reason || "");
+  const turns = state.turnsByProject[active.project] || [];
+  const index = turns.findIndex((item) => String(item?.id || "") === runId || String(item?.runId || "") === runId);
+  if (index >= 0) {
+    const next = [...turns];
+    next[index] = {
+      ...next[index],
+      status: terminalTurnStatus(status),
+      reason: status === "failed" ? terminalNote(status, reason) : String(next[index].reason || ""),
+    };
+    state.turnsByProject[active.project] = status === "cancelled" ? markPendingApprovalsCancelled(next, "Stopped.") : next;
+  }
+  state.errors.chat = status === "failed" ? terminalNote(status, reason) : "";
+  closeBuildRun();
+  render();
+  return true;
+}
+
+function markPendingApprovalsCancelled(turns, reason = "No longer available") {
+  return (Array.isArray(turns) ? turns : []).map((item) => {
+    const turn = item && typeof item === "object" ? item : {};
+    const approvals = (Array.isArray(turn.approvals) ? turn.approvals : []).map((approval) => {
+      const value = approval && typeof approval === "object" ? approval : {};
+      return String(value.status || "") === "pending" ? { ...value, status: "cancelled" } : value;
+    });
+    return { ...turn, approvals, reason: turn.reason || reason };
+  });
+}
+
+function applyBuildEvent(active, event) {
+  if (!active || active.stopped || state.activeRun !== active || !event || typeof event !== "object") return;
+  const id = event.id ?? event.seq;
+  if (id !== undefined) {
+    const key = String(id);
+    if (active.seenEvents.has(key)) return;
+    active.seenEvents.add(key);
+  }
+  state.turnsByProject[active.project] = applyRunEvent(state.turnsByProject[active.project] || [], event);
+  const kind = String(event.kind || "");
+  if (TERMINAL_BUILD_EVENT_KINDS.has(kind)) {
+    const status = kind === "run.failed" ? "failed" : kind === "run.cancelled" ? "cancelled" : "succeeded";
+    if (status === "cancelled") {
+      state.turnsByProject[active.project] = markPendingApprovalsCancelled(state.turnsByProject[active.project], "Stopped.");
+    }
+    state.errors.chat = status === "failed" ? friendlyRunError(event.data?.reason || "Faraday could not finish.") : "";
+    closeBuildRun();
+  }
+  render();
+}
+
+function startBuildPolling(active) {
+  if (active.stopped || active.poll) return;
+  const poll = async () => {
+    active.poll = null;
+    if (active.stopped || state.activeRun !== active) return;
+    try {
+      const payload = await api.get(`/workbench/runs/${encodeURIComponent(active.id)}`);
+      for (const event of Array.isArray(payload.events) ? payload.events : []) {
+        if (state.activeRun !== active) break;
+        applyBuildEvent(active, event);
+      }
+      if (syncActiveRunState(active, payload)) return;
+    } catch (error) {
+      state.errors.chat = `Could not follow Faraday: ${requestError(error)}`;
+      render();
+    }
+    if (!active.stopped && state.activeRun === active) active.poll = setTimeout(() => void poll(), BUILD_POLL_MS);
+  };
+  void poll();
+}
+
+function connectBuildStream(active) {
+  if (active.stopped || state.activeRun !== active) return;
+  if (!("EventSource" in globalThis)) {
+    startBuildPolling(active);
+    return;
+  }
+  try {
+    active.stream = new EventSource(api.eventSource("/workbench/events", { run_id: active.id }));
+  } catch {
+    startBuildPolling(active);
+    return;
+  }
+  for (const kind of BUILD_EVENT_KINDS) {
+    active.stream.addEventListener(kind, (message) => {
+      let event;
+      try {
+        event = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      applyBuildEvent(active, event);
+    });
+  }
+  active.stream.onerror = () => {
+    if (active.stopped || state.activeRun !== active) return;
+    active.stream.close();
+    active.stream = null;
+    startBuildPolling(active);
+  };
+}
+
+async function reattachProjectRun(path) {
+  const project = String(path || "");
+  if (!project) return;
+  if (state.activeRun?.project === project) return;
+  try {
+    const payload = await api.get("/workbench/runs", { workspace: project, limit: 5 });
+    if (state.route.project !== project || state.activeRun?.project === project) return;
+    const runs = Array.isArray(payload?.runs) ? payload.runs : Array.isArray(payload?.recent_runs) ? payload.recent_runs : [];
+    const picked = pickActiveRun(runs, project);
+    if (!picked) return;
+    let detail = { run: picked, events: [] };
+    try {
+      detail = await api.get(`/workbench/runs/${encodeURIComponent(picked.id)}`);
+    } catch {
+      detail = { run: picked, events: [] };
+    }
+    if (state.route.project !== project || state.activeRun?.project === project) return;
+    const turn = turnFromRun(detail);
+    state.turnsByProject[project] = [turn];
+    const status = String(detail?.run?.status || picked.status || "").toLowerCase();
+    if (isActiveRunStatus(status)) {
+      state.chatBusy = true;
+      state.errors.chat = "";
+      const active = { id: String(picked.id), project, seenEvents: new Set((Array.isArray(detail.events) ? detail.events : []).map((e) => String(e?.id ?? e?.seq ?? "")).filter(Boolean)), stream: null, poll: null, stopped: false };
+      state.activeRun = active;
+      render();
+      connectBuildStream(active);
+      return;
+    }
+    state.chatBusy = false;
+    state.errors.chat = status === "failed" ? terminalNote(status, detail?.run?.reason || picked.reason) : "";
+    render();
+  } catch {
+    // no run to reattach; leave the page usable
+  }
+}
+
+async function loadBuildRun(active) {
+  try {
+    const payload = await api.get(`/workbench/runs/${encodeURIComponent(active.id)}`);
+    for (const event of Array.isArray(payload.events) ? payload.events : []) {
+      if (state.activeRun !== active) break;
+      applyBuildEvent(active, event);
+    }
+    if (syncActiveRunState(active, payload)) return;
+  } catch (error) {
+    state.errors.chat = `Could not read Faraday's work: ${requestError(error)}`;
+    render();
+  }
+  connectBuildStream(active);
+}
+
+async function sendBuildMessage() {
+  const path = String(state.route.project || "");
+  const prompt = String(state.draft || "").trim();
+  if (!path) {
+    state.errors.chat = "Choose a project first.";
+    render();
+    return;
+  }
+  if (!prompt) {
+    state.errors.chat = "Write a message first.";
+    render();
+    return;
+  }
+  if (state.chatBusy) return;
+  const turns = state.turnsByProject[path] || [];
+  const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId || "";
+  state.draft = "";
+  state.chatBusy = true;
+  state.errors.chat = "";
+  render();
+  try {
+    const payload = await api.post("/workbench/runs", {
+      prompt,
+      workspace: path,
+      agent: "builder",
+      mode: "build",
+      perms: "smart",
+      session_id: previousSession,
+    });
+    const runId = String(payload.run_id || "");
+    if (!runId) throw new Error("Faraday could not start the work.");
+    state.turnsByProject[path] = [
+      ...turns,
+      {
+        id: runId,
+        runId,
+        prompt,
+        status: "queued",
+        text: "",
+        steps: [],
+        files: [],
+        approvals: [],
+        sessionId: String(payload.session_id || previousSession || ""),
+      },
+    ];
+    if (state.route.project !== path) {
+      state.chatBusy = false;
+      render();
+      return;
+    }
+    const active = { id: runId, project: path, seenEvents: new Set(), stream: null, poll: null, stopped: false };
+    state.activeRun = active;
+    render();
+    await loadBuildRun(active);
+  } catch (error) {
+    state.chatBusy = false;
+    state.draft = prompt;
+    state.errors.chat = friendlyRunError(error);
+    render();
+  }
+}
+
+async function decideBuildApproval(runId, approvalId, approved) {
+  if (!runId || !approvalId) return;
+  try {
+    await api.post(
+      `/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { approved }
+    );
+    const path = state.activeRun?.project || state.route.project;
+    state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => ({
+      ...item,
+      approvals: mergeApproval(item.approvals || [], {
+        approval_id: approvalId,
+        run_id: runId,
+        status: approved ? "approved" : "denied",
+      }),
+    }));
+    state.errors.chat = "";
+  } catch (error) {
+    state.errors.chat = `Could not answer: ${requestError(error)}`;
+  }
+  render();
+}
+
+async function stopBuildRun() {
+  const active = state.activeRun;
+  if (!active) return;
+  state.chatBusy = true;
+  try {
+    await api.post(`/workbench/runs/${encodeURIComponent(active.id)}/cancel`, {});
+    applyBuildEvent(active, {
+      id: `local-cancel-${Date.now()}`,
+      kind: "run.cancelled",
+      run_id: active.id,
+      data: { status: "cancelled", reason: "Stopped." },
+    });
+  } catch (error) {
+    state.errors.chat = `Could not stop: ${requestError(error)}`;
+    render();
+  }
 }
 
 async function touchProject(path) {
@@ -80,59 +438,195 @@ async function touchProject(path) {
   render();
 }
 
+function focusNewProject() {
+  const input = root?.querySelector("#new-project-name");
+  if (input) {
+    input.focus();
+    return;
+  }
+  closeBuildRunForProject("");
+  state.route = { tab: "build", project: "" };
+  state.pendingFocusNewProject = true;
+  navigate(state.route);
+}
+
+async function findProjects() {
+  if (state.finding) return;
+  state.finding = true;
+  state.found = [];
+  state.findNote = "";
+  state.errors.find = "";
+  render();
+  try {
+    const payload = await api.get("/workbench/projects/discover");
+    if (!Array.isArray(payload.found)) throw new Error("The project search response was invalid.");
+    state.found = payload.found;
+    state.findNote = payload.found.length ? "" : "No projects found yet.";
+    clearActionErrors();
+  } catch {
+    state.found = [];
+    state.findNote = "";
+    state.errors.find = "Could not look for projects.";
+  } finally {
+    state.finding = false;
+    render();
+  }
+}
+
+async function addFoundProject(path) {
+  if (!path) return;
+  state.errors.found = "";
+  try {
+    const payload = await api.post("/workbench/projects/add-found", { path });
+    if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");
+    state.projects = payload.projects;
+    state.found = state.found.filter((item) => String(item?.path ?? "") !== path);
+    state.findNote = state.found.length ? state.findNote : "No projects found yet.";
+    closeBuildRunForProject(path);
+    state.route = { tab: "build", project: path };
+    state.lastProject = path;
+    clearActionErrors();
+    render();
+    navigate(state.route);
+    void touchProject(path);
+    void reattachProjectRun(path);
+    return;
+  } catch {
+    state.errors.found = "That project could not be added.";
+  }
+  render();
+}
+
 root?.addEventListener("input", (event) => {
   const input = event.target;
   if (input?.name === "path" && input.form?.dataset.action === "add-project") {
     state.addPath = input.value;
   }
+  if (input?.name === "name" && input.form?.dataset.action === "create-project") {
+    state.newName = input.value;
+  }
+  if (input?.name === "prompt" && input.form?.dataset.action === "build-send") {
+    state.draft = input.value;
+  }
+});
+
+root?.addEventListener("keydown", (event) => {
+  const input = event.target;
+  if (input?.id === "build-prompt" && event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    input.form?.requestSubmit?.();
+  }
 });
 
 root?.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (form?.dataset.action !== "add-project") return;
-  event.preventDefault();
-  if (state.addingProject) return;
-  const input = form.elements.namedItem("path");
-  const path = String(input?.value ?? "");
-  if (!path.trim()) return;
+  if (form?.dataset.action === "build-send") {
+    event.preventDefault();
+    await sendBuildMessage();
+    return;
+  }
+  if (form?.dataset.action === "add-project") {
+    event.preventDefault();
+    if (state.addingProject) return;
+    const input = form.elements.namedItem("path");
+    const path = String(input?.value ?? "");
+    if (!path.trim()) return;
 
-  state.addPath = path;
-  state.addingProject = true;
-  const button = form.querySelector('button[type="submit"]');
-  if (button) button.disabled = true;
+    state.addPath = path;
+    state.addingProject = true;
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      const payload = await api.post("/workbench/projects", { path });
+      if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");
+      state.projects = payload.projects;
+      state.addPath = "";
+      clearActionErrors();
+    } catch (error) {
+      state.errors.add = requestError(error);
+    } finally {
+      state.addingProject = false;
+      render();
+    }
+    return;
+  }
+  if (form?.dataset.action !== "create-project") return;
+  event.preventDefault();
+  if (state.creating) return;
+  const input = form.elements.namedItem("name");
+  const name = String(input?.value ?? "");
+  if (!name.trim()) return;
+
+  state.newName = name;
+  state.creating = true;
+  state.errors.create = "";
+  render();
   try {
-    const payload = await api.post("/workbench/projects", { path });
-    if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");
+    const payload = await api.post("/workbench/projects/create", { name });
+    if (!Array.isArray(payload.projects)) throw new Error("Faraday could not read the new project details.");
+    const path = String(payload.created?.path ?? "");
+    if (!path) throw new Error("Faraday could not read the new project details.");
     state.projects = payload.projects;
-    state.addPath = "";
+    state.newName = "";
+    closeBuildRunForProject(path);
+    state.route = { tab: "build", project: path };
+    state.lastProject = path;
     clearActionErrors();
+    render();
+    navigate(state.route);
+    void touchProject(path);
+    void reattachProjectRun(path);
   } catch (error) {
-    state.errors.add = requestError(error);
+    state.errors.create = friendlyCreateError(error);
   } finally {
-    state.addingProject = false;
+    state.creating = false;
     render();
   }
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-tab], [data-project-path]');
   if (!target || !root.contains(target)) return;
+  if (target.dataset.action === "build-approve") {
+    void decideBuildApproval(target.dataset.runId || "", target.dataset.approvalId || "", target.dataset.approved === "true");
+    return;
+  }
+  if (target.dataset.action === "build-stop") {
+    void stopBuildRun();
+    return;
+  }
   if (target.dataset.action === "remove-project") {
     void removeProject(target.dataset.path || "");
     return;
   }
+  if (target.dataset.action === "find-projects") {
+    void findProjects();
+    return;
+  }
+  if (target.dataset.action === "add-found") {
+    void addFoundProject(target.dataset.path || "");
+    return;
+  }
+  if (target.dataset.action === "focus-new-project") {
+    focusNewProject();
+    return;
+  }
   if (target.dataset.tab) {
+    const nextProject = target.dataset.tab === "build" ? state.lastProject : "";
+    closeBuildRunForProject(nextProject);
     navigate({
       tab: target.dataset.tab,
-      project: target.dataset.tab === "build" ? state.lastProject : "",
+      project: nextProject,
     });
     return;
   }
   const path = target.dataset.projectPath || "";
+  closeBuildRunForProject(path);
   state.route = { tab: "build", project: path };
   state.lastProject = path;
   navigate(state.route);
   void touchProject(path);
+  void reattachProjectRun(path);
 });
 
 async function removeProject(path) {
@@ -142,6 +636,7 @@ async function removeProject(path) {
     state.projects = payload.projects;
     clearActionErrors();
     if (state.route.project === path) {
+      closeBuildRun();
       state.lastProject = "";
       navigate({ tab: "build", project: "" });
     }
@@ -153,10 +648,13 @@ async function removeProject(path) {
 
 globalThis.addEventListener?.("hashchange", () => {
   state.route = parseAppRoute(globalThis.location?.hash || "");
+  closeBuildRunForProject(state.route.project);
   render();
+  void reattachProjectRun(state.route.project);
 });
 
 render();
 void loadProjects();
 void loadStatus();
+void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);

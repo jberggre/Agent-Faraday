@@ -30,6 +30,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -950,6 +951,9 @@ def _agent_spawn(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output="\n\n".join(f"[{i}] {a}" for i, a in enumerate(answers, 1)))
 
 
+WRITING_TASKS = frozenset({"implement", "mechanical"})
+
+
 def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None, str | None]:
     prompt = args.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
@@ -971,6 +975,12 @@ def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None, st
     task = args.get("task")
     if task is not None and task not in offload_mod.KNOWN_TASKS:
         raise ToolError(f"task must be one of {', '.join(offload_mod.KNOWN_TASKS)}")
+    if task in WRITING_TASKS and "write" not in need:
+        # Measured 2026-11-28: task="implement" without need=["write"] reached only
+        # read-only providers and came back as a plan, not an implementation.
+        raise ToolError(
+            f'task "{task}" changes files, so also pass need=["write"] to reach a provider that can edit'
+        )
     return prompt, need, provider, task
 
 
@@ -1705,14 +1715,30 @@ def _proc_start(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output=f"started {pid}", data={"id": pid})
 
 
+# A quiet process (a long test suite) returns nothing for minutes. Waiting a little for output
+# and saying so, with the time, keeps each result different; identical empty reads were taken
+# for a stuck loop and killed a run (2026-11-28).
+PROC_READ_WAIT_S = 15.0
+
+
 def _proc_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    pid = str(args.get("id") or "")
+    since = int(args.get("since") or 0)
+    deadline = time.monotonic() + PROC_READ_WAIT_S
     try:
-        text, offset, truncated, code = _procs(ctx).read(
-            str(args.get("id") or ""), int(args.get("since") or 0)
-        )
+        while True:
+            text, offset, truncated, code = _procs(ctx).read(pid, since)
+            if text or code is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.25)
     except ProcError as exc:
         return _fail(str(exc))
     state = "running" if code is None else f"exited {code}"
+    if not text and code is None:
+        text = (
+            f"[still running at {datetime.now().strftime('%H:%M:%S')}; no new output in the last "
+            f"{PROC_READ_WAIT_S:g}s. Read again later, or stop it with proc_stop.]"
+        )
     return ToolResult(
         True,
         output=text,

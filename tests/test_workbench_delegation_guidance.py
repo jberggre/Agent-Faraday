@@ -39,3 +39,21 @@ def test_a_too_long_delegate_prompt_is_told_to_describe_not_paste() -> None:
 
     with pytest.raises(ToolError, match="describe the behaviour"):
         _delegate_args({"prompt": "x" * 8001})
+
+
+def test_an_implementing_task_without_a_write_need_is_refused_with_the_fix() -> None:
+    import pytest
+
+    from faraday_ops.workbench.tools import ToolError, _delegate_args
+
+    for task in ("implement", "mechanical"):
+        with pytest.raises(ToolError, match='need=\\["write"\\]'):
+            _delegate_args({"prompt": "port the file", "task": task})
+    assert _delegate_args({"prompt": "port the file", "task": "implement", "need": ["write"]})[3] == "implement"
+
+
+def test_a_read_only_task_needs_no_write_flag() -> None:
+    from faraday_ops.workbench.tools import _delegate_args
+
+    for task in ("review", "research", "visual"):
+        assert _delegate_args({"prompt": "look at this", "task": task})[3] == task

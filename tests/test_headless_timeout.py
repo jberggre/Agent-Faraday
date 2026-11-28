@@ -119,3 +119,39 @@ def test_a_run_that_finishes_while_the_timeout_is_being_enforced_keeps_its_real_
     )
     report = json.loads(out.getvalue())
     assert report["status"] == "succeeded" and code == 0 and report["ok"] is True
+
+
+def _captured_runtime_s(tmp_path: Path, monkeypatch, **extra) -> float:
+    seen: dict[str, float] = {}
+    real = headless.AgentRuntime
+
+    def spy(*args, **kwargs):
+        runtime = real(*args, **kwargs)
+        seen["runtime_s"] = runtime.runtime_s
+        return runtime
+
+    monkeypatch.setattr(headless, "AgentRuntime", spy)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    headless.run_headless(
+        {"workbench": {"workspaces": {"roots": [str(tmp_path)]}}},
+        "hi",
+        str(ws),
+        approve="none",
+        fmt="json",
+        out=io.StringIO(),
+        model_factory=lambda _c, _a: FakeModel([ModelReply(text="done")]),
+        store_path=tmp_path / "wb.db",
+        gpu_sampler=lambda: budget.GpuSample(util_pct=0, temp_c=40, measured=True),
+        budget_path=tmp_path / "budget.json",
+        **extra,
+    )
+    return seen["runtime_s"]
+
+
+def test_the_timeout_is_also_the_runs_own_runtime_budget(tmp_path: Path, monkeypatch) -> None:
+    assert _captured_runtime_s(tmp_path, monkeypatch, timeout_s=7200.0) == 7200.0
+
+
+def test_an_explicit_runtime_budget_wins_over_the_timeout(tmp_path: Path, monkeypatch) -> None:
+    assert _captured_runtime_s(tmp_path, monkeypatch, timeout_s=7200.0, runtime_s=900.0) == 900.0

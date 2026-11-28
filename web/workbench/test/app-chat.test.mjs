@@ -1,0 +1,431 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  applyRunEvent,
+  collectChangedFiles,
+  friendlyRunError,
+  pickActiveRun,
+  renderBuildPanel,
+  turnFromRun,
+} from "../app-chat.js";
+import { renderShell } from "../app-shell.js";
+
+const project = { name: "Bakery site", path: "/work/bakery" };
+
+function turn(overrides = {}) {
+  return {
+    id: "run-1",
+    prompt: "Build the site",
+    status: "queued",
+    text: "",
+    steps: [],
+    files: [],
+    approvals: [],
+    ...overrides,
+  };
+}
+
+function event(kind, data = {}, extra = {}) {
+  return { id: 1, kind, run_id: "run-1", data, ...extra };
+}
+
+function panel(overrides = {}) {
+  return renderBuildPanel({ project, turns: [], draft: "", busy: false, error: "", approvals: [], ...overrides });
+}
+
+test("run.started creates a turn and leaves the input array alone", () => {
+  const before = [];
+  const turns = applyRunEvent(before, event("run.started", { run_id: "run-1", prompt: "Make a page" }));
+  assert.deepEqual(before, []);
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].id, "run-1");
+  assert.equal(turns[0].prompt, "Make a page");
+  assert.equal(turns[0].status, "running");
+  assert.deepEqual(turns[0].steps, []);
+  assert.deepEqual(turns[0].files, []);
+  assert.deepEqual(turns[0].approvals, []);
+});
+
+test("run.delta events accumulate into the answer", () => {
+  let turns = applyRunEvent([], event("run.started", { run_id: "run-1", prompt: "Tell me" }));
+  turns = applyRunEvent(turns, event("run.delta", { text: "Hello " }, { id: 2 }));
+  turns = applyRunEvent(turns, event("run.delta", { text: "world" }, { id: 3 }));
+  assert.equal(turns[0].text, "Hello world");
+  assert.equal(turns[0].status, "streaming");
+});
+
+test("run.tool adds a step and collects each written file once", () => {
+  let turns = [turn()];
+  for (const [index, [tool, path]] of [
+    ["fs_write", "notes.txt"],
+    ["fs_patch", "notes.txt"],
+    ["fs_edit", "other.txt"],
+    ["fs_multi_edit", "third.txt"],
+  ].entries()) {
+    turns = applyRunEvent(
+      turns,
+      event("run.tool", { tool, target: path, arguments: { path }, result: { ok: true } }, { id: index + 2 })
+    );
+  }
+  assert.deepEqual(turns[0].steps, [
+    { tool: "fs_write", target: "notes.txt", ok: true },
+    { tool: "fs_patch", target: "notes.txt", ok: true },
+    { tool: "fs_edit", target: "other.txt", ok: true },
+    { tool: "fs_multi_edit", target: "third.txt", ok: true },
+  ]);
+  assert.deepEqual(turns[0].files, ["notes.txt", "other.txt", "third.txt"]);
+
+  turns = applyRunEvent(
+    turns,
+    event("run.tool", { tool: "shell_run", target: "npm test", arguments: {}, result: { ok: false } }, { id: 10 })
+  );
+  assert.deepEqual(turns[0].steps.at(-1), { tool: "shell_run", target: "npm test", ok: false });
+  assert.deepEqual(turns[0].files, ["notes.txt", "other.txt", "third.txt"]);
+});
+
+test("run.approval adds a pending card and a decision updates it in place", () => {
+  let turns = [turn()];
+  turns = applyRunEvent(
+    turns,
+    event("run.approval", { approval_id: "ap-1", tool: "fs_write", kind: "write", target: "notes.txt" })
+  );
+  assert.equal(turns[0].approvals.length, 1);
+  assert.equal(turns[0].approvals[0].id, "ap-1");
+  assert.equal(turns[0].approvals[0].status, "pending");
+  assert.equal(turns[0].approvals[0].target, "notes.txt");
+  assert.equal(turns[0].approvals[0].run_id, "run-1");
+
+  turns = applyRunEvent(turns, event("run.approval", { approval_id: "ap-1", status: "approved" }, { id: 3 }));
+  assert.equal(turns[0].approvals.length, 1);
+  assert.equal(turns[0].approvals[0].status, "approved");
+  assert.equal(turns[0].approvals[0].tool, "fs_write");
+
+  const html = panel({ turns });
+  assert.doesNotMatch(html, /data-action="build-approve"/);
+  assert.match(html, /Allowed/);
+});
+
+test("run.done, run.failed and run.cancelled settle the turn", () => {
+  let done = applyRunEvent([turn()], event("run.done", { status: "succeeded", text: "All done" }));
+  assert.equal(done[0].status, "done");
+  assert.equal(done[0].text, "All done");
+  assert.match(panel({ turns: done }), /Done/);
+
+  let failed = applyRunEvent([turn()], event("run.failed", { status: "failed", reason: "The GPU was too hot" }));
+  assert.equal(failed[0].status, "failed");
+  assert.equal(failed[0].reason, "The GPU was too hot");
+  const failedHtml = panel({ turns: failed });
+  assert.match(failedHtml, /The GPU was too hot/);
+  assert.doesNotMatch(failedHtml, /Faraday is working/);
+
+  let cancelled = applyRunEvent([turn()], event("run.cancelled", { status: "cancelled", reason: "You stopped it" }));
+  assert.equal(cancelled[0].status, "cancelled");
+  assert.equal(cancelled[0].reason, "You stopped it");
+  assert.match(panel({ turns: cancelled }), /Stopped/);
+});
+
+test("unknown or malformed events are ignored without throwing", () => {
+  const before = [turn()];
+  assert.deepEqual(applyRunEvent(before, { id: 9, kind: "run.model_retry", data: {} }), before);
+  assert.deepEqual(applyRunEvent(before, { id: 10, kind: "something.else", data: null }), before);
+  assert.doesNotThrow(() => applyRunEvent(before, { kind: "run.delta", data: null }));
+  assert.doesNotThrow(() => applyRunEvent(before, null));
+  assert.deepEqual(before, [turn()]);
+});
+
+test("changed files are deduplicated newest first across turns", () => {
+  const turns = [
+    turn({ id: "run-1", files: ["old.txt", "shared.txt"] }),
+    turn({ id: "run-2", files: ["shared.txt", "new.txt"] }),
+  ];
+  assert.deepEqual(collectChangedFiles(turns), ["new.txt", "shared.txt", "old.txt"]);
+});
+
+test("the build panel starts with a heading and a composer, not a placeholder", () => {
+  const html = panel({ draft: "Hello", turns: [] });
+  assert.match(html, /What should we build in Bakery site\?/);
+  assert.match(html, /<textarea[^>]*>Hello<\/textarea>/);
+  assert.match(html, /data-action="build-send"/);
+  assert.doesNotMatch(html, /<summary>Advanced<\/summary>/);
+  assert.doesNotMatch(html, /Stop/);
+  assert.doesNotMatch(html, /arrives in the next step/);
+  assert.doesNotMatch(html, /Workspace|Mode|Permissions/);
+});
+
+test("a streaming turn shows the message, answer and plain steps", () => {
+  const html = panel({
+    turns: [
+      turn({
+        prompt: "Make it",
+        status: "streaming",
+        text: "Working on it",
+        steps: [
+          { tool: "fs_read", target: "notes.txt", ok: true },
+          { tool: "fs_write", target: "notes.txt", ok: true },
+          { tool: "shell_run", target: "npm test", ok: false },
+        ],
+      }),
+    ],
+  });
+  assert.match(html, /fa-app-turn--streaming/);
+  assert.match(html, /Make it/);
+  assert.match(html, /Working on it/);
+  assert.match(html, /Steps/);
+  assert.match(html, /Read a file/);
+  assert.match(html, /Changed notes\.txt/);
+  assert.match(html, /Ran a command/);
+  assert.doesNotMatch(html, /fs_write|shell_run/);
+});
+
+test("a finished turn is marked done and says Done", () => {
+  const html = panel({ turns: [turn({ status: "done", text: "Done & dusted" })] });
+  assert.match(html, /fa-app-turn--done/);
+  assert.match(html, /Done &amp; dusted/);
+  assert.match(html, /Done/);
+});
+
+test("a stopped turn says Stopped", () => {
+  const html = panel({ turns: [turn({ status: "cancelled", text: "Halfway" })] });
+  assert.match(html, /Stopped/);
+  assert.doesNotMatch(html, /Faraday is working/);
+});
+
+test("a failed turn shows the failure in plain words", () => {
+  const html = panel({ turns: [turn({ status: "failed", reason: "The GPU was too hot" })] });
+  assert.match(html, /The GPU was too hot/);
+  assert.doesNotMatch(html, /Faraday is working/);
+});
+
+test("a pending approval offers Allow and Not now with data attributes", () => {
+  const turns = [
+    turn({
+      approvals: [{ id: "ap-1", run_id: "run-1", tool: "fs_write", target: "notes.txt", status: "pending" }],
+    }),
+  ];
+  const html = panel({ turns });
+  assert.match(html, /Faraday wants to change notes\.txt/);
+  assert.match(html, /data-approval-id="ap-1"/);
+  assert.match(html, /data-action="build-approve" data-approved="true" data-approval-id="ap-1" data-run-id="run-1">Allow/);
+  assert.match(html, /data-action="build-approve" data-approved="false" data-approval-id="ap-1" data-run-id="run-1">Not now/);
+});
+
+test("a shell approval names the command in plain words", () => {
+  const html = panel({
+    turns: [
+      turn({
+        approvals: [{ id: "ap-2", run_id: "run-1", tool: "shell_run", target: "npm install", status: "pending" }],
+      }),
+    ],
+  });
+  assert.match(html, /Faraday wants to run a command/);
+  assert.match(html, /npm install/);
+  assert.doesNotMatch(html, /shell_run/);
+});
+
+test("busy state disables Send, disables the text area and shows Stop", () => {
+  const html = panel({ busy: true, draft: "Sending" });
+  assert.match(html, /<textarea[^>]* disabled>Sending<\/textarea>/);
+  assert.match(html, /<button type="submit" class="fa-app-primary" data-action="build-send" disabled>Send<\/button>/);
+  assert.match(html, /data-action="build-stop">Stop<\/button>/);
+});
+
+test("markup in prompts, answers, paths and names is escaped", () => {
+  const unsafe = {
+    name: '<img src=x onerror=alert(1)> & "P"',
+    prompt: '<script>alert(1)</script> " &',
+    text: '<b>answer</b> " &',
+    path: '<img src=x>&.txt',
+  };
+  const html = renderBuildPanel({
+    project: { name: unsafe.name, path: "/work/p" },
+    turns: [
+      turn({
+        prompt: unsafe.prompt,
+        status: "streaming",
+        text: unsafe.text,
+        steps: [{ tool: "fs_write", target: unsafe.path, ok: true }],
+        files: [unsafe.path],
+        approvals: [{ id: 'a&1', run_id: 'r&1', tool: "fs_write", target: unsafe.path, status: "pending" }],
+      }),
+    ],
+    draft: '<input value="x">',
+    busy: false,
+    error: "",
+    approvals: [],
+  });
+  assert.ok(!html.includes("<script>"));
+  assert.ok(!html.includes("<img src=x"));
+  assert.ok(!html.includes("<input value="));
+  assert.match(html, /What should we build in &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;P&quot;\?/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; &quot; &amp;/);
+  assert.match(html, /&lt;b&gt;answer&lt;\/b&gt; &quot; &amp;/);
+  assert.match(html, /&lt;img src=x&gt;&amp;\.txt/);
+  assert.match(html, /data-approval-id="a&amp;1"/);
+  assert.match(html, /data-run-id="r&amp;1"/);
+});
+
+test("the Changes panel lists changed files newest first and deduplicates them", () => {
+  const html = renderShell({
+    route: { tab: "build", project: project.path },
+    projects: [project],
+    turns: [
+      turn({ id: "run-1", files: ["old.txt", "shared.txt"] }),
+      turn({ id: "run-2", files: ["shared.txt", "new.txt"] }),
+    ],
+  });
+  assert.deepEqual(html.match(/<li class="fa-app-change">.*?<\/li>/g), [
+    '<li class="fa-app-change">new.txt</li>',
+    '<li class="fa-app-change">shared.txt</li>',
+    '<li class="fa-app-change">old.txt</li>',
+  ]);
+  assert.doesNotMatch(html, /Files Faraday changes will show up here\./);
+});
+
+test("the Changes panel says what will appear when nothing changed yet", () => {
+  const html = renderShell({ route: { tab: "build", project: project.path }, projects: [project] });
+  assert.match(html, /Files Faraday changes will show up here\./);
+  assert.match(html, /What should we build in Bakery site\?/);
+});
+
+import { shellProps } from "../app-shell.js";
+
+test("shellProps hands the selected project's turns and the busy flag to the render", () => {
+  const state = {
+    route: { tab: "build", project: "/work/bakery" },
+    projects: [project],
+    turnsByProject: {
+      "/work/bakery": [turn({ prompt: "Make the header blue", status: "running", text: "On it" })],
+      "/work/other": [turn({ prompt: "Something else" })],
+    },
+    chatBusy: true,
+    errors: { chat: "" },
+  };
+  const props = shellProps(state);
+  assert.equal(props.turns.length, 1);
+  assert.equal(props.busy, true);
+  const html = renderShell(props);
+  assert.match(html, /Make the header blue/);
+  assert.doesNotMatch(html, /Something else/);
+  assert.match(html, /disabled/, "Send is disabled while a run is active");
+});
+
+test("shellProps with no project or no turns renders the start card, not an error", () => {
+  const html = renderShell(shellProps({ route: {}, projects: [], turnsByProject: {}, errors: {} }));
+  assert.match(html, /Start something/);
+  const quiet = shellProps({ route: { project: "/x" }, turnsByProject: {}, errors: {} });
+  assert.deepEqual(quiet.turns, []);
+  assert.equal(quiet.busy, false);
+});
+
+test("shellProps carries the chat error into the render", () => {
+  assert.equal(shellProps({ route: {}, errors: { chat: "The run failed." } }).error, "The run failed.");
+});
+
+
+
+function runRow(overrides = {}) {
+  return {
+    id: "run-1",
+    workspace: "/work/bakery",
+    status: "running",
+    prompt: "Build it",
+    created_at: "2026-11-28T10:00:00Z",
+    updated_at: "2026-11-28T10:00:10Z",
+    ...overrides,
+  };
+}
+
+test("friendlyRunError turns server wording into something a person can act on", () => {
+  assert.match(friendlyRunError("a run already owns this workspace"), /still working on this project/i);
+  assert.match(friendlyRunError("a run already owns this workspace"), /Stop/);
+  assert.match(friendlyRunError("the daily GPU allowance is spent"), /time/i);
+  assert.match(friendlyRunError("the model is too hot to start"), /hot|cool/i);
+  assert.equal(friendlyRunError("something unexpected"), "Something went wrong: something unexpected");
+  assert.match(friendlyRunError(""), /Something went wrong/);
+  assert.match(friendlyRunError(new Error("a run already owns this workspace")), /still working/i);
+});
+
+test("pickActiveRun selects the newest active run for the same project", () => {
+  const runs = [
+    runRow({ id: "older", status: "running", updated_at: "2026-11-28T10:00:00Z" }),
+    runRow({ id: "newer", status: "awaiting_approval", updated_at: "2026-11-28T11:00:00Z" }),
+    runRow({ id: "other", workspace: "/work/other", status: "running", updated_at: "2026-11-28T12:00:00Z" }),
+  ];
+  assert.equal(pickActiveRun(runs, "/work/bakery")?.id, "newer");
+});
+
+test("pickActiveRun ignores malformed rows and non-matching projects", () => {
+  const runs = [null, 7, {}, { id: "x", workspace: "/work/other", status: "running" }, runRow({ id: "ok" })];
+  assert.equal(pickActiveRun(runs, "/work/bakery")?.id, "ok");
+  assert.equal(pickActiveRun(runs, "/work/missing"), null);
+});
+
+test("pickActiveRun falls back to the newest finished run when none are active", () => {
+  const runs = [
+    runRow({ id: "old-done", status: "succeeded", updated_at: "2026-11-28T09:00:00Z" }),
+    runRow({ id: "new-failed", status: "failed", updated_at: "2026-11-28T11:00:00Z", reason: "boom" }),
+    runRow({ id: "active-other", workspace: "/work/other", status: "running", updated_at: "2026-11-28T12:00:00Z" }),
+  ];
+  const picked = pickActiveRun(runs, "/work/bakery");
+  assert.equal(picked?.id, "new-failed");
+  assert.equal(picked?.status, "failed");
+});
+
+test("turnFromRun replays events into one turn", () => {
+  const turn = turnFromRun({
+    run: { id: "run-9", prompt: "Build it", status: "succeeded", session_id: "sess-1" },
+    events: [
+      { id: 1, kind: "run.started", run_id: "run-9", data: { prompt: "Build it", session_id: "sess-1" } },
+      { id: 2, kind: "run.delta", run_id: "run-9", data: { text: "Hello " } },
+      { id: 3, kind: "run.delta", run_id: "run-9", data: { text: "world" } },
+      { id: 4, kind: "run.tool", run_id: "run-9", data: { tool: "fs_write", target: "a.txt", arguments: { path: "a.txt" }, result: { ok: true } } },
+      { id: 5, kind: "run.done", run_id: "run-9", data: { status: "succeeded", text: "Hello world" } },
+    ],
+  });
+  assert.equal(turn.id, "run-9");
+  assert.equal(turn.status, "done");
+  assert.equal(turn.text, "Hello world");
+  assert.equal(turn.sessionId, "sess-1");
+  assert.deepEqual(turn.files, ["a.txt"]);
+  assert.equal(turn.steps.length, 1);
+});
+
+test("turnFromRun replays an awaiting-approval run with its card pending", () => {
+  const turn = turnFromRun({
+    run: { id: "run-a", prompt: "Change it", status: "awaiting_approval" },
+    events: [
+      { id: 1, kind: "run.started", run_id: "run-a", data: { prompt: "Change it" } },
+      { id: 2, kind: "run.approval", run_id: "run-a", data: { approval_id: "ap-1", tool: "fs_write", target: "notes.txt", status: "pending" } },
+    ],
+  });
+  assert.equal(turn.status, "awaiting_approval");
+  assert.equal(turn.approvals.length, 1);
+  assert.equal(turn.approvals[0].status, "pending");
+  assert.equal(turn.approvals[0].id, "ap-1");
+});
+
+test("turnFromRun replays a failed run with its plain-words reason", () => {
+  const turn = turnFromRun({
+    run: { id: "run-f", prompt: "Do it", status: "failed", reason: "The GPU was too hot" },
+    events: [
+      { id: 1, kind: "run.started", run_id: "run-f", data: { prompt: "Do it" } },
+      { id: 2, kind: "run.failed", run_id: "run-f", data: { status: "failed", reason: "The GPU was too hot" } },
+    ],
+  });
+  assert.equal(turn.status, "failed");
+  assert.equal(turn.reason, "The GPU was too hot");
+});
+
+test("the app shell grid gives the error line its own row", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../workbench.css", import.meta.url), "utf8");
+  const rule = css.split("\n").find((line) => line.startsWith(".fa-app-shell {"));
+  assert.match(rule, /grid-template-rows:\s*auto auto auto 1fr/, "four children need four rows");
+  // A hidden element is not a grid item, so without explicit rows the body slides into the
+  // error line's row and stops filling the window (seen in a browser, 2026-11-28).
+  for (const [cls, row] of [["fa-app-topbar", 1], ["fa-app-status", 2], ["fa-app-error", 3], ["fa-app-body", 4]]) {
+    const line = css.split("\n").find((item) => item.startsWith(`.${cls} {`) || item.startsWith(`.${cls}{`));
+    assert.match(line || "", new RegExp(`grid-row:\\s*${row}\\b`), `${cls} is placed in row ${row}`);
+  }
+});

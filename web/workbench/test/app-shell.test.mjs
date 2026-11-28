@@ -92,3 +92,90 @@ test("Build empty state keeps the add-project form", () => {
   assert.match(html, /<form class="fa-app-add" data-action="add-project">/);
   assert.match(html, /No projects yet\./);
 });
+
+test("Build start card offers creating a project and finding existing projects", () => {
+  const html = renderShell({ route: { tab: "build", project: "" }, projects: [] });
+  assert.match(html, /<h1>Start something<\/h1>/);
+  assert.match(html, /<form class="fa-app-create" data-action="create-project">/);
+  assert.match(html, /name="name" placeholder="Name your project, for example My bakery site"/);
+  assert.match(html, /aria-label="Project name" value=""/);
+  assert.match(html, /<button type="submit" class="fa-app-primary">Create project<\/button>/);
+  assert.match(html, /<button type="button" class="fa-app-secondary" data-action="find-projects">Find projects already on this computer<\/button>/);
+  assert.ok(!html.includes("Open a project to start building"));
+});
+
+test("Creating and finding states disable and relabel the actions", () => {
+  const html = renderShell({ creating: true, finding: true, newName: "My bakery site" });
+  assert.match(html, /value="My bakery site"/);
+  assert.match(html, /<button type="submit" class="fa-app-primary" disabled>Create project<\/button>/);
+  assert.match(html, /<button type="button" class="fa-app-secondary" data-action="find-projects" disabled>Looking\.\.\.<\/button>/);
+  const idle = renderShell();
+  assert.match(idle, /<button type="submit" class="fa-app-primary">Create project<\/button>/);
+  assert.match(idle, /Find projects already on this computer/);
+});
+
+test("Discovered projects show plain kinds, names, paths and Add buttons", () => {
+  const found = [
+    { path: "/work/git-project", name: "Git project", kind: "git" },
+    { path: "/work/node-project", name: "Node project", kind: "node" },
+    { path: "/work/python-project", name: "Python project", kind: "python" },
+    { path: "/work/web-project", name: "Web project", kind: "web" },
+    { path: "/work/other-project", name: "Other project", kind: "other" },
+  ];
+  const html = renderShell({ found });
+  for (const label of ["Code project", "Website or app", "Python project", "Web page", "Project"]) {
+    assert.match(html, new RegExp(`>${label}<`));
+  }
+  assert.match(html, /class="fa-app-found-name">Git project</);
+  assert.match(html, /<small class="fa-app-found-path">\/work\/git-project<\/small>/);
+  assert.match(html, /data-action="add-found" data-path="\/work\/git-project">Add<\/button>/);
+  assert.equal((html.match(/data-action="add-found"/g) || []).length, found.length);
+});
+
+test("Names, paths and entered names with markup are escaped", () => {
+  const name = '<img src=x onerror=alert(1)>';
+  const path = '/work/"<script>alert(1)</script>&';
+  const html = renderShell({
+    found: [{ name, path, kind: 'web"><' }],
+    newName: '"<&',
+  });
+  assert.match(html, /value="&quot;&lt;&amp;"/);
+  assert.match(html, /class="fa-app-found-name">&lt;img src=x onerror=alert\(1\)&gt;</);
+  assert.match(html, /data-path="\/work\/&quot;&lt;script&gt;alert\(1\)&lt;\/script&gt;&amp;"/);
+  assert.match(html, /<small class="fa-app-found-path">\/work\/&quot;&lt;script&gt;alert\(1\)&lt;\/script&gt;&amp;<\/small>/);
+  assert.ok(!html.includes("<script>alert(1)</script>"));
+  assert.ok(!html.includes("<img src=x"));
+});
+
+test("A note with markup is escaped when nothing was found", () => {
+  const html = renderShell({ found: [], findNote: 'No "projects" found & ready <yet>' });
+  assert.match(html, /No &quot;projects&quot; found &amp; ready &lt;yet&gt;/);
+  assert.ok(!html.includes("<yet>"));
+});
+
+test("Advanced path form is collapsed and New project button is available", () => {
+  const html = renderShell({ addPath: '/work/"safe"' });
+  assert.match(html, /<button type="button" class="fa-app-new-project" data-action="focus-new-project">New project<\/button>/);
+  assert.match(html, /<details class="fa-app-advanced">\s*<summary>Add a folder by path \(advanced\)<\/summary>\s*<form class="fa-app-add" data-action="add-project">/);
+  assert.match(html, /value="\/work\/&quot;safe&quot;"/);
+  assert.ok(!/<details[^>]*\bopen\b/.test(html));
+});
+
+test("An empty discovery result shows the note", () => {
+  const html = renderShell({ found: [], findNote: "No projects found yet." });
+  assert.match(html, /<p class="fa-app-find-note">No projects found yet\.<\/p>/);
+});
+
+test("A selected project shows its own build chat", () => {
+  const path = "/work/project";
+  const html = renderShell({
+    route: { tab: "build", project: path },
+    projects: [{ name: "Example", path, exists: true }],
+  });
+  assert.match(html, /What should we build in Example\?/);
+  assert.match(html, /<textarea[^>]*name="prompt"[^>]*><\/textarea>/);
+  assert.match(html, /data-action="build-send"/);
+  assert.ok(!html.includes("Start something"));
+  assert.ok(!html.includes('data-action="create-project"'));
+  assert.ok(!html.includes("arrives in the next step"));
+});

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import os
+import stat
 import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -11,6 +13,7 @@ from typing import Any
 
 from .. import agents as agents_mod
 from .. import runner as agent_runner_mod
+from . import discover as discover_mod
 from .automations import AutomationService
 from .conversations import ConversationError, ConversationIndex
 from .customization import CustomizationService
@@ -22,7 +25,13 @@ from .preferences import PreferencesService
 from .runtime import AgentRuntime, RunRequest
 from .settings import SettingsService
 from .store import StoreError, WorkbenchStore
-from .workspaces import WorkspaceError, WorkspaceService, configured_roots
+from .workspaces import (
+    ProjectsHomeError,
+    WorkspaceError,
+    WorkspaceService,
+    configured_projects_home,
+    configured_roots,
+)
 
 WORKBENCH_VERSION = "0.2"
 
@@ -46,8 +55,12 @@ class WorkbenchService:
         settings: SettingsService | None = None,
         customization: CustomizationService | None = None,
         agent_runner: Callable[..., dict[str, Any]] | None = None,
+        home: str | os.PathLike[str] | None = None,
     ) -> None:
         self.cfg = cfg
+        self.home = (
+            Path(home).expanduser().resolve() if home is not None else Path.home().resolve()
+        )
         self.store = store or WorkbenchStore()
         self.store.migrate()
         self.conversations_index = conversations or ConversationIndex(self.store)
@@ -60,10 +73,15 @@ class WorkbenchService:
         if self.workspace_service is None:
             try:
                 configured = configured_roots(cfg)
+                projects_home = configured_projects_home(cfg)
+            except ProjectsHomeError as exc:
+                raise WorkbenchError(400, "invalid_projects_home", str(exc)) from exc
             except WorkspaceError as exc:
                 raise WorkbenchError(400, "invalid_workspace_roots", str(exc)) from exc
-            if configured is not None:
-                self.workspace_service = WorkspaceService(cfg)
+            if configured is not None or projects_home is not None:
+                self.workspace_service = WorkspaceService(cfg, home=self.home)
+        if self.workspace_service is not None:
+            self.home = self.workspace_service.home
         self.mcp = mcp or McpManager()
         self.agent_runner = agent_runner or agent_runner_mod.run_agent
         self.runtime = runtime or AgentRuntime(
@@ -127,6 +145,12 @@ class WorkbenchService:
             "workspaces": workspaces,
             "recent_runs": recent_runs,
         }
+
+    def runs(self, workspace: str = "", limit: int = 10) -> dict[str, Any]:
+        rows = self.store.list_runs(workspace=workspace, limit=limit)
+        for row in rows:
+            row["prompt"] = str(row.get("prompt") or "")[:500]
+        return {"ok": True, "at": _now(), "runs": rows}
 
     def conversations(self, query: str = "", limit: int = 30) -> dict[str, Any]:
         rows = self.conversations_index.search(query, limit)
@@ -309,6 +333,72 @@ class WorkbenchService:
         path = self._project_path(body)
         self.store.add_project(path, self._project_name(body, path))
         return self.projects()
+
+    def add_found_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        raw = body.get("path") if isinstance(body, dict) else None
+        message = "project not found"
+        if not isinstance(raw, str) or not raw.strip():
+            raise WorkbenchError(400, "project_not_found", message)
+        candidate = Path(raw.strip()).expanduser()
+        if not candidate.is_absolute() or ".." in candidate.parts:
+            raise WorkbenchError(400, "project_not_found", message)
+        if self.workspace_service is None:
+            raise WorkbenchError(400, "project_not_found", message)
+        try:
+            info = candidate.lstat()
+            resolved = candidate.resolve(strict=True)
+        except OSError as exc:
+            raise WorkbenchError(400, "project_not_found", message) from exc
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise WorkbenchError(400, "project_not_found", message)
+        if not resolved.is_relative_to(self.home):
+            raise WorkbenchError(400, "project_not_found", message)
+        found = {
+            str(Path(item["path"]).resolve())
+            for item in self.discover_projects()["found"]
+        }
+        if str(resolved) not in found:
+            raise WorkbenchError(400, "project_not_found", message)
+        self.workspace_service.add_extra_root(resolved)
+        self.store.add_project(str(resolved), self._project_name(body, str(resolved)))
+        return self.projects()
+
+    def discover_projects(self) -> dict[str, Any]:
+        if self.workspace_service is None:
+            return {"ok": True, "found": [], "scanned": [], "truncated": False}
+        stored = {row["path"] for row in self.store.list_projects()}
+        try:
+            roots = self.workspace_service.scan_roots()
+        except ProjectsHomeError as exc:
+            raise WorkbenchError(400, "invalid_projects_home", str(exc)) from exc
+        return discover_mod.discover_projects(
+            roots,
+            stored,
+            home=self.home,
+            install_root=self.workspace_service.install_root,
+        )
+
+    def create_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        if self.workspace_service is None:
+            raise WorkbenchError(
+                400, "workspace_not_allowed", "no workspace roots are configured"
+            )
+        try:
+            home = self.workspace_service.ensure_projects_home()
+        except ProjectsHomeError as exc:
+            raise WorkbenchError(400, "invalid_projects_home", str(exc)) from exc
+        roots = self.workspace_service.roots
+        if not roots:
+            raise WorkbenchError(
+                400, "workspace_not_allowed", "no workspace roots are configured"
+            )
+        created = discover_mod.create_project(
+            home or roots[0], body.get("name")
+        )
+        self.store.add_project(created["path"], created["name"])
+        return {**self.projects(), "created": created}
 
     def remove_project(self, body: dict[str, Any]) -> dict[str, Any]:
         raw = body.get("path") if isinstance(body, dict) else None

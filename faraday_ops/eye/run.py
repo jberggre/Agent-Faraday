@@ -41,9 +41,12 @@ from faraday_ops.eye.choose import (
 from faraday_ops.eye.cells import CellsBackend
 from faraday_ops.eye_listen import PulseListener
 from faraday_ops.eye_mood import MoodBoard
+from faraday_ops.face_sources import SatelliteSource
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from faraday_ops.face_field import FaceField
 
 DEFAULTS: dict[str, Any] = {"enabled": False, "backend": "auto", "fps": 15, "brightness": 0.85}
 SETTLE_STEPS = 200  # 200 frames of 16 ms bring every eased value to its target
@@ -224,6 +227,7 @@ def loop(
     max_frames: int | None = None,
     parent_alive: Callable[[], bool] | None = None,
     costs: list[float] | None = None,
+    satellite_source: SatelliteSource | None = None,
 ) -> int:
     """Run until `stop` is set (or `max_frames` iterations). Returns frames drawn.
 
@@ -239,6 +243,15 @@ def loop(
         if key not in logged:
             logged.add(key)
             print(f"faraday eye: skipped a {what} ({type(exc).__name__}: {exc})", file=sys.stderr)
+
+    def set_satellites() -> None:
+        if satellite_source is None or not hasattr(field, "set_satellites"):
+            return
+        with contextlib.suppress(Exception):
+            try:
+                field.set_satellites(satellite_source.names())
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                survived("satellite source", exc)
 
     last = clock()
     shown = ""
@@ -275,6 +288,7 @@ def loop(
         if reduced_motion:
             # One still frame per mood change (or when the eye reappears).
             if changed or (visible and not was_visible):
+                set_satellites()
                 try:
                     for _ in range(SETTLE_STEPS):
                         field.step(0.016)
@@ -296,6 +310,7 @@ def loop(
                     costs.append(time.perf_counter() - began)
         except Exception as exc:  # noqa: BLE001 - skip the frame, keep the eye
             survived("frame", exc)
+        set_satellites()
         was_visible = visible
         # The frame's own cost comes out of the period, so `fps` is what is drawn.
         wait(max(0.0, period - (time.perf_counter() - began)) if visible else IDLE_POLL_S)
@@ -350,6 +365,7 @@ def run(
     platform: str | None = None,
     probes: Probes | None = None,
     stop: threading.Event | None = None,
+    satellite_source: SatelliteSource | None = None,
 ) -> int:
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
@@ -397,10 +413,24 @@ def run(
     stop = stop or threading.Event()
     _install_signals(stop)
 
+    from faraday_ops.face_field import FaceField
+    from faraday_ops.face_settings import get_face_setting
     from ui.cli_hud.helix import HelixField
 
-    def make_field(c: int, r: int) -> HelixField:
-        return HelixField(c, r)  # the loop sets its mood on the next frame
+    source = satellite_source if satellite_source is not None else SatelliteSource()
+
+    def make_field(c: int, r: int) -> HelixField | FaceField:
+        persona = get_face_setting(dict(cfg))
+        if persona == "helix":
+            return HelixField(c, r)
+        return FaceField(
+            c,
+            r,
+            persona=persona,
+            palette_id="classic",
+            state_dir=str(paths.subdir("state")),
+            atlas_safe=choice.backend != "cells",
+        )  # the loop sets its mood and satellites on the next frame
 
     checks: list[Callable[[], bool]] = []
     if args.parent_pid:
@@ -424,10 +454,13 @@ def run(
             size=backend.size,
             make_field=make_field,
             costs=costs,
+            satellite_source=source,
         )
     finally:
         backend.close()
         listener.close()
+        with contextlib.suppress(Exception):
+            source.close()
         if costs is not None:
             print(stats_line(costs, time.process_time() - cpu0, time.monotonic() - wall0),
                   file=sys.stderr)

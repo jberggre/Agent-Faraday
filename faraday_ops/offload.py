@@ -120,6 +120,20 @@ AUTH_PATTERNS = (
     re.compile(r"api key (is )?(missing|not set|invalid)", re.IGNORECASE),
     re.compile(r"set an auth method", re.IGNORECASE),
 )
+# A provider CLI that dies on a network blip (measured 2026-11-28: OpenCode, "EPROTO:
+# The TLS handshake failed", twice in one task) is retried, not written off. Only these
+# transport errors count; a real failure, a timeout and a cancel never retry.
+TRANSIENT_RE = re.compile(
+    r"(EPROTO|TLS handshake|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|socket hang up"
+    r"|fetch failed|502 Bad Gateway|503 Service Unavailable)",
+    re.IGNORECASE,
+)
+TRANSIENT_BACKOFF_S = (5.0, 15.0)
+TRANSIENT_NOTE = (
+    "\n\nNote: the previous attempt of this task stopped on a network error partway. The "
+    "working tree may already hold part of the work. Check its current state first and do not "
+    "redo what is finished."
+)
 LOGIN_RETRY_S = 1800.0  # a "needs sign-in" flag lapses after this, so a provider the owner has since signed in to is tried again
 AUTH_SCAN_MAX_CHARS = 2000  # a bare auth error is short; a long failed run's output can mention "Unauthorized" for other reasons
 AUTH_SECRET_RE = re.compile(
@@ -1856,7 +1870,7 @@ def run(
     }
     local = None if dry_run or not enabled(cfg) else _local_provider(cfg, name)
     if local is None:
-        return _run_one(cfg, name, prompt, **kwargs)
+        return _run_one_retrying(cfg, name, prompt, **kwargs)
     from . import gpu as gpu_mod
 
     limit = max(1.0, float(timeout_s or local.timeout_s))
@@ -1868,6 +1882,33 @@ def run(
         refused["reason"] = f"gpu lease: {exc}"
         refused["blocked"] = True
         return refused
+
+
+def _is_transient(result: dict[str, Any]) -> bool:
+    if result.get("ok") or result.get("timed_out") or result.get("cancelled"):
+        return False
+    if result.get("exit_code") in (None, 0):
+        return False
+    tail = str(result.get("stderr") or "")[-4000:]
+    return bool(TRANSIENT_RE.search(tail))
+
+
+def _run_one_retrying(
+    cfg: dict[str, Any], name: str, prompt: str, **kwargs: Any
+) -> dict[str, Any]:
+    """`_run_one`, retried on a transient network failure with a note about partial work."""
+    result = _run_one(cfg, name, prompt, **kwargs)
+    retries = 0
+    for pause in TRANSIENT_BACKOFF_S:
+        cancel = kwargs.get("cancel")
+        if kwargs.get("dry_run") or not _is_transient(result) or (cancel is not None and cancel.is_set()):
+            break
+        time.sleep(pause)
+        retries += 1
+        result = _run_one(cfg, name, prompt + TRANSIENT_NOTE, **kwargs)
+    if retries:
+        result["retries"] = retries
+    return result
 
 
 def _empty_result(name: str) -> dict[str, Any]:

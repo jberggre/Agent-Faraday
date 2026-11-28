@@ -251,3 +251,47 @@ def test_stop_kills_a_descendant_that_left_the_process_group(tmp_path: Path) -> 
 
     table.stop(pid)
     assert _wait(lambda: not _alive(grandchild), timeout=10.0), "the escaped descendant survived the stop"
+
+
+@needs_sandbox
+def test_a_quiet_running_process_says_so_and_each_read_differs(tmp_path: Path, monkeypatch) -> None:
+    """A slow test suite prints nothing for a while. Identical empty reads looked like a
+    stuck loop to the loop guard and killed a run (2026-11-28); each read must say it is
+    still running, and say when, so the results differ."""
+    monkeypatch.setattr("faraday_ops.workbench.tools.PROC_READ_WAIT_S", 0.3)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ctx = _ctx(ws)
+    reg = ToolRegistry()
+    started = reg.call("proc_start", {"argv": ["python3", "-c", "import time; time.sleep(30)"]}, ctx)
+    assert started.ok, started.error
+    pid = started.data["id"]
+    try:
+        first = reg.call("proc_read", {"id": pid}, ctx)
+        time.sleep(1.1)
+        second = reg.call("proc_read", {"id": pid, "since": first.data["next"]}, ctx)
+        assert "still running" in first.output and "no new output" in first.output
+        assert first.output != second.output, "identical quiet reads trip the loop guard"
+        assert first.data["state"] == "running"
+    finally:
+        reg.call("proc_stop", {"id": pid}, ctx)
+
+
+@needs_sandbox
+def test_a_read_with_output_returns_at_once_without_waiting(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("faraday_ops.workbench.tools.PROC_READ_WAIT_S", 20.0)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ctx = _ctx(ws)
+    reg = ToolRegistry()
+    pid = reg.call(
+        "proc_start", {"argv": ["python3", "-c", "print('hello', flush=True); import time; time.sleep(30)"]}, ctx
+    ).data["id"]
+    try:
+        assert _wait(lambda: "hello" in reg.call("proc_read", {"id": pid}, ctx).output, timeout=10)
+        began = time.monotonic()
+        result = reg.call("proc_read", {"id": pid}, ctx)
+        assert time.monotonic() - began < 5.0
+        assert result.data["state"] == "running"
+    finally:
+        reg.call("proc_stop", {"id": pid}, ctx)

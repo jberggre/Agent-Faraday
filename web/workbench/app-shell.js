@@ -1,6 +1,14 @@
 import { escapeAttr, escapeHtml } from "./ui.js";
+import { collectChangedFiles, renderBuildPanel } from "./app-chat.js";
 
 const EMPTY_ROUTE = { tab: "build", project: "" };
+const FOUND_KIND_LABELS = {
+  git: "Code project",
+  node: "Website or app",
+  python: "Python project",
+  web: "Web page",
+  other: "Project",
+};
 
 export function parseAppRoute(hash = "") {
   const raw = String(hash || "").replace(/^#/, "");
@@ -22,17 +30,40 @@ export function appRouteHash({ tab, project } = {}) {
   return path ? `#/build/${encodeURIComponent(path)}` : "#/build";
 }
 
+// The state keeps one conversation per project and a chat flag; the render takes the
+// selected project's turns and a plain busy flag. Mapping them here keeps the seam testable.
+export function shellProps(state = {}) {
+  const project = String(state.route?.project || "");
+  return {
+    ...state,
+    turns: state.turnsByProject?.[project] || [],
+    busy: Boolean(state.chatBusy),
+    error: state.errors?.chat || "",
+  };
+}
+
 export function renderShell({
   route = EMPTY_ROUTE,
   projects = [],
   status = null,
   addPath = "",
   addingProject = false,
+  found = [],
+  finding = false,
+  creating = false,
+  newName = "",
+  findNote = "",
+  turns = [],
+  draft = "",
+  busy = false,
+  error = "",
+  approvals = [],
 } = {}) {
   const tab = route?.tab === "dashboard" ? "dashboard" : "build";
   const projectPath = String(route?.project || "");
   const project = projects.find((item) => item?.path === projectPath);
   const projectName = project ? String(project.name ?? "") : projectPath;
+  const selectedTurns = Array.isArray(turns) ? turns : [];
   const selectedProjectName = projectPath
     ? escapeHtml(projectName || projectPath)
     : "No project selected";
@@ -50,33 +81,77 @@ export function renderShell({
         </div>`;
       }).join("")
     : '<p class="fa-app-project-empty">No projects yet.</p>';
+  const discovered = Array.isArray(found) ? found : [];
+  const foundCards = discovered.length
+    ? discovered.map((item) => {
+        const path = String(item?.path ?? "");
+        const name = String(item?.name ?? "");
+        const kind = FOUND_KIND_LABELS[String(item?.kind ?? "")] || "Project";
+        return `<article class="fa-app-found-card">
+          <strong class="fa-app-found-name">${escapeHtml(name)}</strong>
+          <span class="fa-app-found-kind">${escapeHtml(kind)}</span>
+          <small class="fa-app-found-path">${escapeHtml(path)}</small>
+          <button type="button" class="fa-app-found-add" data-action="add-found" data-path="${escapeAttr(path)}">Add</button>
+        </article>`;
+      }).join("")
+    : "";
+  const noteText = String(findNote ?? "");
+  const note = foundCards || !noteText
+    ? ""
+    : `<p class="fa-app-find-note">${escapeHtml(noteText)}</p>`;
+  const buildMessage = projectPath
+    ? renderBuildPanel({
+        project: { name: projectName || projectPath, path: projectPath },
+        turns: selectedTurns,
+        draft,
+        busy,
+        error: "",
+        approvals,
+      })
+    : `<div class="fa-app-start">
+         <h1>Start something</h1>
+         <form class="fa-app-create" data-action="create-project">
+           <label class="fa-app-start-label" for="new-project-name">What are you building?</label>
+           <input id="new-project-name" type="text" name="name" placeholder="Name your project, for example My bakery site" autocomplete="off" aria-label="Project name" value="${escapeAttr(newName)}">
+           <button type="submit" class="fa-app-primary"${creating ? " disabled" : ""}>Create project</button>
+         </form>
+         <button type="button" class="fa-app-secondary" data-action="find-projects"${finding ? " disabled" : ""}>${finding ? "Looking..." : "Find projects already on this computer"}</button>
+         ${foundCards}
+         ${note}
+       </div>`;
   const remaining = status && status.remaining !== undefined && status.remaining !== null
     ? Number(status.remaining)
     : Number.NaN;
   const statusText = Number.isFinite(remaining)
     ? `${escapeHtml(Math.max(0, Math.floor(remaining)))} min left today`
     : "GPU budget unavailable";
+  const changedFiles = collectChangedFiles(selectedTurns);
+  const changeList = changedFiles.length
+    ? `<ul class="fa-app-changes-list">${changedFiles.map((path) => `<li class="fa-app-change">${escapeHtml(path)}</li>`).join("")}</ul>`
+    : '<p>Files Faraday changes will show up here.</p>';
   const body = tab === "dashboard"
     ? '<iframe class="fa-app-dashboard" src="/faraday/" title="Dashboard" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'
     : `<div class="fa-app-build">
         <nav class="fa-app-projects" aria-label="Projects">
           <h2>Projects</h2>
-          <form class="fa-app-add" data-action="add-project">
-            <input type="text" name="path" placeholder="/path/to/your/project" autocomplete="off" aria-label="Project folder path" value="${escapeAttr(addPath)}">
-            <button type="submit"${addingProject ? " disabled" : ""}>Add</button>
-          </form>
+          <button type="button" class="fa-app-new-project" data-action="focus-new-project">New project</button>
+          <details class="fa-app-advanced">
+            <summary>Add a folder by path (advanced)</summary>
+            <form class="fa-app-add" data-action="add-project">
+              <input type="text" name="path" placeholder="/path/to/your/project" autocomplete="off" aria-label="Project folder path" value="${escapeAttr(addPath)}">
+              <button type="submit"${addingProject ? " disabled" : ""}>Add</button>
+            </form>
+          </details>
           ${projectRows}
         </nav>
         <main class="fa-app-workspace">
-          <section class="fa-app-build-empty" aria-label="Build">
-            ${projectPath
-              ? `<p>${selectedProjectName}: the chat for this project arrives in the next step</p>`
-              : "<p>Open a project to start building</p>"}
+          <section class="${projectPath ? "fa-app-build-pane" : "fa-app-build-empty"}" aria-label="Build">
+            ${buildMessage}
           </section>
         </main>
         <aside class="fa-app-changes" aria-label="Changes">
           <h2>Changes</h2>
-          <p>Changes for a project will appear here in a later step.</p>
+          ${changeList}
         </aside>
       </div>`;
   return `<div class="fa-app-shell">
@@ -88,7 +163,7 @@ export function renderShell({
       <strong class="fa-app-project-title">${selectedProjectName}</strong>
     </header>
     <div class="fa-app-status" role="status">${statusText}</div>
-    <p class="fa-app-error" id="app-error" role="alert" hidden></p>
+    <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>
     <section class="fa-app-body">${body}</section>
   </div>`;
 }

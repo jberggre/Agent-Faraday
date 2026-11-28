@@ -78,6 +78,9 @@ def run_headless(
             "sandbox": "workspace-write",
         }
     store = WorkbenchStore(store_path or paths.workbench_db())
+    # `--timeout` is how long the caller will wait, and the run must be allowed that long
+    # too: left at the mode's 1800 s default a 3-hour job failed at 30 minutes (2026-11-28).
+    runtime_kwargs.setdefault("runtime_s", timeout_s)
     runtime = AgentRuntime(
         cfg, store=store, bus=EventBus(store), model_factory=model_factory, **runtime_kwargs
     )

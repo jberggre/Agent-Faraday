@@ -56,6 +56,7 @@ READ_ROUTES = {
     "/v1/workbench/automations",
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
+    "/v1/workbench/projects/discover",
     "/v1/workbench/agents",
     "/v1/workbench/mcp",
     "/v1/workbench/plugins",
@@ -75,6 +76,8 @@ WRITE_ROUTES = {
     "/v1/chat/approve",
     "/v1/workbench/preferences",
     "/v1/workbench/projects",
+    "/v1/workbench/projects/add-found",
+    "/v1/workbench/projects/create",
     "/v1/workbench/projects/remove",
     "/v1/workbench/projects/touch",
     "/v1/workbench/projects/pin",
@@ -426,6 +429,14 @@ class ControlHandler(BaseHTTPRequestHandler):
         if path == "/v1/workbench/bootstrap":
             self._workbench_call(self.server.workbench.bootstrap)
             return
+        if path == "/v1/workbench/runs":
+            try:
+                limit = int((query.get("limit") or ["10"])[0])
+            except ValueError:
+                limit = 10
+            workspace = (query.get("workspace") or [""])[0]
+            self._workbench_call(lambda: self.server.workbench.runs(workspace, limit))
+            return
         if path == "/v1/workbench/conversations":
             try:
                 limit = int((query.get("limit") or ["30"])[0])
@@ -479,6 +490,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/workbench/projects":
             self._workbench_call(self.server.workbench.projects)
+            return
+        if path == "/v1/workbench/projects/discover":
+            self._workbench_call(self.server.workbench.discover_projects)
             return
         if path == "/v1/workbench/agents":
             self._workbench_call(self.server.workbench.agents)
@@ -663,6 +677,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.save_preferences(body)
             elif path == "/v1/workbench/projects":
                 payload = self.server.workbench.add_project(body)
+            elif path == "/v1/workbench/projects/add-found":
+                payload = self.server.workbench.add_found_project(body)
+            elif path == "/v1/workbench/projects/create":
+                payload = self.server.workbench.create_project(body)
             elif path == "/v1/workbench/projects/remove":
                 payload = self.server.workbench.remove_project(body)
             elif path == "/v1/workbench/projects/touch":

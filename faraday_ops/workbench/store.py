@@ -61,6 +61,7 @@ SCHEMA = (
     "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, last_opened TEXT)",
     PROJECTS_SCHEMA,
     "CREATE TABLE IF NOT EXISTS preferences (id TEXT PRIMARY KEY CHECK (id = 'owner'), data TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS runs_workspace_created ON runs(workspace, created_at)",
     "CREATE INDEX IF NOT EXISTS run_events_run_seq ON run_events(run_id, seq)",
     "CREATE INDEX IF NOT EXISTS approvals_run_status ON approvals(run_id, status)",
 )
@@ -268,6 +269,22 @@ class WorkbenchStore:
                 (1 if pinned else 0, resolved),
             ).rowcount
         return self._project(resolved) if changed else None
+
+    def list_runs(self, *, workspace: str = "", limit: int = 10) -> list[dict[str, Any]]:
+        """Newest runs first, for one workspace or across all (indexed on workspace and time)."""
+        limit = max(1, min(50, int(limit)))
+        columns = "id, session_id, workspace, agent, mode, perms, status, reason, prompt, created_at, updated_at"
+        with self.transaction() as connection:
+            if workspace:
+                cursor = connection.execute(
+                    f"SELECT {columns} FROM runs WHERE workspace = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (workspace, limit),
+                )
+            else:
+                cursor = connection.execute(
+                    f"SELECT {columns} FROM runs ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
+                )
+            return [dict(row) for row in cursor.fetchall()]
 
     def create_run(
         self,

@@ -35,7 +35,25 @@ All notable changes are listed here. The format follows
 - `faraday_ops/active_agents.py`: a record of which agent runs are in flight, reaped when a process
   dies. Nothing displays it yet.
 
+- The App's Build tab is usable without typing a path: a "Create project" box (makes a git-initialised
+  folder under `~/Faraday Projects`), a button that finds projects in your common folders (Desktop,
+  Documents, Projects, code and similar) and adds one with a click, and a chat bound to the project's folder
+  with streamed answers, plain-word steps, inline Allow / Not now cards and a list of changed files. A
+  reload re-attaches to a run that is still going. Checked by hand in a browser against a sandbox; there is
+  no automated browser test.
+- New animated ASCII faces for the eye (nebula, buddy, Vesper), now the default. Eight phases map from the
+  eye's nine moods and ease over about a second; one satellite per project or open worktree and a
+  communing effect when two or more agent runs are live (`faraday_ops/active_agents.py`) are drawn over the
+  face. `ui.face` (or `FARADAY_FACE`) picks the face; `helix` keeps the old one. Measured: about 5 ms to
+  draw a 120x40 frame; pixel backends (X11, kitty, macOS, Windows) are only given glyphs they can draw. Not
+  run: the macOS and Windows backends against a real display.
+- `GET /v1/workbench/runs?workspace=&limit=` lists a project's runs newest first through an index.
+- A provider CLI that dies on a transient network error (TLS handshake, connection reset) is retried
+  up to twice with a note that partial work may exist.
+
 ### Changed
+- `faraday run --timeout` is now also the run's own runtime budget (it was fixed at 30 minutes).
+- A quiet background process read (`proc_read`) waits up to 15 s and reports "still running" with the time.
 - The agent's context fill is 60% of the model window by default (`workbench.runtime.window_fraction`),
   not 80%. At 80% a 64k model left too little room, the server truncated, and the reply came back empty.
 

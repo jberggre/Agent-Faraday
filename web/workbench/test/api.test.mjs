@@ -29,6 +29,34 @@ test("maps an ok:false payload to a visible ApiError", async () => {
   });
 });
 
+test("keeps a top-level error code from a refusal", async () => {
+  const api = new WorkbenchApi({
+    fetchImpl: async () => response({ ok: false, reason: "no folder for projects", code: "workspace_not_allowed" }, 400),
+  });
+  await assert.rejects(api.get("/workbench/projects/discover"), (error) => {
+    assert.equal(error.code, "workspace_not_allowed");
+    assert.match(error.message, /no folder for projects/);
+    return true;
+  });
+});
+
+test("posts a found project to the add-found route", async () => {
+  let url = "";
+  let body = null;
+  const api = new WorkbenchApi({
+    fetchImpl: async (requestUrl, options) => {
+      url = requestUrl;
+      body = JSON.parse(options.body);
+      return response({ ok: true, projects: [] });
+    },
+  });
+
+  await api.post("/workbench/projects/add-found", { path: "/home/owner/Desktop/app" });
+
+  assert.equal(url, "/admin/api/faraday/workbench/projects/add-found");
+  assert.deepEqual(body, { path: "/home/owner/Desktop/app" });
+});
+
 test("aborts a request that exceeds its timeout", async () => {
   const api = new WorkbenchApi({
     timeoutMs: 20,

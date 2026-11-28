@@ -14,6 +14,7 @@ from faraday_ops.eye import launch
 from faraday_ops.eye import run as eye_run
 from faraday_ops.eye.cells import CellsBackend, render
 from faraday_ops.eye_mood import MoodBoard
+from faraday_ops.face_field import FaceField
 from ui.cli_hud.helix import HelixField
 
 CFG = {"eye": {"enabled": True, "backend": "auto", "fps": 15, "brightness": 0.85}}
@@ -617,3 +618,78 @@ def test_the_frame_cost_comes_out_of_the_wait():
                  sleep=waits.append, max_frames=3)
     assert len(waits) == 3
     assert all(0.0 <= w < 0.1 for w in waits)  # 0.1 s is the whole period at 10 fps
+
+
+# -- which face is wired into the eye ---------------------------------------
+
+
+class _FieldBackend:
+    def start(self, cols, rows):
+        return True
+
+    def size(self):
+        return (30, 12)
+
+    def close(self):
+        pass
+
+
+def _capture_field(monkeypatch, cfg, backend):
+    seen = {}
+
+    def capture(backend_, board, listener, field, **kwargs):
+        seen["field"] = field
+        seen["kwargs"] = kwargs
+        return 0
+
+    monkeypatch.setattr(eye_run, "loop", capture)
+    monkeypatch.setattr(eye_run, "PulseListener", _QuietListener)
+    monkeypatch.setattr(eye_run, "reduced_motion_preference", lambda: False)
+    monkeypatch.setattr(eye_run, "_install_signals", lambda stop: None)
+    instance = _FieldBackend()
+    if backend == "cells":
+        monkeypatch.setattr(eye_run, "CellsBackend", lambda: instance)
+    else:
+        eye_run.register(backend, lambda: instance)
+    parser = __import__("argparse").ArgumentParser()
+    eye_run.add_arguments(parser)
+    args = parser.parse_args(["--backend", backend])
+    try:
+        eye_run.run(cfg, args, env={}, platform="linux", probes=_Probes(),
+                    stop=threading.Event())
+    finally:
+        eye_run._REGISTRY.pop(backend, None)
+    return seen["field"]
+
+
+def test_ui_face_config_selects_the_persona(monkeypatch):
+    monkeypatch.delenv("FARADAY_FACE", raising=False)
+    cfg = {"eye": {"fps": 60}, "ui": {"face": "buddy"}}
+    field = _capture_field(monkeypatch, cfg, "underlay")
+    assert isinstance(field, FaceField)
+    assert field.persona == "buddy"
+
+
+def test_env_face_overrides_config_and_invalid_config_falls_back(monkeypatch):
+    monkeypatch.setenv("FARADAY_FACE", "vesper")
+    field = _capture_field(monkeypatch, {"ui": {"face": "buddy"}}, "underlay")
+    assert field.persona == "vesper"
+    monkeypatch.delenv("FARADAY_FACE")
+    field = _capture_field(monkeypatch, {"ui": {"face": "nonsense"}}, "underlay")
+    assert field.persona == "nebula"
+
+
+def test_helix_setting_draws_frames(monkeypatch):
+    monkeypatch.setenv("FARADAY_FACE", "helix")
+    backend = _SizedBackend(life=3)
+    assert _run_with(monkeypatch, backend, ["--backend", "underlay"]) == 0
+    assert len(backend.frames) == 3
+    assert all(g.shape == (12, 30) for g, _ in backend.frames)
+
+
+@pytest.mark.parametrize("backend", ["underlay", "image", "cells"])
+def test_atlas_safe_is_on_for_pixel_backends_and_off_for_cells(monkeypatch, backend):
+    monkeypatch.delenv("FARADAY_FACE", raising=False)
+    field = _capture_field(monkeypatch, {"ui": {"face": "nebula"}}, backend)
+    assert isinstance(field, FaceField)
+    assert field.atlas_safe is (backend != "cells")
