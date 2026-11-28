@@ -159,6 +159,24 @@ def test_the_app_shell_is_this_repositorys_bundle(served):
     assert "/faraday/assets/app.js" in page
 
 
+def test_the_app_page_is_owner_only_and_served_as_html(served, app_root):
+    (app_root / "app.html").write_text(
+        '<!doctype html><html><body><main id="faraday-app"></main></body></html>',
+        encoding="utf-8",
+    )
+    instance, _ = served
+
+    status, _, _ = _request(instance.port, "GET", "/faraday/app.html")
+    assert status == 403
+
+    status, headers, body = _request(
+        instance.port, "GET", "/faraday/app.html", cookie=instance.session
+    )
+    assert status == 200
+    assert headers["content-type"].startswith("text/html")
+    assert b'id="faraday-app"' in body
+
+
 def test_assets_are_served_from_the_bundle(served):
     instance, _ = served
 

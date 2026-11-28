@@ -15,6 +15,10 @@ from typing import Any
 from .. import paths
 
 SCHEMA_VERSION = 2
+PROJECTS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, name TEXT NOT NULL, "
+    "pinned INTEGER NOT NULL DEFAULT 0, added_at TEXT NOT NULL, last_opened_at TEXT)"
+)
 PREFERENCE_SECTIONS = (
     "home",
     "website",
@@ -55,6 +59,7 @@ SCHEMA = (
     "CREATE TABLE IF NOT EXISTS plugin_registry (id TEXT PRIMARY KEY, path TEXT NOT NULL, manifest TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'installed', updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS mcp_registry (id TEXT PRIMARY KEY, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, last_opened TEXT)",
+    PROJECTS_SCHEMA,
     "CREATE TABLE IF NOT EXISTS preferences (id TEXT PRIMARY KEY CHECK (id = 'owner'), data TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS run_events_run_seq ON run_events(run_id, seq)",
     "CREATE INDEX IF NOT EXISTS approvals_run_status ON approvals(run_id, status)",
@@ -200,7 +205,69 @@ class WorkbenchStore:
                     "ALTER TABLE runs ADD COLUMN budget TEXT NOT NULL DEFAULT '{}'"
                 )
                 connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        with self.transaction() as connection:
+            connection.execute(PROJECTS_SCHEMA)
         return self.schema_version
+
+    def _project(self, path: str) -> dict[str, Any] | None:
+        row = (
+            self.connection()
+            .execute(
+                "SELECT path, name, pinned, added_at, last_opened_at FROM projects WHERE path = ?",
+                (path,),
+            )
+            .fetchone()
+        )
+        return dict(row) if row is not None else None
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in self.connection()
+            .execute(
+                "SELECT path, name, pinned, added_at, last_opened_at FROM projects "
+                "ORDER BY pinned DESC, "
+                "CASE WHEN last_opened_at IS NULL THEN 1 ELSE 0 END, "
+                "last_opened_at DESC, name, path"
+            )
+            .fetchall()
+        ]
+
+    def add_project(self, path: str, name: str | None = None) -> dict[str, Any]:
+        resolved = str(path)
+        label = str(name) if name else (Path(resolved).name or resolved)
+        with self.transaction() as connection:
+            connection.execute(
+                "INSERT INTO projects (path, name, added_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(path) DO NOTHING",
+                (resolved, label, _now()),
+            )
+        return self._project(resolved) or {}
+
+    def remove_project(self, path: str) -> bool:
+        with self.transaction() as connection:
+            changed = connection.execute(
+                "DELETE FROM projects WHERE path = ?", (str(path),)
+            ).rowcount
+        return bool(changed)
+
+    def touch_project(self, path: str) -> dict[str, Any] | None:
+        resolved = str(path)
+        with self.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE projects SET last_opened_at = ? WHERE path = ?",
+                (_now(), resolved),
+            ).rowcount
+        return self._project(resolved) if changed else None
+
+    def pin_project(self, path: str, pinned: bool) -> dict[str, Any] | None:
+        resolved = str(path)
+        with self.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE projects SET pinned = ? WHERE path = ?",
+                (1 if pinned else 0, resolved),
+            ).rowcount
+        return self._project(resolved) if changed else None
 
     def create_run(
         self,

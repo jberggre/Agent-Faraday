@@ -38,6 +38,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .. import paths
+from ..app_launcher import APP_PATH
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "web" / "workbench"
 API_PREFIX = "/admin/api/faraday"
@@ -162,13 +163,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.nonce = ""
             return True
 
-    def _grant_session(self) -> None:
+    def _grant_session(self, destination: str = APP_PREFIX + "/") -> None:
         self._send(
             302,
             b"",
             "text/plain; charset=utf-8",
             headers=[
-                ("Location", f"{APP_PREFIX}/"),
+                ("Location", destination),
                 (
                     "Set-Cookie",
                     f"{COOKIE_NAME}={self.server.session}; Path=/; HttpOnly; SameSite=Strict",
@@ -278,10 +279,19 @@ class _Handler(BaseHTTPRequestHandler):
                     "app_root": str(self.server.app_root),
                 },
             )
-        if method == "GET" and route in (APP_PREFIX, APP_PREFIX + "/"):
+        if method == "GET" and route in (
+            APP_PREFIX,
+            APP_PREFIX + "/",
+            APP_PREFIX + "/" + APP_PATH,
+        ):
             key = parse_qs(parsed.query).get("k", [""])[0]
             if key and self._consume_nonce(key):
-                return self._grant_session()
+                destination = (
+                    APP_PREFIX + "/" + APP_PATH
+                    if route == APP_PREFIX + "/" + APP_PATH
+                    else APP_PREFIX + "/"
+                )
+                return self._grant_session(destination)
         if not self._authorized():
             return self._refuse(
                 403,
@@ -293,8 +303,12 @@ class _Handler(BaseHTTPRequestHandler):
         if method in ("GET", "HEAD"):
             if route in ("/", APP_PREFIX, APP_PREFIX + "/"):
                 return self._static("index.html")
+            if route == APP_PREFIX + "/app.html":
+                return self._static("app.html")
             if route == "/favicon.ico":
                 return self._static("media/faraday-mark-32.png")
+            if route == APP_PREFIX + "/" + APP_PATH:
+                return self._static(APP_PATH)
             if route.startswith(APP_PREFIX + "/assets/"):
                 return self._static(route[len(APP_PREFIX + "/assets/") :])
         if route == API_PREFIX or route.startswith(API_PREFIX + "/"):

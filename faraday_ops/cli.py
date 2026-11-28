@@ -37,10 +37,12 @@ import platform
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
 from . import __version__
+from .app_launcher import APP_PATH, open_app
 from . import agents as agents_mod
 from . import authwatch as authwatch_mod
 from . import benchmark as benchmark_mod
@@ -59,6 +61,7 @@ from . import needs_owner as needs_owner_mod
 from . import offload as offload_mod
 from . import reflect as reflect_mod
 from . import refresh as refresh_mod
+from . import retention as retention_mod
 from . import self_build as self_build_mod
 from . import sprint as sprint_mod
 from . import telemetry as telemetry_mod
@@ -556,6 +559,13 @@ def cmd_refresh(cfg: dict, args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_retention(cfg: dict, args: argparse.Namespace) -> int:
+    """Bounded pruning, dry run unless --apply is given (this deletes data)."""
+    report = retention_mod.run(cfg, apply=bool(getattr(args, "apply", False)))
+    print(json.dumps(report, indent=2))
+    return 0 if report["ok"] else 1
+
+
 def cmd_reflect(cfg: dict, args: argparse.Namespace) -> int:
     try:
         result = reflect_mod.run(cfg, dry_run=args.dry_run, since_hours=args.since_hours)
@@ -935,6 +945,7 @@ _COMMAND_ORDER = [
     "backup",
     "agents",
     "refresh",
+    "retention",
     "reflect",
     "memory",
     "offload",
@@ -958,6 +969,7 @@ _COMMAND_ORDER = [
     "probe",
     "desktop",
     "dashboard",
+    "app",
     "control",
     "eye",
     "doctor",
@@ -1005,7 +1017,7 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"faraday {__version__}",
         help="print the faraday version and exit",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
 
 
     check = sub.add_parser("check", help="run one health sweep")
@@ -1090,6 +1102,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sub.add_parser("refresh", help="daily upkeep: WAL checkpoint, optimize, bounded prune")
+
+    retention = sub.add_parser(
+        "retention", help="prune old artifacts by window (dry run unless --apply)"
+    )
+    retention.add_argument(
+        "--apply", action="store_true", help="actually delete; the default reports only"
+    )
 
     reflect = sub.add_parser("reflect", help="weekly self-audit: failures into preventative rules")
     reflect.add_argument(
@@ -1472,6 +1491,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="ID",
         help="resume a saved session, or the most recent one when ID is omitted",
+    )
+
+    app = sub.add_parser("app", help="serve and open the App in a browser window")
+    app.add_argument("--no-open", action="store_true", help="print the App URL without opening it")
+    app.add_argument(
+        "--port", type=int, default=0, help="port for the loopback host (0 picks a free one)"
     )
 
     control = sub.add_parser("control", help="the local browser control API over a Unix socket")
@@ -2229,6 +2254,63 @@ def dashboard_answers(url: str, timeout: float = 3.0) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {exc}"
 
 
+def _serve_local_workbench(
+    args: argparse.Namespace,
+    *,
+    app_path: str | None = None,
+    opener: Callable[[str], object] | None = None,
+) -> int:
+    """Serve the local bundle and optionally open its launch URL."""
+    from .workbench import host as host_mod
+
+    host = host_mod.WorkbenchHost(port=int(getattr(args, "port", 0) or 0))
+    try:
+        launch = host.start()
+    except host_mod.HostError as exc:
+        print(json.dumps({"ok": False, "mode": "local", "reason": str(exc)}, indent=2))
+        return 1
+    plain = host.url(launch=False)
+    if app_path:
+        plain += app_path
+        query = launch.partition("?")[2]
+        launch = plain + (f"?{query}" if query else "")
+    control = host.control_ready()
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "mode": "local",
+                "url": launch,
+                "url_plain": plain,
+                "control": control,
+                "stop": "Ctrl+C",
+            },
+            indent=2,
+        ),
+        flush=True,
+    )
+    if not all(control.values()):
+        print(
+            "[faraday] the control service is not reachable; the shell loads but its API refuses",
+            file=sys.stderr,
+            flush=True,
+        )
+    if not getattr(args, "no_open", False):
+        if opener is None:
+            import webbrowser
+
+            webbrowser.open(launch)
+        else:
+            opener(launch)
+    try:
+        host.wait()
+    except KeyboardInterrupt:
+        print("\n[faraday] workbench host stopped")
+    finally:
+        host.close()
+    return 0
+
+
 def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
     """Serve the workbench web app here, or start the Textual plane with --textual.
 
@@ -2276,46 +2358,12 @@ def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
         )
         return 0 if opened or no_open else 1
 
-    from .workbench import host as host_mod
+    return _serve_local_workbench(args)
 
-    host = host_mod.WorkbenchHost(port=int(getattr(args, "port", 0) or 0))
-    try:
-        launch = host.start()
-    except host_mod.HostError as exc:
-        print(json.dumps({"ok": False, "mode": "local", "reason": str(exc)}, indent=2))
-        return 1
-    control = host.control_ready()
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "mode": "local",
-                "url": launch,
-                "url_plain": host.url(launch=False),
-                "control": control,
-                "stop": "Ctrl+C",
-            },
-            indent=2,
-        ),
-        flush=True,
-    )
-    if not all(control.values()):
-        print(
-            "[faraday] the control service is not reachable; the shell loads but its API refuses",
-            file=sys.stderr,
-            flush=True,
-        )
-    if not no_open:
-        import webbrowser
 
-        webbrowser.open(launch)
-    try:
-        host.wait()
-    except KeyboardInterrupt:
-        print("\n[faraday] workbench host stopped")
-    finally:
-        host.close()
-    return 0
+def cmd_app(cfg: dict, args: argparse.Namespace) -> int:
+    """Serve this checkout's workbench and open its App page."""
+    return _serve_local_workbench(args, app_path=APP_PATH, opener=open_app)
 
 
 def cmd_control(cfg: dict, args: argparse.Namespace) -> int:
@@ -2969,6 +3017,7 @@ def cmd_skills(cfg: dict, args: argparse.Namespace) -> int:
 
 _COMMANDS = {
     "dashboard": cmd_dashboard,
+    "app": cmd_app,
     "cadence": cmd_cadence,
     "connectors": cmd_connectors,
     "node": cmd_node,
@@ -2994,6 +3043,7 @@ _COMMANDS = {
     "backup": cmd_backup,
     "agents": cmd_agents,
     "refresh": cmd_refresh,
+    "retention": cmd_retention,
     "reflect": cmd_reflect,
     "memory": cmd_memory,
     "gpu": cmd_gpu,
@@ -3025,7 +3075,17 @@ def main(argv: list[str] | None = None) -> int:
     argv_list = list(sys.argv[1:] if argv is None else argv)
     # Settle colour before argparse can print help, and before --help exits.
     color_mod.configure(*color_mod.from_argv(argv_list))
-    args = build_parser().parse_args(argv_list)
+    parser = build_parser()
+    args = parser.parse_args(argv_list)
+    cfg = None
+    if args.command is None:
+        try:
+            cfg = config_mod.load(args.config)
+        except config_mod.ConfigError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        command = "app" if config_mod.get(cfg, "ui", "default") == "app" else "repl"
+        args = parser.parse_args([*argv_list, command])
     verbosity_mod.configure(args.quiet, args.verbose)
     verbosity_mod.detail(
         f"[faraday] command={args.command} color={color_mod.mode()} "
@@ -3036,11 +3096,12 @@ def main(argv: list[str] | None = None) -> int:
         # operator duties: none reads config or secrets, so an installed copy
         # answers anywhere.
         return _COMMANDS[args.command]({}, args)
-    try:
-        cfg = config_mod.load(args.config)
-    except config_mod.ConfigError as exc:
-        print(f"[faraday] {exc}", file=sys.stderr)
-        return 1
+    if cfg is None:
+        try:
+            cfg = config_mod.load(args.config)
+        except config_mod.ConfigError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
     return _COMMANDS[args.command](cfg, args)
 
 

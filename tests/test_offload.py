@@ -1481,3 +1481,48 @@ def test_a_tty_provider_degrades_to_buffered_and_never_claims_to_stream(tmp_path
     assert result["streaming"] is False
     assert deltas == []
     assert "TTY-DONE" in result["stdout"]
+
+
+def test_venv_bin_token_names_the_running_interpreters_directory():
+    import sys
+
+    cfg = {
+        "offload": {
+            "providers": [
+                {
+                    "name": "tokened",
+                    "mode": "batch",
+                    "command": ["tool", "-p", "{prompt}", "--allow=shell({venv_bin}/pytest:*)"],
+                }
+            ]
+        }
+    }
+    argv = offload.plan(cfg, "tokened", "run {venv_bin} please")
+    assert argv[-1] == f"--allow=shell({Path(sys.executable).parent}/pytest:*)"
+    assert argv[2] == "run {venv_bin} please", "a prompt must not be re-read as a token"
+
+
+def test_shipped_copilot_may_run_the_projects_own_python_pytest_and_ruff():
+    import sys
+
+    argv = offload.plan(config_mod.load(), "copilot", "fix it")
+    allow = next(part for part in argv if part.startswith("--allow-tool="))
+    bin_dir = str(Path(sys.executable).parent)
+    for tool in ("python", "pytest", "ruff"):
+        assert f"shell({bin_dir}/{tool}:*)" in allow
+    assert "{venv_bin}" not in " ".join(argv)
+
+
+def test_shipped_antigravity_may_run_the_projects_python_pytest_and_ruff_only():
+    import json
+    import sys
+
+    argv = offload.plan(config_mod.load(), "antigravity", "review it")
+    settings = json.loads(argv[argv.index("--settings") + 1])
+    bin_dir = Path(sys.executable).parent
+    assert settings["permissions"]["allow"] == [
+        f"command({bin_dir}/python)",
+        f"command({bin_dir}/pytest)",
+        f"command({bin_dir}/ruff)",
+    ]
+    assert "--dangerously-skip-permissions" not in argv

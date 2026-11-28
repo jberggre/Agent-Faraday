@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from .. import agents as agents_mod
@@ -265,6 +267,71 @@ class WorkbenchService:
             return self.workspace_service.get(workspace_id)
         except WorkspaceError as exc:
             raise WorkbenchError(404, "workspace_not_found", str(exc)) from exc
+
+    def projects(self) -> dict[str, Any]:
+        # `exists` lets a client show "folder missing" for a project that was moved or deleted.
+        listed = [{**row, "exists": Path(row["path"]).is_dir()} for row in self.store.list_projects()]
+        return {"ok": True, "projects": listed}
+
+    def _project_path(self, body: dict[str, Any]) -> str:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        raw = body.get("path")
+        if not isinstance(raw, str) or not raw.strip():
+            raise WorkbenchError(400, "invalid_project_path", "path is required")
+        text = raw.strip()
+        if not Path(text).expanduser().is_absolute():
+            raise WorkbenchError(400, "invalid_project_path", "path must be absolute")
+        if self.workspace_service is None:
+            raise WorkbenchError(
+                400, "workspace_not_allowed", "no workspace roots are configured"
+            )
+        try:
+            return str(self.workspace_service.resolve(text))
+        except WorkspaceError as exc:
+            raise WorkbenchError(400, "invalid_project_path", str(exc)) from exc
+
+    @staticmethod
+    def _project_name(body: dict[str, Any], path: str) -> str:
+        raw = body.get("name")
+        if raw is None or raw == "":
+            name = Path(path).name or path
+        elif isinstance(raw, str):
+            name = raw
+        else:
+            raise WorkbenchError(400, "invalid_body", "name must be a string")
+        cleaned = "".join(
+            char for char in name if unicodedata.category(char) != "Cc"
+        ).strip()
+        return (cleaned or Path(path).name or path)[:80]
+
+    def add_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        path = self._project_path(body)
+        self.store.add_project(path, self._project_name(body, path))
+        return self.projects()
+
+    def remove_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        raw = body.get("path") if isinstance(body, dict) else None
+        stored = {row["path"] for row in self.store.list_projects()}
+        # A registered project can always be removed, even when its folder is gone (and so
+        # cannot be resolved); anything else must be a valid path like every other action.
+        path = raw.strip() if isinstance(raw, str) and raw.strip() in stored else self._project_path(body)
+        self.store.remove_project(path)
+        return self.projects()
+
+    def touch_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        path = self._project_path(body)
+        if self.store.touch_project(path) is None:
+            raise WorkbenchError(404, "project_not_found", "project is not registered")
+        return self.projects()
+
+    def pin_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        path = self._project_path(body)
+        if not isinstance(body, dict) or not isinstance(body.get("pinned"), bool):
+            raise WorkbenchError(400, "invalid_body", "pinned must be a boolean")
+        if self.store.pin_project(path, body["pinned"]) is None:
+            raise WorkbenchError(404, "project_not_found", "project is not registered")
+        return self.projects()
 
     def agents(self) -> dict[str, Any]:
         try:

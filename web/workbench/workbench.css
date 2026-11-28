@@ -452,3 +452,52 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   .fw-pulse, .fw-wallpaper { animation: none !important; }
   * { scroll-behavior: auto !important; }
 }
+
+/* App shell */
+.fa-app-root { min-height: 100vh; color: var(--fw-text); background: var(--fw-bg); }
+.fa-app-shell { display: grid; grid-template-rows: auto auto 1fr; min-height: 100vh; }
+.fa-app-topbar { display: flex; align-items: center; gap: 20px; min-height: 58px; padding: 0 22px; border-bottom: 1px solid var(--fw-line); background: var(--fw-panel-strong); }
+.fa-app-tabs { display: flex; align-self: stretch; gap: 4px; }
+.fa-app-tab { position: relative; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; color: var(--fw-muted); background: transparent; font: inherit; font-size: 0.82rem; cursor: pointer; }
+.fa-app-tab:hover { color: var(--fw-text); }
+.fa-app-tab.is-active { border-bottom-color: var(--fw-accent); color: var(--fw-text); }
+.fa-app-project-title { min-width: 0; overflow: hidden; color: var(--fw-text); font-size: 0.82rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.fa-app-status { padding: 7px 22px; border-bottom: 1px solid var(--fw-line); color: var(--fw-muted); background: var(--fw-panel); font-size: 0.7rem; }
+.fa-app-error { margin: 0; padding: 8px 22px; border-bottom: 1px solid var(--fw-line); color: var(--fw-bad); background: var(--fw-panel); font-size: 0.75rem; }
+.fa-app-error[hidden] { display: none; }
+.fa-app-body { display: flex; min-width: 0; min-height: 0; }
+.fa-app-build { display: grid; grid-template-columns: minmax(190px, 250px) minmax(0, 1fr) minmax(220px, 280px); flex: 1; min-width: 0; min-height: 0; }
+.fa-app-projects, .fa-app-changes { min-width: 0; padding: 18px 14px; background: var(--fw-panel); }
+.fa-app-projects { border-right: 1px solid var(--fw-line); }
+.fa-app-changes { border-left: 1px solid var(--fw-line); }
+.fa-app-projects h2, .fa-app-changes h2 { margin: 0 0 12px; color: var(--fw-muted); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.fa-app-add { display: flex; gap: 6px; margin: 0 0 12px; }
+.fa-app-add input { flex: 1; width: 0; min-width: 0; padding: 7px 8px; border: 1px solid var(--fw-line); border-radius: 7px; color: var(--fw-text); background: var(--fw-panel-strong); font: inherit; font-size: 0.7rem; }
+.fa-app-add button, .fa-app-project-remove { flex: 0 0 auto; padding: 6px 9px; border: 1px solid var(--fw-line); border-radius: 7px; color: var(--fw-text); background: var(--fw-panel-strong); font: inherit; font-size: 0.68rem; cursor: pointer; }
+.fa-app-add button:hover, .fa-app-project-remove:hover { border-color: var(--fw-accent); }
+.fa-app-add button:disabled { opacity: 0.55; cursor: wait; }
+.fa-app-project-row { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 2px 0; }
+.fa-app-project { display: grid; flex: 1; gap: 4px; width: auto; min-width: 0; margin: 0; padding: 9px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--fw-text); background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.fa-app-project-remove { padding: 5px 7px; color: var(--fw-muted); font-size: 0.62rem; }
+.fa-app-project:hover { background: color-mix(in srgb, var(--fw-accent) 8%, transparent); }
+.fa-app-project.is-active { border-color: var(--fw-line); background: color-mix(in srgb, var(--fw-accent) 12%, transparent); }
+.fa-app-project-name { overflow: hidden; font-size: 0.78rem; text-overflow: ellipsis; white-space: nowrap; }
+.fa-app-project-missing { color: var(--fw-warn); font-size: 0.65rem; }
+.fa-app-project-empty, .fa-app-changes p { color: var(--fw-muted); font-size: 0.74rem; line-height: 1.5; }
+.fa-app-workspace { display: grid; min-width: 0; min-height: 0; padding: 24px; }
+.fa-app-build-empty { align-self: center; justify-self: center; max-width: 52ch; padding: 28px 20px; border: 1px dashed var(--fw-line); border-radius: var(--fw-radius); color: var(--fw-muted); text-align: center; }
+.fa-app-build-empty p { margin: 0; font-size: 0.84rem; line-height: 1.6; }
+.fa-app-dashboard { display: block; flex: 1; width: 100%; min-height: 70vh; border: 0; background: var(--fw-bg); }
+
+@media (max-width: 700px) {
+  .fa-app-topbar { align-items: stretch; flex-wrap: wrap; gap: 0 12px; padding: 0 12px; }
+  .fa-app-tabs { flex: 1 1 100%; min-height: 48px; }
+  .fa-app-project-title { padding: 0 0 10px; }
+  .fa-app-build { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(240px, 1fr) auto; }
+  .fa-app-projects { border-right: 0; border-bottom: 1px solid var(--fw-line); }
+  .fa-app-changes { border-top: 1px solid var(--fw-line); border-left: 0; }
+  .fa-app-projects, .fa-app-changes { padding: 12px; }
+  .fa-app-projects h2, .fa-app-changes h2 { margin-bottom: 6px; }
+  .fa-app-workspace { padding: 16px 12px; }
+  .fa-app-dashboard { min-height: calc(100vh - 112px); }
+}

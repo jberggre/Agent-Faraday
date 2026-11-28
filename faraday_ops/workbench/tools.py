@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import offload as offload_mod
 from .. import paths
 from .. import session as session_mod
 from . import gitsafe
@@ -949,12 +950,15 @@ def _agent_spawn(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output="\n\n".join(f"[{i}] {a}" for i, a in enumerate(answers, 1)))
 
 
-def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None]:
+def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None, str | None]:
     prompt = args.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise ToolError("prompt is required and must be a non-empty string")
     if len(prompt) > 8000:
-        raise ToolError("prompt must be no longer than 8000 characters")
+        raise ToolError(
+            "prompt must be no longer than 8000 characters: describe the behaviour, the interface "
+            "and the tests that prove it instead of pasting the code you want written"
+        )
     need = args.get("need", [])
     allowed = {"vision", "code", "write", "tools", "local"}
     if not isinstance(need, list) or not all(
@@ -964,7 +968,30 @@ def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None]:
     provider = args.get("provider")
     if provider is not None and (not isinstance(provider, str) or not provider.strip()):
         raise ToolError("provider must be a non-empty string when supplied")
-    return prompt, need, provider
+    task = args.get("task")
+    if task is not None and task not in offload_mod.KNOWN_TASKS:
+        raise ToolError(f"task must be one of {', '.join(offload_mod.KNOWN_TASKS)}")
+    return prompt, need, provider, task
+
+
+def _delegate_roster(cfg: dict[str, Any] | None) -> str:
+    """Who is good and bad at what, from config, so the agent can pass `task`."""
+    try:
+        configured = offload_mod.providers(cfg or {})
+    except (offload_mod.OffloadError, AttributeError, TypeError):
+        return ""
+    lines = []
+    for name, provider in configured.items():
+        parts = []
+        if provider.strengths:
+            parts.append("good at " + ", ".join(provider.strengths))
+        if provider.weak_at:
+            parts.append("weak at " + ", ".join(provider.weak_at))
+        if parts:
+            lines.append(f"{name}: {'; '.join(parts)}")
+    if not lines:
+        return ""
+    return " Pass `task` so the right provider goes first. Providers: " + " | ".join(lines) + "."
 
 
 def _delegate_config(ctx: ToolContext) -> dict[str, Any]:
@@ -976,8 +1003,8 @@ def _delegate_config(ctx: ToolContext) -> dict[str, Any]:
 def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     from . import delegate
 
-    prompt, need, provider = _delegate_args(args)
-    names = delegate.choose(ctx.cfg, need, provider)
+    prompt, need, provider, task = _delegate_args(args)
+    names = delegate.choose(ctx.cfg, need, provider, task)
     first = names[0]
     target = f"build:{first}" if "write" in need else f"ask:{first}"
     warning = (
@@ -995,10 +1022,9 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
 
 
 def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    from .. import offload as offload_mod
     from . import delegate
 
-    prompt, need, provider = _delegate_args(args)
+    prompt, need, provider, task = _delegate_args(args)
     section = _delegate_config(ctx)
     try:
         maximum = int(section.get("max_per_run", 6))
@@ -1009,7 +1035,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if ctx.delegate_count >= maximum:
         raise ToolError(f"delegate reached the per-run limit of {maximum}")
 
-    names = delegate.choose(ctx.cfg, need, provider)[:3]
+    names = delegate.choose(ctx.cfg, need, provider, task)[:3]
     object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
     started = time.perf_counter()
     attempts: list[dict[str, Any]] = []
@@ -1901,6 +1927,11 @@ def _specs() -> dict[str, ToolSpec]:
                         },
                     },
                     "provider": {"type": "string", "minLength": 1},
+                    "task": {
+                        "type": "string",
+                        "enum": list(offload_mod.KNOWN_TASKS),
+                        "description": "what kind of work this is; providers that are good at it are tried first",
+                    },
                 },
                 ("prompt",),
             ),
@@ -2131,7 +2162,7 @@ class ToolRegistry:
                 "type": "function",
                 "function": {
                     "name": spec.name,
-                    "description": spec.description,
+                    "description": spec.description + (_delegate_roster(cfg) if spec.name == "delegate" else ""),
                     "parameters": spec.schema,
                 },
             }

@@ -61,6 +61,9 @@ you run an `ollama pull` command yourself.
   Exercised live once, against Gemini; the other providers are unit-tested against fakes and
   **not run** by us. `faraday rollback` undoes a run's file writes from the snapshots taken
   before each approved write.
+- **[planned] The App and a desktop window.** A focused builder surface (projects, the agent chat,
+  the changes it proposes) beside the existing dashboard, opened by running `faraday`; later a
+  standalone desktop window around the same page. Design only: no code yet.
 - **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
   to import or set up is reported and never takes the console, daemon or workbench down.
 - **Two front ends and a headless one.** A Textual console, a browser workbench with

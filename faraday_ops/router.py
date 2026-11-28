@@ -177,15 +177,25 @@ def plan(
     cfg: dict[str, Any],
     *,
     need: Iterable[str] = (),
+    task: str | None = None,
     now: datetime | None = None,
     routing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The eligible order, and one reason for every name left out."""
+    """The eligible order, and one reason for every name left out.
+
+    `need` filters (a provider lacking a capability is out). `task` only orders:
+    providers that declare it a strength come first, those that declare it a
+    weakness come last, and everyone else keeps their place between them.
+    """
     moment = now or datetime.now(UTC)
     wanted = {str(item).strip().lower() for item in need if str(item).strip()}
     unknown = sorted(wanted - set(KNOWN_CAPABILITIES))
     if unknown:
         raise RoutingError(f"unknown capability: {', '.join(unknown)}")
+    if task is not None and task not in offload_mod.KNOWN_TASKS:
+        raise RoutingError(
+            f"unknown task: {task} (known: {', '.join(offload_mod.KNOWN_TASKS)})"
+        )
     configured = offload_mod.providers(cfg)
     caps = _capability_map(cfg)
     routing = routing if routing is not None else load_routing()
@@ -250,8 +260,17 @@ def plan(
         families[family] = used + 1
         chosen.append(name)
 
+    if task is not None:
+        def rank(name: str) -> int:
+            declared = configured[name]
+            if task in declared.strengths:
+                return 0
+            return 2 if task in declared.weak_at else 1
+
+        chosen.sort(key=rank)  # stable: ties keep the routed order
     return {
         "ok": bool(chosen),
+        "task": task,
         "order": chosen,
         "skipped": skipped,
         "need": sorted(wanted),

@@ -19,8 +19,31 @@ All notable changes are listed here. The format follows
   in (a short, bare authentication failure flags it); the flag lapses after 30 minutes or on the
   next success.
 
+- `faraday app`: a builder window (projects, chat, changes) separate from the dashboard, with a
+  Dashboard tab inside it. Projects can be added and removed from the page.
+- `faraday retention [--apply]`: prunes Faraday's own run events, resolved approvals, offload
+  transcripts, rotated logs and journals to per-category windows (30 days for most; sessions and the
+  knowledge store are never touched). Dry-run by default; skips files written in the last ten minutes.
+  Measured: the module's tests pass; it has not yet run unattended on a schedule.
+- Providers can declare `strengths` and `weak_at` task kinds, and the router and `delegate` tool take
+  an optional `task` that puts the right provider first without removing any other.
+- Claude Code is a provider (`claude -p`), outside the default chain so it is only used for
+  review or integration tasks or when named. Not run: it needs a one-time sign-in.
+- A `{venv_bin}` token in provider commands, so Antigravity's and Copilot's allow-lists can name this
+  project's `python`, `pytest` and `ruff` without a path in config. Measured: Antigravity ran the
+  project's tests through it.
+- `faraday_ops/active_agents.py`: a record of which agent runs are in flight, reaped when a process
+  dies. Nothing displays it yet.
+
+### Changed
+- The agent's context fill is 60% of the model window by default (`workbench.runtime.window_fraction`),
+  not 80%. At 80% a 64k model left too little room, the server truncated, and the reply came back empty.
+
 ### Fixed
 - A `faraday run` that hit `--timeout` left its run recorded as "running"; it is now cancelled.
+- A run no longer ends as succeeded while its own todo list is unfinished, nor fails on one empty model
+  reply; an empty reply the server marks truncated shrinks the next window. A run that only reads for
+  twelve steps in a row is told to write something or delegate.
 
 ## [0.1.0] - 2026-11-28
 

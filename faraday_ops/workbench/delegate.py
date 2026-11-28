@@ -10,10 +10,12 @@ from .. import router as router_mod
 from .tools import ToolError
 
 
-def choose(cfg: dict[str, Any], need: Sequence[str], provider: str | None) -> list[str]:
+def choose(
+    cfg: dict[str, Any], need: Sequence[str], provider: str | None, task: str | None = None
+) -> list[str]:
     """Return eligible providers in routed order, or refuse with skip reasons."""
     configured = offload_mod.providers(cfg)
-    routed = router_mod.plan(cfg, need=need)
+    routed = router_mod.plan(cfg, need=need) if task is None else router_mod.plan(cfg, need=need, task=task)
     routed_order = list(routed.get("order") or [])
     routed_skips = {
         entry["name"]: entry["reason"]

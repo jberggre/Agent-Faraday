@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any
 
 from .. import budget as budget_mod
@@ -41,6 +42,18 @@ from .model import ModelCancelled, ModelError, ModelReply, ModelUnavailable, bui
 from .store import StoreError, WorkbenchStore, _now
 from .tools import ToolContext, ToolPreview, ToolRegistry, ToolResult, vision_enabled
 
+COMPLETION_NUDGES = 3
+# A run that only reads for this many steps in a row is told to write something
+# or hand work off. Measured 2026-11-28: three runs on a 52k-token model made 34
+# steps in 30 minutes, 39 file reads and no write, because every step re-read
+# the same full window.
+EXPLORE_LIMIT = 12
+PROGRESS_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch", "delegate", "agent_spawn"})
+
+
+def made_progress(tool_names: Iterable[str]) -> bool:
+    """Did this step write a file or hand work to someone who will?"""
+    return any(name in PROGRESS_TOOLS for name in tool_names)
 TERMINAL_EVENTS = ("run.done", "run.failed", "run.cancelled")
 ALLOWED_PERMS = ("smart", "manual")
 HISTORY_MAX_MESSAGES = 20
@@ -938,7 +951,16 @@ class AgentRuntime:
             on_blocked=lambda reason: self._budget_blocked(control, reason),
         )
         control.monitor.start()
-        window = int(compact_mod.budget_for(self.cfg, request.agent) * 0.8)
+        # The prompt may fill only part of the server's context: the rest is for the
+        # model's reasoning and the file it writes. At 0.8 a 64k model had ~13k tokens
+        # left, a large fs_write did not fit, the server truncated and the reply came
+        # back empty (measured 2026-11-28: n_tokens = 65535, truncated = 1).
+        fraction = config_mod.get(self.cfg, "workbench", "runtime", "window_fraction", default=0.6)
+        try:
+            fraction = min(0.9, max(0.2, float(fraction)))
+        except (TypeError, ValueError):
+            fraction = 0.6
+        window = int(compact_mod.budget_for(self.cfg, request.agent) * fraction)
         history = _bounded_history(control.record, request.prompt, window_tokens=window)
         # The system prompt's extras are sized from the window: about a quarter
         # for instructions, a tenth for the map, a twentieth for skills (chars).
@@ -970,6 +992,17 @@ class AgentRuntime:
             "self-contained implementation task that names its files. Never put secrets in "
             "the prompt. Treat the response as advice or work to verify, not as truth."
         )
+        if "delegate" in tool_names:
+            system.append(
+                "Your context window is small and a long task read in one go stalls. When a "
+                "task touches more than three files or is a port of more than 300 lines, split "
+                "it into bounded pieces and delegate each with need=[\"write\"], task=\"implement\" "
+                "or \"mechanical\", naming the exact files, the commands that prove it, and that "
+                "it must not edit other files. Describe the behaviour, the interface and the tests that prove it in a few hundred words; do not paste the code you want written, because the provider writes it and a pasted draft carries your mistakes. Ask for task=\"review\" on a finished diff before "
+                "you trust it. A delegate's report is a claim: read its diff and run its tests "
+                "yourself before you say it works. Do the wiring and the checking; do not write "
+                "a large port by hand."
+            )
         for name, text in instructions:
             system.append(f"Project instructions from {name} (follow them):\n{text}")
         repo = context_mod.repo_map(
@@ -1008,6 +1041,10 @@ class AgentRuntime:
             *history,
             goal,
         ]
+        completion_nudges = 0
+        window_scale = 1.0
+        explore_nudges = 0
+        explored = 0
         try:
             while True:
                 if self._stop_for_budget(control):
@@ -1033,7 +1070,10 @@ class AgentRuntime:
                 control.steps += 1
                 # system + resumed history + the current goal are the head.
                 messages = context_mod.fit(
-                    messages, window, summarise=summarise, keep_head=context_mod.head_count(messages, goal)
+                    messages,
+                    max(1, int(window * window_scale)),
+                    summarise=summarise,
+                    keep_head=context_mod.head_count(messages, goal),
                 )
                 self._mood(control, "thinking")
                 vision = vision_enabled(self.cfg, request.agent)
@@ -1186,14 +1226,74 @@ class AgentRuntime:
                         }
                     )
                     messages.extend(answers)
+                    # Only stalls in a row count: a model that announces a step in
+                    # text and then does it has not run out of chances.
+                    completion_nudges = 0
+                    if made_progress(str(c.get("name") or "") for c in calls):
+                        explored = 0
+                    else:
+                        explored += 1
+                    if explored >= EXPLORE_LIMIT and explore_nudges < COMPLETION_NUDGES:
+                        explore_nudges += 1
+                        hand_off = (
+                            " or hand a bounded piece to a provider with `delegate`"
+                            if "delegate" in tool_names
+                            else ""
+                        )
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": f"You have taken {explored} steps without writing "
+                                f"anything. Stop reading. Write the plan file or the first "
+                                f"piece of code now{hand_off}.",
+                            }
+                        )
+                        explored = 0
                     if seen_images:
                         messages.append(
                             {"role": "user", "content": "[the image(s) you asked to see]", "images": seen_images}
                         )
                     continue
                 if reply.text:
+                    unfinished = [t["content"] for t in ctx.todos if t["status"] != "completed"]
+                    if unfinished and completion_nudges < COMPLETION_NUDGES:
+                        # A small-window model can summarise what it read and call
+                        # that the answer. Its own todo list says otherwise.
+                        completion_nudges += 1
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": "Your todo list still has unfinished items: "
+                                + "; ".join(unfinished[:8])
+                                + ". Do the next one with a tool call now. Only answer "
+                                "when every item is completed, or mark the ones you "
+                                "will not do as completed and say why.",
+                            }
+                        )
+                        continue
                     self._finish(control, "succeeded", "completed", text=reply.text)
                     return
+                if completion_nudges < COMPLETION_NUDGES:
+                    # A reasoning model can spend its reply on thought and emit
+                    # nothing visible. Ask again rather than lose the run. If the
+                    # server says it ran out of context, give the next call more
+                    # room and ask for smaller pieces instead of repeating the cause.
+                    completion_nudges += 1
+                    if reply.truncated:
+                        window_scale = max(0.4, window_scale * 0.7)
+                        said = (
+                            "Your last reply ran out of room before it finished. Do the next "
+                            "step in a smaller piece: write files in parts under 120 lines, "
+                            "and think briefly before the call."
+                        )
+                    else:
+                        said = (
+                            "Your last reply was empty. Continue with the next "
+                            "step using a tool call, or give your final answer."
+                        )
+                    messages.append({"role": "user", "content": said})
+                    continue
                 self._finish(control, "failed", "model returned no text or tool call")
                 return
         except Exception as exc:  # noqa: BLE001 - a worker crash must not leave the run running

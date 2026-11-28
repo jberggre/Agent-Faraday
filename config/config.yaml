@@ -22,6 +22,9 @@ backup:
   max_age_hours: 36
   # dir defaults to <data>/backups; set it only to move the snapshots.
 
+ui:
+  default: console   # what bare `faraday` opens: the terminal console, or the App in a browser window
+
 models:
   local_ollama_host: "http://127.0.0.1:11434"
   # One resident model, by the roster's own design rather than as a workaround:
@@ -292,6 +295,10 @@ offload:
       install: ["npm", "install", "-g", "opencode-ai"]
       timeout_s: 600
       produces_code: true
+      # Evidence (2026-11-28): it runs the project's own tests, so its work is
+      # checkable; its retention module passed 18 tests and a line-by-line review
+      # found no defect. Not yet on the scoreboard as a per-task rate.
+      strengths: ["implement", "mechanical"]
       notes: >-
         Non-interactive, and the default way Faraday uses opencode: `run` prints
         one reply and exits, which is what makes it usable in a race. Never add
@@ -349,7 +356,7 @@ offload:
       mode: "batch"           # `copilot -p "..." -s` exits after one run
       handoff: "paste"        # the prompt is on argv; no brief file dependency
       command: ["copilot", "-p", "{prompt}", "-s", "--no-ask-user",
-                "--allow-tool=write,shell(python:*),shell(python3:*),shell(pytest:*),shell(ruff:*)",
+                "--allow-tool=write,shell(python:*),shell(python3:*),shell(pytest:*),shell(ruff:*),shell({venv_bin}/python:*),shell({venv_bin}/pytest:*),shell({venv_bin}/ruff:*),shell(node:*)",
                 "--deny-tool=shell(git commit),shell(git push),shell(sudo:*)"]
       family: "github"
       read_only: false         # it needs to edit the worktree, not just advise
@@ -367,10 +374,42 @@ offload:
         Authentication was checked and is absent (`copilot login` or a
         COPILOT_GITHUB_TOKEN/GH_TOKEN/GITHUB_TOKEN is required). Do not put a
         token in this file; use the machine-local offload secrets file.
+    - name: "claude"
+      mode: "batch"           # `claude -p "..."` prints one reply and exits (Claude Code, headless)
+      handoff: "paste"
+      command: ["claude", "-p", "{prompt}", "--output-format", "text", "--no-session-persistence",
+                "--permission-mode", "acceptEdits",
+                "--allowedTools", "Bash({venv_bin}/python:*)", "Bash({venv_bin}/pytest:*)", "Bash({venv_bin}/ruff:*)",
+                "--disallowedTools", "Bash(git push:*)", "Bash(git commit:*)", "Bash(sudo:*)"]
+      family: "anthropic"
+      optional: true
+      read_only: false         # acceptEdits lets it edit the worktree
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      capabilities: ["code", "text", "write", "tools"]
+      # Deliberately NOT in `offload.chain`: it runs on the owner's Claude
+      # subscription, so it is reached by task (review, integration) or by name,
+      # never as a silent fallback. Strengths are the lead's judgment, not yet
+      # measured on the scoreboard.
+      strengths: ["review", "integration", "research"]
+      notes: >-
+        [not run] Added 2026-11-28. `claude` is a launcher in ~/.local/bin that
+        runs the newest Claude Code bundled with the Claude desktop app, so app
+        updates do not break the path. NOT SIGNED IN on this machine: every
+        probe printed "Not logged in - Please run /login". Run `claude` once
+        interactively and sign in (the owner's step; Faraday never handles the
+        credential). Offload already reads that message as needs-sign-in. Tool
+        use is scoped with --allowedTools / --disallowedTools: the venv
+        python/pytest/ruff are allowed; git push, git commit and sudo are denied.
+        Never add bypassPermissions. A provably read-only reviewer variant
+        (`--disallowedTools Edit Write MultiEdit NotebookEdit Bash`) is planned
+        but must be proven by a probe after sign-in before `read_only: true`.
     - name: "antigravity"
       mode: "batch"           # `agy -p "..."` is documented headless/print mode
       handoff: "paste"
-      command: ["agy", "-p", "{prompt}", "--mode", "accept-edits", "--output-format", "text"]
+      command: ["agy", "-p", "{prompt}", "--mode", "accept-edits", "--output-format", "text",
+                "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
       family: "google"
       optional: true
       read_only: false         # accept-edits approves workspace edits
@@ -378,6 +417,15 @@ offload:
       max_prompt_chars: 24000
       produces_code: true
       install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+      # Evidence: owner-observed (found bugs the lead missed; strong visual
+      # engine). Measured 2026-11-28: a blind review of Faraday's nebula work found
+      # 5 defects with file:line, the lead independently confirmed the ones he
+      # checked and had missed 3 (cells() returns lists where every eye backend
+      # needs numpy arrays; satellites and communing never drawn; personas
+      # render one face). It needs the diff supplied as a file: any denied shell
+      # command ends a headless turn with no output.
+      # With the venv allow-list above it ran the retention tests live: 18 passed.
+      strengths: ["review", "visual", "research"]
       notes: >-
         [not run] Installed 2026-11-23 as Antigravity CLI 1.5.14 at
         ~/.local/bin/agy with the official installer. Headless print mode is
@@ -388,6 +436,11 @@ offload:
         run `agy` once interactively to sign in with a personal Google account,
         or configure the documented Gemini API-key provider. The account must
         have Gemini/Antigravity access. No model slug is pinned in this entry.
+        Measured 2026-11-28: with the --settings allow-list it runs the venv
+        python/pytest/ruff (18 passed, live). `--mode plan` is NOT a headless
+        reviewer: it writes an implementation plan and waits for approval. No
+        deny-rule syntax tried (edit/file/write) stopped a file write, so there is
+        no provably read-only variant; run review tasks on a disposable checkout.
 
 verification_gate:
   enabled: true
@@ -405,6 +458,18 @@ reflection:
   # Scheduled by deploy/systemd/faraday-weekly-reflection.timer.
   model: "deepseek-r1:14b"
   window_hours: 168
+
+retention:
+  # Nightly upkeep (2026-11-28 design): one window per artifact category.
+  auto: true  # the nightly refresh applies it
+  windows_days:
+    run_events: 30          # finished runs keep only their summary events
+    approvals: 30           # resolved approvals; pending ones are never deleted
+    offload_transcripts: 30 # JSON transcripts under data/logs/offload
+    logs: 30                # rotated *.log.N and *.log.N.gz files only
+    autonomy_journal: 30    # records in data/autonomy.jsonl
+    other_journals: 90      # conductor and self_build journals
+    audit_journal: 365      # control audit trail and retention summaries
 
 thermal:
   # A hot summer plus a card that is also the web server's brain.

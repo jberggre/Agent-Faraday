@@ -77,6 +77,10 @@ class ModelReply:
     text: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=dict)
+    # True when the server stopped because the context was full (`done_reason`
+    # is "length"), not because the model finished. An empty reply with this set
+    # is a lack of room, not a model that had nothing to say.
+    truncated: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {"text": self.text, "tool_calls": self.tool_calls, "usage": self.usage}
@@ -258,6 +262,7 @@ class OllamaModel:
             method="POST",
         )
         text: list[str] = []
+        truncated = False
         calls: list[dict[str, Any]] = []
         usage: dict[str, int] = {}
         deadline = _call_deadline(self.cfg)
@@ -299,6 +304,7 @@ class OllamaModel:
                         ),
                     }
                     if packet.get("done"):
+                        truncated = packet.get("done_reason") == "length"
                         break
         except ModelCancelled:
             raise
@@ -306,7 +312,7 @@ class OllamaModel:
             raise _transport_error(exc, "the local model") from exc
         except ValueError as exc:
             raise ModelError(f"the local model returned an invalid response: {exc}") from exc
-        return ModelReply("".join(text), calls, usage)
+        return ModelReply("".join(text), calls, usage, truncated)
 
 
 def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

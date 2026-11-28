@@ -54,6 +54,7 @@ import select
 import shutil
 import signal
 import statistics
+import sys
 import subprocess
 import tempfile
 import threading
@@ -67,6 +68,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import active_agents
 from . import config as config_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -80,7 +82,8 @@ PROMPT_TOKEN = "{prompt}"
 CWD_TOKEN = "{cwd}"
 BRIEF_TOKEN = "{brief}"
 INSTRUCTION_TOKEN = "{instruction}"
-TOKEN_RE = re.compile(r"\{(prompt|cwd|brief|instruction)\}")
+KNOWN_TASKS = ("implement", "review", "visual", "research", "mechanical", "integration")
+TOKEN_RE = re.compile(r"\{(prompt|cwd|brief|instruction|venv_bin)\}")
 # What a brief provider is told on argv (or typed at it). Deliberately does not
 # contain a literal "BLOCKED:" line: a tty echoes this text back, and the blocker
 # scan must not match its own instruction.
@@ -179,6 +182,11 @@ class Provider:
     # config rather than inferred from a family name, because the same vendor
     # ships a chat CLI and an editing CLI.
     capabilities: tuple[str, ...] = ()
+    # What this provider is good and bad at, as task kinds (KNOWN_TASKS). A hint
+    # that reorders routing for a task; it never removes a provider. Each claim
+    # carries its evidence in `notes`, per the project's measured-claims rule.
+    strengths: tuple[str, ...] = ()
+    weak_at: tuple[str, ...] = ()
     # True only when the CLI provably cannot edit (e.g. `--approval-mode plan`).
     # A loser that cannot write may be cancelled the moment another answers.
     read_only: bool = False
@@ -230,6 +238,17 @@ def _offload_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
 
 def enabled(cfg: dict[str, Any]) -> bool:
     return bool(_offload_cfg(cfg).get("enabled", True))
+
+
+def _task_list(name: str, key: str, raw: Any) -> tuple[str, ...]:
+    items = tuple(str(item).strip().lower() for item in (raw or []) if str(item).strip())
+    unknown = [item for item in items if item not in KNOWN_TASKS]
+    if unknown:
+        raise OffloadError(
+            f"provider {name}: {key} names unknown task {', '.join(unknown)} "
+            f"(known: {', '.join(KNOWN_TASKS)})"
+        )
+    return items
 
 
 def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
@@ -296,6 +315,8 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
                 for item in (spec.get("capabilities") or [])
                 if isinstance(item, str) and item.strip()
             ),
+            strengths=_task_list(name, "strengths", spec.get("strengths")),
+            weak_at=_task_list(name, "weak_at", spec.get("weak_at")),
             read_only=bool(spec.get("read_only", False)),
             counts_against_cap=bool(spec.get("counts_against_cap", True)),
             optional=bool(spec.get("optional", False)),
@@ -382,6 +403,9 @@ def plan(
         "prompt": text,
         "cwd": str(cwd or ""),
         "brief": brief_path,
+        # The running interpreter's directory: lets a provider's allow-list name
+        # this project's python/pytest/ruff without a path written into config.
+        "venv_bin": str(Path(sys.executable).parent),
         "instruction": BRIEF_INSTRUCTION.replace(BRIEF_TOKEN, brief_path),
     }
     return [TOKEN_RE.sub(lambda match: values[match.group(1)], part) for part in provider.command]
@@ -1998,114 +2022,115 @@ def _run_one(
         return result
     result["argv"] = [part.replace(text, PROMPT_TOKEN) for part in argv]
 
-    if provider.mode == "tty":
-        try:
-            outcome = _run_tty(
+    with active_agents.tracking(lowered):
+        if provider.mode == "tty":
+            try:
+                outcome = _run_tty(
+                    provider,
+                    argv,
+                    _tty_prompt(text, marker, brief_path),
+                    workdir,
+                    child_env(cfg, provider, env),
+                    limit,
+                    marker,
+                    brief_body,
+                    cancel=cancel,
+                )
+            except OffloadError as exc:
+                result["reason"] = str(exc)
+                _discard_brief(cfg, brief_path)
+                return result
+            result.update(outcome)
+            _log_result(cfg, result, text, log_dir, env)
+            _discard_brief(cfg, brief_path)
+            return result
+
+        if provider.mode == "batch" and on_delta is not None:
+            outcome = _run_batch_streaming(
                 provider,
                 argv,
-                _tty_prompt(text, marker, brief_path),
                 workdir,
                 child_env(cfg, provider, env),
                 limit,
-                marker,
-                brief_body,
+                on_delta,
                 cancel=cancel,
+                brief_body=brief_body,
             )
-        except OffloadError as exc:
-            result["reason"] = str(exc)
+            result.update(outcome)
+            # The streaming branch builds the same completion report; keep the
+            # caller's verification contract and log the final bytes, not chunks.
+            result["stdout"] = _truncate(
+                str(outcome.get("stdout") or ""), STDOUT_HEAD, keep="head"
+            )[0]
+            _log_result(cfg, result, text, log_dir, env)
             _discard_brief(cfg, brief_path)
             return result
-        result.update(outcome)
-        _log_result(cfg, result, text, log_dir, env)
-        _discard_brief(cfg, brief_path)
-        return result
 
-    if provider.mode == "batch" and on_delta is not None:
-        outcome = _run_batch_streaming(
-            provider,
-            argv,
-            workdir,
-            child_env(cfg, provider, env),
-            limit,
-            on_delta,
-            cancel=cancel,
-            brief_body=brief_body,
-        )
-        result.update(outcome)
-        # The streaming branch builds the same completion report; keep the
-        # caller's verification contract and log the final bytes, not chunks.
-        result["stdout"] = _truncate(
-            str(outcome.get("stdout") or ""), STDOUT_HEAD, keep="head"
-        )[0]
-        _log_result(cfg, result, text, log_dir, env)
-        _discard_brief(cfg, brief_path)
-        return result
-
-    started = time.perf_counter()
-    try:
-        process = subprocess.Popen(
-            argv,
-            cwd=str(workdir),
-            env=child_env(cfg, provider, env),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=os.name != "nt",
-        )
-    except OSError as exc:
-        result["reason"] = f"could not start {provider.binary}: {exc}"
-        result["duration_ms"] = int((time.perf_counter() - started) * 1000)
-        _discard_brief(cfg, brief_path)
-        return result
-
-    timed_out = False
-    cancelled = False
-    if cancel is None:
+        started = time.perf_counter()
         try:
-            stdout, stderr = process.communicate(timeout=limit)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            _kill(process)
-            stdout, stderr = process.communicate()
-    else:
-        # Polled, not blocked: a read-only loser must be stoppable the moment a
-        # peer answers. The provider cannot have written anything, so the kill
-        # cannot leave a half-applied edit behind.
-        deadline = started + limit
-        while True:
-            if cancel.is_set():
-                cancelled = True
-                _kill(process)
-                stdout, stderr = process.communicate()
-                break
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
+            process = subprocess.Popen(
+                argv,
+                cwd=str(workdir),
+                env=child_env(cfg, provider, env),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=os.name != "nt",
+            )
+        except OSError as exc:
+            result["reason"] = f"could not start {provider.binary}: {exc}"
+            result["duration_ms"] = int((time.perf_counter() - started) * 1000)
+            _discard_brief(cfg, brief_path)
+            return result
+
+        timed_out = False
+        cancelled = False
+        if cancel is None:
+            try:
+                stdout, stderr = process.communicate(timeout=limit)
+            except subprocess.TimeoutExpired:
                 timed_out = True
                 _kill(process)
                 stdout, stderr = process.communicate()
-                break
-            try:
-                stdout, stderr = process.communicate(timeout=min(0.25, remaining))
-                break
-            except subprocess.TimeoutExpired:
-                continue
-    duration_ms = int((time.perf_counter() - started) * 1000)
-    result = _complete_batch(
-        result,
-        provider,
-        stdout or "",
-        stderr or "",
-        exit_code=process.returncode,
-        duration_ms=duration_ms,
-        limit=limit,
-        timed_out=timed_out,
-        cancelled=cancelled,
-        brief_body=brief_body,
-    )
-    _log_result(cfg, result, text, log_dir, env)
-    _discard_brief(cfg, brief_path)
-    return result
+        else:
+            # Polled, not blocked: a read-only loser must be stoppable the moment a
+            # peer answers. The provider cannot have written anything, so the kill
+            # cannot leave a half-applied edit behind.
+            deadline = started + limit
+            while True:
+                if cancel.is_set():
+                    cancelled = True
+                    _kill(process)
+                    stdout, stderr = process.communicate()
+                    break
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    timed_out = True
+                    _kill(process)
+                    stdout, stderr = process.communicate()
+                    break
+                try:
+                    stdout, stderr = process.communicate(timeout=min(0.25, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        result = _complete_batch(
+            result,
+            provider,
+            stdout or "",
+            stderr or "",
+            exit_code=process.returncode,
+            duration_ms=duration_ms,
+            limit=limit,
+            timed_out=timed_out,
+            cancelled=cancelled,
+            brief_body=brief_body,
+        )
+        _log_result(cfg, result, text, log_dir, env)
+        _discard_brief(cfg, brief_path)
+        return result
 
 
 # --------------------------------------------------------------------------

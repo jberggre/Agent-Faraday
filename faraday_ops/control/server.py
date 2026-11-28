@@ -55,6 +55,7 @@ READ_ROUTES = {
     "/v1/desktop/capture",
     "/v1/workbench/automations",
     "/v1/workbench/workspaces",
+    "/v1/workbench/projects",
     "/v1/workbench/agents",
     "/v1/workbench/mcp",
     "/v1/workbench/plugins",
@@ -73,6 +74,10 @@ WRITE_ROUTES = {
     "/v1/chat/stream",
     "/v1/chat/approve",
     "/v1/workbench/preferences",
+    "/v1/workbench/projects",
+    "/v1/workbench/projects/remove",
+    "/v1/workbench/projects/touch",
+    "/v1/workbench/projects/pin",
     "/v1/workbench/runs",
     "/v1/workbench/automations/validate",
     "/v1/workbench/automations/preview",
@@ -472,6 +477,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return
             self._workbench_call(lambda: self.server.workbench.workspace(workspace_id))
             return
+        if path == "/v1/workbench/projects":
+            self._workbench_call(self.server.workbench.projects)
+            return
         if path == "/v1/workbench/agents":
             self._workbench_call(self.server.workbench.agents)
             return
@@ -653,6 +661,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return
             if path == "/v1/workbench/preferences":
                 payload = self.server.workbench.save_preferences(body)
+            elif path == "/v1/workbench/projects":
+                payload = self.server.workbench.add_project(body)
+            elif path == "/v1/workbench/projects/remove":
+                payload = self.server.workbench.remove_project(body)
+            elif path == "/v1/workbench/projects/touch":
+                payload = self.server.workbench.touch_project(body)
+            elif path == "/v1/workbench/projects/pin":
+                payload = self.server.workbench.pin_project(body)
             elif path == "/v1/workbench/automations/validate":
                 payload = self.server.workbench.validate_automation(body)
             elif path == "/v1/workbench/automations/preview":
