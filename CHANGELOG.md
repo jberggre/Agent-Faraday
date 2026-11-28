@@ -26,11 +26,24 @@ assistants, and the macOS and Windows paths are tested against fakes only and ha
 - `faraday doctor` and background process tools.
 - A close-watch temperature tier (`thermal.watch_at_c`): from that point up the card is
   sampled every 5 seconds and logged, with no extra alert.
+- `faraday gpu status|extend|reset`: today's GPU-minute allowance. When a run reaches it, the
+  run now asks you to extend it (and says the cost is wear on the card) instead of failing;
+  an unattended run never grants it and ends with a hint to run `faraday gpu extend`.
+  A run that is refused before it starts does not yet offer the prompt.
+- Each approved file write is snapshotted first (under `~/.faraday/rollback`, kept 14 days),
+  recording what the run left so your later edits are not overwritten. The `faraday rollback`
+  command is **not built yet**; the snapshots are there to be restored from by hand.
+- A resumed session gets a short summary of the turns it would otherwise drop.
 
 ### Fixed
 - Starting a second `faraday run`, the console or the dashboard marked another live
   process's runs as failed; runs are now failed only when their owner has exited.
 - A single model timeout ended a long run; an unreachable model is now retried twice.
+- The control server answered some rejected requests (401, 404, 405, 429) without reading the
+  request body, so a client still sending got a broken pipe and a kept-alive connection could
+  misread the leftover bytes as the next request.
+- Stopping a background process could silently skip processes after one signal failed, and
+  missed a command the sandbox starts in its own session.
 - Streamed answers could disappear from the console transcript.
 - A run that spent its step budget could return no result.
 - Resumed long runs could drop the current goal from the model context.
