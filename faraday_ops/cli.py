@@ -763,6 +763,20 @@ def cmd_memory(cfg: dict, args: argparse.Namespace) -> int:
     return 0
 
 
+def _confirm_installers(pending: list[tuple[str, list[str]]]) -> bool:
+    """Show the installer commands and ask. Without a terminal the answer is no, never a guess."""
+    print("These commands will run on this machine:", file=sys.stderr)
+    for name, argv in pending:
+        print(f"  {name}: {' '.join(argv)}", file=sys.stderr)
+    if not sys.stdin.isatty():
+        print("[faraday] refusing to run installers without a terminal; pass --yes to run them", file=sys.stderr)
+        return False
+    try:
+        return input("Run them? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
 def cmd_offload(cfg: dict, args: argparse.Namespace) -> int:
     if args.scoreboard:
         print(json.dumps(offload_mod.scoreboard(cfg, days=args.days), indent=2))
@@ -778,13 +792,16 @@ def cmd_offload(cfg: dict, args: argparse.Namespace) -> int:
 
     if args.install_missing:
         try:
-            report = offload_mod.install_missing(cfg, dry_run=args.dry_run)
+            report = offload_mod.install_missing(
+                cfg, dry_run=args.dry_run, confirm=None if args.yes else _confirm_installers
+            )
         except offload_mod.OffloadError as exc:
             print(f"[faraday] {exc}", file=sys.stderr)
             return 1
         print(json.dumps(report, indent=2))
         failed = [entry for entry in report if entry.get("ran") and not entry.get("ok")]
-        return 1 if failed else 0
+        declined = any(entry.get("declined") for entry in report)
+        return 1 if failed or declined else 0
 
     prompt = args.prompt
     if args.prompt_file:
@@ -1192,7 +1209,12 @@ def build_parser() -> argparse.ArgumentParser:
     offload.add_argument(
         "--install-missing",
         action="store_true",
-        help="provision configured CLIs that are not on PATH, then exit",
+        help="provision configured CLIs that are not on PATH, then exit (asks first; --yes skips the question)",
+    )
+    offload.add_argument(
+        "--yes",
+        action="store_true",
+        help="with --install-missing, run the installer commands without asking",
     )
     offload.add_argument("--prompt", default=None, help="the prompt to send")
     offload.add_argument("--prompt-file", default=None, help="read the prompt from a file")

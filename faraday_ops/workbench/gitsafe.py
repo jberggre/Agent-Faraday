@@ -98,6 +98,8 @@ def _run(
         list(argv),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="surrogateescape",  # a non-UTF-8 file name must come back as itself, not raise
         timeout=timeout,
         stdin=subprocess.DEVNULL,
         env=env,
@@ -124,12 +126,20 @@ def environment(repo: Path, timeout: float = 10.0) -> dict[str, str]:
     return env
 
 
-def run(argv: Sequence[str], repo: Path, *, timeout: float = 10.0) -> subprocess.CompletedProcess[str]:
-    """Run one git argv (``["git", ..., "-C", repo, ...]``) the safe way."""
+def run(
+    argv: Sequence[str], repo: Path, *, timeout: float = 10.0, write: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Run one git argv (``["git", ..., "-C", repo, ...]``) the safe way.
+
+    `write=True` is for a command that changes the work tree or index (checkout, restore). It runs
+    without the sandbox: the workspace-write sandbox keeps `.git` read-only, so git could not take its
+    index lock. The hardened config and environment (no fsmonitor, no hooks, no attributes file, filter
+    and diff drivers neutralised) apply in both modes, so a repository cannot name a program for git to run.
+    """
     repo = Path(repo)
     env = environment(repo, timeout)
     command = list(argv)
-    if sandbox_mod.available():
+    if sandbox_mod.available() and not write:
         top = _toplevel(repo, env, timeout) or repo
         try:
             command = sandbox_mod.wrap(command, top, "read-only")

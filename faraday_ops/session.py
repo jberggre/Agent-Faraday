@@ -665,19 +665,27 @@ def checkpoint_root() -> Path:
     return paths.subdir("state") / CHECKPOINT_DIR
 
 
+_GIT_WRITES = frozenset({"checkout", "restore", "reset", "add", "commit", "apply", "stash", "clean", "rm", "mv"})
+
+
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    # `core.quotepath=off` and `--literal-pathspecs`: a non-ASCII name comes back
-    # as itself, and a name with `*` or `:` in it is a path, not a pattern.
-    return subprocess.run(
-        ["git", "-c", "core.quotepath=off", "--literal-pathspecs", "-C", str(root), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-        timeout=120,
-        stdin=subprocess.DEVNULL,
-        check=False,
-    )
+    # The project folder is untrusted: its own git config must not get to run a program (fsmonitor,
+    # hooks, filters), so this goes through the hardened runner. `core.quotepath=off` and
+    # `--literal-pathspecs`: a non-ASCII name comes back as itself, and a name with `*` or `:` in
+    # it is a path, not a pattern.
+    from .workbench import gitsafe  # imported here: the workbench package imports this module
+
+    argv = [
+        "git",
+        *gitsafe.SAFE_OPTIONS,
+        "-c",
+        "core.quotepath=off",
+        "--literal-pathspecs",
+        "-C",
+        str(root),
+        *args,
+    ]
+    return gitsafe.run(argv, root, timeout=120, write=bool(args) and args[0] in _GIT_WRITES)
 
 
 def _is_repo(root: Path) -> bool:
@@ -896,6 +904,24 @@ def skipped_changed(
     return changed
 
 
+def _inside_project(work: Path, name: str) -> bool:
+    """False for a name that is absolute, climbs with `..`, or sits under a symlinked directory.
+
+    A directory in the project can be replaced by a symlink after a checkpoint; copying or deleting
+    through it would touch files outside the project. The last component may itself be a symlink:
+    the restore replaces or removes that link, never what it points at.
+    """
+    relative = Path(name)
+    if relative.is_absolute() or ".." in relative.parts:
+        return False
+    current = work
+    for part in relative.parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return True
+
+
 def _apply_manifest(work: Path, manifest: dict[str, Any]) -> dict[str, list[Any]]:
     """Put the worktree back to one manifest's state; never raises for one file.
 
@@ -919,6 +945,9 @@ def _apply_manifest(work: Path, manifest: dict[str, Any]) -> dict[str, list[Any]
     failures: list[str] = []
     for name in dict.fromkeys([*stored, *sorted(absent), *_dirty(work)]):
         if name in skipped:
+            continue
+        if not _inside_project(work, name):
+            failures.append(f"{name}: the path leaves the project, so it was not touched")
             continue
         source = work / name
         try:

@@ -1,6 +1,6 @@
 import { WorkbenchApi } from "./api.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
-import { applyRunEvent, friendlyRunError, pickActiveRun, turnFromRun } from "./app-chat.js";
+import { applyRunEvent, friendlyRunError, mergeReattachedTurn, pickActiveRun, turnFromRun } from "./app-chat.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
 
 const BUILD_EVENT_KINDS = ["run.started", "run.delta", "run.tool", "run.approval", "run.done", "run.failed", "run.cancelled"];
@@ -290,8 +290,11 @@ async function reattachProjectRun(path) {
     }
     if (state.route.project !== project || state.activeRun?.project === project) return;
     const turn = turnFromRun(detail);
-    state.turnsByProject[project] = [turn];
     const status = String(detail?.run?.status || picked.status || "").toLowerCase();
+    const known = state.turnsByProject[project] || [];
+    // The page already shows a finished run it has seen; replaying it would only add noise.
+    if (known.length && !isActiveRunStatus(status)) return;
+    state.turnsByProject[project] = mergeReattachedTurn(known, turn);
     if (isActiveRunStatus(status)) {
       state.chatBusy = true;
       state.errors.chat = "";

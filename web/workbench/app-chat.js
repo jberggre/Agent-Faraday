@@ -179,7 +179,16 @@ function approvalText(approval) {
   if (FILE_TOOLS.has(tool) || kind === "write") {
     return target ? `Faraday wants to change ${target}` : "Faraday wants to change a file";
   }
-  if (SHELL_TOOLS.has(tool) || ["shell", "network", "gpu"].includes(kind)) {
+  if (kind === "gpu") {
+    return "Today's computer time is used up. Add more time so Faraday can keep going?";
+  }
+  if (kind === "network") {
+    return "Faraday wants to use the internet";
+  }
+  if (kind === "delegate") {
+    return "Faraday wants to send part of this to another AI helper";
+  }
+  if (SHELL_TOOLS.has(tool) || kind === "shell") {
     return "Faraday wants to run a command";
   }
   return target ? `Faraday wants to use ${target}` : "Faraday wants your permission";
@@ -199,8 +208,9 @@ function renderApprovalCard(approval) {
   const target = String(value.target || "");
   const status = String(value.status || "pending");
   const pending = status === "pending";
+  const allowLabel = String(value.kind || "") === "gpu" ? "Add time" : "Allow";
   const actions = pending
-    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button></div>`
+    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button></div>`
     : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}</p>`;
   return `<section class="fa-app-approval${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
     <p class="fa-app-approval-question">${escapeHtml(approvalText(value))}</p>
@@ -370,4 +380,16 @@ export function turnFromRun(runPayload) {
     if (run.reason && !turn.reason) turn.reason = String(run.reason);
   }
   return turns[index >= 0 ? index : 0];
+}
+
+// Re-attaching to a project's newest run must add to the conversation the person already has, not
+// replace it (returning from the Dashboard tab wiped multi-turn history, found by review 2026-11-28).
+export function mergeReattachedTurn(turns, turn) {
+  const existing = Array.isArray(turns) ? turns : [];
+  if (!existing.length) return [turn];
+  const index = existing.findIndex(
+    (item) => item && (item.id === turn.id || (turn.runId && item.runId === turn.runId)),
+  );
+  if (index === -1) return [...existing, turn];
+  return existing.map((item, position) => (position === index ? turn : item));
 }

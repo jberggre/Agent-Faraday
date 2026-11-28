@@ -25,6 +25,7 @@ PERSONA = "nebula"
 DEFAULT_ALERT_C = 78.0
 DEFAULT_ABORT_C = 78.0
 DEFAULT_RESUME_C = 70.0
+DEFAULT_CPU_PAUSE_C = 95.0  # close to a desktop CPU's own limit, well above ordinary load
 DEFAULT_LOCK_ALERT_MS = 2000.0
 DEFAULT_DISK_ALERT_PCT = 80.0
 
@@ -41,6 +42,9 @@ class Limits:
     # The close-watch tier: from here up, below the ceiling, the card is busy but not
     # backed off, so it is sampled faster and logged each tick. None switches it off.
     watch_c: float | None = None
+    # A CPU often runs near the GPU's ceiling under ordinary load, so it has its own pause
+    # threshold. None turns the CPU pause off; the alert at `abort_c` is unchanged.
+    cpu_pause_c: float | None = DEFAULT_CPU_PAUSE_C
 
     def __post_init__(self) -> None:
         if self.watch_c is not None and not (self.resume_c <= self.watch_c < self.alert_c):
@@ -80,6 +84,11 @@ def limits_from_config(cfg: dict[str, Any]) -> Limits:
         lock_alert_ms=float(thermal.get("lock_wait_alert_ms", DEFAULT_LOCK_ALERT_MS)),
         disk_alert_pct=float(thermal.get("disk_alert_pct", DEFAULT_DISK_ALERT_PCT)),
         watch_c=float(thermal["watch_at_c"]) if thermal.get("watch_at_c") is not None else None,
+        cpu_pause_c=(
+            (float(thermal["cpu_pause_at_c"]) if thermal["cpu_pause_at_c"] is not None else None)
+            if "cpu_pause_at_c" in thermal
+            else DEFAULT_CPU_PAUSE_C
+        ),
     )
 
 

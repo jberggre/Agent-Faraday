@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import contextvars
 import difflib
 import hashlib
 import json
@@ -129,6 +130,9 @@ TRANSIENT_RE = re.compile(
     re.IGNORECASE,
 )
 TRANSIENT_BACKOFF_S = (5.0, 15.0)
+# Which attempt of one logical run is being logged: a retry is a new transcript but not a new run
+# against the daily cap (one brief costs one run however many network blips it survived).
+_ATTEMPT: contextvars.ContextVar[int] = contextvars.ContextVar("offload_attempt", default=1)
 TRANSIENT_NOTE = (
     "\n\nNote: the previous attempt of this task stopped on a network error partway. The "
     "working tree may already hold part of the work. Check its current state first and do not "
@@ -206,6 +210,10 @@ class Provider:
     read_only: bool = False
     # Local models have no vendor quota. Their runs neither spend nor are blocked
     # by max_runs_per_day, which exists for the free cloud CLIs.
+    # True when the provider runs a model on this machine's GPU even though its `family` names a
+    # vendor (family is the quota/diversity identity, not where it executes). Such a run takes the GPU
+    # lease and is counted against the GPU budget, like `family: local`.
+    local_gpu: bool = False
     counts_against_cap: bool = True
     optional: bool = False
     # "diff" asks for one unified diff; "file" asks for complete files, which
@@ -332,6 +340,7 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             strengths=_task_list(name, "strengths", spec.get("strengths")),
             weak_at=_task_list(name, "weak_at", spec.get("weak_at")),
             read_only=bool(spec.get("read_only", False)),
+            local_gpu=bool(spec.get("local_gpu", False)),
             counts_against_cap=bool(spec.get("counts_against_cap", True)),
             optional=bool(spec.get("optional", False)),
             proposal=proposal,
@@ -1028,13 +1037,31 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
-def install_missing(cfg: dict[str, Any], *, dry_run: bool = False) -> list[dict[str, Any]]:
+def install_missing(
+    cfg: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    confirm: Callable[[list[tuple[str, list[str]]]], bool] | None = None,
+) -> list[dict[str, Any]]:
     """Provision the configured CLIs that are not on PATH. Explicit call only.
 
     Best effort on purpose: a hub without npm still bootstraps, and `--doctor`
     reports exactly which binary is still absent rather than pretending.
     """
     reports: list[dict[str, Any]] = []
+    if confirm is not None and not dry_run:
+        # An installer can be `curl ... | bash`: show every command and let the caller say no
+        # before the first one runs.
+        pending = [
+            (provider.name, list(provider.install))
+            for provider in providers(cfg).values()
+            if provider.install and shutil.which(provider.binary) is None
+        ]
+        if pending and not confirm(pending):
+            return [
+                {"provider": name, "installed": False, "ran": False, "declined": True, "argv": argv}
+                for name, argv in pending
+            ]
     for provider in providers(cfg).values():
         if shutil.which(provider.binary) is not None:
             reports.append({"provider": provider.name, "installed": True, "ran": False})
@@ -1129,6 +1156,7 @@ def usage(
     by_provider: Counter[str] = Counter()
     uncapped = _uncapped_names(cfg)
     failed = 0
+    retries = 0
     capped_runs = 0
     for path in files:
         try:
@@ -1137,13 +1165,16 @@ def usage(
             continue
         name = str(payload.get("provider") or "unknown")
         by_provider[name] += 1
-        if name not in uncapped:
+        if int(payload.get("attempt") or 1) > 1:
+            retries += 1  # seen by the scoreboard, not charged against the cap again
+        elif name not in uncapped:
             capped_runs += 1
         if not payload.get("ok"):
             failed += 1
     node = _offload_cfg(cfg)
     return {
         "date": day,
+        "retries": retries,
         "runs": capped_runs,
         "total_runs": len(files),
         "uncapped_runs": len(files) - capped_runs,
@@ -1622,7 +1653,10 @@ def _log_result(
     try:
         transcript = _write_transcript(
             _log_dir(cfg, log_dir),
-            {key: value for key, value in result.items() if key != "transcript"},
+            {
+                **{key: value for key, value in result.items() if key != "transcript"},
+                **({"attempt": _ATTEMPT.get()} if _ATTEMPT.get() > 1 else {}),
+            },
             prompt,
             store_prompt=store_prompt,
         )
@@ -1828,12 +1862,14 @@ LOCAL_FAMILY = "local"
 
 
 def _local_provider(cfg: dict[str, Any], name: str) -> Provider | None:
-    """The provider when it runs on this machine's GPU (`family: local`)."""
+    """The provider when it runs on this machine's GPU (`family: local` or `local_gpu: true`)."""
     try:
         provider = providers(cfg).get(name)
     except OffloadError:
         return None
-    if provider is None or str(provider.family or "").lower() != LOCAL_FAMILY:
+    if provider is None:
+        return None
+    if str(provider.family or "").lower() != LOCAL_FAMILY and not provider.local_gpu:
         return None
     return provider
 
@@ -1893,6 +1929,14 @@ def _is_transient(result: dict[str, Any]) -> bool:
     return bool(TRANSIENT_RE.search(tail))
 
 
+def _prompt_limit(cfg: dict[str, Any], name: str) -> int | None:
+    try:
+        provider = providers(cfg).get(name.strip().lower()) or providers(cfg).get(name)
+    except OffloadError:
+        return None
+    return provider.max_prompt_chars if provider is not None else None
+
+
 def _run_one_retrying(
     cfg: dict[str, Any], name: str, prompt: str, **kwargs: Any
 ) -> dict[str, Any]:
@@ -1903,9 +1947,16 @@ def _run_one_retrying(
         cancel = kwargs.get("cancel")
         if kwargs.get("dry_run") or not _is_transient(result) or (cancel is not None and cancel.is_set()):
             break
+        limit = _prompt_limit(cfg, name)
+        if limit is not None and len(prompt) + len(TRANSIENT_NOTE) > limit:
+            break  # the note would turn a network blip into a prompt-too-long refusal
         time.sleep(pause)
         retries += 1
-        result = _run_one(cfg, name, prompt + TRANSIENT_NOTE, **kwargs)
+        token = _ATTEMPT.set(retries + 1)
+        try:
+            result = _run_one(cfg, name, prompt + TRANSIENT_NOTE, **kwargs)
+        finally:
+            _ATTEMPT.reset(token)
     if retries:
         result["retries"] = retries
     return result

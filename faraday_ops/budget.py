@@ -16,6 +16,7 @@ Two rules come straight from `faraday_ops.sensors`:
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import math
 import os
@@ -84,6 +85,9 @@ class GpuSample:
     memory_mb: float | None = None
     measured: bool = False
     detail: str = ""
+    # True when nvidia-smi is installed but gave no reading. That is a failing driver, not an
+    # absent one: a caller that can start a model must not read it as "no GPU, nothing to gate".
+    driver_present: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -135,11 +139,12 @@ def sample_gpu() -> GpuSample:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return GpuSample(detail=f"query failed: {exc}")
+        return GpuSample(detail=f"query failed: {exc}", driver_present=True)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()[:200]
-        return GpuSample(detail=f"exit {result.returncode}: {detail}")
-    return parse_sample(result.stdout)
+        return GpuSample(detail=f"exit {result.returncode}: {detail}", driver_present=True)
+    parsed = parse_sample(result.stdout)
+    return parsed if parsed.measured else dataclasses.replace(parsed, driver_present=True)
 
 
 def compute_usage() -> tuple[dict[int, int | None], str]:

@@ -133,31 +133,51 @@ def tick(
             active_limits.abort_c,
             WATCH_INTERVAL_S,
         )
-    gpu = next(
-        (r for r in readings if r.name == "gpu_temp_c" and r.measured), None
-    )
+    gpu = next((r for r in readings if r.name == "gpu_temp_c" and r.measured), None)
     current = gpu.value if gpu is not None and gpu.value is not None else None
-    hot = current is not None and current >= active_limits.abort_c
+    cpu = next((r for r in readings if r.name == "cpu_temp_c" and r.measured), None)
+    cpu_now = cpu.value if cpu is not None and cpu.value is not None else None
+    cpu_pause = active_limits.cpu_pause_c
+    cpu_margin = max(0.0, active_limits.abort_c - active_limits.resume_c)
+    gpu_hot = current is not None and current >= active_limits.abort_c
+    cpu_hot = cpu_pause is not None and cpu_now is not None and cpu_now >= cpu_pause
     was_aborted = bool(state.get("aborted"))
-    # Once aborted, stay aborted until the card is below resume_at_c, and renew
-    # the pause on every tick until then: a single 30-minute pause lapses while
-    # a card that sits at the ceiling for 45 minutes is still hot.
-    still_warm = was_aborted and (current is None or current >= active_limits.resume_c)
+    aborted_by = str(state.get("aborted_by") or ("gpu" if was_aborted else ""))
+    # Once aborted, stay aborted until what caused it has cooled, and renew the pause on every
+    # tick until then: a single 30-minute pause lapses while a part that sits at its ceiling for
+    # 45 minutes is still hot. A pause the GPU caused is also held while the GPU cannot be read
+    # (it is not cool, just unseen); a pause the CPU caused clears on the CPU alone, so a machine
+    # without an NVIDIA reading is not held forever.
+    gpu_hold = was_aborted and (
+        (current is not None and current >= active_limits.resume_c)
+        or (current is None and aborted_by == "gpu")
+    )
+    cpu_hold = (
+        was_aborted
+        and cpu_pause is not None
+        and cpu_now is not None
+        and cpu_now >= cpu_pause - cpu_margin
+    )
+    hot = gpu_hot or cpu_hot
+    still_warm = gpu_hold or cpu_hold
     if hot or still_warm:
+        if gpu_hot or (gpu_hold and not cpu_hot):
+            cause, trigger, level, ceiling = "gpu", gpu, current, active_limits.abort_c
+        else:
+            cause, trigger, level, ceiling = "cpu", cpu, cpu_now, cpu_pause
+        if trigger is None:
+            # The GPU cannot be read: renew on a stated absence, not a guessed temperature.
+            trigger = sensors.Reading("gpu_temp_c", None, "C", detail="no reading; pause held")
+        name = trigger.name
         if abort_fn is None:
             if hot:
                 logger.warning(
-                    "ABORT: gpu_temp_c at %.0fC >= %.0fC; no action (dry run)",
-                    current,
-                    active_limits.abort_c,
+                    "ABORT: %s at %.0fC >= %.0fC; no action (dry run)", name, level or 0.0, ceiling or 0.0
                 )
-        elif current is None:
-            # No measurement: keep the latch, do not guess a temperature.
-            new_state["aborted"] = True
         else:
-            assert gpu is not None
-            action = abort_fn(cfg, gpu)
+            action = abort_fn(cfg, trigger)
             new_state["aborted"] = True
+            new_state["aborted_by"] = "gpu" if gpu_hot else ("cpu" if cpu_hot else aborted_by or cause)
             new_state["aborted_at"] = (
                 state.get("aborted_at") if was_aborted else new_state["evaluated_at"]
             )
@@ -165,20 +185,24 @@ def tick(
             if hot:
                 logger.log(
                     logging.WARNING if not was_aborted else logging.INFO,
-                    "ABORT: gpu_temp_c at %.0fC >= %.0fC; paused autonomous work until %s",
-                    current,
-                    active_limits.abort_c,
+                    "ABORT: %s at %.0fC >= %.0fC; paused autonomous work until %s",
+                    name,
+                    level or 0.0,
+                    ceiling or 0.0,
                     until,
                 )
+            elif level is None:
+                logger.warning("ABORT held: %s cannot be read; pause renewed until %s", name, until)
             else:
                 logger.info(
-                    "ABORT held: gpu_temp_c at %.0fC is not below %.0fC; pause renewed until %s",
-                    current,
-                    active_limits.resume_c,
+                    "ABORT held: %s at %.0fC is not below its resume point; pause renewed until %s",
+                    name,
+                    level,
                     until,
                 )
     elif was_aborted:
         new_state["aborted"] = False
+        new_state.pop("aborted_by", None)
         logger.info(
             "ABORT cleared: gpu_temp_c at %.0fC is below %.0fC; autonomous work may resume",
             current if current is not None else 0.0,

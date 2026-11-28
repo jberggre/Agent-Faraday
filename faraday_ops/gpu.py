@@ -436,6 +436,28 @@ def _record_local_gpu(cfg: dict[str, Any], job_id: str, seconds: float) -> None:
         budget_mod.record_sample(cfg)
 
 
+def _refuse_if_over_budget(cfg: dict[str, Any], owner: str) -> None:
+    """Refuse to start a local model on a hot card or after the day's GPU minutes are spent.
+
+    Only a measured card is judged: a machine without an NVIDIA reading (CPU only, Apple) has
+    nothing to gate on and must still be able to run a local model. The message names the way out.
+    """
+    from . import budget as budget_mod
+
+    sample = budget_mod.sample_gpu()
+    if not sample.measured:
+        if sample.driver_present:
+            raise GpuRefused(
+                f"{owner}: the GPU driver is installed but did not answer ({sample.detail}); "
+                "not starting a local model on a card that cannot be watched"
+            )
+        return
+    allowed, reason = budget_mod.may_spend_gpu(cfg, sample)
+    if not allowed:
+        hint = " Extend today with `faraday gpu extend`." if "minutes" in reason else ""
+        raise GpuRefused(f"{owner}: {reason}.{hint}")
+
+
 @contextlib.contextmanager
 def local_model_lease(
     cfg: dict[str, Any], owner: str, *, ttl_s: float
@@ -458,6 +480,7 @@ def local_model_lease(
         finally:
             _record_local_gpu(cfg, owner, time.monotonic() - started)
         return
+    _refuse_if_over_budget(cfg, owner)
     holder = f"{owner}:{os.getpid()}"
     taken = sprint_mod.acquire(path, holder, ttl_s=max(60.0, float(ttl_s)))
     if not taken.get("ok"):

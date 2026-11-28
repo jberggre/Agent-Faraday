@@ -82,3 +82,43 @@ def test_the_first_prompt_is_unchanged_when_nothing_fails(tmp_path: Path, monkey
     result = _run(cfg, tmp_path)
     assert result["ok"] and counter.read_text() == "1"
     assert "network error" not in result["stdout"]
+
+
+# --- one brief costs one run against the daily cap, however many network retries it needed
+def test_a_retried_brief_counts_once_against_the_cap(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(offload, "TRANSIENT_BACKOFF_S", (0.0, 0.0))
+    cfg, counter = _cfg(tmp_path, "flaky")
+    result = _run(cfg, tmp_path)
+    assert result["ok"] and result["retries"] == 1 and counter.read_text() == "2"
+    spend = offload.usage(cfg, log_dir=tmp_path / "logs")
+    assert spend["runs"] == 1, "the retry must not be charged again"
+    assert spend["total_runs"] == 2, "the scoreboard still sees both attempts"
+    assert spend["retries"] == 1
+
+
+def test_a_run_with_no_retry_is_unchanged_in_the_count(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(offload, "TRANSIENT_BACKOFF_S", (0.0, 0.0))
+    cfg, _counter = _cfg(tmp_path, "ok")
+    _run(cfg, tmp_path)
+    spend = offload.usage(cfg, log_dir=tmp_path / "logs")
+    assert spend["runs"] == 1 and spend["total_runs"] == 1 and spend["retries"] == 0
+
+
+def test_a_retry_that_would_overflow_the_providers_prompt_limit_is_not_attempted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(offload, "TRANSIENT_BACKOFF_S", (0.0, 0.0))
+    counter = tmp_path / "calls.txt"
+    provider = {
+        "name": "tight",
+        "mode": "batch",
+        "command": [PY, "-c", SCRIPT, str(counter), "always", "{prompt}"],
+        "timeout_s": 10,
+        "max_prompt_chars": 120,
+    }
+    cfg = make_cfg(tmp_path, providers=[provider])
+    prompt = "x" * 100  # fits; with the retry note appended it would not
+    result = offload.run(cfg, "tight", prompt, cwd=str(tmp_path), log_dir=tmp_path / "logs")
+    assert not result["ok"]
+    assert counter.read_text() == "1", "no retry may turn a network blip into a prompt-too-long error"
+    assert result.get("retries", 0) == 0

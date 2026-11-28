@@ -116,6 +116,7 @@ export function renderShell({
            <button type="submit" class="fa-app-primary"${creating ? " disabled" : ""}>Create project</button>
          </form>
          <button type="button" class="fa-app-secondary" data-action="find-projects"${finding ? " disabled" : ""}>${finding ? "Looking..." : "Find projects already on this computer"}</button>
+         <p class="fa-app-find-help">Looks in your Desktop, Documents, Projects, code and similar folders. It only reads folder names, and nothing is added until you click Add.</p>
          ${foundCards}
          ${note}
        </div>`;

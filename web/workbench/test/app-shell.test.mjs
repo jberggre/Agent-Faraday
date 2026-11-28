@@ -179,3 +179,16 @@ test("A selected project shows its own build chat", () => {
   assert.ok(!html.includes('data-action="create-project"'));
   assert.ok(!html.includes("arrives in the next step"));
 });
+
+// --- say what "Find projects" reads before it is pressed (consult on D5, 2026-11-28)
+test("the start card says which folders Find projects looks in and that nothing is added until Add", () => {
+  const html = renderShell({ route: {}, projects: [] });
+  assert.match(html, /Desktop, Documents, Projects, code/);
+  assert.match(html, /only reads folder names/i);
+  assert.match(html, /nothing is added until you click Add/i);
+});
+
+test("the explanation is not shown once a project is selected", () => {
+  const html = renderShell({ route: { tab: "build", project: "/work/a" }, projects: [{ name: "a", path: "/work/a" }] });
+  assert.doesNotMatch(html, /only reads folder names/i);
+});

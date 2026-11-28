@@ -542,3 +542,5 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   .fa-app-workspace { padding: 16px 12px; }
   .fa-app-dashboard { min-height: calc(100vh - 112px); }
 }
+
+.fa-app-find-help { margin: 6px 0 0; font-size: 0.875rem; color: var(--fw-muted); line-height: 1.4; }

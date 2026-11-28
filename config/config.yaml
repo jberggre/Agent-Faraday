@@ -254,6 +254,7 @@ offload:
       handoff: "paste"
       command: ["ollama", "run", "--think=false", "--nowordwrap", "gemma4:12b", "{prompt}"]
       family: "google"
+      local_gpu: true          # runs on this card: it takes the GPU lease and counts against the GPU budget
       read_only: true
       install: ["ollama", "pull", "gemma4:12b"]
       timeout_s: 300
@@ -271,6 +272,7 @@ offload:
       handoff: "paste"        # a one-shot prompt; Hermes owns its own workspace
       command: ["hermes", "-z", "{prompt}"]
       family: "hermes"
+      local_gpu: true          # its default model is local (gemma4:12b), so it runs on this card
       optional: true
       read_only: false         # it is a full agent with tools; never cancel it mid-run
       install: []              # installed to ~/.local/bin by its own installer
@@ -481,6 +483,9 @@ thermal:
   resume_at_c: 70
   alert_at_c: 78              # same crossing as the abort: notify and pause work
   watch_at_c: 72              # from here up to the ceiling: sample every 5 s and log each tick
+  # CPU pause: a hot CPU is alerted at the ceiling above but only pauses autonomous work from here
+  # (a CPU often sits near the GPU ceiling under ordinary load). null turns the CPU pause off.
+  cpu_pause_at_c: 95
   lock_wait_alert_ms: 2000    # cluster_health_sentinel threshold
   disk_alert_pct: 80
 

@@ -429,3 +429,64 @@ test("the app shell grid gives the error line its own row", async () => {
     assert.match(line || "", new RegExp(`grid-row:\\s*${row}\\b`), `${cls} is placed in row ${row}`);
   }
 });
+
+import { mergeReattachedTurn } from "../app-chat.js";
+
+test("mergeReattachedTurn keeps the conversation a person already had", () => {
+  const a = { id: "run-a", runId: "run-a", prompt: "first", text: "done" };
+  const b = { id: "run-b", runId: "run-b", prompt: "second", text: "" };
+  assert.deepEqual(mergeReattachedTurn([], b), [b]);
+  assert.deepEqual(mergeReattachedTurn(undefined, b), [b]);
+  assert.deepEqual(mergeReattachedTurn("nope", b), [b]);
+  const b2 = { ...b, text: "now with text" };
+  assert.deepEqual(mergeReattachedTurn([a, b], b2), [a, b2], "only the matching turn is replaced");
+  assert.deepEqual(mergeReattachedTurn([a], b), [a, b], "a new turn is appended last");
+  const byRun = { id: "other", runId: "run-a", prompt: "first", text: "replayed" };
+  assert.deepEqual(mergeReattachedTurn([a, b], byRun), [byRun, b], "a matching runId replaces too");
+});
+
+test("mergeReattachedTurn never mutates its inputs", () => {
+  const a = { id: "run-a", runId: "run-a", text: "x" };
+  const turns = [a];
+  const frozen = JSON.stringify(turns);
+  const out = mergeReattachedTurn(turns, { id: "run-a", runId: "run-a", text: "y" });
+  assert.equal(JSON.stringify(turns), frozen);
+  assert.notEqual(out, turns);
+  assert.equal(a.text, "x");
+});
+
+// --- the GPU, network and delegate approvals were all labelled "run a command" (review, 2026-11-28)
+test("a GPU time approval asks, in plain words, whether to add computer time", () => {
+  const html = panel({
+    turns: [turn({ approvals: [{ id: "ap-g", run_id: "run-1", kind: "gpu", target: "gpu", status: "pending" }] })],
+  });
+  assert.match(html, /computer time/i);
+  assert.match(html, /Add time/);
+  assert.doesNotMatch(html, /run a command/);
+  assert.match(html, /Not now/);
+});
+
+test("a network approval says Faraday wants to use the internet, not run a command", () => {
+  const html = panel({
+    turns: [turn({ approvals: [{ id: "ap-n", run_id: "run-1", kind: "network", target: "https://example.com/x", status: "pending" }] })],
+  });
+  assert.match(html, /internet/i);
+  assert.match(html, /example\.com/);
+  assert.doesNotMatch(html, /run a command/);
+});
+
+test("a delegation approval says another AI helper will receive the request", () => {
+  const html = panel({
+    turns: [turn({ approvals: [{ id: "ap-d", run_id: "run-1", kind: "delegate", target: "build:copilot", status: "pending" }] })],
+  });
+  assert.match(html, /another AI helper/i);
+  assert.doesNotMatch(html, /run a command/);
+});
+
+test("a decided GPU approval shows the outcome, not the buttons", () => {
+  const html = panel({
+    turns: [turn({ approvals: [{ id: "ap-g", run_id: "run-1", kind: "gpu", target: "gpu", status: "approved" }] })],
+  });
+  assert.match(html, /Allowed/);
+  assert.doesNotMatch(html, /Add time/);
+});

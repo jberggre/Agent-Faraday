@@ -51,6 +51,12 @@ All notable changes are listed here. The format follows
 - A provider CLI that dies on a transient network error (TLS handshake, connection reset) is retried
   up to twice with a note that partial work may exist.
 
+- The thermal watchdog has a separate CPU pause threshold (`thermal.cpu_pause_at_c`, default 95, `null` to turn off) and
+  keeps a GPU pause going while the GPU cannot be read instead of letting it lapse.
+- A local model is refused when an NVIDIA driver is installed but does not answer.
+- `faraday offload --install-missing` lists the installer commands and asks first; with no terminal it refuses unless
+  `--yes` is given.
+
 ### Changed
 - `faraday run --timeout` is now also the run's own runtime budget (it was fixed at 30 minutes).
 - A quiet background process read (`proc_read`) waits up to 15 s and reports "still running" with the time.
@@ -59,10 +65,22 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 - A `faraday run` that hit `--timeout` left its run recorded as "running"; it is now cancelled.
+- A checkpoint restore could write or delete outside the project through a directory swapped for a symlink, or a name
+  containing `..`; both are now refused and reported.
+- One brief now counts as one run against `offload.max_runs_per_day` however many network retries it needed; retries are
+  reported separately, and no retry is made if its note would push the prompt past the provider's size limit.
+- The App's approval cards said "run a command" for GPU time, internet and delegation requests; they now say what is
+  being asked, and the GPU card offers "Add time".
 - The default face was almost black because its palette was dropped when parameters were copied; colour is
   now tested for every face and phase.
 - `git -C <dir> push --force` and `git -c <key=value> push` were not recognised by the deny list that
   refuses a forced push; the subcommand is now found after git's global options.
+- Local-model providers (`faraday-gemma`, `hermes`) now take the GPU lease and count against the GPU
+  budget (a new `local_gpu` provider flag), and a local model is refused on a measured card that is too hot
+  or after the day's GPU minutes are spent, with a hint to run `faraday gpu extend`.
+- Checkpoint, restore and undo in `session.py` ran git with the open project's own config, so a hostile
+  project could name a program (fsmonitor, a hook) for git to run; they now use the hardened git runner.
+- Returning to a project in the App no longer replaces its multi-turn chat history with a single turn.
 - The `learn` interview could not run a live provider because its scratch folder was outside the offload
   roots; that one folder is now allowed for that one call.
 - A run no longer ends as succeeded while its own todo list is unfinished, nor fails on one empty model
