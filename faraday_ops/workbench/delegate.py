@@ -11,9 +11,18 @@ from .tools import ToolError
 
 
 def choose(
-    cfg: dict[str, Any], need: Sequence[str], provider: str | None, task: str | None = None
+    cfg: dict[str, Any],
+    need: Sequence[str],
+    provider: str | None,
+    task: str | None = None,
+    *,
+    private: bool = False,
 ) -> list[str]:
     """Return eligible providers in routed order, or refuse with skip reasons."""
+    workbench = cfg.get("workbench") or {}
+    runtime = workbench.get("runtime") if isinstance(workbench, dict) else {}
+    if private or (isinstance(runtime, dict) and runtime.get("private")):
+        raise ToolError("delegation sends the prompt off this machine; it is refused in a private run")
     configured = offload_mod.providers(cfg)
     routed = router_mod.plan(cfg, need=need) if task is None else router_mod.plan(cfg, need=need, task=task)
     routed_order = list(routed.get("order") or [])

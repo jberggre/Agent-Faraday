@@ -61,9 +61,23 @@ you run an `ollama pull` command yourself.
   Exercised live once, against Gemini; the other providers are unit-tested against fakes and
   **not run** by us. `faraday rollback` undoes a run's file writes from the snapshots taken
   before each approved write.
-- **[planned] The App and a desktop window.** A focused builder surface (projects, the agent chat,
-  the changes it proposes) beside the existing dashboard, opened by running `faraday`; later a
-  standalone desktop window around the same page. Design only: no code yet.
+- **The App.** A focused builder surface: projects you create or find on your computer, a chat
+  that builds in the chosen project, the files it changed, an Add time button when the day's
+  local-model minutes run out, and a Get started checklist with a card for any helper that needs
+  you to sign in. Run `faraday app`. Opened and exercised in a browser on one Linux machine, with
+  browser-side unit tests; **not run** on macOS or Windows. A standalone desktop window around the
+  same page is **[planned]**.
+- **Ask before data leaves.** An unattended run delegates only to helpers you have allowed in that
+  project; hosted OpenAI-compatible and Anthropic models need a spend cap and a price; a build run
+  on Linux refuses to start without bubblewrap. Unit-tested; the spend path has not been run
+  against a real hosted provider.
+- **Routing by seat.** The Build chat has an Auto / Deep think / Fast / Private selector. Each
+  picks a configured chat model (the `seats:` block in `config/config.yaml`); command-line helpers
+  are reached only through `delegate`. Private runs use a loopback model only, drop the network and
+  delegate tools, and keep the whole session private once it has had a private turn. A quota or
+  gateway error moves on to the next model; think blocks are stripped when a thread changes
+  provider. Unit-tested only: **not run** against real hosted models or paid APIs, and a model's
+  tool calling must be measured (`faraday probe`) before a seat offers it for Build turns.
 - **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
   to import or set up is reported and never takes the console, daemon or workbench down.
 - **Two front ends and a headless one.** A Textual console, a browser workbench with

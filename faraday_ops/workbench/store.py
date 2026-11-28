@@ -327,6 +327,30 @@ class WorkbenchStore:
             )
         return self.run(run_id) or {}
 
+    def runs_for_session(self, session_id: str) -> list[dict[str, Any]]:
+        """Earlier runs in one session, oldest first, with their free-form budget data."""
+        if not session_id:
+            return []
+        rows = (
+            self.connection()
+            .execute(
+                "SELECT id, session_id, prompt, budget FROM runs WHERE session_id = ? "
+                "ORDER BY created_at, rowid",
+                (session_id,),
+            )
+            .fetchall()
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                budget = json.loads(item.get("budget") or "{}")
+            except (TypeError, ValueError):
+                budget = {}
+            item["budget"] = budget if isinstance(budget, dict) else {}
+            out.append(item)
+        return out
+
     def run(self, run_id: str) -> dict[str, Any] | None:
         row = (
             self.connection()

@@ -39,6 +39,7 @@ export function shellProps(state = {}) {
     turns: state.turnsByProject?.[project] || [],
     busy: Boolean(state.chatBusy),
     error: state.errors?.chat || "",
+    routeChoice: state.routeChoice || "auto",
   };
 }
 
@@ -86,6 +87,7 @@ export function renderShell({
   findNote = "",
   turns = [],
   draft = "",
+  routeChoice = "auto",
   busy = false,
   error = "",
   approvals = [],
@@ -135,12 +137,15 @@ export function renderShell({
   const setupNeedsStrip = renderSetupNeeds(setup, true);
   const buildMessage = projectPath
     ? renderBuildPanel({
-        project: { name: projectName || projectPath, path: projectPath },
+        project: project
+          ? { ...project, name: projectName || projectPath, path: projectPath }
+          : { name: projectName || projectPath, path: projectPath },
         turns: selectedTurns,
         draft,
         busy,
         error: "",
         approvals,
+        routeChoice,
       })
     : `<div class="fa-app-start">
          <h1>Start something</h1>

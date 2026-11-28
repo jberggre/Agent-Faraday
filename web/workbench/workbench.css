@@ -522,6 +522,8 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 .fa-app-turn { padding: 12px; border: 1px solid var(--fw-line); border-radius: 8px; background: var(--fw-panel-strong); font-size: 0.875rem; }
 .fa-app-turn-prompt { font-weight: 700; }
 .fa-app-turn-answer { overflow-wrap: anywhere; white-space: pre-wrap; }
+.fa-app-turn-routed { margin: 4px 0 0; color: var(--fw-muted); font-size: 0.72rem; line-height: 1.4; }
+.fa-app-turn-routed span { margin-right: 4px; }
 .fa-app-turn-error { color: var(--fw-bad); }
 .fa-app-steps { margin-top: 8px; }
 .fa-app-steps strong, .fa-app-steps li { font-size: 0.875rem; }
@@ -536,6 +538,8 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 .fa-app-composer textarea { width: 100%; min-height: 88px; padding: 9px 10px; border: 1px solid var(--fw-line); border-radius: 8px; color: var(--fw-text); background: var(--fw-panel-strong); font: inherit; font-size: 0.875rem; resize: vertical; }
 .fa-app-composer textarea:disabled { opacity: 0.7; }
 .fa-app-composer-row { display: flex; gap: 8px; }
+.fa-app-composer-row select { min-height: 36px; max-width: 180px; padding: 0 9px; border: 1px solid var(--fw-line); border-radius: 7px; color: var(--fw-text); background: var(--fw-panel-strong); font: inherit; font-size: 0.8rem; }
+.fa-app-composer-row select:disabled { opacity: 0.65; cursor: not-allowed; }
 .fa-app-composer-note { margin: 0; color: var(--fw-muted); font-size: 0.875rem; }
 .fa-app-changes-list { margin: 0; padding-left: 18px; }
 .fa-app-change { margin: 0 0 6px; overflow-wrap: anywhere; font-size: 0.875rem; }

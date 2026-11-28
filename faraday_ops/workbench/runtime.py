@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -31,6 +32,7 @@ from .. import hooks as hooks_mod
 from .. import skills as skills_mod
 from .. import paths
 from .. import session as session_mod
+from .. import seats
 from .. import sprint as sprint_mod
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
@@ -39,7 +41,16 @@ from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import sandbox as sandbox_mod
 from . import toolrepair
-from .model import ModelCancelled, ModelError, ModelReply, ModelUnavailable, build_model
+from .reasoning import ReasoningStreamFilter, strip_reasoning
+from .model import (
+    ModelCancelled,
+    ModelError,
+    ModelReply,
+    ModelUnavailable,
+    _is_hosted,
+    build_model,
+    effective_spec,
+)
 from .store import StoreError, WorkbenchStore, _now
 from .tools import ToolContext, ToolPreview, ToolRegistry, ToolResult, vision_enabled
 
@@ -73,6 +84,7 @@ class RunRequest:
     perms: str = "smart"
     session_id: str = ""
     parent_run_id: str = ""
+    route: str = "auto"
 
     @classmethod
     def from_body(cls, body: Any) -> RunRequest:
@@ -102,6 +114,9 @@ class RunRequest:
         mode = str(body.get("mode") or "build").strip().lower()
         if mode not in ("plan", "build"):
             raise WorkbenchError(400, "invalid_mode", "mode must be plan or build")
+        route = str(body.get("route") or "auto").strip().lower()
+        if route not in seats.ROUTES:
+            route = "auto"
         return cls(
             prompt=prompt,
             workspace=workspace,
@@ -110,6 +125,7 @@ class RunRequest:
             perms=perms,
             session_id=str(body.get("session_id") or "").strip(),
             parent_run_id=str(body.get("parent_run_id") or "").strip(),
+            route=route,
         )
 
 
@@ -178,6 +194,10 @@ def _bounded_history(
         message = recent[index]
         role = message.get("role")
         content = str(message.get("content") or "").strip()
+        if role == "assistant":
+            content = strip_reasoning(content)
+            if message.get("thinking") or message.get("reasoning_content"):
+                content = strip_reasoning(content)
         if role not in ("user", "assistant") or not content or budget <= 0:
             continue
         content = content[: min(HISTORY_MAX_MESSAGE_CHARS, budget)]
@@ -209,7 +229,7 @@ def _summarise_dropped(dropped: list[dict[str, Any]]) -> str:
         if message.get("role") == "user":
             requests.append(content)
         elif message.get("role") == "assistant":
-            last_reply = content
+            last_reply = strip_reasoning(content)
     if not requests and not last_reply:
         return ""
     head = "[Summary of earlier turns in this session, shortened]"
@@ -269,6 +289,8 @@ class _Control:
     repeat_streak: int = 0
     started: float = field(default_factory=time.monotonic)
     thread: threading.Thread | None = None
+    resolution: Any = None
+    hosted_only: bool = False
 
 
 class _GpuBudgetMonitor:
@@ -405,6 +427,8 @@ class AgentRuntime:
             else paths.home() / "gpu.lease"
         )
         self._gpu_token: str | None = None
+        # Sessions that have had a private turn in this process (the store covers earlier ones).
+        self._private_sessions: set[str] = set()
         # Checkpoint store for pre-write snapshots (disabled when config says so).
         _cp_cfg = config_mod.get(cfg, "workbench", "checkpoints", default={})
         _cp_enabled = _cp_cfg.get("enabled", True) if isinstance(_cp_cfg, dict) else True  # a malformed value means the default
@@ -438,50 +462,117 @@ class AgentRuntime:
                 400, "invalid_workspace", "workspace must be a directory"
             )
         self._require_sandbox(request.mode)
+        # Read the session's history and record a private decision under one lock, so two
+        # starts racing on the same session cannot split private and hosted.
+        with self._lock:
+            earlier = self.store.runs_for_session(request.session_id)
+            session_private = request.session_id in self._private_sessions or any(
+                (row.get("budget") or {}).get("private")
+                or seats.sensitive(self.cfg, str(row.get("prompt") or ""))
+                for row in earlier
+            )
+            resolution = seats.resolve(
+                self.cfg,
+                route=request.route,
+                prompt=request.prompt,
+                project_private=bool(
+                    config_mod.get(self.cfg, "seats", "project_private", default=False)
+                ),
+                session_private=session_private,
+                image_hint=False,
+                mode=request.mode,
+            )
+            if resolution.private and request.session_id:
+                self._private_sessions.add(request.session_id)
+        section = config_mod.get(self.cfg, "workbench", "runtime", default={}) or {}
+        chat_spec = dict(resolution.chat_spec)
+
+        def hosted(spec: dict[str, Any]) -> bool:
+            return _is_hosted(effective_spec(self.cfg, {**section, **spec}), section)
+
+        fallbacks = [
+            spec for spec in (chat_spec.get("fallbacks") or [])
+            if isinstance(spec, dict) and (not resolution.private or not hosted(spec))
+        ]
+        chat_spec["fallbacks"] = fallbacks
+        if resolution.private and hosted(chat_spec):
+            raise WorkbenchError(
+                400, "private_hosted_refused",
+                "a private run needs a loopback chat model; the resolved seat is hosted",
+            )
+        # Only a configured seat can skip the GPU: with no seats config the run behaves as before.
+        hosted_only = bool(resolution.seat) and hosted(chat_spec) and not any(
+            not hosted(spec) for spec in fallbacks
+        )
+        if resolution.private:
+            chat_spec["allow_hosted"] = False
+        model_cfg = dict(self.cfg)
+        model_cfg["workbench"] = {**(self.cfg.get("workbench") or {}), "runtime": chat_spec}
         key = str(workspace)
         with self._lock:
             if key in self._workspaces:
                 raise WorkbenchError(
                     409, "workspace_busy", "a run already owns this workspace"
                 )
-            if self._gpu_token:
+            if not hosted_only and self._gpu_token:
                 raise WorkbenchError(
                     409, "gpu_busy", "another workbench run owns the GPU lease"
                 )
-            allowed, why, budget = self._preflight_budget()
-            if allowed:
+            if hosted_only:
+                budget = {
+                    "day": budget_mod.local_day(self.cfg),
+                    "minutes": 0,
+                    "cap": 0,
+                    "remaining": 0,
+                    "allowed": True,
+                    "reason": "hosted-only seat: no GPU lease or preflight",
+                    "gated": False,
+                    "sample": {},
+                    "checked_at": _now(),
+                }
+                why = ""
+            else:
+                allowed, why, budget = self._preflight_budget()
+            budget.update(
+                route=resolution.route,
+                seat=resolution.seat,
+                private=resolution.private,
+            )
+            if budget.get("allowed", True):
                 self._workspaces.add(key)
                 # Reserve the GPU slot while still holding the lock, so a second start
                 # cannot pass the check above before this one has its lease.
-                self._gpu_token = _PENDING_LEASE
-        if not allowed:
-            return self._refused_start(request, workspace, why, budget)
+                if not hosted_only:
+                    self._gpu_token = _PENDING_LEASE
+        if not budget.get("allowed", True):
+            return self._refused_start(request, workspace, why, budget, resolution)
         lease_token = ""
         try:
+            if not hosted_only:
+                try:
+                    lease = sprint_mod.acquire(
+                        self._gpu_lease_path,
+                        sprint_mod.INTERACTIVE,
+                        pid=os.getpid(),
+                        ttl_s=max(
+                            300.0,
+                            self.limits(request.mode)[1] + self.approval_timeout_s + 60.0,
+                        ),
+                        interactive=True,
+                    )
+                except OSError as exc:
+                    raise WorkbenchError(
+                        503, "gpu_unavailable", f"could not take the GPU lease: {exc}"
+                    ) from exc
+                lease_token = str(lease.get("token") or "")
+                if not lease.get("ok") or not lease_token:
+                    raise WorkbenchError(
+                        409, "gpu_busy", str(lease.get("reason") or "GPU lease unavailable")
+                    )
+                with self._lock:
+                    self._gpu_token = lease_token
             try:
-                lease = sprint_mod.acquire(
-                    self._gpu_lease_path,
-                    sprint_mod.INTERACTIVE,
-                    pid=os.getpid(),
-                    ttl_s=max(
-                        300.0,
-                        self.limits(request.mode)[1] + self.approval_timeout_s + 60.0,
-                    ),
-                    interactive=True,
-                )
-            except OSError as exc:
-                raise WorkbenchError(
-                    503, "gpu_unavailable", f"could not take the GPU lease: {exc}"
-                ) from exc
-            lease_token = str(lease.get("token") or "")
-            if not lease.get("ok") or not lease_token:
-                raise WorkbenchError(
-                    409, "gpu_busy", str(lease.get("reason") or "GPU lease unavailable")
-                )
-            with self._lock:
-                self._gpu_token = lease_token
-            try:
-                model = self.model_factory(self.cfg, request.agent)
+                model = self.model_factory(model_cfg, request.agent)
             except ModelError:
                 raise
             except Exception as exc:
@@ -526,6 +617,8 @@ class AgentRuntime:
                 lease_token,
                 budget=budget,
                 budget_start_minutes=float(budget.get("minutes") or 0.0),
+                resolution=resolution,
+                hosted_only=hosted_only,
             )
             control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
             with self._lock:
@@ -546,12 +639,18 @@ class AgentRuntime:
                     "perms": request.perms,
                     "parent_run_id": request.parent_run_id,
                     "prompt": request.prompt[:4000],
+                    "route": resolution.route,
+                    "seat": resolution.seat,
+                    "provider": str(chat_spec.get("provider") or "ollama"),
+                    "model": str(chat_spec.get("model") or getattr(model, "model", "")),
+                    "reason": resolution.reason,
+                    "private": resolution.private,
                     "budget": budget,
                     "sandbox": control.sandbox,
                     "sandbox_note": control.sandbox_note,
                     "gpu_note": (
                         ""
-                        if budget.get("gated", True)
+                        if hosted_only or budget.get("gated", True)
                         else "This computer gives no temperature reading, so Faraday cannot pause a local "
                         "model when it gets hot. Keep an eye on the fans."
                     ),
@@ -645,6 +744,7 @@ class AgentRuntime:
         workspace: Path,
         why: str,
         budget: dict[str, Any],
+        resolution: Any = None,
     ) -> dict[str, Any]:
         """Record a refused start as a failed run, with the daemon's reason."""
         try:
@@ -999,6 +1099,7 @@ class AgentRuntime:
             cfg=self.cfg,
             checkpoints=self._checkpoint_store,
             run_id=control.run_id,
+            private=bool(getattr(control.resolution, "private", False)),
         )
         registry = self.registry_factory()
         object.__setattr__(
@@ -1008,21 +1109,23 @@ class AgentRuntime:
                 control, registry, ctx, prompt, max_steps, window, definition
             ),
         )
+        private = bool(getattr(control.resolution, "private", False))
+        tool_definitions = registry.tool_definitions(self.cfg, private=private)
         tool_names = {
-            str((d.get("function") or {}).get("name") or "")
-            for d in registry.tool_definitions(self.cfg)
+            str((d.get("function") or {}).get("name") or "") for d in tool_definitions
         }
-        cap = float(control.budget.get("cap") or budget_mod.daily_cap(self.cfg))
-        control.monitor = _GpuBudgetMonitor(
-            cfg=self.cfg,
-            path=self._budget_path,
-            interval=self.gpu_sample_s,
-            sampler=self.gpu_sampler,
-            record=self.gpu_record,
-            cap=cap,
-            on_blocked=lambda reason: self._budget_blocked(control, reason),
-        )
-        control.monitor.start()
+        if not control.hosted_only:
+            cap = float(control.budget.get("cap") or budget_mod.daily_cap(self.cfg))
+            control.monitor = _GpuBudgetMonitor(
+                cfg=self.cfg,
+                path=self._budget_path,
+                interval=self.gpu_sample_s,
+                sampler=self.gpu_sampler,
+                record=self.gpu_record,
+                cap=cap,
+                on_blocked=lambda reason: self._budget_blocked(control, reason),
+            )
+            control.monitor.start()
         # The prompt may fill only part of the server's context: the rest is for the
         # model's reasoning and the file it writes. At 0.8 a 64k model had ~13k tokens
         # left, a large fs_write did not fit, the server truncated and the reply came
@@ -1032,7 +1135,10 @@ class AgentRuntime:
             fraction = min(0.9, max(0.2, float(fraction)))
         except (TypeError, ValueError):
             fraction = 0.6
-        window = int(compact_mod.budget_for(self.cfg, request.agent) * fraction)
+        resolved_window = getattr(control.resolution, "context_tokens", None)
+        if resolved_window is None or not getattr(control.resolution, "seat", ""):
+            resolved_window = compact_mod.budget_for(self.cfg, request.agent)
+        window = int(max(1, int(resolved_window)) * fraction)
         history = _bounded_history(control.record, request.prompt, window_tokens=window)
         # The system prompt's extras are sized from the window: about a quarter
         # for instructions, a tenth for the map, a twentieth for skills (chars).
@@ -1148,14 +1254,17 @@ class AgentRuntime:
                     keep_head=context_mod.head_count(messages, goal),
                 )
                 self._mood(control, "thinking")
-                vision = vision_enabled(self.cfg, request.agent)
+                resolved_vision = getattr(control.resolution, "vision_input", None)
+                if resolved_vision is None or not getattr(control.resolution, "seat", ""):
+                    resolved_vision = vision_enabled(self.cfg, request.agent)
+                vision = bool(resolved_vision)
                 try:
                     reply = self._chat_with_retry(
                         control,
                         messages,
                         [
                             d
-                            for d in registry.tool_definitions(self.cfg)
+                            for d in tool_definitions
                             if vision or d["function"]["name"] != "fs_view_image"
                         ],
                     )
@@ -1174,6 +1283,12 @@ class AgentRuntime:
                         control, "failed", f"model_error: {type(exc).__name__}: {exc}"
                     )
                     return
+                reply = ModelReply(
+                    strip_reasoning(reply.text),
+                    reply.tool_calls,
+                    reply.usage,
+                    reply.truncated,
+                )
                 for key in ("prompt", "completion"):
                     control.usage[key] += int((reply.usage or {}).get(key) or 0)
                 if self._stop_for_budget(control):
@@ -1198,6 +1313,7 @@ class AgentRuntime:
                     # the first silently dropped the rest of the model's plan.
                     calls = list(reply.tool_calls)
                     ids = [f"call-{control.steps}-{n}" for n in range(len(calls))]
+                    assert all(re.fullmatch(r"[a-zA-Z0-9_-]+", call_id) for call_id in ids)
                     answers: list[dict[str, Any]] = []
                     seen_images: list[dict[str, str]] = []
                     for call_id, call in zip(ids, calls, strict=True):
@@ -1437,7 +1553,7 @@ class AgentRuntime:
         """
         definitions = [
             d
-            for d in registry.tool_definitions(parent.cfg)
+            for d in registry.tool_definitions(parent.cfg, private=parent.private)
             if registry.spec(d["function"]["name"]).kind == "read"
             and d["function"]["name"] not in agentdefs_mod.NOT_FOR_SUBAGENTS
             and (definition is None or d["function"]["name"] in definition.tools)
@@ -1453,6 +1569,7 @@ class AgentRuntime:
             mcp=parent.mcp,
             sandbox=parent.sandbox,
             cfg=parent.cfg,
+            private=parent.private,
         )
         messages: list[dict[str, Any]] = [
             {
@@ -1474,6 +1591,12 @@ class AgentRuntime:
             control.steps += 1
             messages = context_mod.fit(messages, window)
             reply = control.model.chat(messages, definitions, should_cancel=control.cancel.is_set)
+            reply = ModelReply(
+                strip_reasoning(reply.text),
+                reply.tool_calls,
+                reply.usage,
+                reply.truncated,
+            )
             for key in ("prompt", "completion"):
                 control.usage[key] += int((reply.usage or {}).get(key) or 0)
             if not reply.tool_calls and reply.text:
@@ -1484,6 +1607,7 @@ class AgentRuntime:
                 self.bus.publish(control.run_id, "run.subagent", {"state": "done", "steps": step + 1})
                 return reply.text or "sub-agent returned no answer"
             ids = [f"sub-{step}-{n}" for n in range(len(reply.tool_calls))]
+            assert all(re.fullmatch(r"[a-zA-Z0-9_-]+", call_id) for call_id in ids)
             messages.append(
                 {
                     "role": "assistant",
@@ -1796,7 +1920,8 @@ class AgentRuntime:
         chunk = str(text or "")
         if chunk and not control.cancel.is_set():
             self._mood(control, "speaking")
-            self.bus.publish_delta(control.run_id, chunk[:4000])
+            for start in range(0, len(chunk), 4000):
+                self.bus.publish_delta(control.run_id, chunk[start : start + 4000])
 
     def _stop_for_budget(self, control: _Control) -> bool:
         if not control.budget_blocked:
@@ -1999,6 +2124,8 @@ class AgentRuntime:
         if control.budget_settled:
             return control.budget
         control.budget_settled = True
+        if control.hosted_only:
+            return control.budget
         monitor = control.monitor
         if monitor is not None:
             monitor.stop()
@@ -2049,15 +2176,25 @@ class AgentRuntime:
             "Do not call tools and do not claim anything you did not verify."
         )
         try:
+            reasoning = ReasoningStreamFilter()
+
+            def relay(text: str) -> None:
+                visible = reasoning.feed(text)
+                if visible:
+                    self._delta(control, visible)
+
             reply = control.model.chat(
                 [*messages, {"role": "user", "content": ask}],
                 [],
-                on_delta=lambda text: self._delta(control, text),
+                on_delta=relay,
                 should_cancel=control.cancel.is_set,
             )
+            tail = reasoning.flush()
+            if tail:
+                self._delta(control, tail)
         except Exception:  # noqa: BLE001 - a failed wrap-up must not hide the original reason
             return ""
-        return (reply.text or "").strip()
+        return strip_reasoning(reply.text)
 
     def _model_retry_delays(self) -> list[float]:
         """Seconds to wait before each retry of a model call that found no model (2 retries by default)."""
@@ -2079,11 +2216,27 @@ class AgentRuntime:
         attempts = len(delays) + 1
         for attempt in range(1, attempts + 1):
             try:
-                return control.model.chat(
+                reasoning = ReasoningStreamFilter()
+
+                def relay(text: str) -> None:
+                    visible = reasoning.feed(text)
+                    if visible:
+                        self._delta(control, visible)
+
+                reply = control.model.chat(
                     messages,
                     tools,
-                    on_delta=lambda text: self._delta(control, text),
+                    on_delta=relay,
                     should_cancel=control.cancel.is_set,
+                )
+                tail = reasoning.flush()
+                if tail:
+                    self._delta(control, tail)
+                return ModelReply(
+                    strip_reasoning(reply.text),
+                    reply.tool_calls,
+                    reply.usage,
+                    reply.truncated,
                 )
             except ModelUnavailable as exc:
                 if attempt == attempts:
@@ -2114,7 +2267,9 @@ class AgentRuntime:
                 except session_mod.SessionError:
                     record = dict(control.record)
                 transcript = list(record.get("transcript") or [])
-                transcript.append({"role": "assistant", "content": text})
+                cleaned = strip_reasoning(str(text))
+                if cleaned:
+                    transcript.append({"role": "assistant", "content": cleaned})
                 record["transcript"] = transcript
                 record["updated_at"] = _now()
                 session_mod.save_session(record, directory=paths.sessions_dir())
@@ -2136,7 +2291,7 @@ class AgentRuntime:
                 {
                     "status": status,
                     "reason": reason,
-                    "text": text[:12_000],
+                    "text": strip_reasoning(text)[:12_000],
                     "budget": budget,
                     "steps": control.steps,
                     "usage": dict(control.usage),

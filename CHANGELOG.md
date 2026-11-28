@@ -5,6 +5,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A route selector in the Build chat (Auto, Deep think, Fast, Private) backed by a `seats:` config block. Private runs use a loopback model only, lose the network and delegate tools, and lock their session. Each reply shows which model answered.
+- Quota (429) and gateway (502 to 504) errors move on to the next model; other client errors do not.
+- Reasoning (`<think>`) blocks are stripped from saved transcripts, streamed text and cross-provider history; Anthropic history merges adjacent same-role messages.
+- A setup panel in the App: a Get started checklist and a card for helpers that need you to sign in.
+
 ### Changed
 - On Linux a build run refuses to start without bubblewrap and says how to install it. It used to run unsandboxed with only a note.
 - An unattended run delegates only to helpers you have allowed in that project. A yes in the app is remembered for that project, and Antigravity asks every time.

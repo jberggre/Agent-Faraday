@@ -9,9 +9,59 @@ const TERMINAL_STATUSES = {
   "run.failed": "failed",
   "run.cancelled": "cancelled",
 };
+const ROUTE_STORAGE_KEY = "faraday.workbench.route-choice.v1";
+const ROUTE_CHOICES = new Set(["auto", "deep", "fast", "private"]);
+const ROUTE_OPTIONS = [
+  ["auto", "Auto", "Faraday picks the best fit for this message."],
+  ["deep", "Deep think", "Takes more time to think through bigger changes."],
+  ["fast", "Fast", "Uses a quicker answer for simple requests."],
+  ["private", "Private", "Nothing leaves this computer."],
+];
 
 function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function hasRoutedDetails(value) {
+  const routed = asObject(value);
+  return routed.private === true
+    || ["route", "seat", "provider", "model", "reason", "fellBackTo"]
+      .some((field) => typeof routed[field] === "string" && routed[field].trim());
+}
+
+export function loadRouteChoice(projectPath, storage) {
+  try {
+    const target = storage === undefined ? globalThis.localStorage : storage;
+    const stored = JSON.parse(target.getItem(ROUTE_STORAGE_KEY) || "{}");
+    const choice = asObject(stored)[String(projectPath || "")];
+    return ROUTE_CHOICES.has(choice) ? choice : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveRouteChoice(projectPath, choice, storage) {
+  try {
+    const target = storage === undefined ? globalThis.localStorage : storage;
+    const stored = JSON.parse(target.getItem(ROUTE_STORAGE_KEY) || "{}");
+    const preferences = asObject(stored);
+    if (!String(projectPath || "") || !ROUTE_CHOICES.has(choice)) return;
+    target.setItem(ROUTE_STORAGE_KEY, JSON.stringify({ ...preferences, [String(projectPath)]: choice }));
+  } catch {
+    // The selector remains usable when browser storage is unavailable.
+  }
+}
+
+export function buildRunRequest({ prompt, workspace, sessionId, route } = {}) {
+  return {
+    prompt: String(prompt || ""),
+    workspace: String(workspace || ""),
+    agent: "builder",
+    mode: "build",
+    perms: "smart",
+    session_id: String(sessionId || ""),
+    route: ROUTE_CHOICES.has(route) ? route : "auto",
+  };
 }
 
 function cloneTurns(turns) {
@@ -74,12 +124,20 @@ export function applyRunEvent(turns, event) {
     const next = cloneTurns(current);
     const id = runId || String(data.run_id || "");
     const index = id ? next.findIndex((item) => String(item.id || "") === id || String(item.runId || "") === id) : -1;
+    const routed = { ...asObject(index >= 0 ? next[index].routed : null) };
+    for (const field of ["route", "seat", "provider", "model", "reason"]) {
+      if (data[field] !== undefined) routed[field] = String(data[field] ?? "");
+      else if (routed[field] === undefined) routed[field] = "";
+    }
+    if (typeof data.private === "boolean") routed.private = data.private;
+    else if (typeof routed.private !== "boolean") routed.private = false;
     if (index >= 0) {
       next[index] = {
         ...next[index],
         prompt: String(next[index].prompt || "") || String(data.prompt || ""),
         status: "running",
         sessionId: String(next[index].sessionId || "") || String(data.session_id || ""),
+        routed,
       };
       return next;
     }
@@ -95,8 +153,24 @@ export function applyRunEvent(turns, event) {
         files: [],
         approvals: [],
         sessionId: String(data.session_id || ""),
+        routed,
       },
     ];
+  }
+
+  if (kind === "run.model_fallback") {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    if (index < 0) return current;
+    const routed = { ...asObject(next[index].routed) };
+    for (const field of ["route", "seat", "provider", "model", "reason"]) {
+      if (routed[field] === undefined) routed[field] = "";
+    }
+    if (typeof routed.private !== "boolean") routed.private = false;
+    if (data.to !== undefined && data.to !== null) routed.fellBackTo = String(data.to);
+    else if (routed.fellBackTo === undefined) routed.fellBackTo = "";
+    next[index].routed = routed;
+    return next;
   }
 
   if (kind === "run.delta") {
@@ -235,6 +309,26 @@ function renderTurn(turn) {
     : note && ["queued", "running", "streaming", "awaiting_approval"].includes(status)
       ? `<p class="fa-app-turn-note">${escapeHtml(note)}</p>`
       : "";
+  const routed = asObject(value.routed);
+  const hasRouted = value.routed && typeof value.routed === "object" && !Array.isArray(value.routed);
+  let routedLine = "";
+  if (hasRouted && routed.private === true) {
+    routedLine = '<p class="fa-app-turn-routed"><span aria-hidden="true">🔒</span> Private, this computer</p>';
+  } else if (hasRouted) {
+    const model = String(routed.model || "").trim();
+    const seat = String(routed.seat || "").trim();
+    const fellBackTo = String(routed.fellBackTo || "").trim();
+    const answerParts = model
+      ? `Answered by ${escapeHtml(model)}${seat ? ` (${escapeHtml(seat)})` : ""}`
+      : seat
+        ? `Answered by ${escapeHtml(seat)}`
+        : "";
+    const text = [
+      answerParts,
+      fellBackTo ? `then ${escapeHtml(fellBackTo)} took over` : "",
+    ].filter(Boolean).join(", ");
+    if (text) routedLine = `<p class="fa-app-turn-routed">${text}</p>`;
+  }
   const reasonText = String(value.reason || "").trim();
   const terminalNote = status === "failed" ? reasonText || "Something went wrong." : note;
   const statusLine = ["done", "cancelled", "failed"].includes(status)
@@ -250,7 +344,7 @@ function renderTurn(turn) {
     : "";
   return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
-    ${answer}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}
+    ${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}
   </article>`;
 }
 
@@ -261,8 +355,17 @@ export function renderBuildPanel({
   busy = false,
   error = "",
   approvals = [],
+  routeChoice = "auto",
 } = {}) {
   const name = String(project?.name || project?.path || "this project");
+  const selectedRoute = project?.private === true
+    ? "private"
+    : ROUTE_CHOICES.has(routeChoice)
+      ? routeChoice
+      : "auto";
+  const routeOptions = ROUTE_OPTIONS.map(([value, label, title]) =>
+    `<option value="${value}" title="${escapeAttr(title)}"${selectedRoute === value ? " selected" : ""}>${label}</option>`
+  ).join("");
   const rows = Array.isArray(turns) ? turns : [];
   const conversation = rows.length
     ? rows.map(renderTurn).join("")
@@ -286,6 +389,8 @@ export function renderBuildPanel({
       <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
       <textarea id="build-prompt" name="prompt" rows="3" maxlength="16000" placeholder="Tell Faraday what to build…"${busy ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
       <div class="fa-app-composer-row">
+        <label class="fw-sr-only" for="build-route">How Faraday should answer</label>
+        <select id="build-route" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>
         <button type="submit" class="fa-app-primary" data-action="build-send"${busy ? " disabled" : ""}>Send</button>
         ${busy ? '<button type="button" class="fa-app-secondary" data-action="build-stop">Stop</button>' : ""}
       </div>
@@ -396,5 +501,8 @@ export function mergeReattachedTurn(turns, turn) {
     (item) => item && (item.id === turn.id || (turn.runId && item.runId === turn.runId)),
   );
   if (index === -1) return [...existing, turn];
-  return existing.map((item, position) => (position === index ? turn : item));
+  const replacement = hasRoutedDetails(turn.routed) || !hasRoutedDetails(existing[index]?.routed)
+    ? turn
+    : { ...turn, routed: existing[index].routed };
+  return existing.map((item, position) => (position === index ? replacement : item));
 }

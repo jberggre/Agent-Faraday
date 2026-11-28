@@ -1,0 +1,272 @@
+"""Seats and routing: choose a chat provider and its delegation roster.
+
+The resolver is a policy layer over the checks the workbench already makes: it
+never starts a provider or opens a socket. With no ``seats:`` section it hands
+back the configured runtime model unchanged, so existing installs keep their
+current behaviour.
+"""
+from __future__ import annotations
+
+import os
+import unicodedata
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import config as config_mod
+from . import offload as offload_mod
+from .workbench.model import _is_hosted, effective_spec
+from .workbench.spend import SpendLedger, SpendRefused
+
+ROUTES = ("auto", "deep", "fast", "private")
+IMAGE_HINT = re.compile(r"\.(?:png|jpe?g|gif|webp|bmp|tiff?)(?:$|[^a-z0-9])", re.IGNORECASE)
+DEEP_WORDS = ("architecture", "refactor across", "design")
+LONG_PROMPT = 4000
+SHORT_PROMPT = 120
+PRIVATE_TOOLS = frozenset({"delegate", "web_fetch", "web_search", "mcp_call", "memory_note"})
+
+
+@dataclass(frozen=True)
+class Resolution:
+    route: str
+    seat: str
+    private: bool
+    chat_spec: dict[str, Any]
+    context_tokens: int | None
+    think: Any
+    vision_input: bool
+    delegate_providers: list[str] = field(default_factory=list)
+    reason: str = ""
+    skipped: list[str] = field(default_factory=list)
+
+
+def _section(cfg: dict[str, Any]) -> dict[str, Any]:
+    section = config_mod.get(cfg, "seats", default={})
+    return section if isinstance(section, dict) else {}
+
+
+def _runtime(cfg: dict[str, Any]) -> dict[str, Any]:
+    section = config_mod.get(cfg, "workbench", "runtime", default={})
+    return dict(section) if isinstance(section, dict) else {}
+
+
+def _fold(text: str) -> str:
+    """Case-, width-, ligature-, zero-width- and spacing-insensitive form of `text`."""
+    folded = unicodedata.normalize("NFKC", str(text))
+    for invisible in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"):
+        folded = folded.replace(invisible, "")
+    # Spacing is dropped entirely: a keyword split by a zero-width character or an odd gap
+    # must still match. Over-matching only makes a run private, which is the safe direction.
+    return "".join(folded.casefold().split())
+
+
+def sensitive(cfg: dict[str, Any], text: str) -> bool:
+    """Does `text` contain one of the configured private keywords?"""
+    folded = _fold(text)
+    return any(
+        _fold(word) and _fold(word) in folded
+        for word in (_section(cfg).get("private_keywords") or [])
+    )
+
+
+def _is_private(prompt: str, route: str, project_private: bool, session_private: bool,
+                section: dict[str, Any]) -> bool:
+    if route == "private" or project_private or session_private:
+        return True
+    folded = _fold(prompt)
+    return any(_fold(word) and _fold(word) in folded for word in (section.get("private_keywords") or []))
+
+
+def _sees_image(prompt: str, image_hint: bool) -> bool:
+    return bool(image_hint) or bool(IMAGE_HINT.search(str(prompt)))
+
+
+def _ordered_seats(section: dict[str, Any], route: str, prompt: str) -> list[str]:
+    presets = section.get("presets") or {}
+    seats = section.get("seats") or {}
+    if not isinstance(presets, dict) or not isinstance(seats, dict):
+        return []
+    if route == "auto":
+        names: list[Any] = list(seats)
+        for value in presets.values():
+            if isinstance(value, list):
+                names.extend(value)
+    else:
+        names = list(presets.get(route) or presets.get("auto") or list(seats))
+    ordered = [str(name) for name in names if str(name) in seats]
+    if route != "auto" or not ordered:
+        return ordered
+    lowered = str(prompt).lower()
+    deep = any(word in lowered for word in DEEP_WORDS) or len(prompt) >= LONG_PROMPT
+    fast = not deep and len(prompt.strip()) <= SHORT_PROMPT
+    if deep:
+        def rank(name: str) -> int:
+            return 0 if "architect" in name.lower() or "deep" in name.lower() else 1
+    elif fast:
+        def rank(name: str) -> int:
+            lowered = name.lower()
+            if "quick" in lowered or "fast" in lowered:
+                return 0
+            return 1 if "dispatcher" in lowered else 2
+    else:
+        return ordered
+    return sorted(ordered, key=rank)  # stable: unmatched seats keep their configured order
+
+
+def _fallbacks(cfg: dict[str, Any], section: dict[str, Any], spec: dict[str, Any]) -> list[str]:
+    """Why this chat provider cannot be used, or '' when it can."""
+    runtime = _runtime(cfg)
+    base_url = runtime.get("base_url")
+    hosted = _is_hosted(effective_spec(cfg, spec), runtime)
+    if hosted and section.get("_private"):
+        return "hosted provider is not allowed in a private run"
+    if hosted and not (runtime.get("allow_hosted") or spec.get("allow_hosted")):
+        return "hosted provider needs allow_hosted"
+    if section.get("_private") and spec.get("private_ok") is False:
+        return "provider is not marked private_ok"
+    key_env = str(spec.get("api_key_env") or "").strip()
+    if key_env and not os.environ.get(key_env, "").strip():
+        return f"missing environment: {key_env}"
+    if hosted:
+        try:
+            SpendLedger(cfg).check(str(spec.get("model") or ""))
+        except SpendRefused as exc:
+            return f"spend: {exc}"
+    if section.get("_mode") == "build" and spec.get("tools_measured", True) is not True:
+        return "tools: tool calling is not measured for build"
+    del base_url
+    return ""
+
+
+def _local_fallbacks(cfg: dict[str, Any], fallbacks: Any) -> list[dict[str, Any]]:
+    if not isinstance(fallbacks, list):
+        return []
+    runtime = _runtime(cfg)
+    return [
+        dict(spec) for spec in fallbacks
+        if isinstance(spec, dict) and not _is_hosted(effective_spec(cfg, {**runtime, **spec}), runtime)
+    ]
+
+
+def _unchanged(cfg: dict[str, Any], private: bool, prompt: str, reason: str,
+               skipped: list[str] | None = None) -> Resolution:
+    spec = _runtime(cfg)
+    if private:
+        spec["allow_hosted"] = False
+        safe = _local_fallbacks(cfg, spec.get("fallbacks"))
+        if _is_hosted(effective_spec(cfg, spec), _runtime(cfg)) and safe:
+            spec = {**safe[0], "fallbacks": safe[1:], "allow_hosted": False}
+        else:
+            spec["fallbacks"] = safe
+        reason += "; private runs only use loopback models"
+    return Resolution(
+        route="auto", seat="", private=private, chat_spec=spec, context_tokens=None,
+        think=None, vision_input=_sees_image(prompt, False), delegate_providers=[],
+        reason=reason, skipped=list(skipped or []),
+    )
+
+
+def _delegate_providers(cfg: dict[str, Any], names: Any, private: bool,
+                        skipped: list[str]) -> list[str]:
+    if private:
+        return []
+    try:
+        configured = offload_mod.providers(cfg)
+    except offload_mod.OffloadError:
+        configured = {}
+    allowed: list[str] = []
+    for entry in names or []:
+        name = str(entry)
+        if not name.startswith("cli:"):
+            continue
+        target = name[4:]
+        provider = configured.get(target)
+        if provider is None:
+            skipped.append(f"{name}: not configured")
+        elif provider.blocked_reason:
+            skipped.append(f"{name}: blocked: {provider.blocked_reason}")
+        else:
+            allowed.append(target)
+    return allowed
+
+
+def resolve(
+    cfg: dict[str, Any],
+    *,
+    route: str,
+    prompt: str,
+    project_private: bool = False,
+    session_private: bool = False,
+    image_hint: bool = False,
+    mode: str = "build",
+) -> Resolution:
+    """Pick the first usable seat in the route's preset, with reasons for skips."""
+    route = str(route or "auto").strip().lower()
+    if route not in ROUTES:
+        route = "auto"
+    section = _section(cfg)
+    private = _is_private(prompt, route, project_private, session_private, section)
+    vision = _sees_image(prompt, image_hint)
+    if not section.get("chat_providers") or not section.get("seats"):
+        return _unchanged(cfg, private, prompt, "no seats config; workbench.runtime unchanged")
+
+    policy = {**section, "_private": private, "_mode": str(mode).strip().lower()}
+    providers = section.get("chat_providers")
+    providers = providers if isinstance(providers, dict) else {}
+    seats = section.get("seats")
+    seats = seats if isinstance(seats, dict) else {}
+    skipped: list[str] = []
+    runtime = _runtime(cfg)
+
+    # A forced-private turn (keyword, flagged project, locked session) uses the private preset's
+    # seats whatever the selector says, so it lands on a seat meant for private work.
+    order_route = "private" if private else route
+    for seat_name in _ordered_seats(section, order_route, prompt):
+        seat = seats.get(seat_name) or {}
+        members = seat.get("chat") or [] if isinstance(seat, dict) else []
+        usable: list[dict[str, Any]] = []
+        for member in members:
+            name = str(member)
+            if not name.startswith("chat:"):
+                skipped.append(f"{seat_name}: {name} is not a chat: member")
+                continue
+            key = name[5:]
+            spec = providers.get(key)
+            if not isinstance(spec, dict):
+                skipped.append(f"{name}: not in seats.chat_providers")
+                continue
+            why = _fallbacks(cfg, policy, spec)
+            if why:
+                skipped.append(f"{name}: {why}")
+                continue
+            merged = dict(spec)
+            merged.setdefault("provider", "ollama")
+            merged.setdefault("model_timeout_s", runtime.get("model_timeout_s"))
+            usable.append(merged)
+        if not usable:
+            skipped.append(f"{seat_name}: no usable chat provider")
+            continue
+        primary = usable[0]
+        chat_spec = {**runtime, **primary}
+        chat_spec.pop("fallbacks", None)
+        chat_spec["fallbacks"] = usable[1:]
+        if vision or seat.get("vision"):
+            chat_spec["vision"] = True
+        if private:
+            chat_spec["allow_hosted"] = False
+        think = primary.get("think", chat_spec.get("think"))
+        context = primary.get("context_tokens")
+        try:
+            context = int(context) if context is not None else None
+        except (TypeError, ValueError):
+            context = None
+        delegates = _delegate_providers(cfg, seat.get("delegate") or [], private, skipped)
+        return Resolution(
+            route=route, seat=seat_name, private=private, chat_spec=chat_spec,
+            context_tokens=context, think=think,
+            vision_input=vision or bool(seat.get("vision")),
+            delegate_providers=delegates,
+            reason=f"{route}: seat {seat_name} via {str(members[0]) if members else 'no chat provider'}",
+            skipped=skipped,
+        )
+    return _unchanged(cfg, private, prompt, "no usable seat; workbench.runtime unchanged", skipped)

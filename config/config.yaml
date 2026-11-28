@@ -848,6 +848,29 @@ eye:
 # The workbench agent loop (faraday_ops/workbench/runtime.py). Spend is bounded
 # by the GPU lease, the thermal start ceiling and the daily GPU-minute budget;
 # these are the per-run ceilings. A mode may override either value.
+# Seats and routing: the Build chat's Auto / Deep / Fast / Private selector picks a seat, a seat
+# lists chat models (a streaming tool-calling model) and delegate helpers (CLI assistants, reached
+# only through the delegate tool and only if you have allowed them in that project).
+# `tools_measured: false` keeps a model out of Build turns until `faraday probe` has measured its
+# tool calling (only gemma4:12b and gemma4:26b-a4b are measured, 5/5, on 2026-11-25).
+# Private routes to loopback models only, with no network or delegate tool.
+seats:
+  private_keywords: []
+  chat_providers:
+    local-dispatcher: {provider: ollama, model: "gemma4:12b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
+    local-vision: {provider: ollama, model: "gemma4:26b-a4b", think: false, context_tokens: 32768, tools_measured: true, private_ok: true}
+    local-architect: {provider: ollama, model: "deepseek-r1:14b", context_tokens: 16384, tools_measured: false, private_ok: true}
+    local-builder: {provider: ollama, model: "qwen3.6:35b-a3b", think: false, context_tokens: 65536, tools_measured: false, private_ok: true}
+  seats:
+    dispatcher: {chat: ["chat:local-dispatcher"], delegate: ["cli:gemini", "cli:opencode", "cli:copilot"]}
+    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:gemini"]}
+    builder: {chat: ["chat:local-builder"], delegate: ["cli:opencode", "cli:copilot"]}
+  presets:
+    auto: [dispatcher]
+    deep: [architect, dispatcher]
+    fast: [dispatcher]
+    private: [dispatcher]
+
 workbench:
   # Folder for "New project" on a fresh install: created on first use, prepended
   # to the workspace roots. Empty disables it and keeps the roots-only behaviour.

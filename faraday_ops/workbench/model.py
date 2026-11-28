@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import config as config_mod
+from .reasoning import ReasoningStreamFilter, strip_reasoning
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 DEFAULT_TIMEOUT_S = 120.0
@@ -64,7 +66,13 @@ def _transport_error(exc: BaseException, what: str) -> ModelError:
             detail = exc.read(2000).decode("utf-8", "replace").strip()
         except (OSError, ValueError):
             detail = ""
-        return ModelError(f"{what} returned HTTP {exc.code}: {detail or exc.reason}")
+        message = f"{what} returned HTTP {exc.code}: {detail or exc.reason}"
+        # The status line arrives before any text streams, so a quota (429) or a gateway
+        # error (502-504) is safe to hand to the next model; any other client error is about
+        # the request itself and must not be replayed elsewhere.
+        if exc.code in (429, 502, 503, 504):
+            return ModelUnavailable(message)
+        return ModelError(message)
     return ModelUnavailable(f"{what} is unreachable: {exc}")
 
 
@@ -112,6 +120,15 @@ class FakeModel:
         return reply
 
 
+def sanitize_tool_call_id(value: Any, fallback: str = "") -> str:
+    """Return a provider/tool-call id containing only the supported characters."""
+    raw = str(value or "").strip()
+    sanitized = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)
+    if not sanitized:
+        sanitized = re.sub(r"[^a-zA-Z0-9_-]", "_", str(fallback)).strip("_")
+    return sanitized or "call"
+
+
 def _ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Copy messages with Ollama's object-form tool arguments.
 
@@ -124,6 +141,14 @@ def _ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(message, dict) and message.get("images"):
             # Ollama wants bare base64 strings, not {mime, b64} objects.
             message = {**message, "images": [i["b64"] for i in message["images"]]}
+        if isinstance(message, dict):
+            message = {
+                k: v
+                for k, v in message.items()
+                if k not in ("thinking", "reasoning_content")
+            }
+            if message.get("role") == "assistant" and isinstance(message.get("content"), str):
+                message = {**message, "content": strip_reasoning(str(message["content"]))}
         calls = message.get("tool_calls") if isinstance(message, dict) else None
         if not isinstance(calls, list):
             normalized.append(message)
@@ -265,6 +290,7 @@ class OllamaModel:
         truncated = False
         calls: list[dict[str, Any]] = []
         usage: dict[str, int] = {}
+        reasoning = ReasoningStreamFilter()
         deadline = _call_deadline(self.cfg)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
@@ -293,7 +319,9 @@ class OllamaModel:
                     if chunk:
                         text.append(chunk)
                         if on_delta is not None:
-                            on_delta(chunk)
+                            visible = reasoning.feed(chunk)
+                            if visible:
+                                on_delta(visible)
                     calls.extend(_tool_calls(message.get("tool_calls")))
                     usage = {
                         "prompt": int(
@@ -312,7 +340,11 @@ class OllamaModel:
             raise _transport_error(exc, "the local model") from exc
         except ValueError as exc:
             raise ModelError(f"the local model returned an invalid response: {exc}") from exc
-        return ModelReply("".join(text), calls, usage, truncated)
+        if on_delta is not None:
+            tail = reasoning.flush()
+            if tail:
+                on_delta(tail)
+        return ModelReply(strip_reasoning("".join(text)), calls, usage, truncated)
 
 
 def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -323,6 +355,8 @@ def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         item = {k: v for k, v in message.items() if k in allowed}
         if item.get("content") is None:
             item["content"] = ""
+        if item.get("role") == "assistant" and isinstance(item.get("content"), str):
+            item["content"] = strip_reasoning(str(item["content"]))
         if message.get("images"):
             item["content"] = [{"type": "text", "text": str(item["content"])}] + [
                 {"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['b64']}"}}
@@ -422,6 +456,7 @@ class OpenAICompatModel:
         text: list[str] = []
         fragments: list[dict[str, Any]] = []
         usage: dict[str, int] = {}
+        reasoning = ReasoningStreamFilter()
         try:
             deadline = _call_deadline(self.cfg)
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
@@ -452,7 +487,9 @@ class OpenAICompatModel:
                         if isinstance(chunk, str) and chunk:
                             text.append(chunk)
                             if on_delta is not None:
-                                on_delta(chunk)
+                                visible = reasoning.feed(chunk)
+                                if visible:
+                                    on_delta(visible)
                         fragments.extend(delta.get("tool_calls") or [])
         except ModelCancelled:
             raise
@@ -460,6 +497,10 @@ class OpenAICompatModel:
             raise _transport_error(exc, "the model endpoint") from exc
         except ValueError as exc:
             raise ModelError(f"the model endpoint returned an invalid response: {exc}") from exc
+        if on_delta is not None:
+            tail = reasoning.flush()
+            if tail:
+                on_delta(tail)
         if self.ledger is not None:
             if not usage.get("prompt") and not usage.get("completion"):
                 # Some hosts send no usage. Charge a rough estimate (about 3 characters a
@@ -469,7 +510,7 @@ class OpenAICompatModel:
                     "completion": sum(len(piece) for piece in text) // 3,
                 }
             self.ledger.record(self.model, usage)
-        return ModelReply("".join(text), _assemble_tool_calls(fragments), usage)
+        return ModelReply(strip_reasoning("".join(text)), _assemble_tool_calls(fragments), usage)
 
 
 def _assemble_tool_calls(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -542,6 +583,19 @@ class FallbackModel:
 
 
 PROVIDERS = {"ollama": OllamaModel, "openai": OpenAICompatModel, "anthropic": None}
+
+
+def effective_spec(cfg: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+    """`spec` with the host an Ollama model will really use filled in.
+
+    A spec with no `host` talks to `models.local_ollama_host`, which may be another machine.
+    """
+    out = dict(spec)
+    if str(out.get("provider") or "ollama").strip().lower() == "ollama" and not out.get("host"):
+        host = config_mod.get(cfg, "models", "local_ollama_host", default="")
+        if host:
+            out["host"] = host
+    return out
 
 
 def _is_hosted(spec: dict[str, Any], section: dict[str, Any] | None = None) -> bool:

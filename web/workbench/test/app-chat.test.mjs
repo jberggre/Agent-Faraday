@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 
 import {
   applyRunEvent,
+  buildRunRequest,
   collectChangedFiles,
   friendlyRunError,
+  loadRouteChoice,
+  mergeReattachedTurn,
   pickActiveRun,
   renderBuildPanel,
+  saveRouteChoice,
   turnFromRun,
 } from "../app-chat.js";
 import { renderShell } from "../app-shell.js";
@@ -153,6 +157,74 @@ test("the build panel starts with a heading and a composer, not a placeholder", 
   assert.doesNotMatch(html, /Workspace|Mode|Permissions/);
 });
 
+test("the route selector has four plain-word choices and defaults to Auto", () => {
+  const html = panel();
+  assert.match(html, /<select[^>]*name="route"/);
+  assert.match(html, /<option value="auto"[^>]*selected[^>]*>Auto<\/option>/);
+  assert.match(html, /<option value="deep" title="[^"]+">Deep think<\/option>/);
+  assert.match(html, /<option value="fast" title="[^"]+">Fast<\/option>/);
+  assert.match(html, /<option value="private" title="[^"]+">Private<\/option>/);
+  assert.match(html, /nothing leaves this computer/i);
+});
+
+test("the route selector restores a stored per-project choice", () => {
+  const storage = { getItem: () => JSON.stringify({ [project.path]: "deep" }) };
+  const choice = loadRouteChoice(project.path, storage);
+  assert.equal(choice, "deep");
+  assert.match(panel({ routeChoice: choice }), /<option value="deep"[^>]*selected/);
+});
+
+test("route preference storage failures safely use Auto", () => {
+  const unavailable = {
+    getItem() { throw new Error("storage disabled"); },
+    setItem() { throw new Error("storage disabled"); },
+  };
+  assert.equal(loadRouteChoice(project.path, unavailable), "auto");
+  assert.doesNotThrow(() => saveRouteChoice(project.path, "private", unavailable));
+  assert.match(panel({ routeChoice: loadRouteChoice(project.path, unavailable) }), /<option value="auto"[^>]*selected/);
+});
+
+test("route preferences are saved per project under one storage key", () => {
+  const entries = new Map();
+  const storage = {
+    getItem(key) { return entries.get(key) || null; },
+    setItem(key, value) { entries.set(key, value); },
+  };
+  saveRouteChoice(project.path, "deep", storage);
+  saveRouteChoice("/work/other", "private", storage);
+  assert.equal(entries.size, 1);
+  assert.equal(loadRouteChoice(project.path, storage), "deep");
+  assert.equal(loadRouteChoice("/work/other", storage), "private");
+});
+
+test("the build request includes the selected route", () => {
+  assert.deepEqual(
+    buildRunRequest({ prompt: "Build it", workspace: project.path, sessionId: "session-1", route: "fast" }),
+    {
+      prompt: "Build it",
+      workspace: project.path,
+      agent: "builder",
+      mode: "build",
+      perms: "smart",
+      session_id: "session-1",
+      route: "fast",
+    },
+  );
+});
+
+test("a private project selects Private and disables the route selector", () => {
+  const html = panel({ project: { ...project, private: true } });
+  assert.match(html, /<select[^>]*name="route"[^>]*disabled/);
+  assert.match(html, /<option value="private"[^>]*selected/);
+  assert.doesNotMatch(html, /<option value="auto" selected/);
+  const shell = renderShell({
+    route: { tab: "build", project: project.path },
+    projects: [{ ...project, private: true }],
+  });
+  assert.match(shell, /<select[^>]*name="route"[^>]*disabled/);
+  assert.match(shell, /<option value="private"[^>]*selected/);
+});
+
 test("a streaming turn shows the message, answer and plain steps", () => {
   const html = panel({
     turns: [
@@ -176,6 +248,84 @@ test("a streaming turn shows the message, answer and plain steps", () => {
   assert.match(html, /Changed notes\.txt/);
   assert.match(html, /Ran a command/);
   assert.doesNotMatch(html, /fs_write|shell_run/);
+});
+
+test("run.started stores routing details and fallback events update the destination", () => {
+  let turns = applyRunEvent([], event("run.started", {
+    run_id: "run-1",
+    route: "deep",
+    seat: "architect",
+    provider: "local",
+    model: "model-name",
+    reason: "A broad design request",
+    private: false,
+  }));
+  turns = applyRunEvent(turns, event("run.model_fallback", {
+    from: "first-model",
+    to: "backup-model",
+    reason: "The first model was unavailable",
+  }, { id: 2 }));
+  turns = applyRunEvent(turns, event("run.model_fallback", {}, { id: 3 }));
+  assert.deepEqual(turns[0].routed, {
+    route: "deep",
+    seat: "architect",
+    provider: "local",
+    model: "model-name",
+    reason: "A broad design request",
+    private: false,
+    fellBackTo: "backup-model",
+  });
+});
+
+test("the routed badge says Private, this computer", () => {
+  const html = panel({
+    turns: [turn({ status: "done", text: "Finished", routed: { private: true } })],
+  });
+  assert.match(html, /🔒<\/span> Private, this computer/);
+});
+
+test("the routed badge names the model and seat and reports a fallback", () => {
+  const normal = panel({
+    turns: [turn({
+      status: "done",
+      text: "Finished",
+      routed: { model: "Gemma 4", seat: "Builder" },
+    })],
+  });
+  assert.match(normal, /Answered by Gemma 4 \(Builder\)/);
+  assert.doesNotMatch(normal, /took over/);
+  const html = panel({
+    turns: [turn({
+      status: "streaming",
+      text: "Working",
+      routed: { model: "Gemma 4", seat: "Builder", fellBackTo: "Backup model" },
+    })],
+  });
+  assert.match(html, /Answered by Gemma 4 \(Builder\), then Backup model took over/);
+});
+
+test("the routed badge omits missing friendly details and escapes hostile model names", () => {
+  const partial = panel({
+    turns: [turn({ status: "done", text: "Done", routed: { model: "A model" } })],
+  });
+  assert.match(partial, /Answered by A model/);
+  assert.doesNotMatch(partial, /Answered by A model \(/);
+  const hostile = panel({
+    turns: [turn({
+      status: "done",
+      text: "Done",
+      routed: { model: '<img src=x onerror="bad">', seat: "<script>bad</script>" },
+    })],
+  });
+  assert.doesNotMatch(hostile, /<img src=x|<script>/);
+  assert.match(hostile, /&lt;img src=x onerror=&quot;bad&quot;&gt;/);
+  assert.match(hostile, /&lt;script&gt;bad&lt;\/script&gt;/);
+});
+
+test("turns without routing data keep their existing reply and show no routed badge", () => {
+  const html = panel({ turns: [turn({ status: "done", text: "Done & dusted" })] });
+  assert.match(html, /Done &amp; dusted/);
+  assert.doesNotMatch(html, /fa-app-turn-routed|Private, this computer|Answered by/);
 });
 
 test("a finished turn is marked done and says Done", () => {
@@ -405,6 +555,26 @@ test("turnFromRun replays an awaiting-approval run with its card pending", () =>
   assert.equal(turn.approvals[0].id, "ap-1");
 });
 
+test("turnFromRun and reattachment preserve routing events across reloads", () => {
+  const loaded = turnFromRun({
+    run: { id: "run-route", prompt: "Build it", status: "succeeded" },
+    events: [
+      { kind: "run.started", run_id: "run-route", data: { route: "fast", seat: "Dispatcher", model: "Fast model", private: false } },
+      { kind: "run.model_fallback", run_id: "run-route", data: { to: "Backup model" } },
+    ],
+  });
+  assert.equal(loaded.routed.model, "Fast model");
+  assert.equal(loaded.routed.fellBackTo, "Backup model");
+  assert.equal(mergeReattachedTurn([], loaded)[0].routed.fellBackTo, "Backup model");
+  const replaced = mergeReattachedTurn([{ ...loaded, routed: { model: "Earlier model" } }], loaded);
+  assert.equal(replaced[0].routed.model, "Fast model");
+  const partialReload = turnFromRun({
+    run: { id: "run-route", prompt: "Build it", status: "succeeded" },
+    events: [{ kind: "run.started", run_id: "run-route", data: {} }],
+  });
+  assert.equal(mergeReattachedTurn([loaded], partialReload)[0].routed.model, "Fast model");
+});
+
 test("turnFromRun replays a failed run with its plain-words reason", () => {
   const turn = turnFromRun({
     run: { id: "run-f", prompt: "Do it", status: "failed", reason: "The GPU was too hot" },
@@ -429,8 +599,6 @@ test("the app shell grid gives the error line its own row", async () => {
     assert.match(line || "", new RegExp(`grid-row:\\s*${row}\\b`), `${cls} is placed in row ${row}`);
   }
 });
-
-import { mergeReattachedTurn } from "../app-chat.js";
 
 test("mergeReattachedTurn keeps the conversation a person already had", () => {
   const a = { id: "run-a", runId: "run-a", prompt: "first", text: "done" };

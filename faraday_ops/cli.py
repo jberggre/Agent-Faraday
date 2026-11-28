@@ -1020,6 +1020,33 @@ def _restore_command_order(sub: argparse._SubParsersAction) -> None:
     sub._choices_actions[:] = [helps[name] for name in order if name in helps]
 
 
+# Commands backed by a module this build may not include (the public export leaves out the
+# unattended-build modules). Hiding them keeps help and completion honest.
+_OPTIONAL_COMMANDS = {
+    "self-build": "self_build",
+    "nightshift": "self_build",
+    "mission": "conductor",
+    "drive": "drive",
+}
+
+
+def unshipped_commands() -> set[str]:
+    """Commands whose backing module is not part of this build."""
+    import importlib.util
+
+    return {
+        command
+        for command, module in _OPTIONAL_COMMANDS.items()
+        if importlib.util.find_spec(f"{__package__}.{module}") is None
+    }
+
+
+def _drop_unshipped_commands(sub: argparse._SubParsersAction) -> None:
+    for command in unshipped_commands():
+        sub.choices.pop(command, None)
+        sub._choices_actions = [a for a in sub._choices_actions if a.dest != command]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = FaradayParser(prog="faraday_ops", description="Faraday operator duties")
     _add_global_flags(parser, top_level=True)
@@ -1780,6 +1807,7 @@ def build_parser() -> argparse.ArgumentParser:
                 for nested_name, nested in action.choices.items():
                     wire(nested_name, nested)
 
+    _drop_unshipped_commands(sub)
     for name, child in sub.choices.items():
         wire(name, child)
     return parser

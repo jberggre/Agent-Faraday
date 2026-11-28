@@ -1244,3 +1244,60 @@ def test_cancelling_during_the_retry_wait_stops_the_run_promptly(tmp_path: Path)
     runtime.cancel(started["run_id"])
     payload = wait_for(runtime, started["run_id"], {"cancelled", "failed", "succeeded"}, timeout=5.0)
     assert payload["run"]["status"] == "cancelled"
+
+
+def test_think_block_tool_json_never_runs_and_is_not_saved(tmp_path: Path) -> None:
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path,
+        [ModelReply(text='<think>{"name":"fs_read","arguments":{"path":"secret.txt"}}</think>real answer')],
+    )
+    (workspace / "secret.txt").write_text("secret", encoding="utf-8")
+    started = runtime.start(RunRequest("answer", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded"})
+    record = session.load_session(started["session_id"])
+    assert record["transcript"][-1] == {"role": "assistant", "content": "real answer"}
+    assert not any(event["kind"] == "run.tool" for event in payload["events"])
+
+
+def test_split_think_tag_never_reaches_the_event_bus(tmp_path: Path) -> None:
+    class SplitThinkModel:
+        def chat(self, _messages, _tools, *, on_delta=None, should_cancel=None):
+            del should_cancel
+            if on_delta is not None:
+                on_delta("real <thi")
+                on_delta("nk>hidden")
+                on_delta("</thi")
+                on_delta("nk> answer")
+            return ModelReply(text="real  answer")
+
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [], model=SplitThinkModel()
+    )
+    started = runtime.start(RunRequest("stream", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded"})
+    deltas = "".join(
+        event["data"]["text"]
+        for event in payload["events"]
+        if event["kind"] == "run.delta"
+    )
+    assert "hidden" not in deltas
+    assert "real" in deltas
+
+
+def test_a_long_streamed_chunk_is_published_whole_not_cut_at_4000(tmp_path: Path) -> None:
+    long = "x" * 9000
+
+    class Big:
+        def chat(self, _messages, _tools, *, on_delta=None, should_cancel=None):
+            del should_cancel
+            if on_delta is not None:
+                on_delta(long)
+            return ModelReply(text=long)
+
+    runtime, _fake, workspace, _store, _bus = make_runtime(tmp_path, [], model=Big())
+    started = runtime.start(RunRequest("stream", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded"})
+    streamed = "".join(
+        str((e.get("data") or {}).get("text") or "") for e in payload["events"] if e["kind"] == "run.delta"
+    )
+    assert streamed == long

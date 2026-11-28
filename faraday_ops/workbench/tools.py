@@ -44,6 +44,9 @@ from .checkpoint import CheckpointError
 from .procs import MAX_PROCS, ProcessTable, ProcError, stop_process_group
 
 MAX_OUTPUT = 16_000
+PRIVATE_DENIED_TOOLS = frozenset(
+    {"delegate", "web_fetch", "web_search", "mcp_call", "memory_note"}
+)
 MAX_FILE_BYTES = 1_000_000
 MAX_SEARCH_RESULTS = 100
 SEARCH_SKIP = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
@@ -82,6 +85,9 @@ class ToolContext:
     checkpoints: Any = None
     run_id: str = ""
     delegate_count: int = 0
+    # Set on a private turn: the restricted tool list is enforced again here so
+    # a stale or repaired call cannot reopen a network path.
+    private: bool = False
 
     def __post_init__(self) -> None:
         root = Path(self.workspace).expanduser()
@@ -1010,11 +1016,30 @@ def _delegate_config(ctx: ToolContext) -> dict[str, Any]:
     return section if isinstance(section, dict) else {}
 
 
+def _private_refusal(ctx: ToolContext, name: str, args: dict[str, Any]) -> str:
+    if not getattr(ctx, "private", False):
+        return ""
+    if name in PRIVATE_DENIED_TOOLS:
+        return f"{name} is not available in a private run"
+    if bool(args.get("network")):
+        return f"{name} with network=true is not available in a private run"
+    if name in {"shell_run", "proc_start", "test_run"} and getattr(ctx, "sandbox", "off") == "off":
+        # Without the sandbox a command shares the host network, so nothing stops a curl.
+        return f"{name} needs the command sandbox in a private run, and the sandbox is off"
+    return ""
+
+
 def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     from . import delegate
 
+    refused = _private_refusal(ctx, "delegate", args)
+    if refused:
+        raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
-    names = delegate.choose(ctx.cfg, need, provider, task)
+    names = delegate.choose(
+        cfg=ctx.cfg, need=need, provider=provider, task=task,
+        private=getattr(ctx, "private", False),
+    )
     first = names[0]
     target = f"build:{first}" if "write" in need else f"ask:{first}"
     warning = (
@@ -1037,6 +1062,9 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
 def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from . import delegate
 
+    refused = _private_refusal(ctx, "delegate", args)
+    if refused:
+        raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
     section = _delegate_config(ctx)
     try:
@@ -1048,7 +1076,10 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if ctx.delegate_count >= maximum:
         raise ToolError(f"delegate reached the per-run limit of {maximum}")
 
-    names = delegate.choose(ctx.cfg, need, provider, task)[:3]
+    names = delegate.choose(
+        cfg=ctx.cfg, need=need, provider=provider, task=task,
+        private=getattr(ctx, "private", False),
+    )[:3]
     # The approval covers the first helper. A fallback only gets the prompt when the
     # owner has already allowed that helper in this project (Antigravity never counts).
     from . import consent as consent_mod
@@ -2159,6 +2190,11 @@ class ToolRegistry:
             spec = self.spec(name)
             if not isinstance(args, dict):
                 raise ToolError("tool arguments must be an object")
+            refused = _private_refusal(ctx, name, args)
+            if refused:
+                raise ToolError(refused)
+            if spec.kind == "delegate" and getattr(ctx, "private", False):
+                raise ToolError(f"{name} is not available in a private run")
             result = spec.handler(ctx, args)
         except ToolError as exc:
             return ToolResult(
@@ -2185,7 +2221,9 @@ class ToolRegistry:
             image=result.image,
         )
 
-    def tool_definitions(self, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def tool_definitions(
+        self, cfg: dict[str, Any] | None = None, *, private: bool = False
+    ) -> list[dict[str, Any]]:
         workbench = (cfg or {}).get("workbench") or {}
         delegate_config = workbench.get("delegate") or {} if isinstance(workbench, dict) else {}
         delegate_enabled = (
@@ -2203,5 +2241,6 @@ class ToolRegistry:
                 },
             }
             for spec in self.specs()
-            if spec.name != "delegate" or delegate_enabled
+            if (spec.name != "delegate" or delegate_enabled)
+            and not (private and (spec.name in PRIVATE_DENIED_TOOLS or spec.kind == "network"))
         ]

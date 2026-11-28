@@ -1,9 +1,27 @@
 import { WorkbenchApi } from "./api.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
-import { applyRunEvent, friendlyRunError, mergeReattachedTurn, pickActiveRun, turnFromRun } from "./app-chat.js";
+import {
+  applyRunEvent,
+  buildRunRequest,
+  friendlyRunError,
+  loadRouteChoice,
+  mergeReattachedTurn,
+  pickActiveRun,
+  saveRouteChoice,
+  turnFromRun,
+} from "./app-chat.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
 
-const BUILD_EVENT_KINDS = ["run.started", "run.delta", "run.tool", "run.approval", "run.done", "run.failed", "run.cancelled"];
+const BUILD_EVENT_KINDS = [
+  "run.started",
+  "run.model_fallback",
+  "run.delta",
+  "run.tool",
+  "run.approval",
+  "run.done",
+  "run.failed",
+  "run.cancelled",
+];
 const TERMINAL_BUILD_EVENT_KINDS = new Set(["run.done", "run.failed", "run.cancelled"]);
 const TERMINAL_RUN_STATUSES = new Set(["succeeded", "done", "failed", "cancelled"]);
 const BUILD_POLL_MS = 2000;
@@ -17,6 +35,7 @@ const state = {
   setup: null,
   errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
+  routeChoicesByProject: {},
   draft: "",
   chatBusy: false,
   activeRun: null,
@@ -57,7 +76,7 @@ function render() {
   if (!root) return;
   if (state.route.project) state.lastProject = state.route.project;
   const savedFocus = captureFocus();
-  root.innerHTML = renderShell(shellProps(state));
+  root.innerHTML = renderShell(shellProps({ ...state, routeChoice: selectedRoute() }));
   const errorLine = root.querySelector("#app-error");
   const errors = Object.entries(state.errors)
     .filter(([key, value]) => key !== "chat" && value)
@@ -73,6 +92,16 @@ function render() {
   } else {
     restoreFocus(savedFocus);
   }
+}
+
+function selectedRoute(path = String(state.route.project || "")) {
+  if (!path) return "auto";
+  const project = state.projects.find((item) => item?.path === path);
+  if (project?.private === true) return "private";
+  if (!Object.hasOwn(state.routeChoicesByProject, path)) {
+    state.routeChoicesByProject[path] = loadRouteChoice(path);
+  }
+  return state.routeChoicesByProject[path];
 }
 
 function requestError(error) {
@@ -364,14 +393,15 @@ async function sendBuildMessage() {
   state.errors.chat = "";
   render();
   try {
-    const payload = await api.post("/workbench/runs", {
-      prompt,
-      workspace: path,
-      agent: "builder",
-      mode: "build",
-      perms: "smart",
-      session_id: previousSession,
-    });
+    const payload = await api.post(
+      "/workbench/runs",
+      buildRunRequest({
+        prompt,
+        workspace: path,
+        sessionId: previousSession,
+        route: selectedRoute(path),
+      }),
+    );
     const runId = String(payload.run_id || "");
     if (!runId) throw new Error("Faraday could not start the work.");
     state.turnsByProject[path] = [
@@ -551,6 +581,17 @@ root?.addEventListener("input", (event) => {
   if (input?.name === "prompt" && input.form?.dataset.action === "build-send") {
     state.draft = input.value;
   }
+});
+
+root?.addEventListener("change", (event) => {
+  const select = event.target;
+  const path = String(state.route.project || "");
+  const project = state.projects.find((item) => item?.path === path);
+  if (select?.name !== "route" || !path || project?.private === true) return;
+  const choice = String(select.value || "");
+  if (!["auto", "deep", "fast", "private"].includes(choice)) return;
+  state.routeChoicesByProject[path] = choice;
+  saveRouteChoice(path, choice);
 });
 
 root?.addEventListener("keydown", (event) => {
