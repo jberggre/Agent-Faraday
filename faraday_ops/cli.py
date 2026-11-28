@@ -44,6 +44,7 @@ from . import __version__
 from . import agents as agents_mod
 from . import authwatch as authwatch_mod
 from . import benchmark as benchmark_mod
+from . import budget as budget_mod
 from . import color as color_mod
 from . import completion as completion_mod
 from . import conductor as conductor_mod
@@ -577,6 +578,35 @@ def cmd_learn(cfg: dict, args: argparse.Namespace) -> int:
     return learn_mod.run_learn(cfg, args)
 
 
+def cmd_gpu(cfg: dict, args: argparse.Namespace) -> int:
+    """Today's GPU-minute budget: look at it, extend it by a step, or start the day over."""
+    step = float(config_mod.get(cfg, "daemon", "gpu_extend_step_minutes", default=60))
+
+    def show(summary: dict) -> None:
+        print(json.dumps({**summary, "extend_step_minutes": step}, indent=2))
+
+    day = budget_mod.local_day(cfg)
+    if args.action == "status":
+        state = budget_mod.load_state(cfg)
+        show({"day": day, "spent": budget_mod.spent_minutes(state, day), "cap": budget_mod.daily_cap(cfg),
+              "extra": budget_mod.extra_minutes(state, day),
+              "remaining": round(max(0.0, budget_mod.daily_cap(cfg) - budget_mod.spent_minutes(state, day)), 2)})
+        return 0
+    if args.action == "extend":
+        try:
+            show(budget_mod.extend(cfg, args.minutes if args.minutes is not None else step))
+        except (ValueError, budget_mod.BudgetError) as exc:
+            print(f"[faraday] gpu extend: {exc}", file=sys.stderr)
+            print(f"gpu extend refused: {exc}")
+            return 2
+        return 0
+    if not args.yes:
+        print("gpu reset starts today's count over (the old one is kept as a backup); add --yes to do it")
+        return 2
+    show(budget_mod.reset_today(cfg))
+    return 0
+
+
 def cmd_memory(cfg: dict, args: argparse.Namespace) -> int:
     db = knowledge_mod.database_path()
     try:
@@ -1048,6 +1078,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--forget", default=None, metavar="PROVIDER",
         help="remove a provider's learned facts",
     )
+
+    gpu = sub.add_parser("gpu", help="today's GPU-minute budget: status, extend, reset")
+    gpu.add_argument("action", nargs="?", default="status", choices=["status", "extend", "reset"])
+    gpu.add_argument("minutes", nargs="?", type=float, default=None, help="minutes to add (extend; default: the configured step)")
+    gpu.add_argument("--yes", action="store_true", help="confirm a reset")
 
     offload = sub.add_parser("offload", help="hand a stuck task to a free CLI agent")
     offload.add_argument(
@@ -2884,6 +2919,7 @@ _COMMANDS = {
     "refresh": cmd_refresh,
     "reflect": cmd_reflect,
     "memory": cmd_memory,
+    "gpu": cmd_gpu,
     "learn": cmd_learn,
     "offload": cmd_offload,
     "needs-owner": cmd_needs_owner,

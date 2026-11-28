@@ -100,10 +100,13 @@ def test_a_scripted_turn_drives_the_eye_through_every_mood(monkeypatch):
             assert panel.scene._buddy is not None
             assert panel.scene._buddy.state == "sleeping"
 
+            # The sleep has been seen. Widen the window now, so what follows checks the wake and
+            # not the speed of the machine: on a loaded runner a 0.1 s pause can outlast 0.4 s.
+            app._mood.idle_after = 30.0
             composer = app.query_one("#composer")
             composer.value = "good morning"
             await pilot.press("enter")
-            await pilot.pause(0.1)
+            await pilot.pause(0.6)  # longer than the shortened window: the wake must not be undone
             assert "sleeping" in moods[moods.index("coding") :]
             assert panel.scene.mood in ("listening", "thinking")
 

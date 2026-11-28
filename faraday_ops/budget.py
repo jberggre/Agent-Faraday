@@ -37,6 +37,8 @@ DEFAULT_START_BELOW_C = 72.0
 DEFAULT_ABORT_C = 78.0
 SAMPLE_SECONDS = 15.0
 STATE_NAME = "daemon_budget.json"
+KEEP_BACKUPS = 5  # `reset_today` keeps this many copies of the state it replaced
+MAX_EXTENSION_MINUTES = 24 * 60
 # A budget that cannot be read counts as a whole day spent: unknown is not zero,
 # and a truncated file must not reopen a cap that was already reached.
 UNREADABLE_MINUTES = 24 * 60.0
@@ -301,8 +303,90 @@ def save_state(
     return target
 
 
-def daily_cap(cfg: dict[str, Any]) -> float:
+class BudgetError(RuntimeError):
+    """The budget cannot be changed as asked (its state is unreadable)."""
+
+
+def base_cap(cfg: dict[str, Any]) -> float:
+    """The configured daily allowance, before any extension."""
     return float(config_mod.get(cfg, "daemon", "gpu_minutes_per_day", default=DEFAULT_DAILY_MINUTES))
+
+
+def extra_minutes(state: dict[str, Any], day: str) -> float:
+    """Minutes the owner added to `day` by extending it; an extension never outlives its day."""
+    if state.get("day") != day or state.get("unreadable"):
+        return 0.0
+    try:
+        return max(0.0, float(state.get("extra_minutes") or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def daily_cap(cfg: dict[str, Any], *, path: str | os.PathLike[str] | None = None) -> float:
+    """Today's allowance: the configured minutes plus whatever the owner extended it by."""
+    return base_cap(cfg) + extra_minutes(load_state(cfg, path=path), local_day(cfg))
+
+
+def _summary(cfg: dict[str, Any], state: dict[str, Any], day: str) -> dict[str, Any]:
+    cap = base_cap(cfg) + extra_minutes(state, day)
+    spent = spent_minutes(state, day)
+    return {"day": day, "spent": spent, "cap": cap, "extra": extra_minutes(state, day), "remaining": round(max(0.0, cap - spent), 2)}
+
+
+def extend(
+    cfg: dict[str, Any],
+    minutes: float,
+    *,
+    path: str | os.PathLike[str] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Add `minutes` to today's allowance (the owner's click). The price is wear on the card, not money."""
+    try:
+        amount = float(minutes)
+    except (TypeError, ValueError):
+        raise ValueError(f"minutes must be a number, got {minutes!r}") from None
+    if not (0 < amount <= MAX_EXTENSION_MINUTES) or amount != amount:
+        raise ValueError(f"minutes must be between 0 and {MAX_EXTENSION_MINUTES}, got {minutes!r}")
+    moment = now or datetime.now(UTC)
+    day = local_day(cfg, moment)
+    with _locked(state_path(cfg, path)):
+        state = load_state(cfg, path=path)
+        if state.get("unreadable"):
+            raise BudgetError("the GPU budget file is unreadable, so it counts as spent; run `faraday gpu reset --yes` first")
+        if state.get("day") != day:
+            state = empty_state(day)
+        state["extra_minutes"] = round(extra_minutes(state, day) + amount, 4)
+        history = list(state.get("extensions") or [])[-19:]
+        history.append({"at": moment.isoformat(), "minutes": amount})
+        state["extensions"] = history
+        save_state(cfg, state, path=path)
+    return _summary(cfg, state, day)
+
+
+def reset_today(
+    cfg: dict[str, Any],
+    *,
+    path: str | os.PathLike[str] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Start today's count again from zero, with no extension; the state it replaced is kept as a backup."""
+    moment = now or datetime.now(UTC)
+    day = local_day(cfg, moment)
+    target = state_path(cfg, path)
+    with _locked(target):
+        previous = load_state(cfg, path=path) if target.exists() else {}
+        backup: Path | None = None
+        if target.exists():
+            backup = target.with_name(f"{target.name}.bak-{moment.strftime('%Y%m%dT%H%M%S%f')}")
+            shutil.copy2(target, backup)
+        state = empty_state(day)
+        state["resets"] = int(previous.get("resets") or 0) + 1 if isinstance(previous.get("resets"), (int, float)) else 1
+        state["reset_at"] = moment.isoformat()
+        save_state(cfg, state, path=path)
+        for old in sorted(target.parent.glob(f"{target.name}.bak-*"))[:-KEEP_BACKUPS]:
+            with contextlib.suppress(OSError):
+                old.unlink()
+    return {**_summary(cfg, state, day), "backup": str(backup) if backup else None}
 
 
 # --------------------------------------------------------------------------
@@ -378,7 +462,7 @@ def record_sample(
     reading = sample if sample is not None else sample_gpu()
     with _locked(state_path(cfg, path)):
         state = _fold_sample(cfg, path=path, moment=moment, day=day, seconds=seconds, reading=reading)
-    cap = daily_cap(cfg)
+    cap = base_cap(cfg) + extra_minutes(state, day)
     spent = spent_minutes(state, day)
     return {
         "day": day,
@@ -434,6 +518,7 @@ def may_spend_gpu(
     *,
     state: dict[str, Any] | None = None,
     day: str | None = None,
+    cap: float | None = None,
 ) -> tuple[bool, str]:
     """The start gate for autonomous GPU work. Unmeasured fails closed."""
     if not sample.measured:
@@ -444,8 +529,10 @@ def may_spend_gpu(
     if sample.temp_c is not None and sample.temp_c >= start_below:
         return False, f"gpu at {sample.temp_c:.0f}C is at or above the {start_below:.0f}C start ceiling"
     active_day = day or local_day(cfg)
-    spent = spent_minutes(state or load_state(cfg), active_day)
-    cap = daily_cap(cfg)
+    loaded = state or load_state(cfg)
+    spent = spent_minutes(loaded, active_day)
+    if cap is None:
+        cap = base_cap(cfg) + extra_minutes(loaded, active_day)
     if spent >= cap:
         return False, f"{spent:.0f} of {cap:.0f} GPU minutes already spent today"
     return True, ""

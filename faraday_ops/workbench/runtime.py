@@ -32,6 +32,7 @@ from .. import session as session_mod
 from .. import sprint as sprint_mod
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
+from .checkpoint import CheckpointStore
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import sandbox as sandbox_mod
@@ -380,6 +381,18 @@ class AgentRuntime:
             else paths.home() / "gpu.lease"
         )
         self._gpu_token: str | None = None
+        # Checkpoint store for pre-write snapshots (disabled when config says so).
+        _cp_cfg = config_mod.get(cfg, "workbench", "checkpoints", default={})
+        _cp_enabled = _cp_cfg.get("enabled", True) if isinstance(_cp_cfg, dict) else True  # a malformed value means the default
+        if _cp_enabled:
+            self._checkpoint_store: CheckpointStore | None = CheckpointStore(
+                paths.home() / "rollback"
+            )
+            # Prune old runs once at startup; never let a prune error kill the runtime.
+            with contextlib.suppress(Exception):
+                self._checkpoint_store.prune(older_than_days=14)
+        else:
+            self._checkpoint_store = None
         # A new process cannot own an in-flight run from an earlier one; make
         # that visible instead of leaving a ghost run "running" forever.
         self.store.reconcile_orphans(os.getpid())
@@ -865,6 +878,8 @@ class AgentRuntime:
             mcp=self.mcp,
             sandbox=control.sandbox,
             cfg=self.cfg,
+            checkpoints=self._checkpoint_store,
+            run_id=control.run_id,
         )
         registry = self.registry_factory()
         object.__setattr__(

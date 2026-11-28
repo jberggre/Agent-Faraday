@@ -38,6 +38,7 @@ from .. import paths
 from .. import session as session_mod
 from . import gitsafe
 from . import sandbox as sandbox_mod
+from .checkpoint import CheckpointError
 from .procs import MAX_PROCS, ProcessTable, ProcError, stop_process_group
 
 MAX_OUTPUT = 16_000
@@ -75,6 +76,9 @@ class ToolContext:
     # Relative paths that were declined in this run (first write into a new
     # directory named like the workspace). Checked before writing.
     declined: set[str] = field(default_factory=set)
+    # Checkpoint store and run id for pre-write snapshots; None/"" when disabled.
+    checkpoints: Any = None
+    run_id: str = ""
 
     def __post_init__(self) -> None:
         root = Path(self.workspace).expanduser()
@@ -484,10 +488,24 @@ def _written(
     *,
     created_dir_name: str | None = None,
 ) -> ToolResult:
+    step: int | None = None
+    checkpoint_note = ""
+    if ctx.checkpoints is not None and ctx.run_id:
+        try:
+            rel_paths = [str(path.relative_to(ctx.workspace))]
+            step = ctx.checkpoints.begin(ctx.run_id, ctx.workspace, rel_paths)
+        except (CheckpointError, OSError) as exc:  # a full disk or a spent budget must not stop an approved write
+            checkpoint_note = f"\nnote: not checkpointed ({exc}); this change cannot be rolled back"
     try:
         _write_atomic(path, after)
     except OSError as exc:
         return _fail(f"{verb} failed: {exc}")
+    if step is not None:
+        try:
+            ctx.checkpoints.finish(ctx.run_id, step, ctx.workspace)
+        except (CheckpointError, OSError) as exc:  # the write happened; do not report it as failed
+            step = None
+            checkpoint_note = f"\nnote: not checkpointed ({exc}); this change cannot be rolled back"
     _remember(ctx, path, after)
     relative = path.relative_to(ctx.workspace)
     summary = (
@@ -505,10 +523,13 @@ def _written(
             f"{created_dir_name}, so the file is at {relative} (inside a subdirectory also "
             f"named {created_dir_name}); the root-relative path would be {rooted}"
         )
+    data: dict[str, Any] = {"path": str(relative), "diff": _preview_diff(path, before, after)}
+    if step is not None:
+        data["checkpoint"] = step
     return ToolResult(
         True,
-        output=summary + note + _diagnostics(ctx, path, after),
-        data={"path": str(relative), "diff": _preview_diff(path, before, after)},
+        output=summary + note + checkpoint_note + _diagnostics(ctx, path, after),
+        data=data,
     )
 
 
