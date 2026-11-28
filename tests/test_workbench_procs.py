@@ -154,7 +154,12 @@ def test_run_end_kills_processes_it_started(tmp_path: Path) -> None:
             except OSError:  # the process exited between the glob and the read
                 continue
             if tag in text:
-                found.append(f"{cmdline.parent.name}: {text.replace(chr(0), ' ')[:160]}")
+                try:
+                    after = (cmdline.parent / "stat").read_text().rsplit(")", 1)[1].split()
+                    detail = f"state={after[0]} ppid={after[1]} pgid={after[2]} sid={after[3]}"
+                except (OSError, IndexError):
+                    detail = "state=?"
+                found.append(f"{cmdline.parent.name} ({detail}): {text.replace(chr(0), ' ')[:160]}")
         return found
 
     assert _wait(lambda: not survivors()), f"still running after the run ended: {survivors()}"
@@ -183,3 +188,66 @@ def test_stop_kills_descendants_even_after_the_parent_shell_has_exited(tmp_path:
     assert alive()
     table.stop_all()
     assert _wait(lambda: not alive())
+
+
+# -- stopping must not depend on the happy path -------------------------------------
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return Path(f"/proc/{pid}/stat").exists() and ") Z" not in Path(f"/proc/{pid}/stat").read_text()
+
+
+def test_stop_still_works_when_signalling_the_group_is_refused(tmp_path: Path, monkeypatch) -> None:
+    table = _table()
+    pid = table.start([PY, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ))
+    real = table._get(pid).process.pid
+
+    def refused(_pgid, _sig):
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr(procs_mod.os, "killpg", refused)
+    table.stop(pid)
+    assert _wait(lambda: not _alive(real), timeout=10.0)
+
+
+def test_stop_all_keeps_going_when_one_process_will_not_stop(tmp_path: Path, monkeypatch) -> None:
+    table = _table()
+    first = table.start([PY, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ))
+    second = table.start([PY, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ))
+    second_pid = table._get(second).process.pid
+    real_stop = procs_mod.stop_process_group
+    calls = []
+
+    def flaky(process):
+        calls.append(process.pid)
+        if len(calls) == 1:
+            raise RuntimeError("could not stop the first one")
+        real_stop(process)
+
+    monkeypatch.setattr(procs_mod, "stop_process_group", flaky)
+    table.stop_all()  # must not raise, and must still reach the second process
+    assert len(calls) == 2
+    assert _wait(lambda: not _alive(second_pid), timeout=10.0)
+    monkeypatch.setattr(procs_mod, "stop_process_group", real_stop)
+    table.stop(first)
+
+
+def test_stop_kills_a_descendant_that_left_the_process_group(tmp_path: Path) -> None:
+    """The sandbox starts its command in a new session, outside the group the table signals."""
+    code = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen(['sleep', '60'], start_new_session=True)\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    table = _table()
+    pid = table.start([PY, "-c", code], tmp_path, dict(os.environ))
+    assert _wait(lambda: table.read(pid)[0].strip().isdigit())
+    grandchild = int(table.read(pid)[0].strip())
+    assert _alive(grandchild)
+
+    table.stop(pid)
+    assert _wait(lambda: not _alive(grandchild), timeout=10.0), "the escaped descendant survived the stop"

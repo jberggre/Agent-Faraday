@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from collections import deque
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,17 +24,80 @@ class ProcError(RuntimeError):
     """A process request was refused; the message is safe to show the model."""
 
 
+def _descendants(root_pid: int) -> list[int]:
+    """Every process below `root_pid` (children, grandchildren...), read from /proc; [] where there is none.
+
+    Taken before anything is signalled: a command that left the process group (the sandbox starts
+    its command in a new session) is still a descendant, and once its parent dies it would be
+    re-parented and impossible to find.
+    """
+    parents: dict[int, list[int]] = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return []
+    for name in entries:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as handle:
+                fields = handle.read().rsplit(")", 1)[1].split()
+            parents.setdefault(int(fields[1]), []).append(int(name))
+        except (OSError, IndexError, ValueError):
+            continue
+    found: list[int] = []
+    queue = [root_pid]
+    while queue:
+        for child in parents.get(queue.pop(), []):
+            if child not in found:
+                found.append(child)
+                queue.append(child)
+    return found
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as handle:
+            return handle.read().rsplit(")", 1)[1].split()[0] != "Z"  # a zombie is already dead
+    except (OSError, IndexError):
+        return True
+
+
+def _signal(process: subprocess.Popen, family: list[int], sig: int) -> None:
+    """Signal the child's group, the child itself, and every known descendant; no refusal stops the rest."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, sig)
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        process.send_signal(sig)
+    for pid in family:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, sig)
+
+
 def stop_process_group(process: subprocess.Popen) -> None:
-    """Stop the child's whole process group, not just the immediate process."""
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGTERM)
+    """Stop the child, its process group and everything it started, even what left the group."""
+    family = _descendants(process.pid)
+    _signal(process, family, signal.SIGTERM)
     try:
         process.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+        _signal(process, family, signal.SIGKILL)
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=1.0)
+    # The parent is gone; give what it started a moment, then end whatever is left.
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline and any(_alive(pid) for pid in family):
+        time.sleep(0.02)
+    for pid in family:
+        if _alive(pid):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
 
 
 class _Proc:
@@ -118,6 +182,7 @@ class ProcessTable:
         return proc.process.poll()
 
     def stop_all(self) -> None:
+        """Stop every process; one that will not stop does not keep the rest running."""
         for pid in list(self._procs):
-            with contextlib.suppress(ProcError):
+            with contextlib.suppress(Exception):
                 self.stop(pid)

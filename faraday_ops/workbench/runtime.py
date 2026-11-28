@@ -45,6 +45,8 @@ ALLOWED_PERMS = ("smart", "manual")
 HISTORY_MAX_MESSAGES = 20
 HISTORY_MAX_CHARS = 12_000
 HISTORY_MAX_MESSAGE_CHARS = 4_000
+HISTORY_MAX_VERBATIM_CHARS = 80_000  # the most a big window can buy
+HISTORY_SUMMARY_CHARS = 1_500
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ def _bounded_json(value: Any, limit: int = 8000) -> Any:
 
 
 def _bounded_history(
-    record: dict[str, Any], current_prompt: str
+    record: dict[str, Any], current_prompt: str, *, window_tokens: int | None = None
 ) -> list[dict[str, str]]:
     """The recent turns of a resumed session, newest first in the budget.
 
@@ -128,6 +130,11 @@ def _bounded_history(
     replayed, and the current prompt is removed because the worker adds it after
     the workspace line. This keeps a long session bounded instead of letting the
     model's context grow with every run.
+
+    When *window_tokens* is provided the verbatim character budget scales from
+    that window (a quarter at four characters per token, floored at 12 000).
+    If the transcript would drop turns a one-line extractive summary is prepended
+    so nothing vanishes silently.
     """
     transcript = [
         message
@@ -141,9 +148,19 @@ def _bounded_history(
             and str(last.get("content") or "") == current_prompt
         ):
             transcript = transcript[:-1]
+
+    # The verbatim budget follows the model's window (a quarter of it), within 12 000 .. 80 000 characters.
+    if window_tokens is not None:
+        budget = min(HISTORY_MAX_VERBATIM_CHARS, max(HISTORY_MAX_CHARS, window_tokens * compact_mod.CHARS_PER_TOKEN // 4))
+    else:
+        budget = HISTORY_MAX_CHARS
+
+    recent = transcript[-HISTORY_MAX_MESSAGES:]
+    offset = len(transcript) - len(recent)
     history: list[dict[str, str]] = []
-    budget = HISTORY_MAX_CHARS
-    for message in reversed(transcript[-HISTORY_MAX_MESSAGES:]):
+    oldest_kept: int | None = None
+    for index in range(len(recent) - 1, -1, -1):
+        message = recent[index]
         role = message.get("role")
         content = str(message.get("content") or "").strip()
         if role not in ("user", "assistant") or not content or budget <= 0:
@@ -151,8 +168,58 @@ def _bounded_history(
         content = content[: min(HISTORY_MAX_MESSAGE_CHARS, budget)]
         history.append({"role": role, "content": content})
         budget -= len(content)
+        oldest_kept = offset + index
     history.reverse()
+
+    # Everything older than the oldest turn kept verbatim is summarised, not lost.
+    dropped = transcript if oldest_kept is None else transcript[:oldest_kept]
+    summary = _summarise_dropped(dropped)
+    if summary:
+        history.insert(0, {"role": "user", "content": summary})
     return history
+
+
+def _summarise_dropped(dropped: list[dict[str, Any]]) -> str:
+    """A short extractive summary of turns that fell out of a resumed session ('' when none did).
+
+    No model call, so it is deterministic: the original request, as many recent requests as fit,
+    and how the last dropped reply ended. Always within HISTORY_SUMMARY_CHARS.
+    """
+    requests: list[str] = []
+    last_reply = ""
+    for message in dropped:
+        content = str(message.get("content") or "").strip()
+        if not content:
+            continue
+        if message.get("role") == "user":
+            requests.append(content)
+        elif message.get("role") == "assistant":
+            last_reply = content
+    if not requests and not last_reply:
+        return ""
+    head = "[Summary of earlier turns in this session, shortened]"
+    first = f"You first asked: {requests[0][:160]}" if requests else ""
+    ending = f"It ended with: {last_reply[:200]}" if last_reply else ""
+    middle = requests[1:]
+    room = HISTORY_SUMMARY_CHARS - len("\n".join(x for x in (head, first, ending) if x)) - 60  # 60 for the omitted-count line
+    taken: list[str] = []
+    for request in reversed(middle):
+        line = f"You asked: {request[:160]}"
+        if len(line) + 1 > room:
+            break
+        taken.append(line)
+        room -= len(line) + 1
+    taken.reverse()
+    omitted = len(middle) - len(taken)
+    lines = [head]
+    if first:
+        lines.append(first)
+    if omitted:
+        lines.append(f"({omitted} earlier request{'s' if omitted != 1 else ''} not listed)")
+    lines.extend(taken)
+    if ending:
+        lines.append(ending)
+    return "\n".join(lines)[:HISTORY_SUMMARY_CHARS]
 
 
 @dataclass
@@ -822,8 +889,8 @@ class AgentRuntime:
             on_blocked=lambda reason: self._budget_blocked(control, reason),
         )
         control.monitor.start()
-        history = _bounded_history(control.record, request.prompt)
         window = int(compact_mod.budget_for(self.cfg, request.agent) * 0.8)
+        history = _bounded_history(control.record, request.prompt, window_tokens=window)
         # The system prompt's extras are sized from the window: about a quarter
         # for instructions, a tenth for the map, a twentieth for skills (chars).
         window_chars = window * compact_mod.CHARS_PER_TOKEN
