@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -30,6 +31,18 @@ def installed(tmp_path_factory) -> Path:
     except OSError:
         pytest.skip("no network: pip cannot reach the package index")
     root = tmp_path_factory.mktemp("installed")
+    # pip builds a local directory in place, leaving build/ and *.egg-info in it. Install a
+    # copy so the repository stays as it was; only what a wheel needs is copied.
+    source = root / "src"
+    shutil.copytree(
+        ROOT,
+        source,
+        ignore=shutil.ignore_patterns(
+            ".git", ".githooks", ".pytest_cache", ".ruff_cache", ".worktrees", ".superpowers",
+            "__pycache__", "*.egg-info", "build", "data", "dist", ".venv", "venv",
+            "node_modules", "models", "docs", "tools", "tests",
+        ),
+    )
     venv = root / "venv"
     subprocess.run(
         [sys.executable, "-m", "venv", str(venv)],
@@ -40,7 +53,7 @@ def installed(tmp_path_factory) -> Path:
     )
     pip = _bins(venv) / "pip"
     result = subprocess.run(
-        [str(pip), "install", "--disable-pip-version-check", str(ROOT)],
+        [str(pip), "install", "--disable-pip-version-check", str(source)],
         cwd=root,
         capture_output=True,
         text=True,

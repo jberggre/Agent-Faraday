@@ -2311,9 +2311,11 @@ def cmd_doctor(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_plugins(cfg: dict, args: argparse.Namespace) -> int:
     from . import plugin_api
+    from . import plugin_config
 
     del args
     registry = plugin_api.load_plugins(cfg)
+    merged_cfg, config_errors = plugin_config.apply(cfg, registry)
     print(
         json.dumps(
             {
@@ -2324,6 +2326,10 @@ def cmd_plugins(cfg: dict, args: argparse.Namespace) -> int:
                 "tools": sorted(registry.tools),
                 "jobs": sorted(registry.jobs),
                 "checks": sorted(registry.checks),
+                "web_tabs": sorted(registry.web_tabs),
+                "console_views": sorted(registry.console_views),
+                "config_sections": sorted(registry.config_sections),
+                "config_errors": config_errors,
             },
             indent=2,
         )

@@ -75,11 +75,19 @@ def check_numpy(cfg: dict[str, Any]) -> tuple[bool, str]:
 
 def check_plugins(cfg: dict[str, Any]) -> tuple[bool, str]:
     from . import plugin_api
+    from . import plugin_config
 
-    failed = [r for r in plugin_api.load_plugins(cfg).report if not r["ok"]]
-    if not failed:
+    registry = plugin_api.load_plugins(cfg)
+    failed = [r for r in registry.report if not r["ok"]]
+    _, config_errors = plugin_config.apply(cfg, registry)
+    parts: list[str] = []
+    if failed:
+        parts.append("; ".join(f"{r['name']}: {r['error']}" for r in failed))
+    if config_errors:
+        parts.append("config errors: " + "; ".join(config_errors))
+    if not parts:
         return True, "all plugins loaded"
-    return False, "; ".join(f"{r['name']}: {r['error']}" for r in failed)
+    return False, "; ".join(parts)
 
 
 PROBE_FUNCS: dict[str, Callable[[dict[str, Any]], tuple[bool, str]]] = {

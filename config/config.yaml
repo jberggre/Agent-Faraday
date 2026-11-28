@@ -409,9 +409,12 @@ reflection:
 thermal:
   # A hot summer plus a card that is also the web server's brain.
   gpu_power_cap_w: 150        # nvidia-smi -pl 150 via systemd: ~97% speed, 6-10C cooler
+  # Past the ceiling autonomous work backs off; from watch_at_c up the card is sampled every
+  # 5 s and logged. Raise these only if your cooling is known to cope.
   throttle_at_c: 78           # abort: pause autonomous work (renewed until below resume_at_c); running jobs are not stopped
   resume_at_c: 70
   alert_at_c: 78              # same crossing as the abort: notify and pause work
+  watch_at_c: 72              # from here up to the ceiling: sample every 5 s and log each tick
   lock_wait_alert_ms: 2000    # cluster_health_sentinel threshold
   disk_alert_pct: 80
 
@@ -530,9 +533,9 @@ daemon:
   goals_file: "FARADAY-GOALS.md"   # in the checkout, gitignored; yours, Faraday never writes it
   idle_min_s: 120                # xprintidle under this means the desk is in use
   foreign_gpu_floor_mb: 512      # a foreign GPU process below this is a desktop context, not work
-  gpu_start_below_c: 72          # autonomous work does not start above this
+  gpu_start_below_c: 72          # autonomous work does not start above this (a margin under the ceiling)
   gpu_abort_c: 78                # and stops if it reaches it
-  gpu_minutes_per_day: 90       # six hours; measured minutes at or above gpu_util_pct
+  gpu_minutes_per_day: 90       # one and a half hours; measured minutes at or above gpu_util_pct
   gpu_util_pct: 20
   lease_file: "~/.faraday/gpu.lease"
   lease_ttl_s: 120               # a crashed holder blocks sprints for at most this

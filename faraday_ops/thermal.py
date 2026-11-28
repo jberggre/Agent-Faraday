@@ -38,8 +38,16 @@ class Limits:
     resume_c: float = DEFAULT_RESUME_C
     lock_alert_ms: float = DEFAULT_LOCK_ALERT_MS
     disk_alert_pct: float = DEFAULT_DISK_ALERT_PCT
+    # The close-watch tier: from here up, below the ceiling, the card is busy but not
+    # backed off, so it is sampled faster and logged each tick. None switches it off.
+    watch_c: float | None = None
 
     def __post_init__(self) -> None:
+        if self.watch_c is not None and not (self.resume_c <= self.watch_c < self.alert_c):
+            raise ValueError(
+                f"thermal.watch_at_c ({self.watch_c}) must be at or above thermal.resume_at_c "
+                f"({self.resume_c}) and below thermal.alert_at_c ({self.alert_c})"
+            )
         if self.resume_c >= self.alert_c:
             raise ValueError(
                 f"thermal.resume_at_c ({self.resume_c}) must be below "
@@ -71,7 +79,26 @@ def limits_from_config(cfg: dict[str, Any]) -> Limits:
         resume_c=float(thermal.get("resume_at_c", DEFAULT_RESUME_C)),
         lock_alert_ms=float(thermal.get("lock_wait_alert_ms", DEFAULT_LOCK_ALERT_MS)),
         disk_alert_pct=float(thermal.get("disk_alert_pct", DEFAULT_DISK_ALERT_PCT)),
+        watch_c=float(thermal["watch_at_c"]) if thermal.get("watch_at_c") is not None else None,
     )
+
+
+_TEMPERATURES = ("cpu_temp_c", "gpu_temp_c")
+
+
+def watching(readings: list[sensors.Reading], limits: Limits) -> bool:
+    """True when a measured temperature is at or above the watch point (an unmeasured one is not cool or hot)."""
+    if limits.watch_c is None:
+        return False
+    return any(
+        r.name in _TEMPERATURES and r.measured and r.value is not None and r.value >= limits.watch_c
+        for r in readings
+    )
+
+
+def next_interval(readings: list[sensors.Reading], limits: Limits, *, base_s: float, fast_s: float) -> float:
+    """Seconds until the next poll: faster while watching, never slower than the base interval."""
+    return min(base_s, fast_s) if watching(readings, limits) else base_s
 
 
 def rules(limits: Limits) -> dict[str, tuple[float, float, str]]:

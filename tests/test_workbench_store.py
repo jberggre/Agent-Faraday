@@ -162,3 +162,57 @@ def test_all_schema_tables_exist(tmp_path):
         "workspaces",
         "preferences",
     } <= names
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def test_reconcile_orphans_leaves_a_run_owned_by_another_live_process(tmp_path):
+    """Two `faraday run`s (or a run and the console) share one database: neither may fail the other."""
+    store = make_store(tmp_path)
+    store.create_run("run-other-live", status="running", owner_pid=os.getppid())
+    other_process_starting_up = os.getpid()
+
+    assert store.reconcile_orphans(other_process_starting_up) == 0
+    assert store.run("run-other-live")["status"] == "running"
+
+
+def test_reconcile_orphans_fails_a_run_whose_owner_has_died(tmp_path):
+    store = make_store(tmp_path)
+    store.create_run("run-dead-owner", status="running", owner_pid=_dead_pid())
+
+    assert store.reconcile_orphans(os.getpid()) == 1
+    assert store.run("run-dead-owner")["status"] == "failed"
+
+
+def test_reconcile_orphans_expires_approvals_only_for_dead_owners(tmp_path):
+    store = make_store(tmp_path)
+    store.create_run("run-live", status="awaiting_approval", owner_pid=os.getppid())
+    store.create_run("run-dead", status="awaiting_approval", owner_pid=_dead_pid())
+    with store.transaction() as connection:
+        for approval_id, run_id in (("ap-live", "run-live"), ("ap-dead", "run-dead")):
+            connection.execute(
+                "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) "
+                "VALUES (?, ?, 'write', 'target', '{}', 'pending', 'now', NULL)",
+                (approval_id, run_id),
+            )
+
+    store.reconcile_orphans(os.getpid())
+
+    statuses = {row["id"]: row["status"] for row in store.connection().execute("SELECT id, status FROM approvals").fetchall()}
+    assert statuses == {"ap-live": "pending", "ap-dead": "expired"}
+
+
+def test_an_orphaned_run_records_why_it_failed(tmp_path):
+    store = make_store(tmp_path)
+    store.create_run("run-dead-owner", status="running", owner_pid=_dead_pid())
+
+    store.reconcile_orphans(os.getpid())
+
+    assert "exited" in store.run("run-dead-owner")["reason"]

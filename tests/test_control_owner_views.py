@@ -192,6 +192,7 @@ def test_capture_stops_after_the_grant_is_revoked(tmp_path: Path, monkeypatch) -
 
     granted = desktop.grant(cfg, 2, "watch then revoke")
     assert granted["ok"] is True
+    real_screenshot = desktop.screenshot
     monkeypatch.setattr(desktop, "screenshot", fake_screenshot)
     server, socket_path, token_path, thread = _start(tmp_path)
     try:
@@ -201,7 +202,9 @@ def test_capture_stops_after_the_grant_is_revoked(tmp_path: Path, monkeypatch) -
         # Revocation is the owner's command; the very next request must refuse
         # even though the image file is still on disk.
         desktop.revoke(cfg)
-        monkeypatch.undo()
+        # Put back only the real screenshot: monkeypatch.undo() would also undo the suite's
+        # environment isolation, and the refusal below would be journalled in the real data dir.
+        monkeypatch.setattr(desktop, "screenshot", real_screenshot)
         status, payload = _request(socket_path, "/v1/desktop/capture", token)
         assert status == 403
         assert payload["error"]["code"] == "no_grant"

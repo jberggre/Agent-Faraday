@@ -6,6 +6,11 @@ import sqlite3
 
 from faraday_ops import gaps
 
+import pytest
+
+# These tests exercise the default data directory, so the suite-wide per-test one is not applied.
+pytestmark = pytest.mark.uses_default_data_dir
+
 
 def make_root(tmp_path):
     root = tmp_path / "repo"

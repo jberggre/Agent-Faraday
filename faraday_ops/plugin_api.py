@@ -18,9 +18,20 @@ import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 ENTRY_POINT_GROUP = "faraday.plugins"
+
+# Reserved built-in ids that a plugin may not register as a web tab or console view.
+RESERVED_IDS: frozenset[str] = frozenset(
+    {"home", "website", "network", "daemons", "automations", "agents",
+     "providers", "logs", "settings", "customize", "connectors", "autonomy",
+     "screen", "chat", "editor", "mcp", "plugins", "runs", "work"}
+)
+
+# Ids and names must match this pattern: starts with [a-z], then 1-31 alnum/hyphen.
+ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 
 
 def _norm(name: str) -> str:
@@ -68,6 +79,31 @@ class CheckEntry:
     plugin: str
 
 
+@dataclass(frozen=True)
+class WebTabEntry:
+    id: str
+    title: str
+    static_dir: Path
+    api: Callable[..., Any] | None
+    plugin: str
+
+
+@dataclass(frozen=True)
+class ConsoleViewEntry:
+    id: str
+    title: str
+    factory: Callable[[], Any]
+    plugin: str
+
+
+@dataclass(frozen=True)
+class ConfigSectionEntry:
+    name: str
+    schema: dict[str, Any]
+    defaults: dict[str, Any]
+    plugin: str
+
+
 @dataclass
 class Registry:
     tools: dict[str, ToolEntry] = field(default_factory=dict)
@@ -75,6 +111,9 @@ class Registry:
     jobs: dict[str, JobEntry] = field(default_factory=dict)
     checks: dict[str, CheckEntry] = field(default_factory=dict)
     report: list[dict[str, Any]] = field(default_factory=list)
+    web_tabs: dict[str, WebTabEntry] = field(default_factory=dict)
+    console_views: dict[str, ConsoleViewEntry] = field(default_factory=dict)
+    config_sections: dict[str, ConfigSectionEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -88,7 +127,10 @@ class PluginHost:
         self.plugin = plugin
         self._registry = registry
         self.conflicts: list[str] = []
-        self.staged: dict[str, dict[str, Any]] = {"tools": {}, "commands": {}, "jobs": {}, "checks": {}}
+        self.staged: dict[str, dict[str, Any]] = {
+            "tools": {}, "commands": {}, "jobs": {}, "checks": {},
+            "web_tabs": {}, "console_views": {}, "config_sections": {},
+        }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
         taken = getattr(self._registry, bucket)
@@ -114,6 +156,56 @@ class PluginHost:
     def secret(self, name: str) -> str | None:
         key = f"FARADAY_PLUGIN_{_norm(self.plugin)}__{_norm(name)}"
         return os.environ.get(key) or None
+
+    # -- plugin hooks --------------------------------------------------------
+
+    def web_tab(
+        self,
+        id: str,
+        title: str,
+        static_dir: str | Path,
+        api: Callable[..., Any] | None = None,
+    ) -> None:
+        if not ID_PATTERN.fullmatch(id):
+            raise PluginError(f"id {id!r} does not match ^[a-z][a-z0-9-]{{1,31}}$")
+        if id in RESERVED_IDS:
+            raise PluginError(f"id {id!r} is a reserved built-in")
+        if not title or len(title) > 40:
+            raise PluginError(f"title must be 1-40 characters, got {len(title)}")
+        path = Path(static_dir).resolve()
+        if not path.is_dir():
+            raise PluginError(f"static_dir {static_dir!r} is not an existing directory")
+        if api is not None and not callable(api):
+            raise PluginError(f"api must be callable, got {type(api).__name__}")
+        self._stage("web_tabs", id, WebTabEntry(id, title, path, api, self.plugin))
+
+    def console_view(
+        self,
+        id: str,
+        title: str,
+        factory: Callable[[], Any],
+    ) -> None:
+        if not ID_PATTERN.fullmatch(id):
+            raise PluginError(f"id {id!r} does not match ^[a-z][a-z0-9-]{{1,31}}$")
+        if id in RESERVED_IDS:
+            raise PluginError(f"id {id!r} is a reserved built-in")
+        if not title or len(title) > 40:
+            raise PluginError(f"title must be 1-40 characters, got {len(title)}")
+        if not callable(factory):
+            raise PluginError(f"factory must be callable, got {type(factory).__name__}")
+        self._stage("console_views", id, ConsoleViewEntry(id, title, factory, self.plugin))
+
+    def config_section(
+        self,
+        name: str,
+        schema: dict[str, Any],
+        defaults: dict[str, Any] | None = None,
+    ) -> None:
+        if not ID_PATTERN.fullmatch(name):
+            raise PluginError(f"name {name!r} does not match ^[a-z][a-z0-9-]{{1,31}}$")
+        if not isinstance(schema, dict) or not isinstance(defaults if defaults is not None else {}, dict):
+            raise PluginError("schema and defaults must be dicts")
+        self._stage("config_sections", name, ConfigSectionEntry(name, schema, defaults or {}, self.plugin))
 
 
 def discover() -> Iterable[Any]:

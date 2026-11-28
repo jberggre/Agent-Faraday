@@ -283,7 +283,8 @@ def test_task8_plugins_and_settings_routes_are_owner_gated(tmp_path: Path):
     (source / "SKILL.md").write_text("# Sample\n", encoding="utf-8")
     try:
         status, payload = request(socket_path, "/v1/workbench/settings", token)
-        assert status == 200 and payload["values"]["worker.max_gpu_c"] == 78
+        original_ceiling = config_mod.get(config_mod.load(), "worker", "max_gpu_c")
+        assert status == 200 and payload["values"]["worker.max_gpu_c"] == original_ceiling
         assert payload["confirm"] == "APPLY SETTINGS"
         status, payload = request(
             socket_path, "/v1/workbench/settings/revisions", token
@@ -364,7 +365,7 @@ def test_task8_plugins_and_settings_routes_are_owner_gated(tmp_path: Path):
             "POST",
             {"revision": revision_id, "confirm": "REVERT SETTINGS"},
         )
-        assert status == 200 and payload["values"]["worker.max_gpu_c"] == 78
+        assert status == 200 and payload["values"]["worker.max_gpu_c"] == original_ceiling
     finally:
         server.shutdown()
         server.server_close()

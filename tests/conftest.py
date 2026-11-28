@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 @pytest.fixture(autouse=True)
-def _isolated_faraday_env(monkeypatch, tmp_path):
+def _isolated_faraday_env(monkeypatch, tmp_path, request):
     """Keep a developer shell or hub unit out of the suite.
 
     Several modules prefer the environment over the cfg they are handed, so an
@@ -40,6 +40,11 @@ def _isolated_faraday_env(monkeypatch, tmp_path):
     # an absent file is the stated hygiene-only mode. Tests that exercise goals
     # point this at their own file.
     monkeypatch.setenv("FARADAY_GOALS_FILE", str(tmp_path / "no-goals.md"))
+    # With no override the data directory falls back to ./data in the checkout, and every test
+    # that logs a console turn or runs a queue tick wrote there (data/autonomy.jsonl). Give each
+    # test its own, unless it is about the default resolution itself.
+    if request.node.get_closest_marker("uses_default_data_dir") is None:
+        monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "faraday-data"))
     # ~/.faraday is machine state: leases, the dashboard socket, checkpoints and
     # the units tree. A test that resolves the real home is a test that can end a
     # live drive or overwrite an owner's declaration.

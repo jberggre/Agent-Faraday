@@ -105,9 +105,16 @@ def test_thresholds_come_from_config():
 def test_shipped_config_matches_soul_pillar_three():
     from faraday_ops import config as config_mod
 
+    import re
+    from pathlib import Path
+
+    # The private SOUL.md names the ceiling; the public one names none, and its config keeps 78.
+    soul = (Path(__file__).resolve().parent.parent / "SOUL.md").read_text(encoding="utf-8")
+    named = re.search(r"exceeds `(\d+)°C`", soul)
+    expected = float(named.group(1)) if named else 78.0
     limits = thermal.limits_from_config(config_mod.load())
-    assert limits.alert_c == 78.0
-    assert limits.abort_c == 78.0
+    assert limits.alert_c == expected
+    assert limits.abort_c == expected
     assert limits.lock_alert_ms == 2000.0
     assert limits.resume_c < limits.alert_c
 
@@ -233,3 +240,131 @@ def test_the_config_does_not_claim_the_watchdog_kills_gpu_jobs():
     text = (Path(__file__).resolve().parent.parent / "config" / "config.yaml").read_text()
     line = next(line for line in text.splitlines() if "throttle_at_c:" in line)
     assert "kill" not in line
+
+
+# -- the close-watch tier: busy but not yet backed off ----------------------
+
+WATCHED = thermal.Limits(alert_c=90.0, abort_c=90.0, resume_c=80.0, watch_c=80.0)
+
+
+def test_a_watch_tier_between_resume_and_the_ceiling_is_valid():
+    assert WATCHED.watch_c == 80.0
+
+
+def test_a_watch_tier_at_or_above_the_ceiling_is_refused():
+    for watch in (90.0, 95.0):
+        try:
+            thermal.Limits(alert_c=90.0, abort_c=90.0, resume_c=80.0, watch_c=watch)
+        except ValueError as exc:
+            assert "watch" in str(exc)
+        else:  # pragma: no cover
+            raise AssertionError(f"watch {watch} should be refused")
+
+
+def test_a_watch_tier_below_the_resume_point_is_refused():
+    try:
+        thermal.Limits(alert_c=90.0, abort_c=90.0, resume_c=80.0, watch_c=75.0)
+    except ValueError as exc:
+        assert "watch" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("watch below resume should be refused")
+
+
+def test_watching_is_true_from_the_watch_point_up_for_either_temperature():
+    assert thermal.watching([reading("gpu_temp_c", 80.0)], WATCHED)
+    assert thermal.watching([reading("cpu_temp_c", 85.5)], WATCHED)
+    assert not thermal.watching([reading("gpu_temp_c", 79.9)], WATCHED)
+
+
+def test_watching_ignores_unmeasured_readings_and_other_units():
+    assert not thermal.watching([reading("gpu_temp_c", None)], WATCHED)
+    assert not thermal.watching([reading("disk_used_pct", 85.0, "%")], WATCHED)
+    assert not thermal.watching([reading("gpu_temp_c", 85.0)], thermal.Limits(alert_c=90.0, abort_c=90.0, resume_c=80.0))
+
+
+def test_the_poll_interval_shortens_while_watching():
+    hot, cool = [reading("gpu_temp_c", 84.0)], [reading("gpu_temp_c", 60.0)]
+    assert thermal.next_interval(hot, WATCHED, base_s=15.0, fast_s=5.0) == 5.0
+    assert thermal.next_interval(cool, WATCHED, base_s=15.0, fast_s=5.0) == 15.0
+    assert thermal.next_interval(hot, WATCHED, base_s=3.0, fast_s=5.0) == 3.0  # never slower than asked
+
+
+def test_limits_from_config_reads_the_watch_point():
+    limits = thermal.limits_from_config(
+        {"thermal": {"throttle_at_c": 90, "alert_at_c": 90, "resume_at_c": 80, "watch_at_c": 80}}
+    )
+    assert limits.watch_c == 80.0 and limits.abort_c == 90.0 and limits.resume_c == 80.0
+    assert thermal.limits_from_config({"thermal": {}}).watch_c is None
+
+
+def test_the_repos_config_has_one_ceiling_everywhere():
+    """Whatever the number, every file that names the abort ceiling names the same one."""
+    from faraday_ops import config as config_mod
+    from faraday_ops import gpu
+
+    cfg = config_mod.load()
+    assert gpu.limits(cfg)["abort_c"] == thermal.limits_from_config(cfg).abort_c
+    assert float(config_mod.get(cfg, "worker", "max_gpu_c", default=thermal.limits_from_config(cfg).abort_c)) == (
+        thermal.limits_from_config(cfg).abort_c
+    )
+
+
+def test_a_reading_in_the_watch_band_is_logged_not_alerted_or_aborted(tmp_path, caplog):
+    from daemons import thermal_watchdog
+
+    cfg = {"storage": {"sqlite_path": str(tmp_path / "knowledge.db")}}
+    sent: list[str] = []
+
+    class Notifier:
+        def send(self, message):
+            sent.append(message)
+
+    aborted: list[float] = []
+    with caplog.at_level("INFO"):
+        events = thermal_watchdog.tick(
+            cfg,
+            notifier=Notifier(),
+            limits=WATCHED,
+            readings_fn=lambda _cfg: [reading("gpu_temp_c", 85.0), reading("cpu_temp_c", 82.0)],
+            abort_fn=lambda _cfg, r: aborted.append(r.value) or {"ok": True},
+        )
+    assert events == [] and sent == [] and aborted == []
+    assert "WATCH" in caplog.text and "85" in caplog.text
+
+
+def test_the_tick_records_whether_the_card_is_being_watched(tmp_path):
+    """The poll loop reads this to choose its next interval."""
+    from daemons import thermal_watchdog
+
+    cfg = {"storage": {"sqlite_path": str(tmp_path / "knowledge.db")}}
+
+    def run(value: float) -> dict:
+        thermal_watchdog.tick(cfg, notifier=None, limits=WATCHED, readings_fn=lambda _c: [reading("gpu_temp_c", value)], abort_fn=None)
+        return thermal_watchdog.load_state(thermal_watchdog._state_path(cfg))
+
+    assert run(84.0)["watching"] is True
+    assert run(60.0)["watching"] is False
+
+
+def test_the_poll_loop_sleeps_less_while_watching(tmp_path, monkeypatch):
+    from daemons import thermal_watchdog
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "storage: {sqlite_path: %s}\nthermal: {throttle_at_c: 90, alert_at_c: 90, resume_at_c: 80, watch_at_c: 80}\n"
+        % (tmp_path / "k.db"),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    temps = iter([84.0, 60.0])
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(thermal_watchdog.time, "sleep", fake_sleep)
+    monkeypatch.setattr(thermal_watchdog, "read_sensors", lambda _cfg: [reading("gpu_temp_c", next(temps))])
+    code = thermal_watchdog.main(["--config", str(cfg_path), "--dry-run", "--interval", "15"])
+    assert code == 0 and sleeps == [thermal_watchdog.WATCH_INTERVAL_S, 15.0]

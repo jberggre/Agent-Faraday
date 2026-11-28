@@ -46,6 +46,7 @@ from faraday_ops import state as state_mod
 from faraday_ops.notify import Notifier, NotifyError, TelegramNotifier
 
 DEFAULT_INTERVAL_S = 15.0
+WATCH_INTERVAL_S = 5.0  # the poll interval while a temperature is at or above the watch point
 LOG_NAME = "watchdog.log"
 STATE_NAME = "thermal_state.json"
 
@@ -118,6 +119,20 @@ def tick(
         return []
 
     events, new_state = thermal.evaluate(readings, active_limits, state)
+    if thermal.watching(readings, active_limits):
+        # Between the watch point and the ceiling: no alert and no pause, but never silent.
+        warm = ", ".join(
+            f"{r.name} {r.value:.0f}C"
+            for r in readings
+            if r.name in ("cpu_temp_c", "gpu_temp_c") and r.measured and r.value is not None
+        )
+        logger.warning(
+            "WATCH: %s (watch point %.0fC, ceiling %.0fC); sampling every %.0fs",
+            warm,
+            active_limits.watch_c,
+            active_limits.abort_c,
+            WATCH_INTERVAL_S,
+        )
     gpu = next(
         (r for r in readings if r.name == "gpu_temp_c" and r.measured), None
     )
@@ -169,6 +184,7 @@ def tick(
             current if current is not None else 0.0,
             active_limits.resume_c,
         )
+    new_state["watching"] = thermal.watching(readings, active_limits)
     for event in events:
         message = thermal.format_event(event)
         if event["kind"].endswith("_alert"):
@@ -280,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while True:
             once()
-            time.sleep(max(1.0, args.interval))
+            watching = bool(load_state(_state_path(cfg)).get("watching"))
+            time.sleep(max(1.0, min(args.interval, WATCH_INTERVAL_S) if watching else args.interval))
     except KeyboardInterrupt:
         logger.info("watchdog stopped")
         return 0

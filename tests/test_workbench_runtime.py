@@ -1168,3 +1168,79 @@ def test_shell_run_network_skipped_then_approved_on_retry(tmp_path: Path) -> Non
     assert "declined" not in last_tool.lower(), (
         f"expected the retry to succeed, but got: {last_tool}"
     )
+
+
+# -- a transient model outage must not end a long run -------------------------
+
+
+class OutageThenReply:
+    """Raises ModelUnavailable `outages` times, then answers; counts every call."""
+
+    def __init__(self, outages: int, error: Exception | None = None) -> None:
+        self.outages = outages
+        self.error = error
+        self.calls = 0
+
+    def chat(self, _messages, _tools, *, on_delta=None, should_cancel=None):
+        del should_cancel
+        self.calls += 1
+        if self.calls <= self.outages:
+            from faraday_ops.workbench.model import ModelUnavailable
+
+            raise self.error or ModelUnavailable("the local model is unreachable: timed out")
+        if on_delta:
+            on_delta("done")
+        return ModelReply(text="done")
+
+
+def _retry_cfg(delays) -> dict:
+    return {"workbench": {"runtime": {"model_retry_s": delays}}}
+
+
+def test_a_transient_model_outage_is_retried_and_the_run_completes(tmp_path: Path) -> None:
+    model = OutageThenReply(outages=1)
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [], model=model, cfg=_retry_cfg([0, 0])
+    )
+    started = runtime.start(RunRequest("say done", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert payload["run"]["status"] == "succeeded"
+    retries = [e for e in payload["events"] if e["kind"] == "run.model_retry"]
+    assert len(retries) == 1 and retries[0]["data"]["attempt"] == 1
+    assert model.calls == 2
+
+
+def test_a_persistent_outage_fails_after_every_attempt_and_says_so(tmp_path: Path) -> None:
+    model = OutageThenReply(outages=99)
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [], model=model, cfg=_retry_cfg([0, 0])
+    )
+    started = runtime.start(RunRequest("say done", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert payload["run"]["status"] == "failed"
+    assert "after 3 attempts" in payload["run"]["reason"]
+    assert model.calls == 3
+
+
+def test_a_model_error_that_is_not_an_outage_is_not_retried(tmp_path: Path) -> None:
+    model = OutageThenReply(outages=99, error=ModelError("bad request"))
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [], model=model, cfg=_retry_cfg([0, 0])
+    )
+    started = runtime.start(RunRequest("say done", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert payload["run"]["status"] == "failed" and model.calls == 1
+
+
+def test_cancelling_during_the_retry_wait_stops_the_run_promptly(tmp_path: Path) -> None:
+    model = OutageThenReply(outages=99)
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [], model=model, cfg=_retry_cfg([60])
+    )
+    started = runtime.start(RunRequest("say done", str(workspace)))
+    deadline = time.monotonic() + 5
+    while model.calls < 1 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    runtime.cancel(started["run_id"])
+    payload = wait_for(runtime, started["run_id"], {"cancelled", "failed", "succeeded"}, timeout=5.0)
+    assert payload["run"]["status"] == "cancelled"

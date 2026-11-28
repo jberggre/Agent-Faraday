@@ -18,6 +18,9 @@ import pytest
 from faraday_ops import self_build
 from faraday_ops.workbench import sandbox as workbench_sandbox
 
+# These tests exercise the default data directory, so the suite-wide per-test one is not applied.
+pytestmark = pytest.mark.uses_default_data_dir
+
 REPO = Path(__file__).resolve().parent.parent
 
 GOOD_DIFF = """diff --git a/tests/new_test.py b/tests/new_test.py

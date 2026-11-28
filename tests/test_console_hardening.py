@@ -9,6 +9,11 @@ from typing import Any
 
 from faraday_ops import compact, offload, repl, session
 
+import pytest
+
+# These tests exercise the default data directory, so the suite-wide per-test one is not applied.
+pytestmark = pytest.mark.uses_default_data_dir
+
 # --------------------------------------------------------------------------
 # C4: compaction never ships the transcript to cloud or a writer by default
 # --------------------------------------------------------------------------

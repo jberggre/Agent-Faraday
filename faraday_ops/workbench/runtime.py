@@ -36,7 +36,7 @@ from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import sandbox as sandbox_mod
 from . import toolrepair
-from .model import ModelCancelled, ModelError, ModelReply, build_model
+from .model import ModelCancelled, ModelError, ModelReply, ModelUnavailable, build_model
 from .store import StoreError, WorkbenchStore, _now
 from .tools import ToolContext, ToolPreview, ToolRegistry, ToolResult, vision_enabled
 
@@ -914,15 +914,14 @@ class AgentRuntime:
                 self._mood(control, "thinking")
                 vision = vision_enabled(self.cfg, request.agent)
                 try:
-                    reply = control.model.chat(
+                    reply = self._chat_with_retry(
+                        control,
                         messages,
                         [
                             d
                             for d in registry.tool_definitions()
                             if vision or d["function"]["name"] != "fs_view_image"
                         ],
-                        on_delta=lambda text: self._delta(control, text),
-                        should_cancel=control.cancel.is_set,
                     )
                 except ModelCancelled:
                     if self._stop_for_budget(control):
@@ -1592,6 +1591,44 @@ class AgentRuntime:
         except Exception:  # noqa: BLE001 - a failed wrap-up must not hide the original reason
             return ""
         return (reply.text or "").strip()
+
+    def _model_retry_delays(self) -> list[float]:
+        """Seconds to wait before each retry of a model call that found no model (2 retries by default)."""
+        raw = config_mod.get(self.cfg, "workbench", "runtime", "model_retry_s", default=None)
+        if raw is None:
+            return [2.0, 8.0]
+        try:
+            return [max(0.0, float(x)) for x in raw]
+        except (TypeError, ValueError):
+            return [2.0, 8.0]
+
+    def _chat_with_retry(self, control: Any, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ModelReply:
+        """One model call; an unreachable model (a timeout, a busy endpoint) is retried before the run fails.
+
+        A long investigation must not end because one call timed out while another job held the
+        model. Only ModelUnavailable is retried: an error the provider returned about the request is not.
+        """
+        delays = self._model_retry_delays()
+        attempts = len(delays) + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return control.model.chat(
+                    messages,
+                    tools,
+                    on_delta=lambda text: self._delta(control, text),
+                    should_cancel=control.cancel.is_set,
+                )
+            except ModelUnavailable as exc:
+                if attempt == attempts:
+                    raise ModelUnavailable(f"{exc} (after {attempts} attempts)") from exc
+                self.bus.publish(
+                    control.run_id,
+                    "run.model_retry",
+                    {"attempt": attempt, "of": attempts, "wait_s": delays[attempt - 1], "error": str(exc)[:300]},
+                )
+                if control.cancel.wait(delays[attempt - 1]):
+                    raise ModelCancelled("run cancelled while waiting to retry the model") from exc
+        raise ModelError("unreachable")  # pragma: no cover - the loop always returns or raises
 
     def _finish(
         self, control: _Control, status: str, reason: str, *, text: str = ""

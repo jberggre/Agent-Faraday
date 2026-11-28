@@ -123,6 +123,19 @@ def validate_preferences(value: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _pid_alive(pid: int | None) -> bool:
+    """True when `pid` names a running process (a missing pid is not alive)."""
+    if not pid or pid < 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # it exists; it is just not ours to signal
+    return True
+
+
 class WorkbenchStore:
     def __init__(self, path: str | os.PathLike[str] | None = None) -> None:
         self.path = Path(path).expanduser() if path else paths.workbench_db()
@@ -305,16 +318,29 @@ class WorkbenchStore:
         return defaults
 
     def reconcile_orphans(self, owner_pid: int) -> int:
-        """Fail runs that no live process owns and expire their approvals."""
+        """Fail runs that no live process owns and expire their approvals.
+
+        "Owns" means the recorded `owner_pid` is a process that still exists. Another live
+        process (a second `faraday run`, the console, the dashboard) shares this database
+        and its runs are left alone; failing them on every start-up killed concurrent runs.
+        """
         live = ("queued", "running", "awaiting_approval")
         with self.transaction() as connection:
-            connection.execute(
-                "UPDATE approvals SET status = 'expired' WHERE status = 'pending' AND run_id IN "
-                "(SELECT id FROM runs WHERE status IN (?, ?, ?) AND owner_pid IS NOT ?)",
+            rows = connection.execute(
+                "SELECT id, owner_pid FROM runs WHERE status IN (?, ?, ?) AND owner_pid IS NOT ?",
                 (*live, owner_pid),
+            ).fetchall()
+            dead = [row["id"] for row in rows if not _pid_alive(row["owner_pid"])]
+            if not dead:
+                return 0
+            marks = ",".join("?" for _ in dead)
+            connection.execute(
+                f"UPDATE approvals SET status = 'expired' WHERE status = 'pending' AND run_id IN ({marks})",
+                dead,
             )
             changed = connection.execute(
-                "UPDATE runs SET status = 'failed', updated_at = ? WHERE status IN (?, ?, ?) AND owner_pid IS NOT ?",
-                (_now(), *live, owner_pid),
+                f"UPDATE runs SET status = 'failed', updated_at = ?, "
+                f"reason = CASE WHEN reason = '' THEN ? ELSE reason END WHERE id IN ({marks})",
+                (_now(), "the process that owned this run exited before it finished", *dead),
             ).rowcount
         return int(changed or 0)
