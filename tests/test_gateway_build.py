@@ -122,3 +122,42 @@ def test_a_failed_worktree_tells_the_owner(cfg: dict, tmp_path: Path):
     sent = Replies()
     gateway_build.start_build(cfg, text="x", chat_id=1, send=sent, repo=tmp_path / "not-a-repo", run=lambda *a: {}, background=False)
     assert "Nothing was changed" in sent.sent[-1][1]
+
+
+def test_an_owner_only_request_in_between_withdraws_the_offer(cfg: dict):
+    sent, started = Replies(), Started()
+    chat = lambda c, p: {"ok": True, "text": "fine"}  # noqa: E731
+    gateway.handle_update(cfg, update(1, "build me a thing"), send=sent, ask=chat, build=started)
+    gateway.handle_update(cfg, update(2, "please delete the old backups"), send=sent, ask=chat, build=started)
+    gateway.handle_update(cfg, update(3, "yes"), send=sent, ask=chat, build=started)
+    assert not started.calls
+
+
+def test_a_sender_who_is_not_an_owner_gets_no_build_offer(cfg: dict):
+    sent, started = Replies(), Started()
+    asked: list[str] = []
+    chat = lambda c, p: asked.append(p) or {"ok": True, "text": "plain reply"}  # noqa: E731
+    out = gateway.handle_update(cfg, update(1, "build me a thing", sender=99), send=sent, ask=chat, build=started)
+    assert out["action"] == "replied" and "pending_build" not in gateway.load_session(cfg, 7)
+    gateway.handle_update(cfg, update(2, "yes", sender=99), send=sent, ask=chat, build=started)
+    assert not started.calls
+
+
+def test_a_thread_that_cannot_start_does_not_block_later_builds(cfg: dict, tmp_path: Path, monkeypatch):
+    class Broken:
+        def __init__(self, *a, **k) -> None: ...
+        def start(self) -> None:
+            raise RuntimeError("no threads left")
+
+    monkeypatch.setattr(gateway_build.threading, "Thread", Broken)
+    with pytest.raises(RuntimeError):
+        gateway_build.start_build(cfg, text="x", chat_id=1, send=Replies(), repo=tmp_path, run=lambda *a: {})
+    assert "build" not in gateway_build._ACTIVE
+
+
+def test_two_builds_in_the_same_second_get_different_branches(cfg: dict, tmp_path: Path):
+    repo, sent = _repo(tmp_path), Replies()
+    same = datetime(2026, 1, 1, tzinfo=UTC)
+    gateway_build.start_build(cfg, text="a", chat_id=1, send=sent, repo=repo, run=lambda c, t, p: {"ok": True, "text": "one"}, background=False, now=same)
+    gateway_build.start_build(cfg, text="b", chat_id=1, send=sent, repo=repo, run=lambda c, t, p: {"ok": True, "text": "two"}, background=False, now=same.replace(microsecond=5))
+    assert len({m for _, m in sent.sent if "Branch tg-build/" in m}) == 2

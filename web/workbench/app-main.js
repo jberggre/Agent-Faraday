@@ -1,4 +1,5 @@
 import { WorkbenchApi } from "./api.js";
+import { revertTurnFlow } from "./components/revert.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
 import {
   applyRunEvent,
@@ -34,6 +35,10 @@ const state = {
   status: null,
   setup: null,
   quotas: null,
+  newTemplate: "",
+  sideTab: "changes",
+  preview: null,
+  previewRequest: 0,
   errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
   routeChoicesByProject: {},
@@ -174,6 +179,35 @@ async function loadSetup() {
   render();
 }
 
+async function revertTurn(runId) {
+  if (!runId) return;
+  const outcome = await revertTurnFlow({ api, runId, confirm: globalThis.confirm?.bind(globalThis), describe: requestError });
+  const turn = Object.values(state.turnsByProject).flat().find((item) => item && (item.runId === runId || item.id === runId));
+  if (turn && outcome.reverted) turn.reverted = true;
+  if (outcome.message) state.errors.chat = outcome.message;
+  render();
+}
+
+async function loadPreview() {
+  const project = String(state.route.project || "");
+  const request = ++state.previewRequest;
+  if (!project) {
+    state.preview = null;
+    render();
+    return;
+  }
+  let next;
+  try {
+    next = await api.get("/workbench/preview", { project });
+  } catch (error) {
+    next = { error: `The preview is unavailable: ${requestError(error)}` };
+  }
+  // A slower answer for an earlier project or an earlier click must not replace the current one.
+  if (request !== state.previewRequest || project !== String(state.route.project || "")) return;
+  state.preview = next;
+  render();
+}
+
 async function loadQuotas() {
   try {
     const payload = await api.get("/workbench/quotas");
@@ -260,6 +294,7 @@ function syncActiveRunState(active, payload) {
   closeBuildRun();
   void loadSetup();
   void loadQuotas();
+  if (state.sideTab === "preview") void loadPreview();
   render();
   return true;
 }
@@ -713,12 +748,13 @@ root?.addEventListener("submit", async (event) => {
   state.errors.create = "";
   render();
   try {
-    const payload = await api.post("/workbench/projects/create", { name });
+    const payload = await api.post("/workbench/projects/create", state.newTemplate ? { name, template: state.newTemplate } : { name });
     if (!Array.isArray(payload.projects)) throw new Error("Faraday could not read the new project details.");
     const path = String(payload.created?.path ?? "");
     if (!path) throw new Error("Faraday could not read the new project details.");
     state.projects = payload.projects;
     state.newName = "";
+    state.newTemplate = "";
     closeBuildRunForProject(path);
     state.route = { tab: "build", project: path };
     state.lastProject = path;
@@ -737,10 +773,31 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-tab], [data-project-path]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.action === "build-approve") {
     void decideBuildApproval(target.dataset.runId || "", target.dataset.approvalId || "", target.dataset.approved === "true");
+    return;
+  }
+  if (target.dataset.action === "pick-template") {
+    const input = root.querySelector("#new-project-name");
+    if (input) state.newName = String(input.value ?? "");
+    state.newTemplate = String(target.dataset.template || "");
+    render();
+    return;
+  }
+  if (target.dataset.action === "side-tab") {
+    state.sideTab = target.dataset.side === "preview" ? "preview" : "changes";
+    if (state.sideTab === "preview") void loadPreview();
+    render();
+    return;
+  }
+  if (target.dataset.action === "refresh-preview") {
+    void loadPreview();
+    return;
+  }
+  if (target.dataset.action === "revert-turn") {
+    void revertTurn(target.dataset.runId || "");
     return;
   }
   if (target.dataset.action === "copy-code") {

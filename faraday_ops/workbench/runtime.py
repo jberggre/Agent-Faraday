@@ -36,7 +36,7 @@ from .. import seats
 from .. import sprint as sprint_mod
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
-from .checkpoint import CheckpointStore
+from .checkpoint import CheckpointError, CheckpointStore
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import failure as failure_mod
@@ -980,6 +980,44 @@ class AgentRuntime:
                 subscription.close()
 
         return generator()
+
+    def rollback_preview(self, run_id: str) -> dict[str, Any]:
+        """What reverting this run would touch: its recorded steps and the files still to restore."""
+        row, store = self._rollback_target(run_id)
+        steps = store.steps(run_id)
+        pending = [step for step in steps if not step.get("restored")]
+        files = sorted({path for step in pending for path in step["paths"]})
+        return {
+            "ok": True,
+            "run_id": run_id,
+            "workspace": str(row.get("workspace") or ""),
+            "can_revert": bool(files),
+            "files": files,
+            "steps": len(pending),
+        }
+
+    def rollback(self, run_id: str, *, force: bool = False) -> dict[str, Any]:
+        """Undo this run's file writes. Files the owner changed since are refused unless `force`."""
+        row, store = self._rollback_target(run_id)
+        try:
+            result = store.restore(run_id, Path(str(row["workspace"])), force=bool(force))
+        except CheckpointError as exc:
+            raise WorkbenchError(409, "rollback_refused", str(exc)) from exc
+        return {"ok": True, "run_id": run_id, "forced": bool(force), **result}
+
+    def _rollback_target(self, run_id: str) -> tuple[dict[str, Any], CheckpointStore]:
+        row = self.store.run(run_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        if self._checkpoint_store is None:
+            raise WorkbenchError(409, "rollback_off", "checkpoints are turned off in the configuration")
+        with self._lock:
+            running = run_id in self._controls
+        if running:
+            raise WorkbenchError(409, "run_active", "stop this run before reverting it")
+        if not row.get("workspace"):
+            raise WorkbenchError(409, "no_workspace", "this run has no recorded folder")
+        return row, self._checkpoint_store
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         row = self.store.run(run_id)

@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- The App has its own stylesheet: a project sidebar, a centred conversation, a rounded composer and a changes and preview panel. Finished answers render fenced code (with a Copy button), inline code and bold; everything is escaped first.
+- Revert this turn: a finished run's files are put back through the existing checkpoints, after a confirmation and a second one before any file changed since is overwritten (`GET` and `POST /v1/workbench/runs/<id>/rollback`).
+- A Preview tab: the project's static page with its local files inlined, shown in a script-only sandboxed frame that cannot reach the App; nothing outside the project is read (`GET /v1/workbench/preview`).
+- Starter templates for new projects: website, web app and Python automation.
+- A read-only `/v1/workbench/quotas` route and a header strip showing measured computer time, hosted spend and helper pools.
+- A Telegram build request is offered back to the owner and only an explicit yes starts it, sandboxed, in a separate git worktree on its own branch; nothing is committed, merged or pushed.
 - A route selector in the Build chat (Auto, Deep think, Fast, Private) backed by a `seats:` config block. Private runs use a loopback model only, lose the network and delegate tools, and lock their session. Each reply shows which model answered.
 - Quota (429) and gateway (502 to 504) errors move on to the next model; other client errors do not.
 - Reasoning (`<think>`) blocks are stripped from saved transcripts, streamed text and cross-provider history; Anthropic history merges adjacent same-role messages.

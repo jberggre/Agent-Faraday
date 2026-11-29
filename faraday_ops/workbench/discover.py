@@ -240,7 +240,58 @@ def git_init(path: Path) -> bool:
     return result.returncode == 0
 
 
-def create_project(root: Path, name: Any) -> dict[str, Any]:
+TEMPLATES: dict[str, dict[str, str]] = {
+    "website": {
+        "index.html": (
+            '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            "<title>{title}</title>\n"
+            '<link rel="stylesheet" href="style.css">\n</head>\n<body>\n'
+            "<main>\n<h1>{title}</h1>\n<p>This page is ready for Faraday to build on.</p>\n</main>\n</body>\n</html>\n"
+        ),
+        "style.css": (
+            "body { font-family: system-ui, sans-serif; margin: 0; display: grid; place-items: center; "
+            "min-height: 100vh; background: #f6f7f9; color: #1c2230; }\nmain { max-width: 40rem; padding: 2rem; }\n"
+        ),
+        "README.md": "# {title}\n\nA small website. Open `index.html` to see it.\n",
+    },
+    "webapp": {
+        "index.html": (
+            '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            "<title>{title}</title>\n"
+            '<link rel="stylesheet" href="style.css">\n</head>\n<body>\n'
+            '<main id="app"></main>\n<script src="app.js"></script>\n</body>\n</html>\n'
+        ),
+        "style.css": "body { font-family: system-ui, sans-serif; margin: 2rem; }\n",
+        "app.js": (
+            'document.getElementById("app").innerHTML = "<h1>" + document.title + "</h1><p>Your app starts here.</p>";\n'
+        ),
+        "README.md": "# {title}\n\nA small web app in plain HTML, CSS and JavaScript. Open `index.html`.\n",
+    },
+    "python": {
+        "main.py": 'def main() -> None:\n    print("Hello from " + {title_literal})\n\n\nif __name__ == "__main__":\n    main()\n',
+        "README.md": "# {title}\n\nA small Python program. Run it with `python3 main.py`.\n",
+    },
+}
+
+
+def _seed_template(target: Path, template: str, title: str) -> None:
+    """Write the template's fixed files into the new, empty folder; the name is escaped for each file type."""
+    import html
+
+    plain = " ".join(title.split())
+    for name, text in TEMPLATES[template].items():
+        if name.endswith(".html"):
+            body = text.replace("{title}", html.escape(plain, quote=True))
+        elif name.endswith(".py"):
+            body = text.replace("{title_literal}", repr(plain))
+        else:
+            body = text.replace("{title}", plain)
+        (target / name).write_text(body, encoding="utf-8")
+
+
+def create_project(root: Path, name: Any, template: Any = None) -> dict[str, Any]:
     if not isinstance(name, str):
         raise WorkbenchError(400, "invalid_project_name", "name must be a string")
     slug = slugify(name)
@@ -248,6 +299,8 @@ def create_project(root: Path, name: Any) -> dict[str, Any]:
         raise WorkbenchError(
             400, "invalid_project_name", "name must contain letters or digits"
         )
+    if template not in (None, "") and template not in TEMPLATES:
+        raise WorkbenchError(400, "invalid_template", f"template must be one of {', '.join(TEMPLATES)}")
     base = Path(root).resolve()
     target = base / slug
     resolved = target.resolve()
@@ -271,4 +324,9 @@ def create_project(root: Path, name: Any) -> dict[str, Any]:
             raise WorkbenchError(
                 409, "project_exists", "a project already exists at that path"
             ) from exc
-    return {"path": str(target), "name": name, "git": git_init(target)}
+    result: dict[str, Any] = {"path": str(target), "name": name}
+    if template:
+        _seed_template(target, str(template), name.strip())
+        result["template"] = str(template)
+    result["git"] = git_init(target)
+    return result

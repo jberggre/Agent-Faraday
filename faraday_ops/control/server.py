@@ -59,6 +59,7 @@ READ_ROUTES = {
     "/v1/workbench/projects/discover",
     "/v1/workbench/setup",
     "/v1/workbench/quotas",
+    "/v1/workbench/preview",
     "/v1/workbench/agents",
     "/v1/workbench/mcp",
     "/v1/workbench/plugins",
@@ -434,6 +435,10 @@ class ControlHandler(BaseHTTPRequestHandler):
         if path == "/v1/workbench/setup":
             self._workbench_call(self.server.workbench.setup)
             return
+        if path == "/v1/workbench/preview":
+            project = (query.get("project") or [""])[0]
+            self._workbench_call(lambda: self.server.workbench.preview(project))
+            return
         if path == "/v1/workbench/quotas":
             self._workbench_call(self.server.workbench.quotas)
             return
@@ -605,6 +610,13 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path.startswith("/v1/workbench/runs/"):
             rest = path[len("/v1/workbench/runs/") :]
+            if rest.endswith("/rollback"):
+                run_id = rest[: -len("/rollback")].strip("/")
+                if not run_id or "/" in run_id:
+                    self._json(404, {"ok": False, "error": f"unknown route {path}"})
+                    return
+                self._workbench_call(lambda: self.server.workbench.rollback_preview(run_id))
+                return
             if rest.endswith("/events"):
                 run_id = rest[: -len("/events")].strip("/")
                 if not run_id or "/" in run_id:
@@ -781,6 +793,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 pieces = rest.split("/")
                 if len(pieces) == 2 and pieces[1] == "cancel":
                     payload = self.server.workbench.cancel(pieces[0])
+                elif len(pieces) == 2 and pieces[1] == "rollback":
+                    payload = self.server.workbench.rollback(pieces[0], force=body.get("force") is True)
                 elif len(pieces) == 3 and pieces[1] == "approvals":
                     payload = self.server.workbench.approve(
                         pieces[0], pieces[2], body.get("approved")
@@ -831,7 +845,7 @@ class ControlHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _workbench_mutation(path: str) -> bool:
         if path.startswith("/v1/workbench/runs/"):
-            return path.endswith("/cancel") or "/approvals/" in path
+            return path.endswith(("/cancel", "/rollback")) or "/approvals/" in path
         if path.startswith("/v1/workbench/conversations/"):
             return path.endswith(("/rename", "/trash"))
         if path.startswith("/v1/workbench/automations/"):

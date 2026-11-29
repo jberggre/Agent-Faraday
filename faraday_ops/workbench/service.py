@@ -18,6 +18,7 @@ from .. import offload
 from .. import quota_pools
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
+from . import preview as preview_mod
 from .automations import AutomationService
 from .conversations import ConversationError, ConversationIndex
 from .customization import CustomizationService
@@ -239,6 +240,16 @@ class WorkbenchService:
             )
         return {"ok": True, "steps": steps, "needs": needs}
 
+    def preview(self, project: str) -> dict[str, Any]:
+        """The project's static page with its local files inlined; the project must be an approved folder."""
+        if self.workspace_service is None:
+            raise WorkbenchError(409, "no_workspaces", "no project folders are configured")
+        try:
+            path = self.workspace_service.resolve(project)
+        except WorkspaceError as exc:
+            raise WorkbenchError(400, "bad_project", str(exc)) from exc
+        return preview_mod.build(path)
+
     def quotas(self) -> dict[str, Any]:
         """What is left to spend: local GPU minutes, the helper pools, and hosted spend this month."""
         day = budget_mod.local_day(self.cfg)
@@ -369,6 +380,12 @@ class WorkbenchService:
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         return self.runtime.cancel(run_id)
+
+    def rollback_preview(self, run_id: str) -> dict[str, Any]:
+        return self.runtime.rollback_preview(run_id)
+
+    def rollback(self, run_id: str, force: bool = False) -> dict[str, Any]:
+        return self.runtime.rollback(run_id, force=force)
 
     def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
         return self.runtime.approve(run_id, approval_id, approved, remember=True)
@@ -515,7 +532,7 @@ class WorkbenchService:
                 400, "workspace_not_allowed", "no workspace roots are configured"
             )
         created = discover_mod.create_project(
-            home or roots[0], body.get("name")
+            home or roots[0], body.get("name"), body.get("template")
         )
         self.store.add_project(created["path"], created["name"])
         return {**self.projects(), "created": created}

@@ -589,7 +589,7 @@ test("turnFromRun replays a failed run with its plain-words reason", () => {
 
 test("the app shell grid gives the error line its own row", async () => {
   const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../workbench.css", import.meta.url), "utf8");
+  const css = await readFile(new URL("../app.css", import.meta.url), "utf8");
   const rule = css.split("\n").find((line) => line.startsWith(".fa-app-shell {"));
   assert.match(rule, /grid-template-rows:\s*auto auto auto 1fr/, "four children need four rows");
   // A hidden element is not a grid item, so without explicit rows the body slides into the

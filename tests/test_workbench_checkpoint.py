@@ -686,3 +686,12 @@ def test_a_checkpoint_is_bound_to_the_workspace_it_was_taken_in(tmp_path: Path) 
         store.restore("r", other)
     assert (other / "a.txt").read_text() == "v-other\n"
     assert store.restore("r", ws)["restored"] == ["a.txt"]
+
+
+def test_a_restore_path_is_the_resolved_one_so_it_cannot_be_swapped_after_the_check(tmp_path):
+    from faraday_ops.workbench.checkpoint import _safe_relative
+
+    workspace = (tmp_path / "ws").resolve()
+    (workspace / "real").mkdir(parents=True)
+    (workspace / "alias").symlink_to(workspace / "real")
+    assert _safe_relative(workspace, "alias/f.txt") == workspace / "real" / "f.txt"

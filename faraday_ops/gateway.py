@@ -651,6 +651,31 @@ def handle_update(
             send, chat_id, UNSUPPORTED_REPLY, update_id=update_id, action="unsupported", at=at
         )
 
+    session = load_session(cfg, chat_id)
+    when = now or datetime.now(UTC)
+    is_owner = sender in owner_ids(cfg)
+    pending = gateway_build.pending_build(session, when) if is_owner else None
+    answer = gateway_build.answer_kind(text)
+    if "pending_build" in session and not (pending and answer):
+        session.pop("pending_build", None)  # any other message, owner-only requests included, withdraws an offer
+        save_session(cfg, session)
+    if pending and answer:
+        session.pop("pending_build", None)
+        if answer == "yes":
+            started = (build or gateway_build.start_build)(cfg, text=str(pending["text"]), chat_id=chat_id, send=send)
+            reply = (
+                "Starting it now in a separate copy. I will message you the branch and result when it ends."
+                if started
+                else "A build is already running; ask again when it has finished."
+            )
+        else:
+            started, reply = False, "Cancelled. Nothing was started."
+        session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+        session["messages"].append({"role": "assistant", "text": reply, "at": at})
+        session["updated_at"] = at
+        save_session(cfg, session)
+        return _deliver(send, chat_id, reply, update_id=update_id, action="build" if started else "build_cancelled", at=at)
+
     command = _command(text)
     if command is not None:
         _spool_command(cfg, update, command)
@@ -685,32 +710,10 @@ def handle_update(
             matched=matched,
         )
 
-    session = load_session(cfg, chat_id)
-    when = now or datetime.now(UTC)
-    pending = gateway_build.pending_build(session, when)
-    answer = gateway_build.answer_kind(text)
-    if pending and answer:
-        session.pop("pending_build", None)
-        if answer == "yes":
-            started = (build or gateway_build.start_build)(cfg, text=str(pending["text"]), chat_id=chat_id, send=send)
-            reply = (
-                "Starting it now in a separate copy. I will message you the branch and result when it ends."
-                if started
-                else "A build is already running; ask again when it has finished."
-            )
-        else:
-            started, reply = False, "Cancelled. Nothing was started."
-        session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
-        session["messages"].append({"role": "assistant", "text": reply, "at": at})
-        session["updated_at"] = at
-        save_session(cfg, session)
-        return _deliver(send, chat_id, reply, update_id=update_id, action="build" if started else "build_cancelled", at=at)
-    if "pending_build" in session:
-        session.pop("pending_build", None)  # any other message withdraws an offer
-        save_session(cfg, session)
-    if gateway_build.is_build_request(text):
+    if is_owner and gateway_build.is_build_request(text):
+        session = load_session(cfg, chat_id)
         reply = gateway_build.confirm_reply(text)
-        session["pending_build"] = {"text": text, "at": when.isoformat(), "update_id": update_id}
+        session["pending_build"] = {"text": text, "at": when.isoformat(), "update_id": update_id, "sender": sender}
         session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
         session["messages"].append({"role": "assistant", "text": reply, "at": at})
         session["updated_at"] = at

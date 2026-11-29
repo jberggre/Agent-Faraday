@@ -141,7 +141,7 @@ def start_build(
             return False
         _ACTIVE.add(key)
     repo = repo or Path(str(config_mod.get(cfg, "gateway", "workspace", default="") or config_mod.REPO_ROOT))
-    stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S")
+    stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S%f")
     folder = config_mod.data_dir(cfg) / "telegram_builds"
 
     def tell(body: str) -> None:
@@ -175,7 +175,12 @@ def start_build(
                 _ACTIVE.discard(key)
 
     if background:
-        threading.Thread(target=job, name=f"tg-build-{chat_id}", daemon=True).start()
+        try:
+            threading.Thread(target=job, name=f"tg-build-{chat_id}", daemon=True).start()
+        except Exception:
+            with _LOCK:
+                _ACTIVE.discard(key)  # a thread that never started must not block every later build
+            raise
     else:
         job()
     return True

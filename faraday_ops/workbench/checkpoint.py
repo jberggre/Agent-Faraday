@@ -91,7 +91,7 @@ def _safe_relative(workspace: Path, rel: str) -> Path:
         resolved.relative_to(workspace)
     except ValueError:
         raise CheckpointError(f"path resolves outside the workspace: {rel}") from None
-    return workspace / path
+    return resolved  # write only where the check looked, never through a path that could be swapped
 
 
 class CheckpointStore:

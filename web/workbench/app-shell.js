@@ -61,6 +61,32 @@ export function quotaParts(quotas) {
   return parts;
 }
 
+/** The project's page in a sandboxed frame: scripts may run, but the frame has no access to the App. */
+export const TEMPLATES = [
+  { id: "", label: "Empty" },
+  { id: "website", label: "Website" },
+  { id: "webapp", label: "Web app" },
+  { id: "python", label: "Python automation" },
+];
+
+export function renderTemplateChips(selected = "") {
+  return `<div class="fa-app-templates" role="radiogroup" aria-label="Start from">${TEMPLATES.map((item) =>
+    `<button type="button" role="radio" class="fa-app-template${item.id === selected ? " is-active" : ""}" data-action="pick-template" data-template="${escapeAttr(item.id)}" aria-checked="${item.id === selected}">${escapeHtml(item.label)}</button>`,
+  ).join("")}</div>`;
+}
+
+export function renderPreview(preview, hasProject) {
+  if (!hasProject) return "<p>Open a project to preview its page.</p>";
+  if (!preview) return "<p>Loading the preview…</p>";
+  if (preview.error) return `<p>${escapeHtml(preview.error)}</p>`;
+  if (!preview.found) return "<p>No web page yet. Ask Faraday to build one and it will show up here.</p>";
+  const skipped = Array.isArray(preview.skipped) && preview.skipped.length
+    ? `<p class="fa-app-preview-note">Not shown: ${escapeHtml(preview.skipped.join(", "))}</p>`
+    : "";
+  return `<div class="fa-app-preview-bar"><span>${escapeHtml(preview.entry)}</span><button type="button" class="fa-app-secondary" data-action="refresh-preview">Refresh</button></div>
+    <iframe class="fa-app-preview" title="Preview of ${escapeAttr(preview.entry)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(preview.html)}"></iframe>${skipped}`;
+}
+
 function renderQuotaChip(quotas) {
   const parts = quotaParts(quotas);
   if (!parts.length) return "";
@@ -104,6 +130,9 @@ export function renderShell({
   status = null,
   setup = null,
   quotas = null,
+  newTemplate = "",
+  sideTab = "changes",
+  preview = null,
   addPath = "",
   addingProject = false,
   found = [],
@@ -180,6 +209,7 @@ export function renderShell({
          <form class="fa-app-create" data-action="create-project">
            <label class="fa-app-start-label" for="new-project-name">What are you building?</label>
            <input id="new-project-name" type="text" name="name" placeholder="Name your project, for example My bakery site" autocomplete="off" aria-label="Project name" value="${escapeAttr(newName)}">
+           ${renderTemplateChips(newTemplate)}
            <button type="submit" class="fa-app-primary"${creating ? " disabled" : ""}>Create project</button>
          </form>
          <button type="button" class="fa-app-secondary" data-action="find-projects"${finding ? " disabled" : ""}>${finding ? "Looking..." : "Find projects already on this computer"}</button>
@@ -217,9 +247,12 @@ export function renderShell({
             ${projectPath ? setupNeedsStrip : ""}${buildMessage}
           </section>
         </main>
-        <aside class="fa-app-changes" aria-label="Changes">
-          <h2>Changes</h2>
-          ${changeList}
+        <aside class="fa-app-changes" aria-label="Changes and preview">
+          <div class="fa-app-side-tabs" role="tablist">
+            <button type="button" role="tab" class="fa-app-side-tab${sideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${sideTab === "changes"}">Changes</button>
+            <button type="button" role="tab" class="fa-app-side-tab${sideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${sideTab === "preview"}">Preview</button>
+          </div>
+          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : changeList}
         </aside>
       </div>`;
   return `<div class="fa-app-shell">
