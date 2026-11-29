@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml } from "./ui.js";
+import { renderMarkdown } from "./components/markdown.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
 
 const FILE_TOOLS = new Set(["fs_write", "fs_patch", "fs_edit", "fs_multi_edit"]);
@@ -305,7 +306,7 @@ function renderTurn(turn) {
     cancelled: "Stopped",
   }[status];
   const answer = String(value.text || "")
-    ? `<div class="fa-app-turn-answer">${escapeHtml(value.text)}</div>`
+    ? `<div class="fa-app-turn-answer">${status === "done" ? renderMarkdown(value.text) : escapeHtml(value.text)}</div>`
     : note && ["queued", "running", "streaming", "awaiting_approval"].includes(status)
       ? `<p class="fa-app-turn-note">${escapeHtml(note)}</p>`
       : "";

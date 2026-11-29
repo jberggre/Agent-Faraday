@@ -737,10 +737,18 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-tab], [data-project-path]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.action === "build-approve") {
     void decideBuildApproval(target.dataset.runId || "", target.dataset.approvalId || "", target.dataset.approved === "true");
+    return;
+  }
+  if (target.dataset.action === "copy-code") {
+    const code = target.parentElement?.querySelector?.("code")?.textContent ?? "";
+    void globalThis.navigator?.clipboard?.writeText?.(code).then(() => {
+      target.textContent = "Copied";
+      globalThis.setTimeout(() => { target.textContent = "Copy"; }, 1500);
+    }).catch(() => {});
     return;
   }
   if (target.dataset.action === "build-extend") {

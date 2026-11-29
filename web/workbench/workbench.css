@@ -583,3 +583,8 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 }
 
 .fa-app-find-help { margin: 6px 0 0; font-size: 0.875rem; color: var(--fw-muted); line-height: 1.4; }
+
+.fa-app-code { position: relative; margin: 8px 0; }
+.fa-app-code pre { margin: 0; padding: 12px; overflow-x: auto; white-space: pre; border: 1px solid var(--fw-line); border-radius: 8px; background: var(--fw-panel-strong); font-size: 0.8125rem; }
+.fa-app-code-copy { position: absolute; top: 6px; right: 6px; padding: 2px 8px; font-size: 12px; border: 1px solid var(--fw-line); border-radius: 6px; background: var(--fw-panel); color: inherit; cursor: pointer; }
+.fa-app-turn-answer code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
