@@ -10,31 +10,34 @@ Format: one `##` heading per goal, with bullets underneath.
 * `horizon` — the date by which it should get there (`YYYY-MM-DD`).
 * `source` — where the number comes from: `margins`, `revenue`,
   `gate`, `sites`, `bench`, `release`, or `sidejobs`.
+* `direction` — `up` (higher is better) or `down` (lower is better; default).
 * `weight` — how much this goal matters relative to the others (default 1).
 * `note` — anything else you want Faraday to keep in mind.
 
 A goal without `metric` and `source` is still read and reported — it just cannot
 be scored, and it is never quietly counted as zero. Prose between headings is a
-note. A typo is reported by `python -m faraday_ops goals --check`, not acted on.
+note. A typo is reported by `faraday goals --check`, not acted on.
 
 Nothing in this file is a permission. Faraday cannot spend money, send a message
 or publish anything, whatever a goal asks for; those stay owner decisions.
 
 ---
 
-## Engineering — gate pass rate stays above 80%
+## Engineering — OpenSCAD gate pass rate stays above 80%
 
-- metric: gate_pass_rate
-- target: 0.8
+- metric: complex_model_success_rate
+- target: > 80
+- direction: up
 - horizon: 2027-03-31
 - source: gate
 - weight: 5
-- note: measure the fraction of runs that pass all checks on the first attempt
+- note: percentage of OpenSCAD models passing the verifier gate over the last 90 days
 
 ## Engineering — open release items drop to zero
 
-- metric: open_release_items
+- metric: release_items_open
 - target: 0
+- direction: down
 - horizon: 2027-06-30
 - source: release
 - weight: 4

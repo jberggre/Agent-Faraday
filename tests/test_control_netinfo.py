@@ -83,3 +83,27 @@ def test_process_argv_secrets_are_redacted(monkeypatch) -> None:
     assert "--hub http://h:8788" in joined
     assert "--port 3000" in joined
     assert "[redacted]" in joined
+
+
+def test_cloudflared_ingress_picks_valid_config_and_formats_invalid_yaml(tmp_path, monkeypatch) -> None:
+    tunnels = tmp_path / ".cloudflared" / "tunnels"
+    good = tunnels / "good-tunnel"
+    bad = tunnels / "zzz-broken"
+    good.mkdir(parents=True)
+    bad.mkdir(parents=True)
+    (good / "config.yaml").write_text(
+        "ingress:\n  - hostname: shop.example.com\n    service: http://127.0.0.1:8123\n  - service: http_status:404\n",
+        encoding="utf-8",
+    )
+    (bad / "config.yaml").write_text("ingress: [unclosed", encoding="utf-8")
+    monkeypatch.setattr(netinfo.Path, "home", lambda: tmp_path)
+
+    res = netinfo.cloudflared_ingress()
+    assert res["available"] is True
+    assert res["hostnames"] == ["shop.example.com"]
+
+    (good / "config.yaml").unlink()
+    failed = netinfo.cloudflared_ingress()
+    assert failed["available"] is False
+    assert "\n" not in failed["detail"]
+    assert "config.yaml:" in failed["detail"]

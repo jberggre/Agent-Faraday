@@ -462,3 +462,62 @@ def test_an_underlay_eye_makes_the_console_see_through_on_its_own(monkeypatch):
     assert check("underlay") is True
     assert check("cells") is False
     assert check("off") is False
+
+
+def test_apply_preferences_enables_reduced_motion_and_clear_removes_tool_cards():
+    from faraday_ops.tui.views.chat import ChatView
+
+    app = _app(wallpaper="nebula")
+
+    async def exercise():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            app._apply_preferences({"wallpaper": "nebula", "reduced_motion": True})
+            await pilot.pause()
+            panel = app.query_one("#art-panel", WallpaperPanel)
+            assert app._reduced_motion is True
+            assert panel.scene.reduced_motion is True
+            assert app._wallpaper_timer is None
+
+            chat = app.query_one(ChatView)
+            chat.add_tool_card("fs_read", target="README.md")
+            await pilot.pause()
+            assert len(chat.tool_cards()) == 1
+            chat.clear()
+            await pilot.pause()
+            assert len(chat.tool_cards()) == 0
+
+    asyncio.run(exercise())
+
+
+def test_run_approval_queues_while_modal_open_and_opens_after_dismiss():
+    app = _app()
+
+    async def exercise():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            app.action_open_palette()
+            await pilot.pause()
+            assert app._modal_kind == "palette"
+            app._active_run_id = "run-1"
+            app._show_run_approval("run-1", {"approval_id": "ap-1", "tool": "fs_write", "target": "x.txt"})
+            assert len(app._pending_run_approvals) == 1
+            app.action_open_palette()
+            await pilot.pause()
+            assert app._modal_kind == "approval"
+            assert app._pending_run_approvals == []
+
+    asyncio.run(exercise())
+
+
+def test_a_queued_approval_from_a_finished_run_is_dropped_not_shown() -> None:
+    from faraday_ops.tui.app import FaradayConsole
+
+    console = object.__new__(FaradayConsole)
+    shown: list[str] = []
+    console._modal_kind = None
+    console._active_run_id = "run-now"
+    console._pending_run_approvals = [("run-old", {"approval_id": "a1"}), ("run-now", {"approval_id": "a2"})]
+    console._show_run_approval = lambda run_id, data: shown.append(data["approval_id"])  # type: ignore[method-assign]
+    console._drain_pending_run_approvals()
+    assert shown == ["a2"] and console._pending_run_approvals == []

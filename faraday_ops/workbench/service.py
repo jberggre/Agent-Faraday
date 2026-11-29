@@ -200,9 +200,11 @@ class WorkbenchService:
             {
                 "id": "build",
                 "label": "Ask for your first build",
-                "done": has_runs,
+                "done": has_projects and has_runs,
                 "hint": ""
-                if has_runs
+                if (has_projects and has_runs)
+                else "Add a project first, then tell Faraday what to build."
+                if not has_projects
                 else "Open a project and tell Faraday what to build.",
             },
         ]

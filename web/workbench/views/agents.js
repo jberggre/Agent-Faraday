@@ -142,7 +142,7 @@ export function renderAgents({
         escapeHtml(agent.kind || "—"),
         statusBadge(agent.status || "unknown"),
         escapeHtml(agent.mandate || "—"),
-        escapeHtml(`${tools.length} tools · ${tasks.length} tasks`),
+        escapeHtml(`${tools.length} ${tools.length === 1 ? "tool" : "tools"} · ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`),
         `<span class="fw-inline-actions">${tasks
           .map((task) => `<code>${escapeHtml(task.id)}</code>`)
           .join(" ")}</span>`,

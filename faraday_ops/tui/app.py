@@ -509,6 +509,7 @@ class FaradayConsole(App[None]):
             "reduced_motion": False,
             **prefs,
         }
+        self._reduced_motion_pinned = reduced_motion is not None
         self._reduced_motion = (
             bool(reduced_motion)
             if reduced_motion is not None
@@ -538,6 +539,7 @@ class FaradayConsole(App[None]):
         self._streamed_any = False
         self._approval: tuple[threading.Event, dict[str, Any]] | None = None
         self._modal_kind: str | None = None
+        self._pending_run_approvals: list[tuple[str, dict[str, Any]]] = []
         self._worker: Any = None
         self._started_at = ""
         self._active_run_id = ""
@@ -628,6 +630,28 @@ class FaradayConsole(App[None]):
 
     def _apply_preferences(self, prefs: dict[str, Any]) -> None:
         self._preferences = {**self._preferences, **prefs}
+        if not self._reduced_motion_pinned and "reduced_motion" in prefs:
+            self._reduced_motion = bool(self._preferences.get("reduced_motion"))
+            panel = self._panel()
+            if panel is not None:
+                panel.scene.reduced_motion = self._reduced_motion
+                panel.refresh()
+            with contextlib.suppress(Exception):
+                self.query_one(ChatView)._reduced_motion = self._reduced_motion
+                self.query_one(ChatView).refresh_hero()
+            if self._reduced_motion and self._wallpaper_timer is not None:
+                self._wallpaper_timer.stop()
+                self._wallpaper_timer = None
+            elif (
+                not self._reduced_motion
+                and self.wallpaper_mode != "off"
+                and self._wallpaper_timer is None
+                and self.is_running
+                and not self._underlay_live()
+            ):
+                self._wallpaper_timer = self.set_interval(
+                    1.0 / WallpaperPanel.FPS, self._tick_wallpaper
+                )
         if self._wallpaper_pinned:
             return
         if self._wallpaper_chosen:
@@ -843,6 +867,7 @@ class FaradayConsole(App[None]):
         if isinstance(self.screen, NavOverlay):
             self._modal_kind = None
             self.pop_screen()
+            self._drain_pending_run_approvals()
             return
         if self._modal_kind:
             return
@@ -856,11 +881,13 @@ class FaradayConsole(App[None]):
             self._set_view(target)
             if target == "editor":
                 self.action_toggle_editor()
+        self._drain_pending_run_approvals()
 
     def action_toggle_inspector(self) -> None:
         if isinstance(self.screen, InspectorOverlay):
             self._modal_kind = None
             self.pop_screen()
+            self._drain_pending_run_approvals()
             return
         if self._modal_kind:
             return
@@ -892,6 +919,7 @@ class FaradayConsole(App[None]):
     def _modal_closed(self, result: Any = None) -> None:
         del result
         self._modal_kind = None
+        self._drain_pending_run_approvals()
 
     def _inspector_text(self) -> str:
         """The inspector's facts. Blocking reads: call it from a worker thread."""
@@ -924,8 +952,10 @@ class FaradayConsole(App[None]):
 
     def action_toggle_editor(self) -> None:
         if isinstance(self.screen, EditorView):
+            self._modal_kind = None
             self.pop_screen()
             self._set_view("chat")
+            self._drain_pending_run_approvals()
             return
         if self._modal_kind:
             return
@@ -936,11 +966,13 @@ class FaradayConsole(App[None]):
         del result
         self._modal_kind = None
         self._set_view("chat", refresh=False)
+        self._drain_pending_run_approvals()
 
     def action_open_palette(self) -> None:
         if isinstance(self.screen, CommandPalette):
             self._modal_kind = None
             self.pop_screen()
+            self._drain_pending_run_approvals()
             return
         if self._modal_kind:
             return
@@ -951,6 +983,7 @@ class FaradayConsole(App[None]):
         if isinstance(self.screen, HistorySearch):
             self._modal_kind = None
             self.pop_screen()
+            self._drain_pending_run_approvals()
             return
         if self._modal_kind:
             return
@@ -962,15 +995,18 @@ class FaradayConsole(App[None]):
     def _history_result(self, line: str | None) -> None:
         self._modal_kind = None
         if not line:
+            self._drain_pending_run_approvals()
             return
         composer = self.query_one("#composer", Input)
         composer.value = line
         composer.cursor_position = len(line)
         composer.focus()
+        self._drain_pending_run_approvals()
 
     def _palette_result(self, command: str | None) -> None:
         self._modal_kind = None
         if not command:
+            self._drain_pending_run_approvals()
             return
         if command == "editor":
             self.action_toggle_editor()
@@ -1365,7 +1401,11 @@ class FaradayConsole(App[None]):
 
     def _show_run_approval(self, run_id: str, data: dict[str, Any]) -> None:
         approval_id = str(data.get("approval_id") or "")
-        if not approval_id or self._modal_kind:
+        if not approval_id:
+            return
+        if self._modal_kind:
+            if all(str(item.get("approval_id") or "") != approval_id for _, item in self._pending_run_approvals):
+                self._pending_run_approvals.append((run_id, dict(data)))
             return
         self._modal_kind = "approval"
         reason = (
@@ -1377,6 +1417,15 @@ class FaradayConsole(App[None]):
             callback=lambda approved: self._run_approval_result(run_id, approval_id, bool(approved)),
         )
 
+    def _drain_pending_run_approvals(self) -> None:
+        # A question left over from a run that has ended can no longer be answered: drop it.
+        self._pending_run_approvals = [
+            (run_id, data) for run_id, data in self._pending_run_approvals if run_id == self._active_run_id
+        ]
+        if not self._modal_kind and self._pending_run_approvals:
+            next_run_id, next_data = self._pending_run_approvals.pop(0)
+            self._show_run_approval(next_run_id, next_data)
+
     def _run_approval_result(self, run_id: str, approval_id: str, approved: bool) -> None:
         self._modal_kind = None
         self.run_worker(
@@ -1385,6 +1434,7 @@ class FaradayConsole(App[None]):
             thread=True,
             exit_on_error=False,
         )
+        self._drain_pending_run_approvals()
 
     def _post_run_approval(self, run_id: str, approval_id: str, approved: bool) -> None:
         try:

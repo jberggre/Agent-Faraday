@@ -157,7 +157,7 @@ const state = {
   automationBusy: false,
   saved: "",
   sidebarCollapsed: false,
-  inspectorOpen: true,
+  inspectorOpen: globalThis.innerWidth ? globalThis.innerWidth > 940 : true,
   collapsedWidgets: [],
   paletteOpen: false,
   paletteQuery: "",
@@ -176,6 +176,10 @@ const state = {
   autonomyError: "",
   autonomyLoading: false,
   autonomyRequest: 0,
+  mcpHealthRequest: 0,
+  mcpToolsRequest: 0,
+  conversationRequest: 0,
+  runRequest: 0,
   autonomyBusy: false,
   autonomyNotice: "",
   screenPayload: null,
@@ -255,7 +259,7 @@ function render() {
           <span class="fw-live${state.stream ? " is-live" : ""}" role="status"><span class="fw-pulse"></span>${state.stream ? "Live" : "Local"}</span>
           <button type="button" class="fw-icon-btn" data-action="refresh" aria-label="Refresh" title="Refresh">${icon("rotate")}</button>
           <button type="button" class="fw-icon-btn" data-action="open-palette" aria-label="Command palette" title="Ctrl+K">${icon("terminal")}</button>
-          <button type="button" class="fw-icon-btn${state.inspectorOpen ? " is-active" : ""}" data-action="toggle-inspector" aria-label="Toggle inspector" title="Ctrl+R">${icon("sidebar")}</button>
+          <button type="button" class="fw-icon-btn${state.inspectorOpen ? " is-active" : ""}" data-action="toggle-inspector" aria-label="Toggle inspector" title="Ctrl+R">${icon("table-columns")}</button>
         </div>
       </header>
       <div class="fw-content">${view}</div>
@@ -269,16 +273,17 @@ function render() {
     state.wallpaper.canvas = canvas;
     state.wallpaper.setMode(state.preferences.wallpaper, { reducedMotion: state.preferences.reduced_motion });
   }
-  if (state.paletteOpen) {
-    const input = state.root.querySelector("#fw-palette-input");
-    if (input && document.activeElement !== input) input.focus();
-  }
-  if (focusId) {
-    const next = document.getElementById(focusId);
+  const targetId = state.paletteOpen ? "fw-palette-input" : focusId;
+  if (targetId) {
+    const next = document.getElementById(targetId);
     if (next && state.root.contains(next) && typeof next.focus === "function") {
-      next.focus({ preventScroll: true });
-      if (selection && typeof next.setSelectionRange === "function") {
-        next.setSelectionRange(selection[0], selection[1]);
+      if (document.activeElement !== next) next.focus({ preventScroll: true });
+      if (targetId === focusId && selection && typeof next.setSelectionRange === "function") {
+        try {
+          next.setSelectionRange(selection[0], selection[1]);
+        } catch {
+          // inputs without a selectable range keep their default caret
+        }
       }
     }
   }
@@ -492,7 +497,7 @@ function inspectorHtml() {
     return `<div class="fw-inspector-inner">
       <div class="fw-inspector-head"><p class="fw-eyebrow">Inspector</p><h2>${escapeHtml(row.id || "Run")}</h2></div>
       <dl class="fw-kv"><dt>Status</dt><dd>${statusBadge(row.status)}</dd><dt>Workspace</dt><dd><code>${escapeHtml(row.workspace || "—")}</code></dd><dt>Started</dt><dd>${escapeHtml(fmtTime(row.created_at))}</dd><dt>Events</dt><dd>${state.events.length}</dd></dl>
-      <button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/runs/${encodeURIComponent(row.id || "")}">Inspect run</button>
+      ${state.route.name !== "runs" ? `<button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/runs/${encodeURIComponent(row.id || "")}">Inspect run</button>` : ""}
       ${state.route.name !== "runs" ? `<button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/chat">Back to chat</button>` : ""}
     </div>`;
   }
@@ -1162,6 +1167,7 @@ function applyScreenFrame() {
 }
 
 function startScreenWatch() {
+  if (!state.visible || state.route.name !== "screen") return;
   if (state.screenWatching) return;
   if (!state.screenPayload?.grant) {
     state.screenError = "No grant is active, so the panel will not capture.";
@@ -1185,10 +1191,11 @@ function stopScreenWatch() {
 
 /* One timeout, not an interval: a retry can be scheduled sooner than a frame. */
 function scheduleScreenCapture(delay = SCREEN_POLL_MS) {
-  if (!state.screenWatching) return;
+  if (!state.screenWatching || !state.visible || state.route.name !== "screen") return;
   if (state.screenTimer) globalThis.clearTimeout(state.screenTimer);
   state.screenTimer = globalThis.setTimeout(() => {
     state.screenTimer = null;
+    if (!state.screenWatching || !state.visible || state.route.name !== "screen") return;
     captureScreen();
   }, Math.max(250, Number(delay) || SCREEN_POLL_MS));
 }
@@ -1454,10 +1461,14 @@ async function revertSettings(revisionId) {
 async function loadMcpHealth(serverId = state.mcpSelected) {
   const id = String(serverId || "").trim();
   if (!id) return;
+  const reqId = ++state.mcpHealthRequest;
   state.mcpHealthError = "";
   try {
-    state.mcpHealth = await state.api.get(`/workbench/mcp/${encodeURIComponent(id)}/health`, null, { timeoutMs: 20000 });
+    const health = await state.api.get(`/workbench/mcp/${encodeURIComponent(id)}/health`, null, { timeoutMs: 20000 });
+    if (reqId !== state.mcpHealthRequest || state.mcpSelected !== id) return;
+    state.mcpHealth = health;
   } catch (error) {
+    if (reqId !== state.mcpHealthRequest || state.mcpSelected !== id) return;
     state.mcpHealth = null;
     state.mcpHealthError = error?.message || "The MCP server health check failed.";
   }
@@ -1466,24 +1477,30 @@ async function loadMcpHealth(serverId = state.mcpSelected) {
 
 async function loadMcpTools(serverId = state.mcpSelected, force = false) {
   const id = String(serverId || "").trim();
-  if (!id || state.mcpToolsLoading) return;
+  if (!id) return;
+  const reqId = ++state.mcpToolsRequest;
   state.mcpToolsLoading = true;
   state.mcpToolsError = "";
   render();
   try {
-    state.mcpTools = await state.api.get(`/workbench/mcp/${encodeURIComponent(id)}/tools`, force ? { refresh: "1" } : null, {
+    const toolsPayload = await state.api.get(`/workbench/mcp/${encodeURIComponent(id)}/tools`, force ? { refresh: "1" } : null, {
       timeoutMs: 20000,
     });
+    if (reqId !== state.mcpToolsRequest || state.mcpSelected !== id) return;
+    state.mcpTools = toolsPayload;
     const tools = Array.isArray(state.mcpTools?.tools) ? state.mcpTools.tools : [];
     const current = tools.find((entry) => entry.name === state.mcpTool);
     const readable = tools.filter((entry) => entry.read_only);
     if (!current || !current.read_only) state.mcpTool = readable[0]?.name || "";
   } catch (error) {
+    if (reqId !== state.mcpToolsRequest || state.mcpSelected !== id) return;
     state.mcpTools = null;
     state.mcpToolsError = error?.message || "The MCP tool list could not be read.";
   } finally {
-    state.mcpToolsLoading = false;
-    render();
+    if (reqId === state.mcpToolsRequest) {
+      state.mcpToolsLoading = false;
+      render();
+    }
   }
 }
 
@@ -1735,6 +1752,7 @@ async function refreshAll() {
 }
 
 async function loadConversation(id) {
+  const reqId = ++state.conversationRequest;
   if (!id) {
     state.conversation = null;
     render();
@@ -1742,12 +1760,14 @@ async function loadConversation(id) {
   }
   try {
     const payload = await state.api.get(`/workbench/conversations/${encodeURIComponent(id)}`);
+    if (reqId !== state.conversationRequest) return;
     state.conversation = payload.conversation;
     if (!state.workspace && payload.conversation?.record?.cwd) {
       state.workspace = String(payload.conversation.record.cwd);
     }
     clearError();
   } catch (error) {
+    if (reqId !== state.conversationRequest) return;
     state.conversation = null;
     setError(error);
   }
@@ -1755,6 +1775,7 @@ async function loadConversation(id) {
 }
 
 async function loadRun(id) {
+  const reqId = ++state.runRequest;
   if (!id) {
     resetRunView();
     render();
@@ -1762,6 +1783,7 @@ async function loadRun(id) {
   }
   try {
     const payload = await state.api.get(`/workbench/runs/${encodeURIComponent(id)}`);
+    if (reqId !== state.runRequest) return;
     state.run = payload;
     state.events = payload.events || [];
     state.approvals = payload.approvals || [];
@@ -1770,6 +1792,7 @@ async function loadRun(id) {
     if (isActiveRunStatus(payload.run?.status)) connectRun(id);
     else closeStream();
   } catch (error) {
+    if (reqId !== state.runRequest) return;
     setError(error);
   }
   render();
@@ -2545,6 +2568,7 @@ function onChange(event) {
 }
 
 function onKeyDown(event) {
+  if (!state.visible) return;
   const modifier = event.ctrlKey || event.metaKey;
   if (modifier && event.key.toLowerCase() === "k") {
     event.preventDefault();
@@ -2604,7 +2628,19 @@ function mount() {
   state.root.addEventListener("submit", onSubmit);
   state.root.addEventListener("input", onInput);
   state.root.addEventListener("change", onChange);
-  state.root.addEventListener("keydown", onKeyDown);
+  document.addEventListener("keydown", onKeyDown);
+  let lastNarrow = globalThis.innerWidth ? globalThis.innerWidth <= 940 : false;
+  globalThis.addEventListener?.("resize", () => {
+    if (!state.visible || !globalThis.innerWidth) return;
+    const narrow = globalThis.innerWidth <= 940;
+    if (narrow !== lastNarrow) {
+      lastNarrow = narrow;
+      if (narrow && state.inspectorOpen) {
+        state.inspectorOpen = false;
+        render();
+      }
+    }
+  });
   state.mounted = true;
 }
 
@@ -2625,6 +2661,7 @@ function hide() {
   document.body.classList.remove("fw-workbench-active");
   closeStream();
   stopScreenWatch();
+  state.wallpaper?.stop?.();
   state.screenFrame = null;
   state.router.stop();
   state.root?.classList.add("hidden");

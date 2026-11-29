@@ -792,7 +792,7 @@ def test_macos_missing_pyobjc_is_a_reason_not_an_error(monkeypatch):
         monkeypatch.setitem(sys.modules, name, None)  # import raises ImportError
     assert macos.load_cocoa() == (None, macos.INSTALL_HINT)
     ok, why = macos.check()
-    assert not ok and "PyObjC" in why and "faraday-ops[macos]" in why
+    assert not ok and "PyObjC" in why and "faraday[macos]" in why
     assert macos.macos_ok() is False
     probes = run.RealProbes()
     assert probes.macos_ok() is False and "PyObjC" in probes.macos_why()

@@ -36,7 +36,8 @@ const state = {
   errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
   routeChoicesByProject: {},
-  draft: "",
+  draftsByProject: {},
+  advancedOpenByProject: {},
   chatBusy: false,
   activeRun: null,
   lastProject: "",
@@ -72,11 +73,29 @@ function restoreFocus(saved) {
   }
 }
 
+function currentDraft(path = String(state.route.project || "")) {
+  return path ? String(state.draftsByProject[path] || "") : "";
+}
+
+function setDraft(value, path = String(state.route.project || "")) {
+  if (!path) return;
+  state.draftsByProject[path] = String(value || "");
+}
+
 function render() {
   if (!root) return;
-  if (state.route.project) state.lastProject = state.route.project;
+  const projectPath = String(state.route.project || "");
+  if (projectPath) state.lastProject = projectPath;
+  const previousAdvanced = root.querySelector(".fa-app-advanced");
+  if (previousAdvanced && projectPath) {
+    state.advancedOpenByProject[projectPath] = Boolean(previousAdvanced.open);
+  }
   const savedFocus = captureFocus();
-  root.innerHTML = renderShell(shellProps({ ...state, routeChoice: selectedRoute() }));
+  root.innerHTML = renderShell(shellProps({ ...state, draft: currentDraft(projectPath), routeChoice: selectedRoute() }));
+  const advanced = root.querySelector(".fa-app-advanced");
+  if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
+    advanced.open = true;
+  }
   const errorLine = root.querySelector("#app-error");
   const errors = Object.entries(state.errors)
     .filter(([key, value]) => key !== "chat" && value)
@@ -159,9 +178,10 @@ function navigate(route) {
   if (globalThis.location.hash === hash) {
     state.route = parseAppRoute(hash);
     render();
-    return;
+    return false;
   }
   globalThis.location.hash = hash;
+  return true;
 }
 
 // A successful action clears the messages left by earlier failed ones.
@@ -374,7 +394,7 @@ async function loadBuildRun(active) {
 
 async function sendBuildMessage() {
   const path = String(state.route.project || "");
-  const prompt = String(state.draft || "").trim();
+  const prompt = currentDraft(path).trim();
   if (!path) {
     state.errors.chat = "Choose a project first.";
     render();
@@ -388,7 +408,7 @@ async function sendBuildMessage() {
   if (state.chatBusy) return;
   const turns = state.turnsByProject[path] || [];
   const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId || "";
-  state.draft = "";
+  setDraft("", path);
   state.chatBusy = true;
   state.errors.chat = "";
   render();
@@ -430,7 +450,7 @@ async function sendBuildMessage() {
     await loadBuildRun(active);
   } catch (error) {
     state.chatBusy = false;
-    state.draft = prompt;
+    setDraft(prompt, path);
     state.errors.chat = friendlyRunError(error);
     render();
   }
@@ -454,7 +474,7 @@ async function extendAndRetry(runId) {
   }
   state.extending = false;
   state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => (item === failed ? { ...item, extend: null } : item));
-  state.draft = failed.prompt;
+  setDraft(failed.prompt, path);
   await sendBuildMessage();
 }
 
@@ -560,9 +580,9 @@ async function addFoundProject(path) {
     clearActionErrors();
     void loadSetup();
     render();
-    navigate(state.route);
+    const changed = navigate(state.route);
     void touchProject(path);
-    void reattachProjectRun(path);
+    if (!changed) void reattachProjectRun(path);
     return;
   } catch {
     state.errors.found = "That project could not be added.";
@@ -579,7 +599,7 @@ root?.addEventListener("input", (event) => {
     state.newName = input.value;
   }
   if (input?.name === "prompt" && input.form?.dataset.action === "build-send") {
-    state.draft = input.value;
+    setDraft(input.value);
   }
 });
 
@@ -659,9 +679,9 @@ root?.addEventListener("submit", async (event) => {
     clearActionErrors();
     void loadSetup();
     render();
-    navigate(state.route);
+    const changed = navigate(state.route);
     void touchProject(path);
-    void reattachProjectRun(path);
+    if (!changed) void reattachProjectRun(path);
   } catch (error) {
     state.errors.create = friendlyCreateError(error);
   } finally {
@@ -714,9 +734,9 @@ root?.addEventListener("click", (event) => {
   closeBuildRunForProject(path);
   state.route = { tab: "build", project: path };
   state.lastProject = path;
-  navigate(state.route);
+  const changed = navigate(state.route);
   void touchProject(path);
-  void reattachProjectRun(path);
+  if (!changed) void reattachProjectRun(path);
 });
 
 async function removeProject(path) {

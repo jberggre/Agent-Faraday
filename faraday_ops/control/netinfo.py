@@ -369,15 +369,34 @@ def cloudflared_ingress() -> dict[str, Any]:
     candidates = sorted(base.glob("*/config.yaml")) if base.is_dir() else []
     if not candidates:
         return {"available": False, "detail": "no cloudflared tunnel config found", "hostnames": []}
-    path = candidates[-1]
     try:
         import yaml
     except ImportError as exc:  # pragma: no cover - PyYAML is pinned
         return {"available": False, "detail": str(exc), "hostnames": []}
-    try:
-        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001 - config may be malformed
-        return {"available": False, "detail": str(exc), "hostnames": []}
+    chosen_path: Path | None = None
+    chosen_payload: dict[str, Any] | None = None
+    last_error = ""
+    for candidate in reversed(candidates):
+        try:
+            payload = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - config may be malformed
+            detail = getattr(exc, "problem", None) or str(exc).splitlines()[0]
+            last_error = f"{candidate.name}: {detail}"
+            continue
+        if isinstance(payload, dict):
+            if isinstance(payload.get("ingress"), list):
+                chosen_path, chosen_payload = candidate, payload
+                break
+            if chosen_payload is None:
+                chosen_path, chosen_payload = candidate, payload
+    if chosen_path is None or chosen_payload is None:
+        return {
+            "available": False,
+            "detail": last_error or "cloudflared tunnel config could not be read",
+            "hostnames": [],
+        }
+    path = chosen_path
+    payload = chosen_payload
     ingress = payload.get("ingress") if isinstance(payload, dict) else None
     hostnames: list[str] = []
     services: list[dict[str, str]] = []

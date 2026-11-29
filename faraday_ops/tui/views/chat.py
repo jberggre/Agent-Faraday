@@ -174,9 +174,13 @@ class ChatView(Vertical):
         self._show_transcript()
         self.query_one("#transcript", RichLog).write(renderable)
 
+    MAX_TOOL_CARDS = 40
+
     def clear(self) -> None:
         self.query_one("#transcript", RichLog).clear()
         self.query_one("#transcript").display = False
+        for card in self.tool_cards():
+            card.remove()
         self.query_one("#empty-state").display = True
         self._empty = True
         self._place_hero()
@@ -198,6 +202,9 @@ class ChatView(Vertical):
         self.query_one("#live-wrap").display = False
 
     def add_tool_card(self, title: str, *, target: str = "", state: str = "running", detail: str = "") -> ToolCard:
+        existing = self.tool_cards()
+        while len(existing) >= self.MAX_TOOL_CARDS:
+            existing.pop(0).remove()
         card = ToolCard(title, target=target, state=state, detail=detail)
         self.query_one("#tool-cards", Vertical).mount(card)
         return card

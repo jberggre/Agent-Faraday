@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import { parseHash } from "../router.js";
 import { renderAgents } from "../views/agents.js";
+import { renderCustomize } from "../views/customize.js";
+import { renderPalette } from "../components/command-palette.js";
 import { renderKnowledge } from "../views/knowledge.js";
 
 const roster = {
@@ -106,4 +108,14 @@ test("knowledge failures and loading are explicit", () => {
   assert.equal(parseHash("#/website/knowledge").sub, "knowledge");
   assert.equal(parseHash("#/knowledge").name, "website");
   assert.equal(parseHash("#/knowledge").sub, "knowledge");
+});
+
+test("customize view labels vesper distinctly and empty palette stops backdrop clicks", () => {
+  const html = renderCustomize({ preferences: { wallpaper: "vesper", sidebar: [], home_widgets: [] } });
+  assert.match(html, /data-mode="buddy"[^>]*>Buddy</);
+  assert.match(html, /data-mode="vesper"[^>]*>Vesper</);
+
+  const emptyPalette = renderPalette({ open: true, query: "zzzz-missing" });
+  assert.match(emptyPalette, /aria-modal="true"/);
+  assert.match(emptyPalette, /data-stop-click="true"/);
 });

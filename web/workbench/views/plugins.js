@@ -113,7 +113,7 @@ export function renderPlugins({ plugins = null, selected = "", loading = false, 
       ${sectionCard(
         "Install from a local directory",
         `<form id="fw-plugin-install-form" class="fw-form-grid">
-          <label class="fw-form-wide">Plugin directory<input name="path" id="fw-plugin-path" placeholder="/absolute/path/to/plugin" required autocomplete="off"></label>
+          <label class="fw-form-wide">Plugin directory<input type="text" name="path" id="fw-plugin-path" placeholder="/absolute/path/to/plugin" required autocomplete="off"></label>
           <p class="fw-muted fw-form-wide">The directory must contain <code>plugin.json</code> with an id, version, relative entrypoint and permissions from the fixed list. Symlinks and path traversal are refused. There is no upload or remote install here.</p>
           <div class="fw-form-actions fw-form-wide"><button type="submit" class="fw-btn fw-btn--primary" data-action="plugin-install"${
             busy ? " disabled" : ""

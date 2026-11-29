@@ -27,7 +27,7 @@ export function renderPalette({ open = false, query = "", selected = 0, items = 
   if (!open) return "";
   const matches = filterPalette(query, items);
   if (!matches.length) {
-    return `<div class="fw-palette-backdrop" data-action="palette-close"><div class="fw-palette" role="dialog" aria-label="Command palette"><input id="fw-palette-input" placeholder="Type a command…" value="${escapeAttr(query)}"><p class="fw-empty-inline">No matching command.</p></div></div>`;
+    return `<div class="fw-palette-backdrop" data-action="palette-close"><div class="fw-palette" role="dialog" aria-modal="true" aria-label="Command palette" data-stop-click="true"><input id="fw-palette-input" placeholder="Type a command…" value="${escapeAttr(query)}" autocomplete="off"><p class="fw-empty-inline">No matching command.</p></div></div>`;
   }
   const rows = matches
     .map(

@@ -238,3 +238,14 @@ def test_a_blocked_provider_is_never_suggested_or_asked_to_sign_in(service, monk
     assert result["needs"] == []
     helper = next(step for step in result["steps"] if step["id"] == "helper")
     assert "freebuff" not in helper["hint"]
+
+
+def test_build_step_stays_incomplete_when_runs_exist_without_projects(service, monkeypatch) -> None:
+    workbench, store, _root = service
+    monkeypatch.setattr("faraday_ops.workbench.service.shutil.which", lambda _binary: None)
+
+    store.create_run("orphan-run", workspace="/tmp/unregistered", prompt="Build something")
+    build = next(step for step in workbench.setup()["steps"] if step["id"] == "build")
+
+    assert build["done"] is False
+    assert "Add a project first" in build["hint"]

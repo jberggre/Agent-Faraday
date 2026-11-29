@@ -20,7 +20,7 @@ background. The window
   CGImage shown by an `NSImageView`.
 
 Only a window of a known terminal app owned by an ancestor of this process is
-ever used. PyObjC is optional (`pip install 'faraday-ops[macos]'`) and is
+ever used. PyObjC is optional (`pip install 'faraday[macos]'`) and is
 imported only when a window is made or checked; nothing here needs it on other
 systems. This module has not been run on a Mac.
 """
@@ -48,7 +48,7 @@ NS_BACKING_BUFFERED = 2
 NS_POLICY_ACCESSORY = 1
 NS_IMAGE_SCALE_NONE = 2
 NS_IGNORES_CYCLE = 1 << 6
-INSTALL_HINT = "PyObjC is not installed (pip install 'faraday-ops[macos]')"
+INSTALL_HINT = "PyObjC is not installed (pip install 'faraday[macos]')"
 
 
 class Cocoa(NamedTuple):

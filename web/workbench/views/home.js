@@ -7,7 +7,7 @@ function conversationRows(rows = []) {
     .slice(0, 7)
     .map(
       (row) => `<li><button type="button" class="fw-list-row" data-action="navigate" data-hash="#/chat/${escapeAttr(row.session_id)}">
-        <span>${escapeHtml(row.title || "Untitled conversation")}</span><small>${fmtCount(row.turns)} turns · ${escapeHtml(fmtTime(row.updated_at))}</small>
+        <span>${escapeHtml(row.title || "Untitled conversation")}</span><small>${fmtCount(row.turns)} ${Number(row.turns) === 1 ? "turn" : "turns"} · ${escapeHtml(fmtTime(row.updated_at))}</small>
       </button></li>`
     )
     .join("")}</ul>`;

@@ -64,9 +64,8 @@ you run an `ollama pull` command yourself.
 - **The App.** A focused builder surface: projects you create or find on your computer, a chat
   that builds in the chosen project, the files it changed, an Add time button when the day's
   local-model minutes run out, and a Get started checklist with a card for any helper that needs
-  you to sign in. Run `faraday app`. Opened and exercised in a browser on one Linux machine, with
-  browser-side unit tests; **not run** on macOS or Windows. A standalone desktop window around the
-  same page is **[planned]**.
+  you to sign in. Run `faraday app` (opens your browser, or a standalone app window when Chrome or Chromium is available). Opened and exercised in a browser on one Linux machine, with
+  browser-side unit tests; **not run** on macOS or Windows.
 - **Ask before data leaves.** An unattended run delegates only to helpers you have allowed in that
   project; hosted OpenAI-compatible and Anthropic models need a spend cap and a price; a build run
   on Linux refuses to start without a working bubblewrap. On Ubuntu 24.04 and later bubblewrap is blocked by AppArmor until a small profile is installed: `bash tools/fix_sandbox.sh` does it, tests it and can undo it (found by running Faraday under a service, not from a shell). Unit-tested; the spend path has not been run
