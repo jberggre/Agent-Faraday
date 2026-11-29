@@ -118,6 +118,10 @@ offload:
   enabled: true
   max_runs_per_day: 20         # 0 = no cap (owner decision 2026-11-28: the provider token caps are the limit). The public export sets its own cap of 20.
   store_prompt: false         # prompts can contain customer text (SOUL)
+  # Watch writes a private live log for each helper. "window" also opens a viewer when a desktop is present; anything else is off.
+  watch: "off"                # off | log | window
+  watch_linger_s: 20          # how long `faraday watch` waits after a log ends
+  watch_max_windows: 4        # simultaneous watcher windows, not helper runs
   # console_default controls whether ordinary console turns use the offload router.
   # "auto" walks the chain of hosted CLIs; absent or any other value goes local.
   console_default: "local"

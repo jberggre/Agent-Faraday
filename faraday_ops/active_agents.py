@@ -45,7 +45,12 @@ def _alive(pid: int) -> bool:
 
 
 def register(
-    provider: str, *, kind: str = "offload", state_dir: Path | None = None
+    provider: str,
+    *,
+    kind: str = "offload",
+    state_dir: Path | None = None,
+    watch_log: str | os.PathLike[str] | None = None,
+    title: str = "",
 ) -> str:
     """Write one run's entry atomically and return its token."""
     directory = _directory(state_dir, create=True)
@@ -55,6 +60,8 @@ def register(
         "provider": str(provider),
         "kind": str(kind),
         "started": time.time(),
+        "watch_log": str(watch_log) if watch_log else None,
+        "title": str(title)[:200],
     }
     descriptor, temporary = tempfile.mkstemp(
         prefix=".active-agents-", suffix=".tmp", dir=str(directory)
@@ -117,6 +124,8 @@ def active(
                 "provider": str(payload.get("provider") or ""),
                 "kind": str(payload.get("kind") or "offload"),
                 "started": started,
+                "watch_log": str(payload.get("watch_log") or "") or None,
+                "title": str(payload.get("title") or ""),
             }
         )
     live.sort(key=lambda entry: entry["started"], reverse=True)
@@ -125,12 +134,23 @@ def active(
 
 @contextlib.contextmanager
 def tracking(
-    provider: str, *, kind: str = "offload", state_dir: Path | None = None
+    provider: str,
+    *,
+    kind: str = "offload",
+    state_dir: Path | None = None,
+    watch_log: str | os.PathLike[str] | None = None,
+    title: str = "",
 ) -> Iterator[str | None]:
     """Register on enter, release on exit, and never fail the run for bookkeeping."""
     token: str | None = None
     with contextlib.suppress(OSError):
-        token = register(provider, kind=kind, state_dir=state_dir)
+        token = register(
+            provider,
+            kind=kind,
+            state_dir=state_dir,
+            watch_log=watch_log,
+            title=title,
+        )
     try:
         yield token
     finally:

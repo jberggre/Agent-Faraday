@@ -1,0 +1,22 @@
+[Unit]
+Description=Faraday boot check (every always-on service up, the model server answering)
+After=network-online.target faraday-control.service faraday-daemon.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=%h/faraday
+Environment=PYTHONUNBUFFERED=1
+# Pinned like the other units: a missing %h/.faraday/data must fail loudly.
+Environment=FARADAY_DATA_DIR=%h/.faraday/data
+EnvironmentFile=-%h/.config/faraday/secrets.env
+# Waits for slow services, restarts a failed one twice at most, then writes the report and, if
+# anything is still down, leaves one item in `faraday needs-owner`.
+ExecStart=%h/faraday/.venv/bin/python -m faraday_ops bootcheck --wait-s 300
+TimeoutStartSec=600
+Nice=10
+Restart=no
+
+[Install]
+WantedBy=default.target

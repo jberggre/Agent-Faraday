@@ -71,6 +71,7 @@ from uuid import uuid4
 
 from . import active_agents
 from . import config as config_mod
+from . import watchlog
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODES = ("batch", "tty", "interactive")
@@ -1389,6 +1390,7 @@ def _run_tty(
     marker: str,
     ignore: str = "",
     cancel: threading.Event | None = None,
+    on_clean: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Drive an interactive client on a pty and watch it like a person would."""
     if _is_windows():
@@ -1425,6 +1427,22 @@ def _run_tty(
     cancelled = False
     blocker = ""
     last_data = time.monotonic()
+    mirrored = 0
+
+    def mirror() -> None:
+        nonlocal mirrored, on_clean
+        if on_clean is None:
+            return
+        lines = _clean_tty(buffer.decode("utf-8", "replace")).splitlines()
+        if len(lines) <= mirrored + 1:
+            return  # hold the last line: a TUI may still repaint it
+        fresh = lines[mirrored:-1]
+        mirrored += len(fresh)
+        try:
+            on_clean("\n".join(fresh) + "\n")
+        except Exception:  # noqa: BLE001 - a view must not kill a provider run
+            on_clean = None
+
     try:
         while True:
             now = time.monotonic()
@@ -1469,7 +1487,13 @@ def _run_tty(
                 break
             buffer.extend(chunk)
             last_data = time.monotonic()
+            mirror()
     finally:
+        if on_clean is not None:
+            remaining = _clean_tty(buffer.decode("utf-8", "replace")).splitlines()[mirrored:]
+            if remaining:
+                with contextlib.suppress(Exception):
+                    on_clean("\n".join(remaining) + "\n")
         with contextlib.suppress(OSError):
             os.write(master, provider.exit_keys.encode("utf-8"))
         time.sleep(0.3)
@@ -1647,6 +1671,23 @@ def run_chain(
     return report
 
 
+def sensitive_values(
+    cfg: dict[str, Any], prompt: str = "", env: dict[str, str] | None = None
+) -> list[str]:
+    """The values no offload artifact may contain: prompt, secrets and key env vars.
+
+    The watch log imports this list rather than keeping a second, drifting copy.
+    """
+    sensitive = [prompt, *read_secrets(cfg).values()]
+    source_env = env if env is not None else os.environ
+    sensitive.extend(
+        value
+        for key, value in source_env.items()
+        if re.search(r"(?:KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL)", key, re.IGNORECASE)
+    )
+    return [str(value) for value in sensitive if value]
+
+
 def _log_result(
     cfg: dict[str, Any],
     result: dict[str, Any],
@@ -1659,13 +1700,7 @@ def _log_result(
         auth_result = dict(result)
         for key in ("stdout", "stderr"):
             auth_result[key] = str(auth_result.get(key) or "").replace(prompt, "[redacted]")
-        sensitive = [prompt, *read_secrets(cfg).values()]
-        source_env = env if env is not None else os.environ
-        sensitive.extend(
-            value
-            for key, value in source_env.items()
-            if re.search(r"(?:KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL)", key, re.IGNORECASE)
-        )
+        sensitive = sensitive_values(cfg, prompt, env)
         auth_line = _auth_failure_line(auth_result, sensitive)
         if auth_line is not None:
             result["reason"] = f"needs sign-in: {auth_line}"
@@ -1781,6 +1816,7 @@ def _run_batch_streaming(
     on_delta: Callable[[str], None],
     cancel: threading.Event | None = None,
     brief_body: str = "",
+    on_stderr: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run a batch provider and echo stdout as it is produced.
 
@@ -1823,7 +1859,7 @@ def _run_batch_streaming(
         ),
         threading.Thread(
             target=_pump_fd,
-            args=(process.stderr.fileno(), stderr_raw, None),
+            args=(process.stderr.fileno(), stderr_raw, on_stderr),
             daemon=True,
             name="offload-stderr",
         ),
@@ -1962,29 +1998,98 @@ def _prompt_limit(cfg: dict[str, Any], name: str) -> int | None:
     return provider.max_prompt_chars if provider is not None else None
 
 
+def _watch_data_dir(log_dir: str | os.PathLike[str] | None) -> Path | None:
+    return Path(log_dir).parent if log_dir else None
+
+
+def _start_watch(
+    cfg: dict[str, Any],
+    name: str,
+    prompt: str,
+    log_dir: str | os.PathLike[str] | None,
+    env: dict[str, str] | None,
+) -> watchlog.WatchLog | None:
+    """Start a view of this run, never a condition of the run itself."""
+    if watchlog.mode(cfg) == "off":
+        return None
+    try:
+        watcher = watchlog.create(
+            cfg,
+            name,
+            prompt,
+            data_dir=_watch_data_dir(log_dir),
+            prompt=prompt,
+            env=env,
+        )
+        watcher.note("piped CLI output may be block-buffered; times are arrival times")
+        watchlog.open_window(watcher, cfg)
+        return watcher
+    except Exception:  # noqa: BLE001 - a view must not fail a helper
+        return None
+
+
+def _finish_watch(
+    watcher: watchlog.WatchLog | None, result: dict[str, Any], final: bool = True
+) -> None:
+    if watcher is None or not final:
+        return
+    with contextlib.suppress(Exception):
+        watcher.finish(result)
+
+
+def _watch_sink(watcher: watchlog.WatchLog | None, *, stream: str = "stdout"):
+    if watcher is None:
+        return None
+
+    def deliver(text: str) -> None:
+        with contextlib.suppress(Exception):
+            watcher.append(text, stream=stream)
+
+    return deliver
+
+
 def _run_one_retrying(
     cfg: dict[str, Any], name: str, prompt: str, **kwargs: Any
 ) -> dict[str, Any]:
     """`_run_one`, retried on a transient network failure with a note about partial work."""
-    result = _run_one(cfg, name, prompt, **kwargs)
-    retries = 0
-    for pause in TRANSIENT_BACKOFF_S:
-        cancel = kwargs.get("cancel")
-        if kwargs.get("dry_run") or not _is_transient(result) or (cancel is not None and cancel.is_set()):
-            break
-        limit = _prompt_limit(cfg, name)
-        if limit is not None and len(prompt) + len(TRANSIENT_NOTE) > limit:
-            break  # the note would turn a network blip into a prompt-too-long refusal
-        time.sleep(pause)
-        retries += 1
-        token = _ATTEMPT.set(retries + 1)
-        try:
-            result = _run_one(cfg, name, prompt + TRANSIENT_NOTE, **kwargs)
-        finally:
-            _ATTEMPT.reset(token)
-    if retries:
-        result["retries"] = retries
-    return result
+    holder: list[watchlog.WatchLog] = []
+    watcher: watchlog.WatchLog | None = None
+    result: dict[str, Any] = {}
+    try:
+        result = _run_one(
+            cfg, name, prompt, **kwargs, _watcher=None, _watch_holder=holder, _final=False
+        )
+        watcher = holder[0] if holder else None
+        retries = 0
+        for pause in TRANSIENT_BACKOFF_S:
+            cancel = kwargs.get("cancel")
+            if kwargs.get("dry_run") or not _is_transient(result) or (cancel is not None and cancel.is_set()):
+                break
+            limit = _prompt_limit(cfg, name)
+            if limit is not None and len(prompt) + len(TRANSIENT_NOTE) > limit:
+                break  # the note would turn a network blip into a prompt-too-long refusal
+            time.sleep(pause)
+            retries += 1
+            if watcher is not None:
+                with contextlib.suppress(Exception):
+                    watcher.retry(retries + 1)
+            token = _ATTEMPT.set(retries + 1)
+            try:
+                result = _run_one(
+                    cfg,
+                    name,
+                    prompt + TRANSIENT_NOTE,
+                    **kwargs,
+                    _watcher=watcher,
+                    _final=False,
+                )
+            finally:
+                _ATTEMPT.reset(token)
+        if retries:
+            result["retries"] = retries
+        return result
+    finally:
+        _finish_watch(watcher, result)
 
 
 def _empty_result(name: str) -> dict[str, Any]:
@@ -2029,6 +2134,9 @@ def _run_one(
     now: datetime | None = None,
     cancel: threading.Event | None = None,
     on_delta: Callable[[str], None] | None = None,
+    _watcher: watchlog.WatchLog | None = None,
+    _watch_holder: list[watchlog.WatchLog] | None = None,
+    _final: bool = True,
 ) -> dict[str, Any]:
     """One offload without the GPU lease; `run` adds it for local models.
 
@@ -2036,6 +2144,7 @@ def _run_one(
     thread can stop it once a peer answers. It is ignored for a provider that
     could edit, because killing a half-written edit is worse than waiting.
     """
+    watcher = _watcher
     lowered = name.strip().lower()
     if lowered in ("auto", "chain"):
         return run_chain(
@@ -2142,8 +2251,16 @@ def _run_one(
         _discard_brief(cfg, brief_path)
         return result
     result["argv"] = [part.replace(text, PROMPT_TOKEN) for part in argv]
+    if watcher is None:
+        watcher = _start_watch(cfg, name, text, log_dir, env)
+        if watcher is not None and _watch_holder is not None:
+            _watch_holder.append(watcher)
+    watch_path = str(watcher.path) if watcher is not None else None
+    watch_title = watcher.title if watcher is not None else ""
 
-    with active_agents.tracking(lowered):
+    with active_agents.tracking(
+        lowered, watch_log=watch_path, title=watch_title
+    ):
         if provider.mode == "tty":
             try:
                 outcome = _run_tty(
@@ -2156,26 +2273,39 @@ def _run_one(
                     marker,
                     brief_body,
                     cancel=cancel,
+                    on_clean=_watch_sink(watcher),
                 )
             except OffloadError as exc:
                 result["reason"] = str(exc)
+                _finish_watch(watcher, result, _final)
                 _discard_brief(cfg, brief_path)
                 return result
             result.update(outcome)
+            _finish_watch(watcher, result, _final)
             _log_result(cfg, result, text, log_dir, env)
             _discard_brief(cfg, brief_path)
             return result
 
-        if provider.mode == "batch" and on_delta is not None:
+        if provider.mode == "batch" and (on_delta is not None or watcher is not None):
+            watch_stdout = _watch_sink(watcher)
+
+            def deliver_stdout(text: str) -> None:
+                if watch_stdout is not None:
+                    watch_stdout(text)
+                if on_delta is not None:
+                    with contextlib.suppress(Exception):
+                        on_delta(text)
+
             outcome = _run_batch_streaming(
                 provider,
                 argv,
                 workdir,
                 child_env(cfg, provider, env),
                 limit,
-                on_delta,
+                deliver_stdout,
                 cancel=cancel,
                 brief_body=brief_body,
+                on_stderr=_watch_sink(watcher, stream="stderr"),
             )
             result.update(outcome)
             # The streaming branch builds the same completion report; keep the
@@ -2183,6 +2313,7 @@ def _run_one(
             result["stdout"] = _truncate(
                 str(outcome.get("stdout") or ""), STDOUT_HEAD, keep="head"
             )[0]
+            _finish_watch(watcher, result, _final)
             _log_result(cfg, result, text, log_dir, env)
             _discard_brief(cfg, brief_path)
             return result
@@ -2202,6 +2333,7 @@ def _run_one(
         except OSError as exc:
             result["reason"] = f"could not start {provider.binary}: {exc}"
             result["duration_ms"] = int((time.perf_counter() - started) * 1000)
+            _finish_watch(watcher, result, _final)
             _discard_brief(cfg, brief_path)
             return result
 
@@ -2249,6 +2381,7 @@ def _run_one(
             cancelled=cancelled,
             brief_body=brief_body,
         )
+        _finish_watch(watcher, result, _final)
         _log_result(cfg, result, text, log_dir, env)
         _discard_brief(cfg, brief_path)
         return result

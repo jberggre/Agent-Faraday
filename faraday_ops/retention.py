@@ -19,12 +19,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import active_agents
 from . import config as config_mod
 from . import journal, paths
 
 DAY_SECONDS = 86400.0
 BUSY_SECONDS = 600.0
 DB_BUSY_TIMEOUT_MS = 2000
+WATCH_LOG_MAX_FILES = 200
 
 DEFAULTS: dict[str, float] = {
     "run_events": 30,
@@ -277,6 +279,67 @@ def prune_old_files(
     return report
 
 
+def prune_watch_logs(
+    cfg: dict[str, Any],
+    *,
+    older_than_days: float,
+    now: float | datetime | None,
+    apply: bool,
+    max_files: int | None = None,
+) -> dict[str, Any]:
+    """Prune aged and excess watch logs, never one belonging to a live run."""
+    report = _report()
+    directory = config_mod.data_dir(cfg) / "watch"
+    if not directory.is_dir() or directory.is_symlink():
+        return report
+    moment = _moment(now)
+    cutoff = moment - older_than_days * DAY_SECONDS
+    limit = WATCH_LOG_MAX_FILES if max_files is None else max_files
+    active = {
+        str(Path(str(entry.get("watch_log") or "")).resolve())
+        for entry in active_agents.active()
+        if entry.get("watch_log")
+    }
+    candidates: list[tuple[Path, os.stat_result]] = []
+    for path in sorted(directory.glob("*.log")):
+        if path.is_symlink():
+            report["skipped"].append(f"symlink: {path.name}")
+            continue
+        try:
+            info = _stat(path)
+        except OSError as exc:
+            report["errors"].append(f"stat {path.name}: {exc}")
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        report["examined"] += 1
+        if str(path.resolve()) in active:
+            report["skipped"].append(f"active: {path.name}")
+            continue
+        if _is_busy(info, moment):
+            report["skipped"].append(f"busy: {path.name}")
+            continue
+        candidates.append((path, info))
+
+    doomed: set[Path] = set()
+    for path, info in candidates:
+        if info.st_mtime < cutoff:
+            doomed.add(path)
+    ordered = sorted(candidates, key=lambda item: (item[1].st_mtime, item[0].name))
+    if len(ordered) > limit:
+        doomed.update(path for path, _ in ordered[: len(ordered) - limit])
+    for path in doomed:
+        report["removed"] += 1
+        report["bytes"] += next(info.st_size for candidate, info in candidates if candidate == path)
+        if apply:
+            try:
+                path.unlink()
+            except OSError as exc:
+                report["errors"].append(f"delete {path.name}: {exc}")
+                report["removed"] -= 1
+    return report
+
+
 def _record_stamp(line: bytes, time_keys: tuple[str, ...]) -> float | None:
     try:
         record = json.loads(line)
@@ -410,6 +473,12 @@ def run(cfg: dict[str, Any], *, apply: bool = False, now: float | datetime | Non
                     older_than_days=window["logs"], now=moment, apply=apply,
                 ),
             )
+    _merge(
+        categories["logs"],
+        prune_watch_logs(
+            cfg, older_than_days=window["logs"], now=moment, apply=apply,
+        ),
+    )
     categories["autonomy_journal"] = prune_jsonl(
         data / "autonomy.jsonl",
         older_than_days=window["autonomy_journal"], now=moment, apply=apply,

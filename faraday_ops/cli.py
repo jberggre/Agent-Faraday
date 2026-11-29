@@ -43,6 +43,7 @@ from pathlib import Path
 
 from . import __version__
 from .app_launcher import APP_PATH, open_app
+from . import active_agents as active_agents_mod
 from . import agents as agents_mod
 from . import authwatch as authwatch_mod
 from . import benchmark as benchmark_mod
@@ -64,6 +65,7 @@ from . import retention as retention_mod
 from . import sprint as sprint_mod
 from . import telemetry as telemetry_mod
 from . import verbosity as verbosity_mod
+from . import watchlog as watchlog_mod
 from . import watchman as watchman_mod
 from . import work_queue as work_queue_mod
 from . import worker as worker_mod
@@ -120,6 +122,42 @@ def build_notifier(cfg: dict) -> Notifier:
         "alerts will be printed, not sent"
     )
     return RecordingNotifier()
+
+
+def cmd_bootcheck(cfg: dict, args: argparse.Namespace) -> int:
+    """After a restart: confirm every always-on service is up, restart any that is not, report."""
+    from . import bootcheck
+
+    report = bootcheck.run(cfg, wait_s=args.wait_s, restart=not args.no_restart)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for unit in report["units"]:
+            mark = "ok " if unit["state"] == "active" else "FAIL"
+            note = " (restarted)" if unit["restarted"] else ""
+            print(f"{mark} {unit['name']}: {unit['state']}{note}")
+        print(f"{'ok ' if report['ollama'] else 'FAIL'} model server")
+        print(f"{'ok ' if report['gpu_readable'] else 'FAIL'} GPU readable")
+        for problem in report["problems"]:
+            print(f"problem: {problem}", file=sys.stderr)
+    return 0 if report["ok"] else 1
+
+
+def cmd_ok(cfg: dict, args: argparse.Namespace) -> int:
+    """The one command to run after a restart: check everything, fix what it can, say what is left."""
+    from . import bootcheck
+
+    result = bootcheck.all_good(cfg, restart=True)
+    if args.json:
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        print("\n".join(result["lines"]))
+    if args.campaign:
+        if result["ok"]:
+            print("\n" + bootcheck.start_campaign())
+        else:
+            print("\nNot starting the campaign while something is down.")
+    return 0 if result["ok"] else 1
 
 
 def cmd_check(cfg: dict, args: argparse.Namespace) -> int:
@@ -954,6 +992,8 @@ def _subparser_action(
 _COMMAND_ORDER = [
     "site",
     "check",
+    "bootcheck",
+    "ok",
     "supervise",
     "notify-test",
     "brief",
@@ -978,6 +1018,7 @@ _COMMAND_ORDER = [
     "connectors",
     "skills",
     "sprint",
+    "watch",
     "watchman",
     "pulse",
     "benchmark",
@@ -1061,6 +1102,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command")
 
+
+    ok = sub.add_parser("ok", help="after a restart: check everything, fix what it can, say what is left")
+    ok.add_argument("--campaign", action="store_true", help="also start the validation campaign loop if all is good")
+    ok.add_argument("--json", action="store_true", help="the result as JSON")
+
+    bootcheck = sub.add_parser("bootcheck", help="after a restart: confirm every service is running")
+    bootcheck.add_argument("--wait-s", type=float, default=240.0, help="how long to let slow services come up first")
+    bootcheck.add_argument("--no-restart", action="store_true", help="report only; restart nothing")
+    bootcheck.add_argument("--json", action="store_true", help="the report as JSON")
 
     check = sub.add_parser("check", help="run one health sweep")
     check.add_argument("--json", action="store_true", help="the sweep as JSON")
@@ -1425,6 +1475,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--job-file", default=None, help="run one job from JSON (the supervised child entry)"
     )
     sprint.add_argument("--result", default=None, help="write the outcome JSON here")
+
+    watch_log = sub.add_parser("watch", help="follow a live helper log")
+    watch_log.add_argument("name", nargs="?", default=None, help="provider name to follow")
+    watch_log.add_argument("--file", default=None, help="follow this log file directly")
+    watch_log.add_argument("--linger", type=int, default=None, help="seconds to wait after the log ends")
 
     watch = sub.add_parser("watchman", help="the deterministic security sweep")
     watch.add_argument("--dry-run", action="store_true", help="findings only; queue nothing")
@@ -2128,6 +2183,38 @@ def cmd_sprint(cfg: dict, args: argparse.Namespace) -> int:
     result = sprint_mod.run_supervised(cfg, job)
     print(json.dumps(result, indent=2, default=str))
     return 0 if result.get("ok") else 1
+
+
+def cmd_watch(cfg: dict, args: argparse.Namespace) -> int:
+    entries = [
+        entry
+        for entry in active_agents_mod.active()
+        if entry.get("watch_log") and (not args.name or entry["provider"] == args.name)
+    ]
+    file_path = Path(args.file) if args.file else None
+    if file_path is not None:
+        chosen = next(
+            (entry for entry in entries if Path(entry["watch_log"]) == file_path), None
+        )
+    elif entries:
+        chosen = entries[0]
+        file_path = Path(chosen["watch_log"])
+    else:
+        print("[faraday] no active watch run to follow")
+        return 1
+    if file_path is None:
+        print("[faraday] no active watch run to follow")
+        return 1
+    if chosen is not None:
+        token = chosen["token"]
+
+        def alive() -> bool:
+            return any(entry["token"] == token for entry in active_agents_mod.active())
+
+    else:
+        alive = None
+    linger = args.linger if args.linger is not None else watchlog_mod.linger_s(cfg)
+    return watchlog_mod.follow(file_path, linger_s=linger, alive=alive)
 
 
 def cmd_watchman(cfg: dict, args: argparse.Namespace) -> int:
@@ -3101,6 +3188,8 @@ _COMMANDS = {
     "drive": cmd_drive,
     "actions": cmd_actions,
     "check": cmd_check,
+    "bootcheck": cmd_bootcheck,
+    "ok": cmd_ok,
     "supervise": cmd_supervise,
     "notify-test": cmd_notify_test,
     "brief": cmd_brief,
@@ -3124,6 +3213,7 @@ _COMMANDS = {
     "daemon": cmd_daemon,
     "goals": cmd_goals,
     "sprint": cmd_sprint,
+    "watch": cmd_watch,
     "watchman": cmd_watchman,
     "pulse": cmd_pulse,
     "benchmark": cmd_benchmark,
