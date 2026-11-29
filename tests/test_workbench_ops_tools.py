@@ -42,10 +42,10 @@ def test_the_four_tools_exist_are_reads_and_survive_private_mode():
 def test_owner_queue_lists_what_is_waiting_and_says_so_when_nothing_is(tmp_path):
     empty = _call("owner_queue", tmp_path)
     assert empty.ok and "nothing is waiting" in empty.output.lower()
-    needs_owner.record({}, title="Price sku:dish", detail="no price on file", kind="decision", source="queue")
+    needs_owner.record({}, title="Decide item:alpha", detail="no value on file", kind="decision", source="queue")
     needs_owner.record({}, title="Allow copilot once", detail="in the App", kind="blocker", source="campaign")
     full = _call("owner_queue", tmp_path)
-    assert "Price sku:dish" in full.output and "Allow copilot once" in full.output and "2" in full.output
+    assert "Decide item:alpha" in full.output and "Allow copilot once" in full.output and "2" in full.output
 
 
 def _journal(lines):
@@ -55,11 +55,11 @@ def _journal(lines):
 
 
 def test_journal_tail_shows_the_latest_entries_compactly(tmp_path):
-    rows = [json.dumps({"action": "queued_for_owner", "at": f"2026-11-29T07:{i:02d}:00+00:00", "job": f"sku:{i}", "kind": "unpriced_sku", "detail": "x" * 400}) for i in range(30)]
+    rows = [json.dumps({"action": "queued_for_owner", "at": f"2026-11-29T07:{i:02d}:00+00:00", "job": f"job:{i}", "kind": "needs_value", "detail": "x" * 400}) for i in range(30)]
     _journal(rows[:5] + ["not json"] + rows[5:])
     result = _call("journal_tail", tmp_path, n=5)
     lines = [ln for ln in result.output.splitlines() if ln.startswith("- ")]
-    assert len(lines) == 5 and "sku:29" in lines[-1] and "sku:25" in lines[0]
+    assert len(lines) == 5 and "job:29" in lines[-1] and "job:25" in lines[0]
     assert all(len(ln) < 260 for ln in lines)
 
 
@@ -82,9 +82,9 @@ def test_a_sent_telegram_message_is_recorded_and_a_failed_one_is_not(monkeypatch
             return False
 
     monkeypatch.setattr(notify.urllib.request, "urlopen", lambda *a, **k: Reply(b'{"ok": true}'))
-    notify.TelegramNotifier("token", "123").send("Price sku:dish needs a decision")
+    notify.TelegramNotifier("token", "123").send("Decide item:alpha needs a decision")
     log = (_data() / "telegram_sent.jsonl").read_text().splitlines()
-    assert len(log) == 1 and "Price sku:dish needs a decision" in json.loads(log[0])["text"]
+    assert len(log) == 1 and "Decide item:alpha needs a decision" in json.loads(log[0])["text"]
     monkeypatch.setattr(notify.urllib.request, "urlopen", lambda *a, **k: Reply(b'{"ok": false, "description": "no"}'))
     with pytest.raises(notify.NotifyError):
         notify.TelegramNotifier("token", "123").send("this one was rejected")
