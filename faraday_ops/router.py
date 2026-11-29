@@ -32,6 +32,7 @@ from typing import Any
 from . import config as config_mod
 from . import offload as offload_mod
 from . import paths
+from . import quota_pools
 
 ROUTING_NAME = "routing.json"
 SCHEMA_VERSION = 1
@@ -180,14 +181,16 @@ def plan(
     *,
     need: Iterable[str] = (),
     task: str | None = None,
+    importance: str | None = None,
+    only_read_only: bool | None = None,
     now: datetime | None = None,
     routing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The eligible order, and one reason for every name left out.
 
-    `need` filters (a provider lacking a capability is out). `task` only orders:
-    providers that declare it a strength come first, those that declare it a
-    weakness come last, and everyone else keeps their place between them.
+    `need` filters (a provider lacking a capability is out). `task` and `importance`
+    order eligible providers by declared strength, resetting-quota burn windows, and
+    free-cloud -> subscription -> local GPU conservation policy.
     """
     moment = now or datetime.now(UTC)
     wanted = {str(item).strip().lower() for item in need if str(item).strip()}
@@ -197,6 +200,10 @@ def plan(
     if task is not None and task not in offload_mod.KNOWN_TASKS:
         raise RoutingError(
             f"unknown task: {task} (known: {', '.join(offload_mod.KNOWN_TASKS)})"
+        )
+    if importance is not None and str(importance).strip().lower() not in quota_pools.IMPORTANCE_LEVELS:
+        raise RoutingError(
+            f"unknown importance: {importance} (known: {', '.join(quota_pools.IMPORTANCE_LEVELS)})"
         )
     configured = offload_mod.providers(cfg)
     caps = _capability_map(cfg)
@@ -228,6 +235,12 @@ def plan(
             continue
         if provider.blocked_reason:
             skipped.append({"name": name, "reason": f"blocked: {provider.blocked_reason}"})
+            continue
+        if only_read_only is True and not provider.read_only:
+            skipped.append({"name": name, "reason": "write-capable provider skipped for read-only delegation"})
+            continue
+        if only_read_only is False and provider.read_only:
+            skipped.append({"name": name, "reason": "read-only provider skipped for write delegation"})
             continue
         if not provider.produces_code and "no-code" in wanted:
             skipped.append({"name": name, "reason": "does not produce code"})
@@ -265,22 +278,29 @@ def plan(
         families[family] = used + 1
         chosen.append(name)
 
-    if task is not None:
-        def rank(name: str) -> int:
-            declared = configured[name]
-            if task in declared.strengths:
-                return 0
-            return 2 if task in declared.weak_at else 1
-
-        chosen.sort(key=rank)  # stable: ties keep the routed order
+    pools = quota_pools.pool_status(cfg, now=moment)
+    if task is not None or importance is not None or any(row.get("burn_active") for row in pools):
+        chosen.sort(
+            key=lambda name: quota_pools.priority_key(
+                cfg,
+                configured[name],
+                task=task,
+                importance=importance,
+                need=wanted,
+                pools=pools,
+                now=moment,
+            )
+        )
     return {
         "ok": bool(chosen),
         "task": task,
+        "importance": importance,
         "order": chosen,
         "skipped": skipped,
         "need": sorted(wanted),
         "moved": moved,
         "family_cap": family_cap,
+        "burn_pools": [row["id"] for row in pools if row.get("burn_active")],
         "capabilities": {name: sorted(value) for name, value in caps.items()},
         "reason": "" if chosen else "no configured provider satisfies the need",
     }

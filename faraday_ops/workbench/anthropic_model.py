@@ -8,7 +8,6 @@ environment variable named in config and never appears in an error or event.
 from __future__ import annotations
 
 import json
-import os
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -22,6 +21,7 @@ from .model import (
     _call_deadline,
     _check_deadline,
     _transport_error,
+    resolve_api_key,
     sanitize_tool_call_id,
 )
 from .reasoning import ReasoningStreamFilter, strip_reasoning
@@ -212,7 +212,7 @@ class AnthropicModel:
     ) -> ModelReply:
         if should_cancel is not None and should_cancel():
             raise ModelCancelled("run cancelled before the model request")
-        key = os.environ.get(self.api_key_env, "").strip()
+        key = resolve_api_key(self.cfg, self.api_key_env)
         if not key:
             raise ModelError(f"the environment variable {self.api_key_env} is not set")
         if self.ledger is None:

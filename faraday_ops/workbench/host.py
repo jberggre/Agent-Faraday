@@ -33,6 +33,7 @@ import json
 import secrets
 import socket
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -94,11 +95,13 @@ class _Server(ThreadingHTTPServer):
         token: str,
         session: str,
         nonce: str,
+        token_getter: Callable[[], str | None] | None = None,
     ) -> None:
         super().__init__(address, handler)
         self.app_root = Path(app_root).resolve()
         self.socket_path = Path(socket_path)
         self.token = token
+        self.token_getter = token_getter
         self.session = session
         self.nonce = nonce
         self.nonce_lock = threading.Lock()
@@ -212,12 +215,17 @@ class _Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._refuse(415, "request body must be application/json")
         body = self.rfile.read(length) if length else None
-        if not self.server.token:
+        token = self.server.token
+        if not token and callable(getattr(self.server, "token_getter", None)):
+            token = self.server.token_getter() or ""
+            if token:
+                self.server.token = token
+        if not token:
             return self._refuse(
                 502, "the control token is missing; run `faraday control` once to create it"
             )
         headers = {
-            "Authorization": f"Bearer {self.server.token}",
+            "Authorization": f"Bearer {token}",
             "Accept": self.headers.get("Accept") or "application/json",
         }
         if body is not None:
@@ -385,6 +393,7 @@ class WorkbenchHost:
                 app_root=self.app_root,
                 socket_path=self.socket_path,
                 token=self._token() or "",
+                token_getter=self._token,
                 session=self.session,
                 nonce=self.nonce,
             )

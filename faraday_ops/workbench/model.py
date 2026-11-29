@@ -47,6 +47,19 @@ def _check_deadline(deadline: float) -> None:
         )
 
 
+def resolve_api_key(cfg: dict[str, Any], env_name: str) -> str:
+    """Resolve an API key from process env first, then the machine-local secrets file."""
+    name = str(env_name or "").strip()
+    if not name:
+        return ""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    from .. import offload as offload_mod
+
+    return str(offload_mod.read_secrets(cfg).get(name) or "").strip()
+
+
 class ModelError(RuntimeError):
     """The model is unconfigured, unreachable, or returned an invalid stream."""
 
@@ -386,6 +399,7 @@ class OpenAICompatModel:
         api_key_env: str | None = None,
         timeout_s: float | None = None,
         temperature: float | None = None,
+        free_tier: bool | None = None,
         ledger: Any = None,
     ) -> None:
         self.cfg = cfg
@@ -410,11 +424,12 @@ class OpenAICompatModel:
             if temperature is not None
             else config_mod.get(cfg, "models", "roster", agent, "temperature", default=0.1)
         )
+        self.free_tier = bool(section.get("free_tier") if free_tier is None else free_tier)
         if not self.base_url.startswith(("http://", "https://")):
             raise ModelError("workbench.runtime.base_url must be an http(s) URL")
         if not self.model:
             raise ModelError(f"no model is configured for agent {agent!r}")
-        if ledger is None and _is_hosted({"provider": "openai", "base_url": self.base_url}):
+        if ledger is None and _is_hosted({"provider": "openai", "base_url": self.base_url}) and not self.free_tier:
             raise ModelError("hosted models need a spend ledger")
 
     def chat(
@@ -444,7 +459,7 @@ class OpenAICompatModel:
         if tools:
             payload["tools"] = tools
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
-        key = os.environ.get(self.api_key_env, "").strip() if self.api_key_env else ""
+        key = resolve_api_key(self.cfg, self.api_key_env) if self.api_key_env else ""
         if key:
             headers["Authorization"] = f"Bearer {key}"
         request = urllib.request.Request(
@@ -639,6 +654,9 @@ def _one(cfg: dict[str, Any], agent: str, spec: dict[str, Any]) -> Any:
     if factory is OpenAICompatModel:
         from .spend import SpendLedger
 
+        runtime_section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
+        is_hosted = _is_hosted(spec, runtime_section)
+        free_tier = bool(spec.get("free_tier"))
         return OpenAICompatModel(
             cfg,
             agent,
@@ -646,7 +664,9 @@ def _one(cfg: dict[str, Any], agent: str, spec: dict[str, Any]) -> Any:
             model=spec.get("model"),
             api_key_env=spec.get("api_key_env"),
             timeout_s=spec.get("model_timeout_s"),
-            ledger=SpendLedger(cfg) if _is_hosted(spec, config_mod.get(cfg, "workbench", "runtime", default={}) or {}) else None,
+            temperature=spec.get("temperature"),
+            free_tier=free_tier,
+            ledger=SpendLedger(cfg) if (is_hosted and not free_tier) else None,
         )
     return OllamaModel(
         cfg, agent, host=spec.get("host"), model=spec.get("model"), timeout_s=spec.get("model_timeout_s")

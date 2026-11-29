@@ -7,7 +7,6 @@ current behaviour.
 """
 from __future__ import annotations
 
-import os
 import unicodedata
 import re
 from dataclasses import dataclass, field
@@ -15,7 +14,7 @@ from typing import Any
 
 from . import config as config_mod
 from . import offload as offload_mod
-from .workbench.model import _is_hosted, effective_spec
+from .workbench.model import _is_hosted, effective_spec, resolve_api_key
 from .workbench.spend import SpendLedger, SpendRefused
 
 ROUTES = ("auto", "deep", "fast", "private")
@@ -81,7 +80,9 @@ def _sees_image(prompt: str, image_hint: bool) -> bool:
     return bool(image_hint) or bool(IMAGE_HINT.search(str(prompt)))
 
 
-def _ordered_seats(section: dict[str, Any], route: str, prompt: str) -> list[str]:
+def _ordered_seats(
+    section: dict[str, Any], route: str, prompt: str, *, vision: bool = False
+) -> list[str]:
     presets = section.get("presets") or {}
     seats = section.get("seats") or {}
     if not isinstance(presets, dict) or not isinstance(seats, dict):
@@ -94,14 +95,21 @@ def _ordered_seats(section: dict[str, Any], route: str, prompt: str) -> list[str
     else:
         names = list(presets.get(route) or presets.get("auto") or list(seats))
     ordered = [str(name) for name in names if str(name) in seats]
-    if route != "auto" or not ordered:
+    if vision and "vision" in seats and "vision" not in ordered:
+        ordered = ["vision", *ordered]
+    elif vision and "vision" in ordered:
+        ordered = ["vision", *[item for item in ordered if item != "vision"]]
+    if route != "auto" or not ordered or vision:
         return ordered
     lowered = str(prompt).lower()
     deep = any(word in lowered for word in DEEP_WORDS) or len(prompt) >= LONG_PROMPT
     fast = not deep and len(prompt.strip()) <= SHORT_PROMPT
     if deep:
         def rank(name: str) -> int:
-            return 0 if "architect" in name.lower() or "deep" in name.lower() else 1
+            low = name.lower()
+            if "architect" in low or "deep" in low:
+                return 0
+            return 1 if "builder" in low else 2
     elif fast:
         def rank(name: str) -> int:
             lowered = name.lower()
@@ -113,28 +121,28 @@ def _ordered_seats(section: dict[str, Any], route: str, prompt: str) -> list[str
     return sorted(ordered, key=rank)  # stable: unmatched seats keep their configured order
 
 
-def _fallbacks(cfg: dict[str, Any], section: dict[str, Any], spec: dict[str, Any]) -> list[str]:
+def _fallbacks(cfg: dict[str, Any], section: dict[str, Any], spec: dict[str, Any]) -> str:
     """Why this chat provider cannot be used, or '' when it can."""
     runtime = _runtime(cfg)
-    base_url = runtime.get("base_url")
     hosted = _is_hosted(effective_spec(cfg, spec), runtime)
     if hosted and section.get("_private"):
         return "hosted provider is not allowed in a private run"
+    if not hosted and section.get("_only_off_gpu"):
+        return "local GPU provider skipped when off-GPU mode is requested"
     if hosted and not (runtime.get("allow_hosted") or spec.get("allow_hosted")):
         return "hosted provider needs allow_hosted"
     if section.get("_private") and spec.get("private_ok") is False:
         return "provider is not marked private_ok"
     key_env = str(spec.get("api_key_env") or "").strip()
-    if key_env and not os.environ.get(key_env, "").strip():
+    if key_env and not resolve_api_key(cfg, key_env):
         return f"missing environment: {key_env}"
-    if hosted:
+    if hosted and not spec.get("free_tier"):
         try:
             SpendLedger(cfg).check(str(spec.get("model") or ""))
         except SpendRefused as exc:
             return f"spend: {exc}"
     if section.get("_mode") == "build" and spec.get("tools_measured", True) is not True:
         return "tools: tool calling is not measured for build"
-    del base_url
     return ""
 
 
@@ -199,6 +207,7 @@ def resolve(
     session_private: bool = False,
     image_hint: bool = False,
     mode: str = "build",
+    only_off_gpu: bool = False,
 ) -> Resolution:
     """Pick the first usable seat in the route's preset, with reasons for skips."""
     route = str(route or "auto").strip().lower()
@@ -210,7 +219,12 @@ def resolve(
     if not section.get("chat_providers") or not section.get("seats"):
         return _unchanged(cfg, private, prompt, "no seats config; workbench.runtime unchanged")
 
-    policy = {**section, "_private": private, "_mode": str(mode).strip().lower()}
+    policy = {
+        **section,
+        "_private": private,
+        "_mode": str(mode).strip().lower(),
+        "_only_off_gpu": bool(only_off_gpu and not private),
+    }
     providers = section.get("chat_providers")
     providers = providers if isinstance(providers, dict) else {}
     seats = section.get("seats")
@@ -220,8 +234,8 @@ def resolve(
 
     # A forced-private turn (keyword, flagged project, locked session) uses the private preset's
     # seats whatever the selector says, so it lands on a seat meant for private work.
-    order_route = "private" if private else route
-    for seat_name in _ordered_seats(section, order_route, prompt):
+    order_route = "private" if private else ("auto" if only_off_gpu else route)
+    for seat_name in _ordered_seats(section, order_route, prompt, vision=vision):
         seat = seats.get(seat_name) or {}
         members = seat.get("chat") or [] if isinstance(seat, dict) else []
         usable: list[dict[str, Any]] = []

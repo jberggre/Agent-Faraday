@@ -342,7 +342,7 @@ function renderTurn(turn) {
   const extend = status === "failed" && Number.isFinite(minutes) && minutes > 0
     ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-extend" data-run-id="${escapeAttr(value.runId || value.id || "")}">Add ${escapeHtml(String(Math.round(minutes)))} minutes and try again</button></div>`
     : "";
-  return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}">
+  return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}" data-run-id="${escapeAttr(value.runId || value.id || "")}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
     ${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}
   </article>`;

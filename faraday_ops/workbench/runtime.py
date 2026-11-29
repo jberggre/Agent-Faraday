@@ -541,10 +541,6 @@ class AgentRuntime:
                 raise WorkbenchError(
                     409, "workspace_busy", "a run already owns this workspace"
                 )
-            if not hosted_only and self._gpu_token:
-                raise WorkbenchError(
-                    409, "gpu_busy", "another workbench run owns the GPU lease"
-                )
             if hosted_only:
                 budget = {
                     "day": budget_mod.local_day(self.cfg),
@@ -560,6 +556,41 @@ class AgentRuntime:
                 why = ""
             else:
                 allowed, why, budget = self._preflight_budget()
+                if (not allowed or self._gpu_token) and not resolution.private and bool(resolution.seat):
+                    off_res = seats.resolve(
+                        self.cfg,
+                        route=request.route,
+                        prompt=request.prompt,
+                        project_private=bool(
+                            config_mod.get(self.cfg, "seats", "project_private", default=False)
+                        ),
+                        session_private=session_private,
+                        image_hint=False,
+                        mode=request.mode,
+                        only_off_gpu=True,
+                    )
+                    if off_res.seat and hosted(off_res.chat_spec):
+                        resolution = off_res
+                        chat_spec = dict(off_res.chat_spec)
+                        chat_spec["fallbacks"] = [
+                            s for s in (chat_spec.get("fallbacks") or [])
+                            if isinstance(s, dict) and hosted(s)
+                        ]
+                        model_cfg = dict(self.cfg)
+                        model_cfg["workbench"] = {**(self.cfg.get("workbench") or {}), "runtime": chat_spec}
+                        hosted_only = True
+                        original_why = why or "another run holds the local GPU lease"
+                        why = ""
+                        budget = {
+                            **budget,
+                            "allowed": True,
+                            "gated": False,
+                            "reason": f"off-GPU failover ({original_why}); using {chat_spec.get('model')}",
+                        }
+                if not hosted_only and self._gpu_token and budget.get("allowed", True):
+                    raise WorkbenchError(
+                        409, "gpu_busy", "another workbench run owns the GPU lease"
+                    )
             budget.update(
                 route=resolution.route,
                 seat=resolution.seat,
@@ -1209,15 +1240,27 @@ class AgentRuntime:
             "the prompt. Treat the response as advice or work to verify, not as truth."
         )
         if "delegate" in tool_names:
-            system.append(
-                "Your context window is small and a long task read in one go stalls. When a "
-                "task touches more than three files or is a port of more than 300 lines, split "
-                "it into bounded pieces and delegate each with need=[\"write\"], task=\"implement\" "
-                "or \"mechanical\", naming the exact files, the commands that prove it, and that "
-                "it must not edit other files. Describe the behaviour, the interface and the tests that prove it in a few hundred words; do not paste the code you want written, because the provider writes it and a pasted draft carries your mistakes. Ask for task=\"review\" on a finished diff before "
-                "you trust it. A delegate's report is a claim: read its diff and run its tests "
-                "yourself before you say it works. Do the wiring and the checking; do not write "
-                "a large port by hand."
+            system.insert(
+                1,
+                "CRITICAL DELEGATION RULE — CHECK THIS BEFORE `todo_write` OR `fs_write`: "
+                "Your context window is small and hand-authoring files step-by-step burns turns "
+                "and GPU. Whenever a request asks to build, scaffold, refactor, or test a new "
+                "module, package, feature, test suite, or anything creating or modifying two or "
+                "more files (including anything touching more than three files, or a port of more "
+                "than 300 lines), make `delegate(need=[\"write\"], task=\"implement\", "
+                "importance=\"normal\")` your VERY FIRST tool call — do NOT call `todo_write` or "
+                "`fs_write` to author the files one-by-one yourself. `opencode-zen` or `copilot` "
+                "implements and tests multi-file changes in a single delegated call while "
+                "conserving local GPU and paid frontier tiers. Always name the exact file paths, "
+                "name the specific targeted test file/command to run (never tell a child CLI to "
+                "run the whole repository test suite), and say it must not edit unrelated files. "
+                "Describe the behaviour, the interface and the tests that prove it in a few "
+                "hundred words; do not paste the code you want written, because the provider "
+                "writes it and a pasted draft carries your mistakes. Use importance=\"high\" and "
+                "task=\"review\" (with need=[]) on a finished diff before you trust it. A "
+                "delegate's report is a claim: read its diff and run its tests yourself (prefer "
+                "`test_run`) before you say it works. Reserve `fs_write` / `fs_patch` for tiny "
+                "single-file fixes or wiring; do not write a large port by hand."
             )
         for name, text in instructions:
             system.append(f"Project instructions from {name} (follow them):\n{text}")

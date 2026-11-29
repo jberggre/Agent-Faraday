@@ -1600,6 +1600,16 @@ def build_parser() -> argparse.ArgumentParser:
     app.add_argument(
         "--port", type=int, default=0, help="port for the loopback host (0 picks a free one)"
     )
+    app.add_argument(
+        "--project",
+        default=None,
+        help="open this project directory inside the App (also `faraday <dir>`)",
+    )
+    app.add_argument(
+        "--no-control",
+        action="store_true",
+        help="do not start an embedded control server when none is running",
+    )
 
     control = sub.add_parser("control", help="the local browser control API over a Unix socket")
     control.add_argument(
@@ -2402,27 +2412,88 @@ def dashboard_answers(url: str, timeout: float = 3.0) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}: {exc}"
 
 
+def _start_embedded_control(
+    cfg: dict | None, host: object, config_path: str | None = None
+) -> tuple[object, object] | None:
+    """Start an in-process control server when no external daemon answers."""
+    import threading
+    import time
+    from .control import server as control_server
+
+    eff_cfg = cfg
+    if not isinstance(eff_cfg, dict) or not eff_cfg:
+        try:
+            eff_cfg = config_mod.load(config_path)
+        except config_mod.ConfigError:
+            return None
+    try:
+        server = control_server.make_server(
+            eff_cfg,
+            socket_path=host.socket_path,
+            token_path=host.token_path,
+            start_publisher=True,
+        )
+    except OSError:
+        return None
+    thread = threading.Thread(
+        target=server.serve_forever, name="faraday-control-embedded", daemon=True
+    )
+    thread.start()
+    for _ in range(30):
+        if all(host.control_ready().values()):
+            break
+        time.sleep(0.05)
+    return server, thread
+
+
 def _serve_local_workbench(
     args: argparse.Namespace,
     *,
     app_path: str | None = None,
     opener: Callable[[str], object] | None = None,
+    cfg: dict | None = None,
 ) -> int:
     """Serve the local bundle and optionally open its launch URL."""
+    import contextlib
+    from urllib.parse import quote
     from .workbench import host as host_mod
 
     host = host_mod.WorkbenchHost(port=int(getattr(args, "port", 0) or 0))
+    embedded: tuple[object, object] | None = None
     try:
         launch = host.start()
     except host_mod.HostError as exc:
         print(json.dumps({"ok": False, "mode": "local", "reason": str(exc)}, indent=2))
         return 1
+    control = host.control_ready()
+    if (
+        not all(control.values())
+        and not getattr(args, "no_control", False)
+        and hasattr(host, "socket_path")
+        and hasattr(host, "token_path")
+    ):
+        embedded = _start_embedded_control(cfg, host, getattr(args, "config", None))
+        if embedded is not None:
+            control = host.control_ready()
+    project_arg = getattr(args, "project", None)
+    route_hash = ""
+    if project_arg:
+        project_dir = Path(str(project_arg)).expanduser().resolve()
+        if project_dir.is_dir():
+            if cfg:
+                with contextlib.suppress(Exception):
+                    from .workbench.workspaces import WorkspaceService
+
+                    WorkspaceService(cfg).add_extra_root(project_dir)
+            route_hash = f"#/build/{quote(str(project_dir), safe='')}"
     plain = host.url(launch=False)
     if app_path:
         plain += app_path
         query = launch.partition("?")[2]
         launch = plain + (f"?{query}" if query else "")
-    control = host.control_ready()
+    if route_hash:
+        plain += route_hash
+        launch += route_hash
     print(
         json.dumps(
             {
@@ -2456,6 +2527,12 @@ def _serve_local_workbench(
         print("\n[faraday] workbench host stopped")
     finally:
         host.close()
+        if embedded is not None:
+            server, _ = embedded
+            with contextlib.suppress(Exception):
+                server.shutdown()
+            with contextlib.suppress(Exception):
+                server.server_close()
     return 0
 
 
@@ -2506,12 +2583,12 @@ def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
         )
         return 0 if opened or no_open else 1
 
-    return _serve_local_workbench(args)
+    return _serve_local_workbench(args, cfg=cfg)
 
 
 def cmd_app(cfg: dict, args: argparse.Namespace) -> int:
     """Serve this checkout's workbench and open its App page."""
-    return _serve_local_workbench(args, app_path=APP_PATH, opener=open_app)
+    return _serve_local_workbench(args, app_path=APP_PATH, opener=open_app, cfg=cfg)
 
 
 def cmd_control(cfg: dict, args: argparse.Namespace) -> int:
@@ -3225,8 +3302,29 @@ _COMMANDS = {
 }
 
 
+def _rewrite_dir_shortcut(argv: list[str]) -> list[str]:
+    """Turn `faraday <dir> ...` into `faraday app --project <dir> ...`."""
+    idx = 0
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok in ("--config", "--color"):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        if tok in _COMMANDS or tok == "repl":
+            return argv
+        candidate = Path(tok).expanduser()
+        if candidate.is_dir():
+            resolved = str(candidate.resolve())
+            return [*argv[:idx], "app", "--project", resolved, *argv[idx + 1 :]]
+        return argv
+    return argv
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv_list = list(sys.argv[1:] if argv is None else argv)
+    argv_list = _rewrite_dir_shortcut(list(sys.argv[1:] if argv is None else argv))
     # Settle colour before argparse can print help, and before --help exits.
     color_mod.configure(*color_mod.from_argv(argv_list))
     parser = build_parser()

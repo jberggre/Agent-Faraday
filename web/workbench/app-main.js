@@ -263,6 +263,38 @@ function markPendingApprovalsCancelled(turns, reason = "No longer available") {
   });
 }
 
+function patchDeltaTurn(active) {
+  if (!root || typeof root.querySelectorAll !== "function") return false;
+  if (state.route.tab !== "build" || state.route.project !== active.project) return false;
+  const turns = state.turnsByProject[active.project] || [];
+  const turn = turns.find((item) => item && (item.id === active.id || item.runId === active.id));
+  if (!turn) return false;
+  const article = Array.from(root.querySelectorAll(".fa-app-turn")).find(
+    (node) => (node.dataset?.runId || node.getAttribute?.("data-run-id")) === active.id,
+  );
+  if (!article) return false;
+  let answerNode = article.querySelector?.(".fa-app-turn-answer");
+  if (!answerNode && typeof globalThis.document?.createElement === "function") {
+    answerNode = globalThis.document.createElement("div");
+    answerNode.className = "fa-app-turn-answer";
+    const promptNode = article.querySelector?.(".fa-app-turn-prompt");
+    if (promptNode?.parentNode === article) {
+      promptNode.insertAdjacentElement("afterend", answerNode);
+    } else {
+      article.prepend?.(answerNode);
+    }
+  }
+  if (!answerNode) return false;
+  answerNode.textContent = String(turn.text || "");
+  if (article.className) article.className = "fa-app-turn fa-app-turn--streaming";
+  const conv = root.querySelector?.(".fa-app-conversation");
+  if (conv && typeof conv.scrollHeight === "number" && typeof conv.scrollTop === "number") {
+    const gap = conv.scrollHeight - conv.scrollTop - (conv.clientHeight || 0);
+    if (gap < 120) conv.scrollTop = conv.scrollHeight;
+  }
+  return true;
+}
+
 function applyBuildEvent(active, event) {
   if (!active || active.stopped || state.activeRun !== active || !event || typeof event !== "object") return;
   const id = event.id ?? event.seq;
@@ -273,6 +305,7 @@ function applyBuildEvent(active, event) {
   }
   state.turnsByProject[active.project] = applyRunEvent(state.turnsByProject[active.project] || [], event);
   const kind = String(event.kind || "");
+  if (kind === "run.delta" && patchDeltaTurn(active)) return;
   if (TERMINAL_BUILD_EVENT_KINDS.has(kind)) {
     const status = kind === "run.failed" ? "failed" : kind === "run.cancelled" ? "cancelled" : "succeeded";
     if (status === "cancelled") {

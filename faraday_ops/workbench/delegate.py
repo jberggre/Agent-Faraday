@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Sequence
 from typing import Any
 
 from .. import offload as offload_mod
+from .. import quota_pools
 from .. import router as router_mod
 from .tools import ToolError
 
@@ -17,6 +19,7 @@ def choose(
     task: str | None = None,
     *,
     private: bool = False,
+    importance: str | None = "normal",
 ) -> list[str]:
     """Return eligible providers in routed order, or refuse with skip reasons."""
     workbench = cfg.get("workbench") or {}
@@ -24,14 +27,25 @@ def choose(
     if private or (isinstance(runtime, dict) and runtime.get("private")):
         raise ToolError("delegation sends the prompt off this machine; it is refused in a private run")
     configured = offload_mod.providers(cfg)
-    routed = router_mod.plan(cfg, need=need) if task is None else router_mod.plan(cfg, need=need, task=task)
+    writing = "write" in need
+    plan_kwargs: dict[str, Any] = {"need": need}
+    try:
+        params = inspect.signature(router_mod.plan).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if task is not None and "task" in params:
+        plan_kwargs["task"] = task
+    if importance is not None and "importance" in params:
+        plan_kwargs["importance"] = importance
+    if "only_read_only" in params:
+        plan_kwargs["only_read_only"] = not writing
+    routed = router_mod.plan(cfg, **plan_kwargs)
     routed_order = list(routed.get("order") or [])
     routed_skips = {
         entry["name"]: entry["reason"]
         for entry in routed.get("skipped") or []
         if entry.get("name")
     }
-    writing = "write" in need
 
     def ineligible(name: str) -> str:
         candidate = configured.get(name)
@@ -39,8 +53,8 @@ def choose(
             return "not configured"
         if getattr(candidate, "blocked_reason", ""):
             return f"blocked: {candidate.blocked_reason}"
-        if candidate.mode == "interactive":
-            return "interactive providers cannot run unattended"
+        if candidate.mode != "batch":
+            return f"{candidate.mode} providers cannot run unattended"
         if writing and candidate.read_only:
             return "read-only provider cannot satisfy write"
         if not writing and not candidate.read_only:
@@ -62,6 +76,13 @@ def choose(
 
     eligible = [name for name in routed_order if name in configured and not ineligible(name)]
     if eligible:
+        if "importance" not in params and importance is not None:
+            pools = quota_pools.pool_status(cfg)
+            eligible.sort(
+                key=lambda name: quota_pools.priority_key(
+                    cfg, configured[name], task=task, importance=importance, need=need, pools=pools
+                )
+            )
         return eligible
 
     skipped = "; ".join(

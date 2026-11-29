@@ -478,11 +478,12 @@ def test_shipped_chain_is_complete_and_safe():
     report = offload.doctor(cfg)
 
     assert report["chain"] == [
+        "opencode-zen",
+        "copilot",
         "gemini",
         "qwen",
         "gemini-alt",
         "opencode",
-        "copilot",
         "antigravity",
         "faraday-moe",
     ]

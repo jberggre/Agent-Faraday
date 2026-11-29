@@ -23,7 +23,7 @@ backup:
   # dir defaults to <data>/backups; set it only to move the snapshots.
 
 ui:
-  default: console   # what bare `faraday` opens: the terminal console, or the App in a browser window
+  default: app       # what bare `faraday` opens: the terminal console, or the App in a browser window
   face: nebula       # which face engine to use: nebula | buddy | vesper | helix (legacy)
 
 models:
@@ -163,7 +163,40 @@ offload:
   # Distinct backends first: a fan-out takes the first `max_parallel` installed
   # entries, and both gemini providers share a 5-requests/minute free-tier limit,
   # so `gemini-alt` is a rotation fallback rather than a concurrent worker.
-  chain: ["gemini", "qwen", "gemini-alt", "opencode", "copilot", "antigravity", "faraday-moe"]
+  chain: ["opencode-zen", "copilot", "gemini", "qwen", "gemini-alt", "opencode", "antigravity", "faraday-moe"]
+  pools:
+    copilot:
+      label: "GitHub Copilot CLI (monthly requests/credits)"
+      providers: ["copilot", "copilot-review"]
+      cadence: "monthly"
+      unit: "requests"
+      burn_window_hours: 48
+      burn_min_remaining_pct: 25
+      sweep_task: "review"
+    antigravity_claude:
+      label: "Google AI Pro — Antigravity Claude Pool"
+      providers: ["claude"]
+      cadence: "weekly"
+      unit: "requests"
+      burn_window_hours: 12
+      burn_min_remaining_pct: 30
+      sweep_task: "review"
+    antigravity_gemini:
+      label: "Google AI Pro — Antigravity Gemini Pool"
+      providers: ["antigravity"]
+      cadence: "weekly"
+      unit: "requests"
+      burn_window_hours: 12
+      burn_min_remaining_pct: 25
+      sweep_task: "review"
+    ai_studio_monthly:
+      label: "Google AI Studio Monthly Credit (gemini -p)"
+      providers: ["gemini", "gemini-alt"]
+      cadence: "monthly"
+      unit: "requests"
+      burn_window_hours: 72
+      burn_min_remaining_pct: 30
+      sweep_task: "research"
   providers:
     - name: "gemini"
       mode: "batch"           # `gemini -p "..."` prints once and exits
@@ -296,12 +329,30 @@ offload:
         documented one-shot/print mode; no --yolo, and this repo never passes
         one, so its own approvals still apply. Its 66 skills and gateway remain
         in ~/.hermes untouched until the cutover is confirmed.
+    - name: "opencode-zen"
+      mode: "batch"
+      handoff: "brief"
+      command: ["opencode", "run", "-m", "opencode/deepseek-v4.1-flash-free", "--pure", "--format", "json", "{instruction}"]
+      family: "opencode"
+      tier: "free_cloud"
+      json_stdout: "opencode"
+      zero_retention: true
+      read_only: false
+      install: ["npm", "install", "-g", "opencode-ai"]
+      timeout_s: 300
+      produces_code: true
+      strengths: ["implement"]
+      notes: >-
+        Measured 2026-11-29: `opencode run -m opencode/deepseek-v4.1-flash-free --pure --format json`
+        replied in 1.87s at $0.00 cost with zero data retention (according to Zen docs).
+        Preferred first workhorse for bounded coding/tests to conserve GPU and paid tokens.
     - name: "opencode"
       mode: "batch"           # `opencode run "<prompt>"` prints the reply and exits
       handoff: "brief"
       command: ["opencode", "run", "{instruction}"]
       login_hint: "Open a terminal and run opencode once, then follow the sign-in steps."
       family: "opencode"
+      tier: "free_cloud"
       install: ["npm", "install", "-g", "opencode-ai"]
       timeout_s: 600
       produces_code: true
@@ -371,26 +422,42 @@ offload:
     - name: "copilot"
       mode: "batch"           # `copilot -p "..." -s` exits after one run
       handoff: "paste"        # the prompt is on argv; no brief file dependency
-      command: ["copilot", "-p", "{prompt}", "-s", "--no-ask-user",
+      command: ["copilot", "-p", "{prompt}", "-s", "--no-ask-user", "--trust-folder",
                 "--allow-tool=write,shell(python:*),shell(python3:*),shell(pytest:*),shell(ruff:*),shell({venv_bin}/python:*),shell({venv_bin}/pytest:*),shell({venv_bin}/ruff:*),shell(node:*)",
                 "--deny-tool=shell(git commit),shell(git push),shell(sudo:*)"]
+      usage_file_flag: "--usage-output-file"
       login_hint: "Open a terminal and run copilot, then follow the sign-in steps."
       family: "github"
+      tier: "subscription"
       read_only: false         # it needs to edit the worktree, not just advise
       timeout_s: 900
       max_prompt_chars: 24000
       produces_code: true
+      strengths: ["implement"]
       install: ["npm", "install", "-g", "@github/copilot"]
       notes: >-
-        [not run] Installed 2026-11-23 as GitHub Copilot CLI 1.0.114 in
-        ~/.local/bin/copilot (npm global with --prefix ~/.local). `-p` is the
-        documented non-interactive prompt mode and `-s` keeps stdout plain.
-        Selective tool grants allow file writes and Python/pytest/ruff, while
-        git commit, git push and sudo are denied. No --allow-all/--yolo: this
-        process is still bounded by cwd_roots, the rails and the owner's review.
-        Authentication was checked and is absent (`copilot login` or a
-        COPILOT_GITHUB_TOKEN/GH_TOKEN/GITHUB_TOKEN is required). Do not put a
-        token in this file; use the machine-local offload secrets file.
+        Measured 2026-11-29 on GitHub Copilot CLI 1.0.117: `-p -s --no-ask-user --trust-folder`
+        edits workspaces and passes `--usage-output-file` cleanly for exact AI-credit and
+        premium-request telemetry. Selective tool grants allow file writes and Python/pytest/ruff,
+        while git commit, git push and sudo are denied.
+    - name: "copilot-review"
+      mode: "batch"
+      handoff: "paste"
+      command: ["copilot", "-p", "{prompt}", "-s", "--no-ask-user", "--trust-folder",
+                "--deny-tool=write,shell"]
+      usage_file_flag: "--usage-output-file"
+      login_hint: "Open a terminal and run copilot, then follow the sign-in steps."
+      family: "github"
+      tier: "subscription"
+      read_only: true          # `--deny-tool=write,shell` blocks file edits and shell commands
+      timeout_s: 300
+      max_prompt_chars: 24000
+      produces_code: true
+      strengths: ["review", "research"]
+      install: ["npm", "install", "-g", "@github/copilot"]
+      notes: >-
+        Measured 2026-11-29: read-only Copilot variant (`--deny-tool=write,shell`) returned
+        cleanly in 11.46s and recorded exact `--usage-output-file` token/credit telemetry.
     - name: "claude"
       mode: "batch"           # `claude -p "..."` prints one reply and exits (Claude Code, headless)
       handoff: "paste"
@@ -866,16 +933,27 @@ seats:
     local-dispatcher: {provider: ollama, model: "gemma4:12b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
     local-vision: {provider: ollama, model: "gemma4:26b-a4b", think: false, context_tokens: 32768, tools_measured: true, private_ok: true}
     local-architect: {provider: ollama, model: "deepseek-r1:14b", context_tokens: 16384, tools_measured: false, private_ok: true}
-    local-builder: {provider: ollama, model: "qwen3.6:35b-a3b", think: false, context_tokens: 65536, tools_measured: false, private_ok: true}
+    # Measured 2026-11-29 (`faraday probe --model qwen3.6:35b-a3b --think off --context 65536`): JSON 6/6, tools 3/3, warm 0.15s.
+    local-builder: {provider: ollama, model: "qwen3.6:35b-a3b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
+    # Measured 2026-11-29 against live OpenRouter `:free` endpoint: both emitted native function tool_calls at $0.00 cost.
+    free-cloud-nemotron: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "nvidia/nemotron-3-ultra-550b-a55b:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
+    free-cloud-gemma4: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "google/gemma-4-31b-it:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
+    # Opt-in: these send prompts and files to a hosted free tier that may keep them. To use one, add
+    # "chat:free-cloud-nemotron" or "chat:free-cloud-gemma4" to a seat's chat list below.
+    # Additional free OpenAI-compatible tiers (activate by setting the key in ~/.config/faraday/secrets.env and probing tools_measured):
+    # nvidia-nim: {provider: openai, base_url: "https://integrate.api.nvidia.com/v1", model: "deepseek-ai/deepseek-v4", api_key_env: "NVIDIA_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
+    # cerebras: {provider: openai, base_url: "https://api.cerebras.ai/v1", model: "qwen-3-32b", api_key_env: "CEREBRAS_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 32768, tools_measured: false, private_ok: false}
+    # groq: {provider: openai, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", api_key_env: "GROQ_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
   seats:
-    dispatcher: {chat: ["chat:local-dispatcher"], delegate: ["cli:gemini", "cli:opencode", "cli:copilot"]}
-    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:gemini"]}
-    builder: {chat: ["chat:local-builder"], delegate: ["cli:opencode", "cli:copilot"]}
+    dispatcher: {chat: ["chat:local-dispatcher"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:gemini", "cli:opencode"]}
+    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:claude", "cli:copilot-review", "cli:gemini"]}
+    builder: {chat: ["chat:local-builder"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:opencode"]}
+    vision: {chat: ["chat:local-vision"], vision: true, delegate: ["cli:antigravity"]}
   presets:
-    auto: [dispatcher]
-    deep: [architect, dispatcher]
+    auto: [dispatcher, builder]
+    deep: [architect, builder, dispatcher]
     fast: [dispatcher]
-    private: [dispatcher]
+    private: [dispatcher, builder]
 
 workbench:
   # Folder for "New project" on a fresh install: created on first use, prepended

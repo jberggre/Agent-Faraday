@@ -71,6 +71,7 @@ from uuid import uuid4
 
 from . import active_agents
 from . import config as config_mod
+from . import quota_pools
 from . import watchlog
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -235,6 +236,10 @@ class Provider:
     submit_suffix: str = "\r"
     exit_keys: str = "\x03"
     login_hint: str = ""
+    tier: str = ""
+    json_stdout: str = ""
+    usage_file_flag: str = ""
+    zero_retention: bool = False
 
     @property
     def binary(self) -> str:
@@ -363,6 +368,10 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             done_marker=str(spec.get("done_marker", DEFAULT_DONE_MARKER)),
             submit_suffix=str(spec.get("submit_suffix", "\r")),
             exit_keys=str(spec.get("exit_keys", "\x03")),
+            tier=str(spec.get("tier") or "").strip().lower(),
+            json_stdout=str(spec.get("json_stdout") or "").strip().lower(),
+            usage_file_flag=str(spec.get("usage_file_flag") or "").strip(),
+            zero_retention=bool(spec.get("zero_retention", False)),
         )
     if not parsed:
         raise OffloadError("no offload providers are configured")
@@ -1719,6 +1728,26 @@ def _log_result(
     except OSError as exc:
         result["log_error"] = str(exc)
     record_outcome(cfg, result, log_dir=log_dir)
+    if result.get("ok") or result.get("usage"):
+        quota_pools.record_cli_usage(
+            cfg,
+            str(result.get("provider") or ""),
+            usage=result.get("usage") if isinstance(result.get("usage"), dict) else None,
+            ok=bool(result.get("ok")),
+            log_dir=_log_dir(cfg, log_dir),
+        )
+
+
+def _absorb_usage_file(result: dict[str, Any], usage_file: Path | None) -> None:
+    if usage_file is None:
+        return
+    try:
+        parsed = quota_pools.extract_copilot_usage(usage_file)
+        if parsed is not None:
+            result["usage"] = parsed
+    finally:
+        with contextlib.suppress(OSError):
+            usage_file.unlink()
 
 
 def _complete_batch(
@@ -1739,6 +1768,12 @@ def _complete_batch(
     Both the communicating path and the streaming path end here, so a provider
     that cannot stream cannot silently get a different notion of success.
     """
+    raw_stdout = stdout or ""
+    if provider.json_stdout == "opencode" and raw_stdout.strip():
+        clean_out, parsed_usage = quota_pools.extract_opencode_json(raw_stdout)
+        stdout = clean_out
+        if parsed_usage is not None:
+            result["usage"] = parsed_usage
     out, out_cut = _truncate(stdout or "", STDOUT_HEAD, keep="head")
     err, err_cut = _truncate(stderr or "", STDERR_TAIL, keep="tail")
     ok = (not timed_out) and (not cancelled) and exit_code == 0
@@ -2251,6 +2286,13 @@ def _run_one(
         _discard_brief(cfg, brief_path)
         return result
     result["argv"] = [part.replace(text, PROMPT_TOKEN) for part in argv]
+    usage_file: Path | None = None
+    run_argv = list(argv)
+    if provider.mode == "batch" and provider.usage_file_flag and not dry_run:
+        fd, raw_usage_path = tempfile.mkstemp(prefix="faraday-usage-", suffix=".json")
+        os.close(fd)
+        usage_file = Path(raw_usage_path)
+        run_argv.extend([provider.usage_file_flag, str(usage_file)])
     if watcher is None:
         watcher = _start_watch(cfg, name, text, log_dir, env)
         if watcher is not None and _watch_holder is not None:
@@ -2258,133 +2300,142 @@ def _run_one(
     watch_path = str(watcher.path) if watcher is not None else None
     watch_title = watcher.title if watcher is not None else ""
 
-    with active_agents.tracking(
-        lowered, watch_log=watch_path, title=watch_title
-    ):
-        if provider.mode == "tty":
-            try:
-                outcome = _run_tty(
+    try:
+        with active_agents.tracking(
+            lowered, watch_log=watch_path, title=watch_title
+        ):
+            if provider.mode == "tty":
+                try:
+                    outcome = _run_tty(
+                        provider,
+                        run_argv,
+                        _tty_prompt(text, marker, brief_path),
+                        workdir,
+                        child_env(cfg, provider, env),
+                        limit,
+                        marker,
+                        brief_body,
+                        cancel=cancel,
+                        on_clean=_watch_sink(watcher),
+                    )
+                except OffloadError as exc:
+                    result["reason"] = str(exc)
+                    _finish_watch(watcher, result, _final)
+                    _discard_brief(cfg, brief_path)
+                    return result
+                result.update(outcome)
+                _finish_watch(watcher, result, _final)
+                _log_result(cfg, result, text, log_dir, env)
+                _discard_brief(cfg, brief_path)
+                return result
+
+            if provider.mode == "batch" and (on_delta is not None or watcher is not None):
+                watch_stdout = _watch_sink(watcher)
+
+                def deliver_stdout(text: str) -> None:
+                    if watch_stdout is not None:
+                        watch_stdout(text)
+                    if on_delta is not None:
+                        with contextlib.suppress(Exception):
+                            on_delta(text)
+
+                outcome = _run_batch_streaming(
                     provider,
-                    argv,
-                    _tty_prompt(text, marker, brief_path),
+                    run_argv,
                     workdir,
                     child_env(cfg, provider, env),
                     limit,
-                    marker,
-                    brief_body,
+                    deliver_stdout,
                     cancel=cancel,
-                    on_clean=_watch_sink(watcher),
+                    brief_body=brief_body,
+                    on_stderr=_watch_sink(watcher, stream="stderr"),
                 )
-            except OffloadError as exc:
-                result["reason"] = str(exc)
+                result.update(outcome)
+                _absorb_usage_file(result, usage_file)
+                usage_file = None
+                # The streaming branch builds the same completion report; keep the
+                # caller's verification contract and log the final bytes, not chunks.
+                result["stdout"] = _truncate(
+                    str(outcome.get("stdout") or ""), STDOUT_HEAD, keep="head"
+                )[0]
+                _finish_watch(watcher, result, _final)
+                _log_result(cfg, result, text, log_dir, env)
+                _discard_brief(cfg, brief_path)
+                return result
+
+            started = time.perf_counter()
+            try:
+                process = subprocess.Popen(
+                    run_argv,
+                    cwd=str(workdir),
+                    env=child_env(cfg, provider, env),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=os.name != "nt",
+                )
+            except OSError as exc:
+                result["reason"] = f"could not start {provider.binary}: {exc}"
+                result["duration_ms"] = int((time.perf_counter() - started) * 1000)
                 _finish_watch(watcher, result, _final)
                 _discard_brief(cfg, brief_path)
                 return result
-            result.update(outcome)
-            _finish_watch(watcher, result, _final)
-            _log_result(cfg, result, text, log_dir, env)
-            _discard_brief(cfg, brief_path)
-            return result
 
-        if provider.mode == "batch" and (on_delta is not None or watcher is not None):
-            watch_stdout = _watch_sink(watcher)
-
-            def deliver_stdout(text: str) -> None:
-                if watch_stdout is not None:
-                    watch_stdout(text)
-                if on_delta is not None:
-                    with contextlib.suppress(Exception):
-                        on_delta(text)
-
-            outcome = _run_batch_streaming(
-                provider,
-                argv,
-                workdir,
-                child_env(cfg, provider, env),
-                limit,
-                deliver_stdout,
-                cancel=cancel,
-                brief_body=brief_body,
-                on_stderr=_watch_sink(watcher, stream="stderr"),
-            )
-            result.update(outcome)
-            # The streaming branch builds the same completion report; keep the
-            # caller's verification contract and log the final bytes, not chunks.
-            result["stdout"] = _truncate(
-                str(outcome.get("stdout") or ""), STDOUT_HEAD, keep="head"
-            )[0]
-            _finish_watch(watcher, result, _final)
-            _log_result(cfg, result, text, log_dir, env)
-            _discard_brief(cfg, brief_path)
-            return result
-
-        started = time.perf_counter()
-        try:
-            process = subprocess.Popen(
-                argv,
-                cwd=str(workdir),
-                env=child_env(cfg, provider, env),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=os.name != "nt",
-            )
-        except OSError as exc:
-            result["reason"] = f"could not start {provider.binary}: {exc}"
-            result["duration_ms"] = int((time.perf_counter() - started) * 1000)
-            _finish_watch(watcher, result, _final)
-            _discard_brief(cfg, brief_path)
-            return result
-
-        timed_out = False
-        cancelled = False
-        if cancel is None:
-            try:
-                stdout, stderr = process.communicate(timeout=limit)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                _kill(process)
-                stdout, stderr = process.communicate()
-        else:
-            # Polled, not blocked: a read-only loser must be stoppable the moment a
-            # peer answers. The provider cannot have written anything, so the kill
-            # cannot leave a half-applied edit behind.
-            deadline = started + limit
-            while True:
-                if cancel.is_set():
-                    cancelled = True
-                    _kill(process)
-                    stdout, stderr = process.communicate()
-                    break
-                remaining = deadline - time.perf_counter()
-                if remaining <= 0:
+            timed_out = False
+            cancelled = False
+            if cancel is None:
+                try:
+                    stdout, stderr = process.communicate(timeout=limit)
+                except subprocess.TimeoutExpired:
                     timed_out = True
                     _kill(process)
                     stdout, stderr = process.communicate()
-                    break
-                try:
-                    stdout, stderr = process.communicate(timeout=min(0.25, remaining))
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        result = _complete_batch(
-            result,
-            provider,
-            stdout or "",
-            stderr or "",
-            exit_code=process.returncode,
-            duration_ms=duration_ms,
-            limit=limit,
-            timed_out=timed_out,
-            cancelled=cancelled,
-            brief_body=brief_body,
-        )
-        _finish_watch(watcher, result, _final)
-        _log_result(cfg, result, text, log_dir, env)
-        _discard_brief(cfg, brief_path)
-        return result
+            else:
+                # Polled, not blocked: a read-only loser must be stoppable the moment a
+                # peer answers. The provider cannot have written anything, so the kill
+                # cannot leave a half-applied edit behind.
+                deadline = started + limit
+                while True:
+                    if cancel.is_set():
+                        cancelled = True
+                        _kill(process)
+                        stdout, stderr = process.communicate()
+                        break
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0:
+                        timed_out = True
+                        _kill(process)
+                        stdout, stderr = process.communicate()
+                        break
+                    try:
+                        stdout, stderr = process.communicate(timeout=min(0.25, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            result = _complete_batch(
+                result,
+                provider,
+                stdout or "",
+                stderr or "",
+                exit_code=process.returncode,
+                duration_ms=duration_ms,
+                limit=limit,
+                timed_out=timed_out,
+                cancelled=cancelled,
+                brief_body=brief_body,
+            )
+            _absorb_usage_file(result, usage_file)
+            usage_file = None
+            _finish_watch(watcher, result, _final)
+            _log_result(cfg, result, text, log_dir, env)
+            _discard_brief(cfg, brief_path)
+            return result
+    finally:
+        if usage_file is not None:
+            with contextlib.suppress(OSError):
+                usage_file.unlink()
 
 
 # --------------------------------------------------------------------------

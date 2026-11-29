@@ -49,7 +49,7 @@ if [ -e "${ROOT}/.git" ]; then
   fi
 fi
 
-run mkdir -p "${HOME}/.local/bin"
+run mkdir -p "${HOME}/.local/bin" "${HOME}/.faraday/data"
 run ln -sf "${ROOT}/bin/faraday" "${HOME}/.local/bin/faraday"
 
 if [ "$DRY" -eq 0 ]; then

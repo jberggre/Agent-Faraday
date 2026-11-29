@@ -33,12 +33,12 @@ or publish anything, whatever a goal asks for; those stay owner decisions.
 - weight: 5
 - note: percentage of OpenSCAD models passing the verifier gate over the last 90 days
 
-## Engineering — open release items drop to zero
+## Sites — published sites stay live
 
-- metric: release_items_open
+- metric: sites_not_live
 - target: 0
 - direction: down
 - horizon: 2027-06-30
-- source: release
+- source: sites
 - weight: 4
-- note: every item on your release checklist must be closed or explicitly deferred
+- note: every registered site responds healthy when checked

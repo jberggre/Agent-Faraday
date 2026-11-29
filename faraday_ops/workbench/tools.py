@@ -990,6 +990,20 @@ def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None, st
     return prompt, need, provider, task
 
 
+def _delegate_importance(args: dict[str, Any]) -> str:
+    raw = args.get("importance")
+    if raw is None:
+        return "normal"
+    from .. import quota_pools
+
+    value = str(raw).strip().lower()
+    if value not in quota_pools.IMPORTANCE_LEVELS:
+        raise ToolError(
+            f"importance must be one of {', '.join(quota_pools.IMPORTANCE_LEVELS)}"
+        )
+    return value
+
+
 def _delegate_roster(cfg: dict[str, Any] | None) -> str:
     """Who is good and bad at what, from config, so the agent can pass `task`."""
     try:
@@ -998,16 +1012,20 @@ def _delegate_roster(cfg: dict[str, Any] | None) -> str:
         return ""
     lines = []
     for name, provider in configured.items():
+        if getattr(provider, "blocked_reason", "") or provider.mode != "batch":
+            continue
         parts = []
         if provider.strengths:
             parts.append("good at " + ", ".join(provider.strengths))
         if provider.weak_at:
             parts.append("weak at " + ", ".join(provider.weak_at))
+        if parts and getattr(provider, "tier", ""):
+            parts.append(f"tier={provider.tier}")
         if parts:
             lines.append(f"{name}: {'; '.join(parts)}")
     if not lines:
         return ""
-    return " Pass `task` so the right provider goes first. Providers: " + " | ".join(lines) + "."
+    return " Pass `task` and optional `importance` so free/coding CLIs handle daily builds and frontier/expiring pools handle critical review. Providers: " + " | ".join(lines) + "."
 
 
 def _delegate_config(ctx: ToolContext) -> dict[str, Any]:
@@ -1036,9 +1054,10 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     if refused:
         raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
+    importance = _delegate_importance(args)
     names = delegate.choose(
         cfg=ctx.cfg, need=need, provider=provider, task=task,
-        private=getattr(ctx, "private", False),
+        private=getattr(ctx, "private", False), importance=importance,
     )
     first = names[0]
     target = f"build:{first}" if "write" in need else f"ask:{first}"
@@ -1059,6 +1078,43 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     )
 
 
+def _delegate_run_cfg(ctx: ToolContext) -> dict[str, Any]:
+    """Permit the approved Workbench project workspace inside offload.cwd_roots.
+
+    Keep CLI `faraday offload` strict on `offload.cwd_roots` while allowing
+    Workbench `delegate()` to run inside the active project workspace (except
+    protected site checkouts unless explicitly allowed in config).
+    """
+    from .. import config as config_mod
+
+    offload_cfg = ctx.cfg.get("offload")
+    offload_section = dict(offload_cfg) if isinstance(offload_cfg, dict) else {}
+    existing = offload_section.get("cwd_roots")
+    roots = list(existing) if isinstance(existing, list) else ["."]
+    resolved = ctx.workspace.resolve()
+    blocked_roots: list[Path] = []
+    for key in ("workdir", "path", "root", "cwd"):
+        raw = config_mod.get(ctx.cfg, "site", key, default=None)
+        if config_mod.PUBLIC_SECTION:
+            raw = raw or config_mod.get(ctx.cfg, config_mod.PUBLIC_SECTION, key, default=None)
+        if isinstance(raw, str) and raw.strip():
+            candidate = Path(raw).expanduser()
+            base = candidate if candidate.is_absolute() else (config_mod.REPO_ROOT / candidate)
+            blocked_roots.append(base.resolve())
+    explicit_roots = offload_mod._cwd_roots(ctx.cfg)
+    explicitly_allowed = any(
+        resolved == root or resolved.is_relative_to(root) for root in explicit_roots
+    )
+    is_blocked = any(
+        resolved == blocked or resolved.is_relative_to(blocked)
+        for blocked in blocked_roots
+    )
+    if not explicitly_allowed and not is_blocked:
+        roots.append(str(resolved))
+    offload_section["cwd_roots"] = roots
+    return {**ctx.cfg, "offload": offload_section}
+
+
 def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from . import delegate
 
@@ -1066,6 +1122,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if refused:
         raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
+    importance = _delegate_importance(args)
     section = _delegate_config(ctx)
     try:
         maximum = int(section.get("max_per_run", 6))
@@ -1078,7 +1135,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 
     names = delegate.choose(
         cfg=ctx.cfg, need=need, provider=provider, task=task,
-        private=getattr(ctx, "private", False),
+        private=getattr(ctx, "private", False), importance=importance,
     )[:3]
     # The approval covers the first helper. A fallback only gets the prompt when the
     # owner has already allowed that helper in this project (Antigravity never counts).
@@ -1088,10 +1145,11 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         name for name in names[1:] if consent_mod.granted(ctx.cfg, str(ctx.workspace.resolve()), name)
     ]
     object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
+    run_cfg = _delegate_run_cfg(ctx)
     started = time.perf_counter()
     attempts: list[dict[str, Any]] = []
     for name in names:
-        report = offload_mod.run(ctx.cfg, name, prompt, cwd=str(ctx.workspace))
+        report = offload_mod.run(run_cfg, name, prompt, cwd=str(ctx.workspace))
         ok = bool(report.get("ok"))
         reason = str(report.get("reason") or "").replace("\r", " ").replace("\n", " ")[:500]
         attempts.append({"provider": name, "ok": ok, "reason": reason})
@@ -1106,6 +1164,8 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
                 truncated=truncated,
                 data={
                     "provider": name,
+                    "importance": importance,
+                    "usage": report.get("usage"),
                     "attempts": attempts,
                     "duration_ms": duration_ms,
                 },
@@ -1919,7 +1979,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "fs_write": ToolSpec(
             "fs_write",
-            "Write a file inside the workspace; preview the diff first.",
+            "Write ONE small file inside the workspace; preview the diff first. For new modules, multi-file features, or test suites (2+ files), call `delegate` instead of writing files one by one.",
             _schema(
                 {"path": {"type": "string"}, "content": {"type": "string"}},
                 ("path", "content"),
@@ -1956,7 +2016,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "todo_write": ToolSpec(
             "todo_write",
-            "Your private checklist for THIS run only, not the owner's to-do list (that is owner_queue). Replace it with items of {content, status: pending|in_progress|completed}.",
+            "Your private checklist for THIS run only, not the owner's to-do list (that is owner_queue). Replace it with items of {content, status: pending|in_progress|completed}. Do not break a multi-file build into file-by-file fs_write tasks when `delegate` can build it in one call.",
             _schema(
                 {
                     "items": {
@@ -2102,8 +2162,10 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "delegate": ToolSpec(
             "delegate",
-            "Hand a bounded task to an eligible configured command-line assistant. Its answer or edits "
-            "are unverified and require your review.",
+            "DEFAULT WORKHORSE FOR CODE & REVIEWS: Hand bounded module builds, multi-file edits, "
+            "test suites, refactors (`need=[\"write\"]`, `task=\"implement\"`), or read-only "
+            "reviews (`need=[]`, `task=\"review\"`) to an external CLI (`opencode-zen`, `copilot`, "
+            "etc.) to save local GPU and orchestrator steps. Its work still needs verification.",
             _schema(
                 {
                     "prompt": {"type": "string", "minLength": 1, "maxLength": 8000},
@@ -2119,6 +2181,14 @@ def _specs() -> dict[str, ToolSpec]:
                         "type": "string",
                         "enum": list(offload_mod.KNOWN_TASKS),
                         "description": "what kind of work this is; providers that are good at it are tried first",
+                    },
+                    "importance": {
+                        "type": "string",
+                        "enum": ["low", "normal", "high", "critical"],
+                        "description": (
+                            "use normal/low for routine edits so free CLIs or coding subscriptions run first; "
+                            "use high/critical for architecture, security, or tricky bugs needing frontier tiers"
+                        ),
                     },
                 },
                 ("prompt",),
@@ -2352,7 +2422,7 @@ class ToolRegistry:
             if isinstance(delegate_config, dict)
             else True
         )
-        return [
+        defs = [
             {
                 "type": "function",
                 "function": {
@@ -2365,3 +2435,6 @@ class ToolRegistry:
             if (spec.name != "delegate" or delegate_enabled)
             and not (private and (spec.name in PRIVATE_DENIED_TOOLS or spec.kind == "network"))
         ]
+        # Place delegate at index 0 so smaller orchestrators see the build workhorse before fs_write.
+        defs.sort(key=lambda item: 0 if item["function"]["name"] == "delegate" else 1)
+        return defs
