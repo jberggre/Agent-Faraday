@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { appRouteHash, parseAppRoute, renderShell } from "../app-shell.js";
+import { appRouteHash, parseAppRoute, quotaParts, renderShell } from "../app-shell.js";
 
 const projectPath = "/work/project";
 
@@ -258,4 +258,25 @@ test("null setup leaves the existing start and selected-project panels unchanged
   });
   assert.doesNotMatch(selected, /Get started|Needs you/);
   assert.match(selected, /What should we build in Example\?/);
+});
+
+test("the quota strip shows only figures that were measured", () => {
+  const quotas = {
+    ok: true,
+    gpu: { remaining_minutes: 42.4 },
+    spend: { usd: 0.5, cap: 20 },
+    pools: [
+      { id: "copilot", measured: true, remaining_pct: 61.2 },
+      { id: "antigravity_claude", measured: false, remaining_pct: null },
+    ],
+  };
+  assert.deepEqual(quotaParts(quotas), [
+    "Computer time: 42 min left today",
+    "Spent $0.50 of $20.00 this month",
+    "copilot: 61% left",
+  ]);
+  assert.deepEqual(quotaParts(null), []);
+  assert.deepEqual(quotaParts({ ok: false }), []);
+  assert.match(renderShell({ route: { tab: "build", project: "" }, quotas }), /fa-app-quotas/);
+  assert.doesNotMatch(renderShell({ route: { tab: "build", project: "" } }), /fa-app-quotas/);
 });

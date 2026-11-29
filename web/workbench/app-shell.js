@@ -43,6 +43,31 @@ export function shellProps(state = {}) {
   };
 }
 
+/** What is left to spend, as short phrases. Only measured figures appear; an unmeasured pool says nothing. */
+export function quotaParts(quotas) {
+  if (!quotas || quotas.ok === false) return [];
+  const parts = [];
+  const left = Number(quotas.gpu?.remaining_minutes);
+  if (Number.isFinite(left)) parts.push(`Computer time: ${Math.round(left)} min left today`);
+  const spend = quotas.spend;
+  if (spend && Number(spend.cap) > 0) {
+    parts.push(`Spent $${Number(spend.usd || 0).toFixed(2)} of $${Number(spend.cap).toFixed(2)} this month`);
+  }
+  for (const pool of Array.isArray(quotas.pools) ? quotas.pools : []) {
+    if (pool?.measured && Number.isFinite(Number(pool.remaining_pct))) {
+      parts.push(`${String(pool.id).split("_").join(" ")}: ${Math.round(Number(pool.remaining_pct))}% left`);
+    }
+  }
+  return parts;
+}
+
+function renderQuotaChip(quotas) {
+  const parts = quotaParts(quotas);
+  if (!parts.length) return "";
+  const text = parts.join(" · ");
+  return `<span class="fa-app-quotas" title="${escapeAttr(text)}">${escapeHtml(text)}</span>`;
+}
+
 function renderSetupChecklist(setup) {
   const steps = Array.isArray(setup?.steps) ? setup.steps : [];
   if (!steps.length) return "";
@@ -78,6 +103,7 @@ export function renderShell({
   projects = [],
   status = null,
   setup = null,
+  quotas = null,
   addPath = "",
   addingProject = false,
   found = [],
@@ -203,6 +229,7 @@ export function renderShell({
         <button type="button" class="fa-app-tab${tab === "dashboard" ? " is-active" : ""}" data-tab="dashboard"${tab === "dashboard" ? ' aria-current="page"' : ""}>Dashboard</button>
       </nav>
       <strong class="fa-app-project-title">${selectedProjectName}</strong>
+      ${renderQuotaChip(quotas)}
     </header>
     <div class="fa-app-status" role="status">${statusText}</div>
     <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>

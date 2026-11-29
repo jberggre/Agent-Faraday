@@ -33,6 +33,7 @@ const state = {
   projects: [],
   status: null,
   setup: null,
+  quotas: null,
   errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
   routeChoicesByProject: {},
@@ -173,6 +174,16 @@ async function loadSetup() {
   render();
 }
 
+async function loadQuotas() {
+  try {
+    const payload = await api.get("/workbench/quotas");
+    state.quotas = payload && payload.ok ? payload : null;
+  } catch {
+    state.quotas = null;
+  }
+  render();
+}
+
 function navigate(route) {
   const hash = appRouteHash(route);
   if (globalThis.location.hash === hash) {
@@ -248,6 +259,7 @@ function syncActiveRunState(active, payload) {
   state.errors.chat = status === "failed" ? terminalNote(status, reason) : "";
   closeBuildRun();
   void loadSetup();
+  void loadQuotas();
   render();
   return true;
 }
@@ -314,6 +326,7 @@ function applyBuildEvent(active, event) {
     state.errors.chat = status === "failed" ? friendlyRunError(event.data?.reason || "Faraday could not finish.") : "";
     closeBuildRun();
     void loadSetup();
+    void loadQuotas();
   }
   render();
 }
@@ -801,6 +814,7 @@ render();
 void loadProjects();
 void loadStatus();
 void loadSetup();
+void loadQuotas();
 void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);
 globalThis.setInterval(() => void loadSetup(), 60_000);

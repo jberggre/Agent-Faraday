@@ -478,6 +478,7 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 /* App shell */
 .fa-app-root { min-height: 100vh; color: var(--fw-text); background: var(--fw-bg); }
 .fa-app-shell { display: grid; grid-template-rows: auto auto auto 1fr; min-height: 100vh; }
+.fa-app-quotas { margin-left: auto; font-size: 12px; color: var(--fw-muted, #8a93a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
 .fa-app-topbar { grid-row: 1; display: flex; align-items: center; gap: 20px; min-height: 58px; padding: 0 22px; border-bottom: 1px solid var(--fw-line); background: var(--fw-panel-strong); }
 .fa-app-tabs { display: flex; align-self: stretch; gap: 4px; }
 .fa-app-tab { position: relative; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; color: var(--fw-text); background: transparent; font: inherit; font-size: 0.875rem; cursor: pointer; }

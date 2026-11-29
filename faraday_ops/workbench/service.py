@@ -15,6 +15,7 @@ from typing import Any
 from .. import agents as agents_mod
 from .. import budget as budget_mod
 from .. import offload
+from .. import quota_pools
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
 from .automations import AutomationService
@@ -237,6 +238,39 @@ class WorkbenchService:
                 }
             )
         return {"ok": True, "steps": steps, "needs": needs}
+
+    def quotas(self) -> dict[str, Any]:
+        """What is left to spend: local GPU minutes, the helper pools, and hosted spend this month."""
+        day = budget_mod.local_day(self.cfg)
+        state = budget_mod.load_state(self.cfg)
+        cap = budget_mod.daily_cap(self.cfg)
+        spent = budget_mod.spent_minutes(state, day)
+        try:
+            pools = quota_pools.pool_status(self.cfg)
+        except Exception as exc:  # noqa: BLE001 - a broken pool file must not hide the rest
+            pools = []
+            pool_error = f"{type(exc).__name__}: {exc}"
+        else:
+            pool_error = ""
+        from .spend import SpendLedger
+
+        try:
+            spend = SpendLedger(self.cfg, self.store.path if hasattr(self.store, "path") else None).status()
+        except Exception as exc:  # noqa: BLE001
+            spend = {"error": f"{type(exc).__name__}: {exc}"}
+        return {
+            "ok": True,
+            "at": _now(),
+            "gpu": {
+                "day": day,
+                "spent_minutes": round(spent, 1),
+                "cap_minutes": round(cap, 1),
+                "remaining_minutes": round(max(0.0, cap - spent), 1),
+            },
+            "pools": pools,
+            "pools_error": pool_error,
+            "spend": spend,
+        }
 
     def conversations(self, query: str = "", limit: int = 30) -> dict[str, Any]:
         rows = self.conversations_index.search(query, limit)
