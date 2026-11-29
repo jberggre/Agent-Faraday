@@ -44,6 +44,8 @@ class NebulaState:
     system_temp: float = 0.0
     vram_usage: float = 0.0
     is_verifying: bool = False
+    # Which face the eye draws (nebula, buddy, vesper). A pulse that sets it carries no mood.
+    persona: str = ""
 
 
 def default_socket() -> str:
@@ -137,6 +139,8 @@ def publish(
         for key, value in fields.items():
             if key in pulse and key != "source":
                 pulse[key] = value
+        if fields.get("persona"):
+            pulse.pop("mood", None)  # choosing a face must not report a mood
         target = endpoint(path)
         if target is None:
             return False

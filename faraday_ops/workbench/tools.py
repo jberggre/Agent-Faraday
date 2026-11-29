@@ -1683,6 +1683,99 @@ def _memory_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     )
 
 
+# -- read-only looks at Faraday's own state (the owner asks about these in the chat) ----------
+OPS_LINE = 170
+
+
+def _short(value: Any, limit: int = OPS_LINE) -> str:
+    text = " ".join(str(value or "").replace("\x1b", "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _count_arg(args: dict[str, Any], default: int, maximum: int = 50) -> int:
+    try:
+        return max(1, min(int(args.get("n", default)), maximum))
+    except (TypeError, ValueError):
+        return default
+
+
+def _tail_json_lines(path: Path, count: int) -> list[dict[str, Any]]:
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 400_000))
+            raw = handle.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in raw:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows[-count:]
+
+
+def _owner_queue(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from .. import needs_owner
+
+    del args
+    items = needs_owner.open_items(ctx.cfg)
+    if not items:
+        return ToolResult(True, output="Nothing is waiting on the owner: the owner queue is empty.")
+    lines = [f"{len(items)} waiting on the owner:"]
+    for item in items[:30]:
+        lines.append(f"- [{_short(item.get('kind'), 20)}] {_short(item.get('title'), 90)}: {_short(item.get('detail'), 110)} (id {_short(item.get('id'), 20)})")
+    return ToolResult(True, output="\n".join(lines))
+
+
+def _journal_tail(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from .. import journal
+
+    count = _count_arg(args, 15)
+    path = journal.path_for(ctx.cfg)
+    if not path.is_file():
+        return ToolResult(True, output="There is no journal file yet, so nothing has been recorded.")
+    rows = _tail_json_lines(path, count)
+    if not rows:
+        return ToolResult(True, output="The journal is empty or unreadable.")
+    lines = [f"The last {len(rows)} journal entries, oldest first:"]
+    for row in rows:
+        what = row.get("action") or row.get("kind") or row.get("event") or "entry"
+        subject = row.get("job") or row.get("goal") or row.get("detail") or ""
+        why = row.get("eligibility") or row.get("reason") or row.get("why") or row.get("detail") or ""
+        lines.append(f"- {_short(row.get('at'), 19)} {_short(what, 24)} {_short(subject, 50)}: {_short(why, 80)}")
+    return ToolResult(True, output="\n".join(lines))
+
+
+def _telegram_sent(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from .. import config as config_mod
+
+    count = _count_arg(args, 10, 30)
+    rows = _tail_json_lines(config_mod.data_dir(ctx.cfg) / "telegram_sent.jsonl", count)
+    if not rows:
+        return ToolResult(
+            True,
+            output="Telegram messages sent before recording began were not recorded, so I cannot see them, "
+            "and none have been recorded since.",
+        )
+    lines = [f"The last {len(rows)} Telegram messages Faraday sent, oldest first:"]
+    lines += [f"- {_short(r.get('at'), 19)}: {_short(r.get('text'), 300)}" for r in rows]
+    return ToolResult(True, output="\n".join(lines))
+
+
+def _ops_status(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from .. import bootcheck
+
+    del args
+    result = bootcheck.all_good(ctx.cfg, restart=False, record=False, wait_s=0)
+    output, truncated = _bounded("\n".join(result["lines"]), 4000)
+    return ToolResult(True, output=output, truncated=truncated)
+
+
 IMAGE_MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -1863,7 +1956,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "todo_write": ToolSpec(
             "todo_write",
-            "Replace the run's visible task list: items of {content, status: pending|in_progress|completed}.",
+            "Your private checklist for THIS run only, not the owner's to-do list (that is owner_queue). Replace it with items of {content, status: pending|in_progress|completed}.",
             _schema(
                 {
                     "items": {
@@ -1931,6 +2024,34 @@ def _specs() -> dict[str, ToolSpec]:
             _schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ("query",)),
             "network",
             _web_search,
+        ),
+        "owner_queue": ToolSpec(
+            "owner_queue",
+            "List what is waiting on the owner (decisions and blockers). Use this, not source files, to answer 'what needs me'.",
+            _schema({}),
+            "read",
+            _owner_queue,
+        ),
+        "journal_tail": ToolSpec(
+            "journal_tail",
+            "The latest entries of Faraday's autonomy journal: what it has been doing. n is how many (default 15, at most 50).",
+            _schema({"n": {"type": "integer"}}),
+            "read",
+            _journal_tail,
+        ),
+        "telegram_sent": ToolSpec(
+            "telegram_sent",
+            "The Telegram messages Faraday has sent the owner, newest last. n is how many (default 10, at most 30).",
+            _schema({"n": {"type": "integer"}}),
+            "read",
+            _telegram_sent,
+        ),
+        "ops_status": ToolSpec(
+            "ops_status",
+            "A read-only status check: services, the model server, the GPU and today's minutes, builds, what is waiting on the owner.",
+            _schema({}),
+            "read",
+            _ops_status,
         ),
         "memory_read": ToolSpec(
             "memory_read",

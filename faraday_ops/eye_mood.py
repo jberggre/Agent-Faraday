@@ -39,10 +39,22 @@ LEGACY = {
 }
 
 
+PERSONAS = ("nebula", "buddy", "vesper", "helix")
+
+
 class MoodBoard:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._sources: dict[str, tuple[str, float]] = {}
+        self._persona = ""
+
+    def set_persona(self, name: object) -> None:
+        """The face the console asked for; anything that is not a known face is ignored."""
+        if isinstance(name, str) and name in PERSONAS:
+            self._persona = name
+
+    def persona(self) -> str:
+        return self._persona
 
     def report(self, source: str, mood: str, at: float | None = None) -> None:
         mood = LEGACY.get(mood, mood)

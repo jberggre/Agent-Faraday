@@ -38,7 +38,7 @@ class SettingsView(ReadOnlyView):
         self.query_one("#settings-summary", Static).update(
             Text(
                 f"declaration sections: {count}  ·  revisions are service-owned\n"
-                f"backdrop: {wallpaper}  ·  Ctrl+N cycles off, nebula, buddy",
+                f"backdrop: {wallpaper}  ·  Ctrl+N cycles off, nebula, buddy, vesper",
                 style=theme.MUTED,
             )
         )

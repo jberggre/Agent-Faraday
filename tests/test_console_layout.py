@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
+import pytest
 from rich.text import Text
 
 from faraday_ops import repl
+from faraday_ops.face_field import FaceField
 from faraday_ops.tui.app import FaradayConsole, InspectorOverlay, NavOverlay
 from faraday_ops.tui.views.editor import EditorView
 from faraday_ops.tui.widgets.command_palette import CommandPalette
 from faraday_ops.tui.widgets.header import ConsoleHeader
 from faraday_ops.tui.widgets.status import status_text, system_text
 from faraday_ops.tui.widgets.wallpaper import (
+    MODES,
     PANEL_MID,
     PANEL_WIDE,
     WallpaperPanel,
@@ -171,6 +175,8 @@ def test_navigation_and_inspector_are_overlays_that_toggle_and_escape_home():
 def test_the_art_column_paints_coloured_ascii():
     scene = WallpaperScene("nebula")
     scene.resize(34, 37)
+    assert isinstance(scene.field, FaceField)
+    assert (scene.field.cols, scene.field.rows) == (34, 37)
     scene.advance()
     segments = [
         segment for y in range(37) for segment in scene.strip(y, 34) if segment.style
@@ -181,7 +187,86 @@ def test_the_art_column_paints_coloured_ascii():
     assert len(set(text)) > 8, "a nebula is a field of glyphs, not a flat block"
 
 
-def test_the_art_column_cycles_off_nebula_buddy():
+def test_the_scene_draws_the_face_field_persona_for_each_mode():
+    scene = WallpaperScene("nebula")
+    scene.resize(36, 40)
+    field = scene.field
+    assert field.atlas_safe is False
+    assert field.persona == "nebula"
+    for mode in ("buddy", "vesper", "nebula", "off", "nebula"):
+        assert scene.set_mode(mode) == mode
+        if mode == "off":
+            assert not scene.active
+            assert scene.strip(0, 36).text.strip() == ""
+        else:
+            assert scene.field.persona == mode
+            assert scene.active
+
+
+def test_the_scene_maps_console_moods_onto_the_eye_moods():
+    scene = WallpaperScene("nebula")
+    scene.resize(36, 40)
+    field = scene.field
+    for console, eye in (
+        ("idle", "idle"),
+        ("listening", "listening"),
+        ("thinking", "thinking"),
+        ("coding", "working"),
+        ("verifying_code", "working"),
+        ("print_complete", "pleased"),
+        ("speaking", "speaking"),
+        ("thermal_alert", "alert"),
+        ("sleeping", "sleeping"),
+        ("smouldering", "idle"),
+    ):
+        scene.set_mood(console)
+        assert scene.mood == console
+        assert field.mood == eye
+    scene.set_mood("sleeping")
+    assert field.phase == "sleeping"
+
+
+def test_the_tui_lists_vesper_as_a_backdrop_mode():
+    import inspect
+
+    from faraday_ops.tui.views.settings import SettingsView
+    from faraday_ops.tui.widgets.command_palette import DEFAULT_COMMANDS
+
+    hints = [command.hint for command in DEFAULT_COMMANDS if command.key == "wallpaper"]
+    assert hints and "vesper" in hints[0]
+    assert "off, nebula, buddy, vesper" in inspect.getsource(SettingsView.refresh_data)
+
+
+def test_resize_rebuilds_the_field_at_the_new_panel_size():
+    scene = WallpaperScene("buddy")
+    scene.resize(36, 40)
+    first = scene.field
+    scene.resize(30, 30)
+    second = scene.field
+    assert second is not first
+    assert scene.size == (30, 30)
+    assert (second.cols, second.rows) == (30, 30)
+    scene.resize(30, 30)
+    assert scene.field is second
+
+
+@pytest.mark.parametrize("persona", ("nebula", "buddy", "vesper"))
+def test_advance_and_a_full_strip_set_stay_under_20_ms(persona):
+    scene = WallpaperScene(persona)
+    scene.resize(36, 40)
+    costs = []
+    for _ in range(50):
+        started = time.perf_counter()
+        scene.advance()
+        for y in range(40):
+            scene.strip(y, 36)
+        costs.append(time.perf_counter() - started)
+    mean_ms = 1000.0 * sum(costs) / len(costs)
+    assert mean_ms < 20.0, (persona, round(mean_ms, 2))
+
+
+def test_the_art_column_cycles_off_nebula_buddy_vesper():
+    assert MODES == ("off", "nebula", "buddy", "vesper")
     for size in ((120, 40), (160, 40)):
         app = _app()
 
@@ -207,6 +292,14 @@ def test_the_art_column_cycles_off_nebula_buddy():
                 await pilot.press("ctrl+n")
                 await pilot.pause()
                 assert panel.mode == "buddy"
+                assert panel.scene.field.persona == "buddy"
+                assert instance._wallpaper_timer is not None
+
+                await pilot.press("ctrl+n")
+                await pilot.pause()
+                assert panel.mode == "vesper"
+                assert panel.scene.field.persona == "vesper"
+                assert panel.display is True
                 assert instance._wallpaper_timer is not None
 
                 await pilot.press("ctrl+n")
@@ -339,8 +432,12 @@ def test_reduced_motion_holds_one_frame_and_starts_no_timer():
             assert panel.display is True
             assert app._wallpaper_timer is None
             before = panel.frames
+            field = panel.scene.field
+            clock = field.t
+            panel.advance()
             await pilot.pause(0.2)
             assert panel.frames == before
+            assert panel.scene.field.t == clock
 
     asyncio.run(exercise())
 

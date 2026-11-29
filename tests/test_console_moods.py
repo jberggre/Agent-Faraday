@@ -100,10 +100,9 @@ def test_a_scripted_turn_drives_the_eye_through_every_mood(monkeypatch):
                 if panel.scene.mood == "sleeping":
                     break
             assert panel.scene.mood == "sleeping"
-            assert panel.scene._nebula is not None
-            assert panel.scene._nebula.state == "sleeping"
-            assert panel.scene._buddy is not None
-            assert panel.scene._buddy.state == "sleeping"
+            field = panel.scene.field
+            assert field.mood == "sleeping"
+            assert field.phase == "sleeping"
 
             # The sleep has been seen. Widen the window now, so what follows checks the wake and
             # not the speed of the machine: on a loaded runner a 0.1 s pause can outlast 0.4 s.

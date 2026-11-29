@@ -39,6 +39,7 @@ from .events import HEARTBEAT_KIND, EventBus
 from .checkpoint import CheckpointStore
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
+from . import failure as failure_mod
 from . import sandbox as sandbox_mod
 from . import toolrepair
 from .reasoning import ReasoningStreamFilter, strip_reasoning
@@ -63,9 +64,32 @@ EXPLORE_LIMIT = 12
 PROGRESS_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch", "delegate", "agent_spawn"})
 
 
-def made_progress(tool_names: Iterable[str]) -> bool:
-    """Did this step write a file or hand work to someone who will?"""
-    return any(name in PROGRESS_TOOLS for name in tool_names)
+REWRITE_LIMIT = 3  # writes to one path beyond this many are not progress
+WRITE_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch"})
+
+
+def made_progress(calls: Iterable[Any], writes: dict[str, int] | None = None) -> bool:
+    """Did these calls write something new or hand work to someone who will?
+
+    `calls` are tool names or call dicts. With `writes` (path -> count, kept by the caller) a path
+    written more than REWRITE_LIMIT times stops counting: a model that has run out of ideas rewrites
+    its log file and looks busy (a local model did exactly that for 40 steps).
+    """
+    progressed = False
+    for call in calls:
+        name = call if isinstance(call, str) else str(call.get("name") or "")
+        if name not in PROGRESS_TOOLS:
+            continue
+        if writes is not None and name in WRITE_TOOLS and not isinstance(call, str):
+            path = str((call.get("arguments") or {}).get("path") or "")
+            if path:
+                writes[path] = writes.get(path, 0) + 1
+                if writes[path] > REWRITE_LIMIT:
+                    continue
+        progressed = True
+    return progressed
+
+
 TERMINAL_EVENTS = ("run.done", "run.failed", "run.cancelled")
 ALLOWED_PERMS = ("smart", "manual")
 HISTORY_MAX_MESSAGES = 20
@@ -284,6 +308,9 @@ class _Control:
     runtime_s: float = 0.0
     usage: dict[str, int] = field(default_factory=lambda: {"prompt": 0, "completion": 0})
     plan_refusals: int = 0
+    # What the run did and last said, kept so a failure can explain itself in plain words.
+    activity: list[tuple[str, str, bool]] = field(default_factory=list)
+    last_text: str = ""
     fail_streak: dict[str, int] = field(default_factory=dict)
     repeat_key: str = ""
     repeat_streak: int = 0
@@ -1166,6 +1193,16 @@ class AgentRuntime:
             "line instead of asserting it. Prefer a search to reading a whole large file."
         ]
         system.append(
+            "Questions about your own state (what needs the owner, what you have been doing, messages you "
+            "sent, whether services are running, how the shop or the system is) are answered only from "
+            "`owner_queue`, `journal_tail`, `telegram_sent` and `ops_status`. Source files, READMEs and "
+            "review documents describe the code, never the current state: do not present them as findings "
+            "about now. If a tool shows nothing is recorded, say exactly that. If you cannot read "
+            "something, say \"I can't see that\" and name why; never guess or say you verified what you did "
+            "not check. `todo_write` is your private checklist for this run, not the owner's to-do list: "
+            "the owner's list is `owner_queue` and the goals."
+        )
+        system.append(
             "Delegate long read-only research or a second opinion on a diff with need=[]; "
             "delegate drafting tests or docs when useful. Use need=[\"write\"] only for a "
             "self-contained implementation task that names its files. Never put secrets in "
@@ -1224,6 +1261,7 @@ class AgentRuntime:
         window_scale = 1.0
         explore_nudges = 0
         explored = 0
+        writes: dict[str, int] = {}
         try:
             while True:
                 if self._stop_for_budget(control):
@@ -1418,7 +1456,7 @@ class AgentRuntime:
                     # Only stalls in a row count: a model that announces a step in
                     # text and then does it has not run out of chances.
                     completion_nudges = 0
-                    if made_progress(str(c.get("name") or "") for c in calls):
+                    if made_progress(calls, writes):
                         explored = 0
                     else:
                         explored += 1
@@ -1433,8 +1471,10 @@ class AgentRuntime:
                             {
                                 "role": "user",
                                 "content": f"You have taken {explored} steps without writing "
-                                f"anything. Stop reading. Write the plan file or the first "
-                                f"piece of code now{hand_off}.",
+                                f"anything new. Stop reading and stop rewriting the same file. "
+                                f"If a command keeps failing the same way, do not retry it: "
+                                f"record the blocker once, say what you could not do, and "
+                                f"finish. Otherwise write the next piece of code now{hand_off}.",
                             }
                         )
                         explored = 0
@@ -1444,6 +1484,7 @@ class AgentRuntime:
                         )
                     continue
                 if reply.text:
+                    control.last_text = strip_reasoning(reply.text)
                     unfinished = [t["content"] for t in ctx.todos if t["status"] != "completed"]
                     if unfinished and completion_nudges < COMPLETION_NUDGES:
                         # A small-window model can summarise what it read and call
@@ -1908,6 +1949,9 @@ class AgentRuntime:
         }
         if subagent:
             data["subagent"] = True
+        else:
+            control.activity.append((name, str(data["target"] or ""), bool(result.ok)))
+            del control.activity[:-200]
         if not result.ok:
             self._mood(control, "concerned")
         self.bus.publish(control.run_id, "run.tool", data)
@@ -2259,6 +2303,8 @@ class AgentRuntime:
                 return
             control.finished = True
         budget = self._settle_budget(control)
+        if status == "failed":
+            text = failure_mod.ensure_text(text, reason, control.activity, control.last_text)
         if text:
             try:
                 try:

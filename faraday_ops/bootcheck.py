@@ -124,6 +124,7 @@ def run(
     state_path: str | Path | None = None,
     wait_s: float = 240.0,
     restart: bool = True,
+    record: bool = True,
 ) -> dict[str, Any]:
     runner = runner or _default_runner
     ollama = ollama or (lambda: _ollama_answers(cfg))
@@ -175,13 +176,14 @@ def run(
         "sandbox": sandbox_ok,
         "problems": problems,
     }
-    target = Path(state_path) if state_path else paths.subdir("state") / "bootcheck.json"
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        memoryfiles.write_private(target, json.dumps(report, indent=2) + "\n")
-    except OSError:
-        report["report_error"] = f"could not write {target}"
-    _tell_the_owner(cfg, problems)
+    if record:  # a read-only look (the chat's status tool) writes no report and raises no owner item
+        target = Path(state_path) if state_path else paths.subdir("state") / "bootcheck.json"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            memoryfiles.write_private(target, json.dumps(report, indent=2) + "\n")
+        except OSError:
+            report["report_error"] = f"could not write {target}"
+        _tell_the_owner(cfg, problems)
     return report
 
 

@@ -213,6 +213,7 @@ class PulseListener:
             )
         ):
             return
+        self.board.set_persona(obj.get("persona"))
         mood = obj.get("mood")
         source = obj.get("source", "console")
         if not isinstance(mood, str) or not isinstance(source, str):

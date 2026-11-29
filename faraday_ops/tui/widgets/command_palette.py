@@ -32,7 +32,7 @@ DEFAULT_COMMANDS: tuple[PaletteCommand, ...] = (
     PaletteCommand("editor", "Open Editor", "Ctrl+E"),
     PaletteCommand("nav", "Open Navigation", "Ctrl+B"),
     PaletteCommand("inspector", "Open Inspector", "Ctrl+R"),
-    PaletteCommand("wallpaper", "Cycle Wallpaper", "off / nebula / buddy"),
+    PaletteCommand("wallpaper", "Cycle Wallpaper", "off / nebula / buddy / vesper"),
 )
 
 

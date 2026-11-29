@@ -43,6 +43,8 @@ import { downloadText, escapeHtml, fmtTime, icon, statusBadge } from "./ui.js";
 const MAX_EVENTS = 400;
 const SYSTEM_SECTIONS = new Set(["website", "network", "daemons", "automations", "logs"]);
 const TERMINAL_EVENT_KINDS = new Set(["run.done", "run.failed", "run.cancelled"]);
+let runRenderPending = false;
+let runRenderFrame = 0;
 
 const state = {
   root: null,
@@ -238,7 +240,7 @@ function render() {
     focusId && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   const scroll = state.root.querySelector(".fw-chat-scroll");
   const scrollTop = scroll ? scroll.scrollTop : 0;
-  const pinned = scroll ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 32 : false;
+  const pinned = scroll ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 80 : false;
   const section = activeSection();
   const main = state.root;
   const view = viewHtml();
@@ -1780,6 +1782,25 @@ function closeStream() {
   }
 }
 
+function scheduleRunRender() {
+  if (runRenderPending) return;
+  runRenderPending = true;
+  runRenderFrame = globalThis.requestAnimationFrame(() => {
+    runRenderPending = false;
+    runRenderFrame = 0;
+    render();
+  });
+}
+
+function renderRunImmediately() {
+  if (runRenderPending) {
+    globalThis.cancelAnimationFrame(runRenderFrame);
+    runRenderPending = false;
+    runRenderFrame = 0;
+  }
+  render();
+}
+
 function resetRunView() {
   closeStream();
   state.run = null;
@@ -1802,11 +1823,23 @@ function connectRun(id) {
     const terminal = TERMINAL_EVENT_KINDS.has(kind);
     if (terminal) closeStream();
     if (!event || state.seenEvents.has(event.id)) {
-      if (terminal) loadRun(id);
+      if (terminal) {
+        renderRunImmediately();
+        loadRun(id);
+      }
       return;
     }
     state.seenEvents.add(event.id);
     state.events = [...state.events, event].slice(-MAX_EVENTS);
+    if (terminal) {
+      const current = state.run?.run || state.run || { id };
+      const terminalStatus =
+        kind === "run.done" ? event.data?.status || "succeeded" : kind === "run.failed" ? "failed" : "cancelled";
+      state.run = {
+        ...(state.run?.run ? state.run : {}),
+        run: { ...current, status: terminalStatus, reason: event.data?.reason || current.reason || "" },
+      };
+    }
     if (kind === "run.approval") {
       const change = event.data && typeof event.data === "object" ? event.data : {};
       const status = String(change.status || "pending");
@@ -1816,10 +1849,11 @@ function connectRun(id) {
       if (nextStatus) state.run = { ...state.run, run: { ...(state.run.run || {}), status: nextStatus } };
     }
     if (terminal) {
+      renderRunImmediately();
       loadRun(id);
       if (state.route.name === "chat" && state.conversation?.session_id) loadConversation(state.conversation.session_id);
     } else {
-      render();
+      scheduleRunRender();
     }
   };
   for (const kind of ["run.started", "run.delta", "run.tool", "run.approval", "run.done", "run.failed", "run.cancelled"]) {

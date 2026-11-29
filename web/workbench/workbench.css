@@ -289,6 +289,10 @@ body.fw-standalone .fw-app { min-height: 100vh; }
 .fw-message { max-width: 88%; padding: 10px 12px; border: 1px solid var(--fw-line); border-radius: 10px; background: rgba(7, 11, 22, 0.78); }
 .fw-message header { color: var(--fw-muted); font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 5px; }
 .fw-message div { font-size: 0.81rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fw-message--assistant.fw-live-message div { white-space: pre-wrap; }
+.fw-run-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--fw-muted); font-size: 0.72rem; }
+.fw-run-summary a { color: var(--fw-accent); text-decoration: underline; cursor: pointer; }
+.fw-run-failure { margin: 8px 0 12px; }
 .fw-message--user { justify-self: end; border-color: rgba(99, 230, 255, 0.32); background: rgba(10, 30, 44, 0.82); }
 .fw-embedded-run .fw-run { font-size: 0.95em; }
 .fw-embedded-run .fw-run-head { margin-bottom: 10px; }

@@ -1,8 +1,9 @@
 import { renderApprovals } from "../components/approval.js";
+import { mergeDeltas } from "../components/run-text.js";
 import { renderToolEvents } from "../components/tool-card.js";
 import { emptyState, escapeHtml, fmtTime, sectionCard, statusBadge, truncate } from "../ui.js";
 
-function eventFacts(event) {
+function eventFacts(event, { showFinalText = true } = {}) {
   if (!event?.data) return "";
   const data = event.data;
   if (event.kind === "run.started") {
@@ -10,7 +11,7 @@ function eventFacts(event) {
   }
   if (event.kind === "run.delta") return `<span class="fw-live-text">${escapeHtml(data.text || "")}</span>`;
   if (event.kind === "run.done" || event.kind === "run.failed" || event.kind === "run.cancelled") {
-    return `<p class="fw-run-reason">${escapeHtml(data.reason || data.status || "")}</p>${data.text ? `<pre class="fw-code">${escapeHtml(truncate(data.text, 6000))}</pre>` : ""}`;
+    return `<p class="fw-run-reason">${escapeHtml(data.reason || data.status || "")}</p>${showFinalText && data.text ? `<pre class="fw-code">${escapeHtml(truncate(data.text, 6000))}</pre>` : ""}`;
   }
   if (event.kind === "run.approval" && data.status === "expired") return `<p class="fw-form-error">Approval expired. Nothing ran.</p>`;
   return "";
@@ -52,10 +53,30 @@ export function renderRunPanel({ run, events = [], approvals = [], busy = false,
     Number.isFinite(spent) && Number.isFinite(cap)
       ? `${spent.toFixed(2)} / ${cap.toFixed(0)} min${Number.isFinite(runMinutes) ? ` (run ${runMinutes.toFixed(2)})` : ""}`
       : "—";
-  const timeline = allEvents
-    .filter((event) => ["run.started", "run.delta", "run.approval", "run.done", "run.failed", "run.cancelled"].includes(event.kind))
-    .map((event) => `<div class="fw-event fw-event--${escapeHtml(event.kind.replace(".", "-"))}">${eventFacts(event)}</div>`)
-    .join("");
+  const segments = mergeDeltas(allEvents);
+  const streamedText = segments.join("");
+  let segmentIndex = 0;
+  let inDeltaSegment = false;
+  const timelineItems = [];
+  for (const event of allEvents) {
+    if (event.kind === "run.delta") {
+      if (!inDeltaSegment) {
+        const text = segments[segmentIndex++] || "";
+        timelineItems.push(`<div class="fw-event fw-event--run-delta">${eventFacts({ kind: "run.delta", data: { text } })}</div>`);
+        inDeltaSegment = true;
+      }
+      continue;
+    }
+    if (event.kind === "run.tool" || event.kind === "run.approval" || ["run.done", "run.failed", "run.cancelled"].includes(event.kind)) {
+      inDeltaSegment = false;
+    }
+    if (!["run.started", "run.approval", "run.done", "run.failed", "run.cancelled"].includes(event.kind)) continue;
+    const showFinalText = !event.data?.text || event.data.text !== streamedText;
+    timelineItems.push(
+      `<div class="fw-event fw-event--${escapeHtml(event.kind.replace(".", "-"))}">${eventFacts(event, { showFinalText })}</div>`
+    );
+  }
+  const timeline = timelineItems.join("");
   return `<div class="fw-run">
     <header class="fw-run-head">
       <div><p class="fw-eyebrow">Run inspector</p><h1>${escapeHtml(row.id || "Run")}</h1><p class="fw-muted">${escapeHtml(row.agent || "builder")} · ${escapeHtml(row.mode || "build")} · ${escapeHtml(row.perms || "smart")}</p></div>

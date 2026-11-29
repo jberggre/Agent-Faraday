@@ -432,7 +432,9 @@ def main(argv: list[str] | None = None) -> int:
         prog="faraday-art-preview",
         description="Capture the console's wallpaper frames from a pty and measure them.",
     )
-    parser.add_argument("--character", choices=("nebula", "buddy"), default="nebula")
+    parser.add_argument(
+        "--character", choices=("nebula", "buddy", "vesper"), default="nebula"
+    )
     parser.add_argument("--state", default="idle", help="idle, thinking, coding, sleeping, ...")
     parser.add_argument("--term", default="xterm-direct", help="TERM the fake terminal advertises")
     parser.add_argument("--colorterm", default=None, help="COLORTERM value, if any")

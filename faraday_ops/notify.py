@@ -7,6 +7,7 @@ the same as no alert.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Protocol
 
 from .health import Finding, Severity, worst
@@ -80,6 +82,17 @@ class RecordingNotifier:
     def send(self, text: str) -> None:
         assert self.messages is not None
         self.messages.append(text)
+
+
+def _record_sent(text: str) -> None:
+    """Keep what was sent, so the owner can later ask Faraday about it. A log failure never stops a message."""
+    with contextlib.suppress(Exception):
+        from . import config as config_mod
+        from . import journal as journal_mod
+
+        path = config_mod.data_dir(config_mod.load()) / "telegram_sent.jsonl"
+        line = json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), "text": str(text)[:4000]})
+        journal_mod.append_line(path, line + "\n", max_bytes=2_000_000)
 
 
 class TelegramNotifier:
@@ -148,6 +161,7 @@ class TelegramNotifier:
         self.last_response = body
         if not body.get("ok"):
             raise NotifyError(f"telegram rejected the message: {body.get('description', body)}")
+        _record_sent(text)
 
     @property
     def last_message_id(self) -> int | None:

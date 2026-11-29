@@ -79,6 +79,9 @@ class StatusLine(Static):
         self._eye = (mood, backend, note)
         self.update(status_text(self._payload, self._eye))
 
+    message: str = ""  # the last message shown, for tests and for anything that wants to read it
+
     def set_message(self, message: str, *, kind: str = "muted") -> None:
+        self.message = message
         colour = theme.DANGER if kind == "error" else theme.WARNING if kind == "warning" else theme.MUTED
         self.update(Text(message, style=colour))

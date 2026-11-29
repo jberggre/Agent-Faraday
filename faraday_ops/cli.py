@@ -1754,7 +1754,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     repl.add_argument(
         "--backdrop",
-        choices=("off", "nebula", "buddy"),
+        choices=("off", "nebula", "buddy", "vesper"),
         default=None,
         help=(
             "art under the console: off, the nebula or Buddy (default: the "

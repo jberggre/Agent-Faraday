@@ -31,7 +31,7 @@ PREFERENCE_SECTIONS = (
     "settings",
 )
 PREFERENCE_WIDGETS = ("control", "runs", "conversations", "quick_actions")
-PREFERENCE_WALLPAPERS = ("off", "nebula", "buddy")
+PREFERENCE_WALLPAPERS = ("off", "nebula", "buddy", "vesper")
 LEGACY_SECTION_MAP = {
     "overview": "home",
     "sites": "website",
@@ -123,7 +123,7 @@ def validate_preferences(value: dict[str, Any]) -> dict[str, Any]:
     _check_names(merged["collapsed"], PREFERENCE_SECTIONS, "collapsed")
     _check_names(merged["home_widgets"], PREFERENCE_WIDGETS, "home_widgets")
     if merged["wallpaper"] not in PREFERENCE_WALLPAPERS:
-        raise StoreError("wallpaper must be off, nebula or buddy")
+        raise StoreError("wallpaper must be off, nebula, buddy or vesper")
     if not isinstance(merged["reduced_motion"], bool):
         raise StoreError("reduced_motion must be a boolean")
     return merged

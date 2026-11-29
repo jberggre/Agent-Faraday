@@ -48,7 +48,10 @@ if TYPE_CHECKING:
 
     from faraday_ops.face_field import FaceField
 
-DEFAULTS: dict[str, Any] = {"enabled": False, "backend": "auto", "fps": 15, "brightness": 0.85}
+DEFAULTS: dict[str, Any] = {
+    "enabled": False, "backend": "auto", "fps": 15, "brightness": 0.85,
+    "backdrop": True, "backdrop_opacity": 0.88,
+}
 SETTLE_STEPS = 200  # 200 frames of 16 ms bring every eased value to its target
 IMAGE_FPS = 10.0  # the image layer's default ceiling (--fps overrides): 6.5% of a core at 200x50 cells
 IDLE_POLL_S = 0.25  # how often a hidden or still eye looks for news
@@ -164,10 +167,20 @@ def eye_settings(cfg: Mapping[str, Any]) -> dict[str, Any]:
         merged["brightness"] = min(1.0, max(0.0, float(merged["brightness"])))
     except (TypeError, ValueError):
         merged["brightness"] = float(DEFAULTS["brightness"])
+    try:
+        merged["backdrop_opacity"] = min(1.0, max(0.0, float(merged["backdrop_opacity"])))
+    except (TypeError, ValueError):
+        merged["backdrop_opacity"] = float(DEFAULTS["backdrop_opacity"])
+    merged["backdrop"] = bool(merged["backdrop"])
     if merged["backend"] not in REQUESTABLE:
         merged["backend"] = "auto"
     merged["enabled"] = bool(merged["enabled"])
     return merged
+
+
+def backdrop_alpha(settings: Mapping[str, Any]) -> float:
+    """The opacity of the dark layer under the art: 0 when it is switched off."""
+    return float(settings["backdrop_opacity"]) if settings["backdrop"] else 0.0
 
 
 def reduced_motion_preference() -> bool:
@@ -223,7 +236,7 @@ def loop(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] | None = None,
     size: Callable[[], tuple[int, int]] | None = None,
-    make_field: Callable[[int, int], Any] | None = None,
+    make_field: Callable[..., Any] | None = None,
     max_frames: int | None = None,
     parent_alive: Callable[[], bool] | None = None,
     costs: list[float] | None = None,
@@ -255,6 +268,7 @@ def loop(
 
     last = clock()
     shown = ""
+    persona_shown = ""  # the persona the console asked for, once it has asked
     was_visible = False
     drawn = ticks = 0
     while not stop.is_set() and (max_frames is None or ticks < max_frames):
@@ -265,10 +279,16 @@ def loop(
             listener.poll()
         except Exception as exc:  # noqa: BLE001 - a bad pulse must not end the eye
             survived("pulse", exc)
+        wanted = board.persona()
+        if wanted and wanted != persona_shown and make_field is not None:
+            cols, rows = size() if size is not None else (field.cols, field.rows)
+            field = make_field(cols, rows, persona=wanted)
+            persona_shown = wanted
+            shown = ""
         if size is not None and make_field is not None:
             cols, rows = size()
             if (cols, rows) != (field.cols, field.rows):
-                field = make_field(cols, rows)
+                field = make_field(cols, rows, persona=persona_shown) if persona_shown else make_field(cols, rows)
                 shown = ""  # a new field has to be drawn again
         mood = board.current()
         now = clock()
@@ -398,7 +418,7 @@ def run(
         settings["brightness"] if args.brightness is None else min(1.0, max(0.0, args.brightness))
     )
     cols, rows = shutil.get_terminal_size((80, 24))
-    backend, notice = _open_backend(choice, cols, rows)
+    backend, notice = _open_backend(choice, cols, rows, backdrop_alpha(settings))
     if backend is None:
         print(f"eye: {notice}", file=sys.stderr)
         return 1
@@ -419,8 +439,8 @@ def run(
 
     source = satellite_source if satellite_source is not None else SatelliteSource()
 
-    def make_field(c: int, r: int) -> HelixField | FaceField:
-        persona = get_face_setting(dict(cfg))
+    def make_field(c: int, r: int, persona: str | None = None) -> HelixField | FaceField:
+        persona = persona or get_face_setting(dict(cfg))
         if persona == "helix":
             return HelixField(c, r)
         return FaceField(
@@ -480,7 +500,9 @@ def stats_line(costs: list[float], cpu_s: float, wall_s: float) -> str:
             f"cpu {cpu:.1f}% of one core ({cpu_s:.2f} s)")
 
 
-def _open_backend(choice: Choice, cols: int, rows: int) -> tuple[Backend | None, str]:
+def _open_backend(
+    choice: Choice, cols: int, rows: int, backdrop: float = 0.0
+) -> tuple[Backend | None, str]:
     """The started backend and a notice; `cells` is the fallback for all others."""
     reason = ""
     if choice.backend != "cells":
@@ -490,6 +512,9 @@ def _open_backend(choice: Choice, cols: int, rows: int) -> tuple[Backend | None,
         else:
             try:
                 backend = factory()
+                setter = getattr(backend, "set_backdrop", None)
+                if callable(setter):
+                    setter(backdrop)  # a backend with no transparent window has nothing to set
                 if backend.start(cols, rows):
                     return backend, ""
                 reason = f"{choice.backend} would not start; using cells"

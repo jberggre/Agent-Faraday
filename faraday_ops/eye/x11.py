@@ -250,8 +250,11 @@ class FramePainter:
     R, G, B, A and needs no reordering.
     """
 
-    def __init__(self, rgba: bool = True, transparent: bool = False) -> None:
+    def __init__(self, rgba: bool = True, transparent: bool = False, backdrop: float = 0.0) -> None:
         self._rgba = rgba
+        # How opaque the dark layer under the art is, 0 to 1. Only a transparent window has one: an
+        # opaque window is already painted BACKGROUND. 0 leaves the desktop fully visible.
+        self._backdrop = min(1.0, max(0.0, float(backdrop)))
         # Transparent: the field is cleared to alpha 0 instead of BACKGROUND, so
         # a 32-bit window shows whatever is behind it. The frame is then cairo's
         # premultiplied ARGB32 in cairo's own B, G, R order (so only valid with
@@ -296,6 +299,9 @@ class FramePainter:
             surf.flush()
             tiles[i] = buf[:, :CELL_W]
         return tiles
+
+    def set_backdrop(self, alpha: float) -> None:
+        self._backdrop = min(1.0, max(0.0, float(alpha)))
 
     def invalidate(self) -> None:
         """Rebuild the whole glyph mask on the next frame."""
@@ -369,7 +375,8 @@ class FramePainter:
         ctx = cairo.Context(self.surface)
         ctx.set_operator(cairo.OPERATOR_SOURCE)
         if self._transparent:
-            ctx.set_source_rgba(0, 0, 0, 0)
+            r, g, b = (c / 255 for c in BACKGROUND)
+            ctx.set_source_rgba(r, g, b, self._backdrop)  # alpha 0 is the old fully clear field
         else:
             bg = BACKGROUND[::-1] if self._rgba else BACKGROUND  # swapped too
             ctx.set_source_rgb(bg[0] / 255, bg[1] / 255, bg[2] / 255)
@@ -581,6 +588,7 @@ class X11Underlay:
         self._stacking: list[int] = []  # _NET_CLIENT_LIST_STACKING, bottom to top
         self._cloaked = False  # the eye's bounding shape is empty (nothing shown)
         self._argb = False  # the window has an alpha channel: the desktop shows through
+        self._backdrop = 0.0  # opacity of the dark layer under the art (set by the eye from its settings)
         self._painter: FramePainter | None = None
         self._blitter: ShmBlitter | None = None
         self._atoms: dict[str, int] = {}
@@ -642,6 +650,13 @@ class X11Underlay:
             self._image.set_from_pixbuf(pixbuf_of(frame))
         self._pump_gtk()
 
+    def set_backdrop(self, alpha: float) -> None:
+        """The dark layer under the art, from `eye.backdrop_opacity`; a running painter follows at once."""
+        self._backdrop = min(1.0, max(0.0, float(alpha)))
+        painter = getattr(self, "_painter", None)
+        if painter is not None and hasattr(painter, "set_backdrop"):
+            painter.set_backdrop(self._backdrop)
+
     def _choose_output(self) -> FramePainter:
         """Shared memory straight into the window when the server allows it
         (local X); otherwise a pixbuf through GTK, which copies the frame."""
@@ -649,7 +664,7 @@ class X11Underlay:
             # A 32-bit window cannot take the depth-24 shared-memory path: the
             # frame goes through GTK as a cairo surface, alpha intact.
             self._blitter = None
-            return FramePainter(rgba=False, transparent=True)
+            return FramePainter(rgba=False, transparent=True, backdrop=self._backdrop)
         try:
             depth = self._disp.create_resource_object("window", self._xid).get_geometry().depth
             self._blitter = ShmBlitter(self._xid, depth)

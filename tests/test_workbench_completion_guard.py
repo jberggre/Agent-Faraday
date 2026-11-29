@@ -128,3 +128,55 @@ def test_the_nudge_budget_resets_after_every_tool_call(tmp_path: Path) -> None:
     terminal = next(e for e in payload["events"] if e["kind"] in ("run.done", "run.failed"))
     assert terminal["kind"] == "run.done", terminal["data"].get("reason")
     assert terminal["data"]["text"] == "all finished"
+
+
+# -- rewriting one file again and again is not progress (campaign finding, 2026-11-29) ----------
+def _approve_until_done(runtime, run_id: str) -> None:
+    """File writes ask the owner; grant them the way an unattended run does inside the sandbox."""
+    from faraday_ops.workbench import driver
+
+    driver.drive(runtime, run_id, timeout_s=20, approve="sandboxed")
+
+
+def _rewrite(path: str = "LOG.md") -> ModelReply:
+    return ModelReply(tool_calls=[{"name": "fs_write", "arguments": {"path": path, "content": "x\n"}}])
+
+
+def test_rewriting_the_same_file_stops_counting_as_progress_after_a_few_times() -> None:
+    from faraday_ops.workbench.runtime import REWRITE_LIMIT, made_progress
+
+    writes: dict[str, int] = {}
+    call = {"name": "fs_write", "arguments": {"path": "LOG.md", "content": "x"}}
+    results = [made_progress([call], writes) for _ in range(REWRITE_LIMIT + 2)]
+    assert results[:REWRITE_LIMIT] == [True] * REWRITE_LIMIT
+    assert results[REWRITE_LIMIT:] == [False, False]
+    other = {"name": "fs_write", "arguments": {"path": "tools/new.py", "content": "y"}}
+    assert made_progress([other], writes)  # a different file is still progress
+
+
+def test_a_stretch_of_rewriting_one_file_gets_the_same_nudge_as_reading(tmp_path: Path, monkeypatch) -> None:
+    from faraday_ops.workbench import runtime as runtime_mod
+
+    monkeypatch.setattr(runtime_mod, "EXPLORE_LIMIT", 3)
+    monkeypatch.setattr(runtime_mod, "REWRITE_LIMIT", 1)
+    runtime, fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [_rewrite() for _ in range(4)] + [ModelReply(text="done")]
+    )
+    started = runtime.start(RunRequest("log it", str(workspace)))
+    _approve_until_done(runtime, started["run_id"])
+    nudge = _last_user(fake, 4)
+    assert "steps without writing anything new" in nudge
+    assert "keeps failing" in nudge and "record the blocker once" in nudge
+
+
+def test_writing_a_different_file_each_time_never_triggers_the_nudge(tmp_path: Path, monkeypatch) -> None:
+    from faraday_ops.workbench import runtime as runtime_mod
+
+    monkeypatch.setattr(runtime_mod, "EXPLORE_LIMIT", 3)
+    monkeypatch.setattr(runtime_mod, "REWRITE_LIMIT", 1)
+    runtime, fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [_rewrite(f"file{i}.txt") for i in range(5)] + [ModelReply(text="done")]
+    )
+    started = runtime.start(RunRequest("many files", str(workspace)))
+    _approve_until_done(runtime, started["run_id"])
+    assert not any("without writing" in str(m.get("content", "")) for call in fake.calls for m in call["messages"])

@@ -37,3 +37,29 @@ def test_the_loop_does_not_run_gpu_probes_after_a_failed_session():
     text = script.read_text()
     assert "healthy()" in text and "skipping the live checks" in text
     assert text.index("session failed") < text.index("then run_live; fi")
+
+
+def test_the_loop_verifies_ticked_steps_after_every_session():
+    script = ROOT / "tools" / "campaign_cycle.sh"
+    if not script.exists():
+        pytest.skip("the campaign loop is private and is not in the public build")
+    text = script.read_text()
+    assert "campaign_verify.py" in text
+    assert text.index("run_session\n") < text.index("campaign_verify.py") < text.index("session failed")
+
+
+def test_the_loop_rechecks_the_gpu_allowance_often_while_it_waits():
+    script = ROOT / "tools" / "campaign_cycle.sh"
+    if not script.exists():
+        pytest.skip("the campaign loop is private and is not in the public build")
+    text = script.read_text()
+    waiting = text[text.index("waiting, not extending"):]
+    assert "sleep 300" in waiting.splitlines()[2] and "sleep 1800" not in text
+
+
+def test_the_loop_runs_the_seeded_tasks_after_verification_and_before_the_gpu_probes():
+    script = ROOT / "tools" / "campaign_cycle.sh"
+    if not script.exists():
+        pytest.skip("the campaign loop is private and is not in the public build")
+    text = script.read_text()
+    assert text.index("campaign_verify.py") < text.index("campaign_battery.py") < text.index("then run_live; fi")

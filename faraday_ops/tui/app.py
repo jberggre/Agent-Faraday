@@ -23,6 +23,7 @@ from textual.widgets.option_list import Option
 
 from .. import config as config_mod
 from .. import eye_publish
+from .. import state as nebula_state
 from ..eye import launch as eye_launch
 from .. import history as history_mod
 from ..eye_mood import LEGACY as EYE_LEGACY
@@ -157,6 +158,13 @@ def _run_workspace(cfg: dict[str, Any], cwd: str) -> tuple[str, str]:
         root = str(roots[0])
         return root, f"{cwd} is outside the workspace roots; runs use {root}"
 
+
+# On a machine with the eye's underlay the background IS the picture, so the backdrop control
+# chooses its face; the side column is only for terminals with no underlay behind them.
+UNDERLAY_PERSONAS = ("nebula", "buddy", "vesper")
+ALL_BACKDROPS = tuple(dict.fromkeys((*MODES, *UNDERLAY_PERSONAS)))
+PERSONA_RETRY_S = 0.5  # the eye may still be starting when the console first asks
+PERSONA_TRIES = 8
 
 class ConsoleGateway:
     """Read-only bridge to the workbench.
@@ -625,7 +633,7 @@ class FaradayConsole(App[None]):
         if self._wallpaper_chosen:
             return  # the owner changed it while the preference was loading
         stored = str(self._preferences.get("wallpaper") or "off")
-        if stored in MODES and stored != self.wallpaper_mode:
+        if stored in ALL_BACKDROPS and stored != self.wallpaper_mode:
             self._apply_wallpaper(stored, announce=False, save=False)
 
     def _start_eye(self) -> None:
@@ -642,6 +650,7 @@ class FaradayConsole(App[None]):
             self.screen.set_class(self.transparent or underlay, "transparent")
             self._set_see_through(self.transparent or underlay)
             self.query_one(ChatView).refresh_hero()
+        self._adopt_underlay()
 
     def _set_see_through(self, on: bool) -> None:
         """Panes that paint no background, so the desktop or the eye shows through.
@@ -908,7 +917,7 @@ class FaradayConsole(App[None]):
             f"{system}\n\n"
             "Ctrl+B  navigation\n"
             "Ctrl+E  code editor\n"
-            "Ctrl+N  backdrop (off, nebula, buddy)\n"
+            "Ctrl+N  backdrop (off, nebula, buddy, vesper)\n"
             "Ctrl+O  search what you typed\n"
             "Ctrl+K  command palette"
         )
@@ -982,8 +991,58 @@ class FaradayConsole(App[None]):
             return
         self._set_view("chat", refresh=False)
 
+    def _underlay_live(self) -> bool:
+        return self._eye.backend == "underlay"
+
+    def _send_persona(self, persona: str, tries: int = PERSONA_TRIES) -> None:
+        """Tell the eye which face to draw. It may not be listening yet, so ask again a few times."""
+        with contextlib.suppress(Exception):
+            if nebula_state.publish(persona=persona, source="console:persona"):
+                return
+        if tries > 1 and self.is_running and persona == self.wallpaper_mode:  # a newer choice ends the retries
+            with contextlib.suppress(Exception):
+                self.set_timer(PERSONA_RETRY_S, lambda: self._send_persona(persona, tries - 1))
+
+    def _hide_side_column(self) -> None:
+        panel = self._panel()
+        if panel is not None:
+            panel.set_mode("off")
+        self._fit_art_panel()
+
+    def _apply_background(self, mode: str, *, announce: bool = True, save: bool = True) -> None:
+        """The backdrop control while the underlay is running: it picks the eye's face."""
+        if mode not in UNDERLAY_PERSONAS:
+            if announce:
+                with contextlib.suppress(Exception):
+                    self.query_one(StatusLine).set_message(
+                        "the background is the eye: pick nebula, buddy or vesper"
+                    )
+            return
+        self.wallpaper_mode = mode
+        self._preferences["wallpaper"] = mode
+        self._hide_side_column()
+        self._send_persona(mode)
+        if announce:
+            with contextlib.suppress(Exception):
+                self.query_one(StatusLine).set_message(f"background {mode}")
+        if save:
+            self._wallpaper_chosen = True
+            self._save_wallpaper()
+
+    def _adopt_underlay(self) -> None:
+        """The eye came up after a face was chosen for the side column: the background takes over."""
+        if not self._underlay_live():
+            return
+        if self.wallpaper_mode in UNDERLAY_PERSONAS:
+            self._apply_background(self.wallpaper_mode, announce=False, save=False)
+        else:
+            self._hide_side_column()
+
     def _apply_wallpaper(self, mode: str, *, announce: bool = True, save: bool = True) -> None:
         """The one place a backdrop change lands: panel, timer, preference, disk."""
+        if self._underlay_live():
+            self._apply_background(mode, announce=announce, save=save)
+            return
         panel = self._panel()
         self.wallpaper_mode = panel.set_mode(mode) if panel is not None else mode
         self._preferences["wallpaper"] = self.wallpaper_mode
@@ -1038,6 +1097,10 @@ class FaradayConsole(App[None]):
         )
 
     def action_cycle_wallpaper(self) -> None:
+        if self._underlay_live():
+            now = self.wallpaper_mode if self.wallpaper_mode in UNDERLAY_PERSONAS else UNDERLAY_PERSONAS[-1]
+            self._apply_wallpaper(UNDERLAY_PERSONAS[(UNDERLAY_PERSONAS.index(now) + 1) % len(UNDERLAY_PERSONAS)])
+            return
         current = self.wallpaper_mode if self.wallpaper_mode in MODES else "off"
         self._apply_wallpaper(MODES[(MODES.index(current) + 1) % len(MODES)])
 
@@ -1099,9 +1162,13 @@ class FaradayConsole(App[None]):
             self._remember(line)
             self._apply_wallpaper("nebula")
             return
-        if lowered == "/wallpaper buddy":
+        if lowered in ("/wallpaper buddy", "/buddy"):
             self._remember(line)
             self._apply_wallpaper("buddy")
+            return
+        if lowered in ("/wallpaper vesper", "/vesper"):
+            self._remember(line)
+            self._apply_wallpaper("vesper")
             return
         if lowered == "/mood" or lowered.startswith("/mood "):
             self._remember(line)

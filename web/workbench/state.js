@@ -14,7 +14,8 @@ export const SECTIONS = [
   "settings",
 ];
 export const WIDGETS = ["control", "runs", "conversations", "quick_actions"];
-export const WALLPAPERS = ["off", "nebula", "buddy"];
+// The console also saves "vesper" (the Linux background face); the browser accepts it and draws nothing for it.
+export const WALLPAPERS = ["off", "nebula", "buddy", "vesper"];
 
 export const WIDGET_CATALOG = {
   control: {
@@ -75,7 +76,7 @@ export function normalizePreferences(value) {
   merged.collapsed = checkNames(merged.collapsed, SECTIONS, "collapsed");
   merged.home_widgets = checkNames(merged.home_widgets, WIDGETS, "home_widgets");
   if (!WALLPAPERS.includes(merged.wallpaper)) {
-    throw new Error("wallpaper must be off, nebula or buddy");
+    throw new Error("wallpaper must be off, nebula, buddy or vesper");
   }
   if (typeof merged.reduced_motion !== "boolean") {
     throw new Error("reduced_motion must be a boolean");

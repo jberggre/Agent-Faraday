@@ -848,6 +848,8 @@ eye:
   backend: auto   # auto | underlay | image | cells | off
   fps: 15
   brightness: 0.85  # 0-1; scales the colours so the terminal text stays readable
+  backdrop: true          # a dark layer under the art, so it reads clearly and looks like space on any desktop
+  backdrop_opacity: 0.88  # 0-1; 1 hides the desktop completely, lower lets some of it show through
 
 # The workbench agent loop (faraday_ops/workbench/runtime.py). Spend is bounded
 # by the GPU lease, the thermal start ceiling and the daily GPU-minute budget;
