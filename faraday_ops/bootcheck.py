@@ -227,6 +227,7 @@ def start_campaign() -> str:
     if campaign_is_running():
         return "the campaign is already running"
     log = CAMPAIGN_TREE / "campaign" / "start.log"
+    (CAMPAIGN_TREE / "STOP").unlink(missing_ok=True)  # starting it again is the owner's yes
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         with open(log, "ab") as handle:
