@@ -48,6 +48,7 @@ except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 from . import config as config_mod
+from . import gateway_build
 from . import needs_owner
 from . import runner as runner_mod
 from .notify import TELEGRAM_TOKEN_ENV, NotifyError, TelegramNotifier, retry_after
@@ -633,8 +634,9 @@ def handle_update(
     ask: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
     now: datetime | None = None,
     work: Callable[..., bool] | None = None,
+    build: Callable[..., bool] | None = None,
 ) -> dict[str, Any]:
-    """One allowlisted update: command, decision, read-only work, or one agent turn."""
+    """One allowlisted update: command, decision, confirmed build, read-only work, or one agent turn."""
     at = (now or datetime.now(UTC)).isoformat()
     update_id = int(update.get("update_id") or 0)
     message = update.get("message") or {}
@@ -682,6 +684,38 @@ def handle_update(
             needs_owner=item_id,
             matched=matched,
         )
+
+    session = load_session(cfg, chat_id)
+    when = now or datetime.now(UTC)
+    pending = gateway_build.pending_build(session, when)
+    answer = gateway_build.answer_kind(text)
+    if pending and answer:
+        session.pop("pending_build", None)
+        if answer == "yes":
+            started = (build or gateway_build.start_build)(cfg, text=str(pending["text"]), chat_id=chat_id, send=send)
+            reply = (
+                "Starting it now in a separate copy. I will message you the branch and result when it ends."
+                if started
+                else "A build is already running; ask again when it has finished."
+            )
+        else:
+            started, reply = False, "Cancelled. Nothing was started."
+        session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+        session["messages"].append({"role": "assistant", "text": reply, "at": at})
+        session["updated_at"] = at
+        save_session(cfg, session)
+        return _deliver(send, chat_id, reply, update_id=update_id, action="build" if started else "build_cancelled", at=at)
+    if "pending_build" in session:
+        session.pop("pending_build", None)  # any other message withdraws an offer
+        save_session(cfg, session)
+    if gateway_build.is_build_request(text):
+        reply = gateway_build.confirm_reply(text)
+        session["pending_build"] = {"text": text, "at": when.isoformat(), "update_id": update_id}
+        session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+        session["messages"].append({"role": "assistant", "text": reply, "at": at})
+        session["updated_at"] = at
+        save_session(cfg, session)
+        return _deliver(send, chat_id, reply, update_id=update_id, action="build_offered", at=at)
 
     if is_work_request(text):
         started = (work or start_work)(cfg, text=text, chat_id=chat_id, send=send)
