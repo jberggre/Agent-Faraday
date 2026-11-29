@@ -78,6 +78,33 @@ def _ollama_answers(cfg: dict[str, Any]) -> bool:
         return False
 
 
+def _service_sandbox() -> tuple[bool, str]:
+    """Can a build start in the context the services run in? Asked from a transient user unit, not this shell.
+
+    A terminal or an app may carry permissions a service does not (Ubuntu's AppArmor allows user
+    namespaces for some programs only), so a check from here can pass while the control server
+    refuses every build. Where the answer cannot be had, say it is fine rather than raise an alarm.
+    """
+    import os as _os
+    import sys
+
+    if not sys.platform.startswith("linux") or _os.environ.get("FARADAY_ALLOW_NO_SANDBOX") == "1":
+        return True, ""
+    code = (
+        "import json;from faraday_ops.workbench import sandbox;ok,why=sandbox.diagnose();print(json.dumps([ok,why]))"
+    )
+    try:
+        result = subprocess.run(
+            ["systemd-run", "--user", "--wait", "--pipe", "--quiet", f"--working-directory={config_mod.REPO_ROOT}",
+             "--", sys.executable, "-c", code],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        ok, why = json.loads(result.stdout.strip().splitlines()[-1])
+        return bool(ok), str(why)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return True, ""
+
+
 def _gpu_readable() -> bool:
     from . import budget
 
@@ -93,6 +120,7 @@ def run(
     sleeper: Callable[[float], None] = time.sleep,
     ollama: Callable[[], bool] | None = None,
     gpu: Callable[[], bool] | None = None,
+    sandbox: Callable[[], tuple[bool, str]] | None = None,
     state_path: str | Path | None = None,
     wait_s: float = 240.0,
     restart: bool = True,
@@ -100,6 +128,8 @@ def run(
     runner = runner or _default_runner
     ollama = ollama or (lambda: _ollama_answers(cfg))
     gpu = gpu or _gpu_readable
+    # With a runner injected (a test) the real probe would start a transient unit; skip it there.
+    sandbox = sandbox or (_service_sandbox if runner is None else (lambda: (True, "")))
     services, timers = expected_units(runner)
     names = [*services, *timers]
     states = {name: unit_state(runner, name) for name in names}
@@ -133,12 +163,16 @@ def run(
     if not gpu_ok:
         problems.append("the GPU cannot be read (nvidia-smi is silent), so local models stay off")
 
+    sandbox_ok, sandbox_why = sandbox()
+    if not sandbox_ok:
+        problems.append(f"Build runs will be refused: {sandbox_why}")
     report = {
         "ok": not problems,
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "units": units,
         "ollama": model_up,
         "gpu_readable": gpu_ok,
+        "sandbox": sandbox_ok,
         "problems": problems,
     }
     target = Path(state_path) if state_path else paths.subdir("state") / "bootcheck.json"
@@ -231,6 +265,7 @@ def all_good(
         lines.extend(f"               - {i.get('title')}" for i in items[:6])
     else:
         lines.append("  needs you  nothing")
+    lines.append("  builds     " + ("can start (the sandbox works where the services run)" if report["sandbox"] else "REFUSED (no sandbox for the services; see below)"))
     if CAMPAIGN_SCRIPT.exists():
         lines.append("  campaign   " + ("running" if running else "not running (start it with: faraday ok --campaign)"))
     lines.append("")

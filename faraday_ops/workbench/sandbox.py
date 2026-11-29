@@ -31,22 +31,42 @@ MODES = ("off", "read-only", "workspace-write")
 SYSTEM_RO = ("/usr", "/etc", "/opt", "/nix", "/snap")
 
 
-@functools.cache
-def available() -> bool:
-    """True when `bwrap` is installed and unprivileged namespaces work."""
+FIX_COMMAND = "bash tools/fix_sandbox.sh"
+_NAMESPACE_DENIED = ("rtm_newaddr", "uid map", "operation not permitted", "permission denied", "no permissions to create")
+
+
+def diagnose() -> tuple[bool, str]:
+    """(usable, plain reason when not). Not cached: it is the self-test itself."""
     binary = shutil.which("bwrap")
     if not binary:
-        return False
+        return False, "bubblewrap is not installed. Install it with: sudo apt install bubblewrap"
     try:
         probe = subprocess.run(
             [binary, "--ro-bind", "/", "/", "--unshare-all", "--", "true"],
             capture_output=True,
+            text=True,
             timeout=10,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return probe.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False, "bubblewrap did not answer its self-test within 10 seconds"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"bubblewrap could not run: {exc}"
+    if probe.returncode == 0:
+        return True, ""
+    detail = (probe.stderr or "").strip()
+    if any(word in detail.lower() for word in _NAMESPACE_DENIED):
+        return False, (
+            "bubblewrap is installed, but this system does not let it create the namespaces it needs "
+            "(Ubuntu's AppArmor restriction on user namespaces). Fix it once with: " + FIX_COMMAND
+        )
+    return False, f"bubblewrap failed its self-test: {detail.splitlines()[-1] if detail else 'no output'}"
+
+
+@functools.cache
+def available() -> bool:
+    """True when `bwrap` is installed and unprivileged namespaces work."""
+    return diagnose()[0]
 
 
 # Landlock (kernel 6.12+, ABI 6) can stop a process connecting to abstract

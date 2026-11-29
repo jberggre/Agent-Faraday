@@ -1027,11 +1027,12 @@ class AgentRuntime:
         ).strip()
         if wanted == "off" or sandbox_mod.available():
             return
+        _ok, why = sandbox_mod.diagnose()
         raise WorkbenchError(
             503,
             "sandbox_unavailable",
             "Faraday keeps commands in a sandbox, and bubblewrap is not usable here. "
-            "Install it (`sudo apt install bubblewrap`) and try again.",
+            + (why or "Install it (`sudo apt install bubblewrap`) and try again."),
         )
 
     def sandbox_state(self, mode: str) -> tuple[str, str]:

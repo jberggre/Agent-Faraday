@@ -45,7 +45,10 @@ def check_sandbox(cfg: dict[str, Any]) -> tuple[bool, str]:
     from .workbench import sandbox
 
     ok = sandbox.available()
-    return ok, "bubblewrap sandbox usable" if ok else "no usable bubblewrap: agent commands run unsandboxed or are refused"
+    if ok:
+        return True, "bubblewrap sandbox usable"
+    _usable, why = sandbox.diagnose()
+    return False, f"no usable sandbox: {why}"
 
 
 def check_ollama(cfg: dict[str, Any]) -> tuple[bool, str]:

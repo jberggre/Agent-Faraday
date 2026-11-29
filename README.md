@@ -69,7 +69,7 @@ you run an `ollama pull` command yourself.
   same page is **[planned]**.
 - **Ask before data leaves.** An unattended run delegates only to helpers you have allowed in that
   project; hosted OpenAI-compatible and Anthropic models need a spend cap and a price; a build run
-  on Linux refuses to start without bubblewrap. Unit-tested; the spend path has not been run
+  on Linux refuses to start without a working bubblewrap. On Ubuntu 24.04 and later bubblewrap is blocked by AppArmor until a small profile is installed: `bash tools/fix_sandbox.sh` does it, tests it and can undo it (found by running Faraday under a service, not from a shell). Unit-tested; the spend path has not been run
   against a real hosted provider.
 - **Routing by seat.** The Build chat has an Auto / Deep think / Fast / Private selector. Each
   picks a configured chat model (the `seats:` block in `config/config.yaml`); command-line helpers

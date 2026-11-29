@@ -1,0 +1,13 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# Lets bubblewrap create the user namespaces Faraday's command sandbox needs.
+# Ubuntu 24.04 and later block that for every program that has no profile of its own,
+# which makes the sandbox fail everywhere except in a few allow-listed apps.
+# Installed by tools/fix_sandbox.sh. This grants only user namespaces, to /usr/bin/bwrap.
+profile faraday-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/faraday-bwrap>
+}
