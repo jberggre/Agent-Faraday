@@ -29,3 +29,32 @@ test("the side panel switches between Changes and Preview", () => {
   assert.match(preview, /No web page yet/);
   assert.match(preview, /aria-selected="true"/);
 });
+
+test("preview errors render an Ask Faraday fix action", () => {
+  const html = renderPreview({ ok: false, found: false, error: "The build failed" }, true);
+  assert.match(html, /The build failed/);
+  assert.match(html, /data-action="fix-preview-error"/);
+  assert.match(html, /Ask Faraday to fix this/);
+  assert.doesNotMatch(html, /<iframe/);
+});
+
+test("detected dev servers are shown without a static page", () => {
+  const node = renderPreview({
+    ok: true,
+    found: false,
+    dev_server: { kind: "node", command: "npm run dev", entry: "package.json" },
+    note: "Run `npm run dev` to start the preview.",
+  }, true);
+  assert.match(node, /Dev server detected/);
+  assert.match(node, /package\.json/);
+  assert.match(node, /npm run dev/);
+  assert.doesNotMatch(node, /<iframe/);
+
+  const python = renderPreview({
+    ok: true,
+    found: false,
+    dev_server: { kind: "python", command: "python app.py", entry: "app.py" },
+  }, true);
+  assert.match(python, /app\.py/);
+  assert.match(python, /python app\.py/);
+});

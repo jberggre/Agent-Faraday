@@ -11,6 +11,7 @@ with an opaque origin and cannot reach the App, its token or its cookies.
 from __future__ import annotations
 
 import base64
+import json
 import mimetypes
 import re
 from pathlib import Path
@@ -24,6 +25,32 @@ _LINK = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
 _SCRIPT = re.compile(r"<script\b([^>]*)>\s*</script>", re.IGNORECASE)
 _IMG = re.compile(r"(<img\b[^>]*?\bsrc\s*=\s*)([\"'])(.*?)\2", re.IGNORECASE | re.DOTALL)
 _ATTR = re.compile(r"""\b(href|src)\s*=\s*(["'])(.*?)\2""", re.IGNORECASE | re.DOTALL)
+
+
+def detect_dev_server(workspace: Path) -> dict[str, Any] | None:
+    """Detect a conventional Node or Python web dev-server entrypoint."""
+    package = workspace / "package.json"
+    try:
+        data = json.loads(package.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = None
+    if isinstance(data, dict):
+        scripts = data.get("scripts")
+        if isinstance(scripts, dict):
+            for script_name in ("dev", "start"):
+                script = scripts.get(script_name)
+                if isinstance(script, str) and script.strip():
+                    return {
+                        "kind": "node",
+                        "command": f"npm run {script_name}",
+                        "entry": "package.json",
+                    }
+
+    for entry in ("app.py", "server.py", "manage.py"):
+        if (workspace / entry).is_file():
+            command = "python manage.py runserver" if entry == "manage.py" else f"python {entry}"
+            return {"kind": "python", "command": command, "entry": entry}
+    return None
 
 
 def find_entry(project: Path) -> Path | None:
@@ -74,10 +101,31 @@ class _Budget:
 
 
 def build(project: Path) -> dict[str, Any]:
-    """{ok, found, entry, html, inlined, skipped} for the project's static page."""
+    """The project's static page and any conventional live dev-server entrypoint."""
+    dev_server = detect_dev_server(project)
     entry = find_entry(project)
     if entry is None:
-        return {"ok": True, "found": False, "entry": "", "html": "", "inlined": [], "skipped": []}
+        result: dict[str, Any] = {
+            "ok": True,
+            "found": False,
+            "entry": "",
+            "html": "",
+            "inlined": [],
+            "skipped": [],
+            "dev_server": dev_server,
+        }
+        if dev_server:
+            if dev_server["kind"] == "node":
+                result["note"] = (
+                    "Detected a Node dev server in package.json. "
+                    f"Run `{dev_server['command']}` to start it, or ask Faraday to build a static preview."
+                )
+            else:
+                result["note"] = (
+                    f"Detected a Python web entrypoint (`{dev_server['entry']}`). "
+                    f"Run `{dev_server['command']}` to start it, or ask Faraday to build a static preview."
+                )
+        return result
     html = entry.read_text(encoding="utf-8", errors="replace")
     base = entry.parent
     budget = _Budget()
@@ -119,4 +167,5 @@ def build(project: Path) -> dict[str, Any]:
         "html": html,
         "inlined": budget.inlined,
         "skipped": budget.skipped,
+        "dev_server": dev_server,
     }

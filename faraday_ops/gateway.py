@@ -49,6 +49,7 @@ except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 from . import config as config_mod
+from . import context_glue
 from . import gateway_build
 from . import needs_owner
 from . import runner as runner_mod
@@ -808,6 +809,10 @@ def handle_update(
 
     session = load_session(cfg, chat_id)
     prompt = build_prompt(session, text, facts=live_facts(cfg))
+    with contextlib.suppress(Exception):
+        owner = context_glue.build_owner_context(cfg, query=text)
+        if owner:
+            prompt = f"{owner}\n\n{prompt}"
     report = (ask or ask_agent)(cfg, prompt)
     answer = str(report.get("text") or "").strip()
     if not report.get("ok") or not answer or looks_like_refusal(answer):

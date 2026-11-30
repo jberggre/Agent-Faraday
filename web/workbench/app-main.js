@@ -857,7 +857,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-tab], [data-project-path]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.action === "attach-image") {
     root.querySelector('[data-action="attach-file"]')?.click();
@@ -914,6 +914,17 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "refresh-preview") {
     void loadPreview();
+    return;
+  }
+  if (target.dataset.action === "fix-preview-error") {
+    const path = String(state.route.project || "");
+    const previewError = state.preview?.error
+      || (state.preview?.ok === false ? "The preview is unavailable." : "");
+    if (!path || !previewError) return;
+    setDraft(`Fix the preview error: ${previewError}`, path);
+    render();
+    const composer = root.querySelector("#build-prompt");
+    composer?.focus();
     return;
   }
   if (target.dataset.action === "revert-turn") {

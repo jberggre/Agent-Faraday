@@ -179,7 +179,7 @@ offload:
       sweep_task: "review"
     antigravity_claude:
       label: "Google AI Pro — Antigravity Claude Pool"
-      providers: ["claude", "antigravity-sonnet"]
+      providers: ["claude", "antigravity-sonnet", "antigravity-opus"]
       cadence: "weekly"
       unit: "requests"
       burn_window_hours: 12
@@ -187,7 +187,7 @@ offload:
       sweep_task: "review"
     antigravity_gemini:
       label: "Google AI Pro — Antigravity Gemini Pool"
-      providers: ["antigravity"]
+      providers: ["antigravity", "antigravity-hydrogen", "antigravity-gpt"]
       cadence: "weekly"
       unit: "requests"
       burn_window_hours: 12
@@ -546,6 +546,62 @@ offload:
         [not run] High-importance Antigravity variant pinned to
         `claude-sonnet-4-6` (shares the `antigravity_claude` pool). Use for
         high-importance architecture/review tasks once quota resets.
+    - name: "antigravity-hydrogen"
+      mode: "batch"
+      handoff: "paste"
+      command: ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-high",
+                "--mode", "accept-edits", "--output-format", "text",
+                "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+      login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
+      family: "google"
+      tier: "subscription"
+      optional: true
+      read_only: false
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+      strengths: ["research", "review", "implement"]
+      notes: >-
+        [not run] Deep research & large-context planning variant pinned to
+        `gemini-4-hydrogen-high` (shares the `antigravity_gemini` pool).
+    - name: "antigravity-opus"
+      mode: "batch"
+      handoff: "paste"
+      command: ["agy", "-p", "{prompt}", "--model", "claude-opus-4-6-thinking",
+                "--mode", "accept-edits", "--output-format", "text",
+                "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+      login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
+      family: "anthropic"
+      tier: "subscription"
+      optional: true
+      read_only: false
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+      strengths: ["review", "research"]
+      notes: >-
+        [not run] Reserved hardest-problem / final-audit variant pinned to
+        `claude-opus-4-6-thinking` (shares the `antigravity_claude` pool).
+    - name: "antigravity-gpt"
+      mode: "batch"
+      handoff: "paste"
+      command: ["agy", "-p", "{prompt}", "--model", "gpt-oss-120b-medium",
+                "--mode", "accept-edits", "--output-format", "text",
+                "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+      login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
+      family: "openai"
+      tier: "subscription"
+      optional: true
+      read_only: false
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+      strengths: ["implement", "review"]
+      notes: >-
+        [not run] Open-weight GPT-OSS 120B variant via Antigravity (`gpt-oss-120b-medium`).
 
 verification_gate:
   enabled: true

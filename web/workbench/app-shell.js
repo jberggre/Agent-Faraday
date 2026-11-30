@@ -79,8 +79,26 @@ export function renderTemplateChips(selected = "") {
 export function renderPreview(preview, hasProject) {
   if (!hasProject) return "<p>Open a project to preview its page.</p>";
   if (!preview) return "<p>Loading the preview…</p>";
-  if (preview.error) return `<p>${escapeHtml(preview.error)}</p>`;
-  if (!preview.found) return "<p>No web page yet. Ask Faraday to build one and it will show up here.</p>";
+  const previewError = preview.error || (preview.ok === false ? "The preview is unavailable." : "");
+  if (previewError) {
+    const devServer = preview.dev_server;
+    const devNote = devServer
+      ? `<span class="fa-app-preview-dev-badge">Dev server detected: ${escapeHtml(devServer.kind === "node" ? "package.json" : String(devServer.entry || "Python entrypoint"))}</span>`
+      : "";
+    return `${devNote}<p>${escapeHtml(previewError)}</p>
+      <button type="button" class="fa-app-secondary" data-action="fix-preview-error">Ask Faraday to fix this</button>`;
+  }
+  if (!preview.found) {
+    const devServer = preview.dev_server;
+    if (devServer) {
+      const source = devServer.kind === "node" ? "package.json" : String(devServer.entry || "Python entrypoint");
+      const command = String(devServer.command || "");
+      const note = preview.note || `Detected ${source}. Run ${command} to start the dev server.`;
+      return `<span class="fa-app-preview-dev-badge">Dev server detected: ${escapeHtml(source)}</span>
+        <p class="fa-app-preview-note">${escapeHtml(note)}</p>`;
+    }
+    return "<p>No web page yet. Ask Faraday to build one and it will show up here.</p>";
+  }
   const skipped = Array.isArray(preview.skipped) && preview.skipped.length
     ? `<p class="fa-app-preview-note">Not shown: ${escapeHtml(preview.skipped.join(", "))}</p>`
     : "";

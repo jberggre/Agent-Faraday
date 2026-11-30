@@ -60,7 +60,7 @@ def test_profile_context_includes_experience_and_bounded_owner_memory(monkeypatc
         calls.append((name, max_chars))
         return "Owner preferences" if name == "USER.md" else ""
 
-    monkeypatch.setattr("faraday_ops.workbench.runtime.memoryfiles.read", read)
+    monkeypatch.setattr("faraday_ops.context_glue.memoryfiles.read", read)
     profile = _user_profile_context(Store())
 
     assert "Experience level: never_coded" in profile

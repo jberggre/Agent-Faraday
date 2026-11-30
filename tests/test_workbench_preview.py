@@ -35,6 +35,46 @@ def test_a_project_without_a_page_says_so(tmp_path: Path) -> None:
     assert preview.build(empty)["found"] is False
 
 
+def test_detect_node_dev_server_from_package_scripts(tmp_path: Path) -> None:
+    project = tmp_path / "node"
+    project.mkdir()
+    (project / "package.json").write_text(
+        '{"scripts":{"dev":"vite --host","start":"vite"}}'
+    )
+    detected = preview.detect_dev_server(project)
+    assert detected == {
+        "kind": "node",
+        "command": "npm run dev",
+        "entry": "package.json",
+    }
+    result = preview.build(project)
+    assert result["found"] is False
+    assert result["dev_server"] == detected
+    assert "npm run dev" in result["note"]
+
+
+def test_detect_python_dev_server_entrypoints(tmp_path: Path) -> None:
+    project = tmp_path / "python"
+    project.mkdir()
+    (project / "server.py").write_text("print('hello')")
+    assert preview.detect_dev_server(project) == {
+        "kind": "python",
+        "command": "python server.py",
+        "entry": "server.py",
+    }
+
+
+def test_detect_python_manage_server_entrypoint(tmp_path: Path) -> None:
+    project = tmp_path / "django"
+    project.mkdir()
+    (project / "manage.py").write_text("print('hello')")
+    assert preview.detect_dev_server(project) == {
+        "kind": "python",
+        "command": "python manage.py runserver",
+        "entry": "manage.py",
+    }
+
+
 def test_local_css_js_and_images_are_inlined_and_remote_ones_left_alone(tmp_path: Path) -> None:
     out = preview.build(_site(tmp_path))
     html = out["html"]

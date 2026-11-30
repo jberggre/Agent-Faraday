@@ -29,7 +29,7 @@ from .. import compact as compact_mod
 from .. import config as config_mod
 from .. import eye_publish
 from .. import hooks as hooks_mod
-from .. import memoryfiles
+from .. import context_glue
 from .. import skills as skills_mod
 from .. import paths
 from .. import session as session_mod
@@ -63,28 +63,10 @@ COMPLETION_NUDGES = 3
 # the same full window.
 EXPLORE_LIMIT = 12
 PROGRESS_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch", "delegate", "agent_spawn"})
-EXPERIENCE_GUIDANCE = {
-    "never_coded": "Do the coding and testing autonomously. Explain results without jargon, and do not ask the owner to use terminal steps.",
-    "know_a_little": "Handle most coding and testing autonomously, then summarize simply.",
-    "developer": "Work autonomously and report concise diffs and file paths.",
-}
-
-
-def _user_profile_context(store: WorkbenchStore) -> str:
-    experience_level = store.preferences().get("experience_level", "know_a_little")
-    guidance = EXPERIENCE_GUIDANCE.get(experience_level, EXPERIENCE_GUIDANCE["know_a_little"])
-    sections = [
-        "User Profile & Experience",
-        f"Experience level: {experience_level}. {guidance}",
-    ]
-    for name in (memoryfiles.USER, memoryfiles.MEMORY):
-        try:
-            content = memoryfiles.read(name, max_chars=1200)
-        except FileNotFoundError:
-            content = ""
-        if content.strip():
-            sections.append(f"{name}:\n{content}")
-    return "\n\n".join(sections)
+def _user_profile_context(
+    store: WorkbenchStore, cfg: dict[str, Any] | None = None, query: str = ""
+) -> str:
+    return context_glue.build_owner_context(cfg or {}, store=store, query=query)
 
 
 REWRITE_LIMIT = 3  # writes to one path beyond this many are not progress
@@ -1285,7 +1267,7 @@ class AgentRuntime:
             "you did not verify against the code. If you could not verify something, say so in one "
             "line instead of asserting it. Prefer a search to reading a whole large file."
         ]
-        system.append(_user_profile_context(self.store))
+        system.append(_user_profile_context(self.store, self.cfg, control.request.prompt))
         system.append(
             "Questions about your own state (what needs the owner, what you have been doing, messages you "
             "sent, whether services are running, how the shop or the system is) are answered only from "
