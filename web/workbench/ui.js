@@ -40,6 +40,18 @@ const ICON_PATHS = {
   "chevron-left": '<path d="M10 3.5L5.5 8l4.5 4.5"/>',
   "chevron-up": '<path d="M3.5 10L8 5.5l4.5 4.5"/>',
   "chevron-down": '<path d="M3.5 6L8 10.5 12.5 6"/>',
+  clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5v3.8l2.5 1.5"/>',
+  display: '<rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M5.5 13.5h5M8 11v2.5"/>',
+  "file-lines": '<path d="M4 2h5.5L13 5.5V14H4z"/><path d="M6 8h4M6 10.5h4"/>',
+  "gauge-high": '<path d="M2.5 11.5a6 6 0 1 1 11 0"/><path d="M8 8l3-3"/>',
+  globe: '<circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/>',
+  house: '<path d="M2.5 8L8 3l5.5 5"/><path d="M4 7.5V13.5h8V7.5"/>',
+  "network-wired": '<rect x="6" y="2" width="4" height="3" rx="0.5"/><rect x="2" y="11" width="4" height="3" rx="0.5"/><rect x="10" y="11" width="4" height="3" rx="0.5"/><path d="M8 5v3M4 11V8h8v3"/>',
+  palette: '<circle cx="8" cy="8" r="6"/><circle cx="6" cy="6" r="0.8" fill="currentColor" stroke="none"/><circle cx="10" cy="6" r="0.8" fill="currentColor" stroke="none"/><circle cx="6" cy="10" r="0.8" fill="currentColor" stroke="none"/>',
+  plug: '<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11.5v2.5"/>',
+  "plug-circle-plus": '<path d="M5.5 2.5v3M9.5 2.5v3M4 5.5h7v2a3.5 3.5 0 0 1-7 0zM12 10.5v3M10.5 12h3"/>',
+  server: '<rect x="2.5" y="2.5" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><circle cx="5" cy="4.7" r="0.6" fill="currentColor" stroke="none"/><circle cx="5" cy="11.2" r="0.6" fill="currentColor" stroke="none"/>',
+  sliders: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.2" fill="currentColor"/><circle cx="10.5" cy="8" r="1.2" fill="currentColor"/><circle cx="5" cy="11.5" r="1.2" fill="currentColor"/>',
 };
 
 const ICON_FALLBACK = '<circle cx="8" cy="8" r="2.5"/>';

@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import unicodedata
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -521,11 +522,19 @@ class WorkbenchService:
         if len(decoded) > 5 * 1024 * 1024:
             raise WorkbenchError(400, "invalid_image_size", "image exceeds 5 MiB")
 
-        attachment_dir = root / ".faraday_attachments"
+        attachment_dir = root.resolve() / ".faraday_attachments"
         attachment_dir.mkdir(parents=True, exist_ok=True)
-        target = attachment_dir / leaf
+        stem = Path(leaf).stem.lstrip(".") or "image"
+        suffix = Path(leaf).suffix.lower()
+        candidate = f"{stem}{suffix}"
+        target = (attachment_dir / candidate).resolve(strict=False)
+        if not target.is_relative_to(attachment_dir.resolve()):
+            raise WorkbenchError(400, "invalid_image_name", "image must stay inside project")
+        if target.exists():
+            candidate = f"{stem}-{uuid.uuid4().hex[:6]}{suffix}"
+            target = (attachment_dir / candidate).resolve(strict=False)
         target.write_bytes(decoded)
-        return {"ok": True, "path": f".faraday_attachments/{leaf}"}
+        return {"ok": True, "path": f".faraday_attachments/{candidate}"}
 
     def _project_path(self, body: dict[str, Any]) -> str:
         if not isinstance(body, dict):

@@ -1692,7 +1692,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument(
         "--engine",
-        choices=["local", "cloud"],
+        choices=["local", "hosted", "cloud"],
         default=None,
         help="where models run (skips the question)",
     )
@@ -2752,13 +2752,14 @@ def cmd_doctor(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_init(cfg: dict, args: argparse.Namespace) -> int:
+    engine_arg = "hosted" if args.engine == "cloud" else args.engine
     if args.json:
         sink = io.StringIO()
         with contextlib.redirect_stdout(sink):
             result = init_wizard.run_init(
                 cfg,
                 experience_level=args.experience,
-                engine=args.engine,
+                engine=engine_arg,
                 stdin=None if args.non_interactive else sys.stdin,
                 stdout=sys.stdout,
             )
@@ -2767,7 +2768,7 @@ def cmd_init(cfg: dict, args: argparse.Namespace) -> int:
         result = init_wizard.run_init(
             cfg,
             experience_level=args.experience,
-            engine=args.engine,
+            engine=engine_arg,
             stdin=None if args.non_interactive else sys.stdin,
             stdout=sys.stdout,
         )
