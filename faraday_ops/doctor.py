@@ -105,6 +105,17 @@ PROBE_FUNCS: dict[str, Callable[[dict[str, Any]], tuple[bool, str]]] = {
 }
 PROBES = tuple(PROBE_FUNCS)
 
+FIXES: dict[str, str] = {
+    "python": "Install Python 3.12+ (for example `uv python install 3.12`) and recreate the virtualenv.",
+    "config": "Copy `config/config.example.yaml` to `~/.faraday/config.yaml` (or fix the syntax error in your config file).",
+    "data_dir": "Create `~/.faraday/data` with write permissions (`mkdir -p ~/.faraday/data`).",
+    "sandbox": "Install bubblewrap (`sudo apt install bubblewrap` on Debian/Ubuntu) and run `tools/fix_sandbox.sh` if user namespaces are restricted.",
+    "ollama": "Install and start Ollama (`ollama serve`), or configure a hosted OpenAI/Anthropic provider in `config.yaml`.",
+    "models": "Run `faraday models suggest` to pick a model for this machine or configure a hosted fallback in `config.yaml`.",
+    "numpy": "Install numpy in the virtualenv (`uv pip install numpy`) to enable `faraday eye`.",
+    "plugins": "Run `faraday plugins` to inspect the failing plugin entry and fix or remove it.",
+}
+
 
 def run_doctor(cfg: dict[str, Any], probes: dict[str, Callable[[], tuple[bool, str]]] | None = None) -> dict[str, Any]:
     checks = []
@@ -114,5 +125,8 @@ def run_doctor(cfg: dict[str, Any], probes: dict[str, Callable[[], tuple[bool, s
             ok, detail = probe()
         except Exception as exc:  # noqa: BLE001 - a broken probe is a failed check
             ok, detail = False, f"{type(exc).__name__}: {exc}"
-        checks.append({"name": name, "ok": bool(ok), "required": name in REQUIRED, "detail": detail})
+        entry: dict[str, Any] = {"name": name, "ok": bool(ok), "required": name in REQUIRED, "detail": detail}
+        if not ok:
+            entry["fix"] = FIXES.get(name, f"Check `{name}` configuration.")
+        checks.append(entry)
     return {"ok": all(c["ok"] for c in checks if c["required"]), "checks": checks}

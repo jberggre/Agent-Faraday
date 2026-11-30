@@ -18,8 +18,15 @@ def test_required_check_failure_makes_ok_false() -> None:
     report = doctor.run_doctor({}, probes=_probes(python=lambda: (False, "3.10")))
     assert report["ok"] is False
     assert next(c for c in report["checks"] if c["name"] == "python") == {
-        "name": "python", "ok": False, "required": True, "detail": "3.10",
+        "name": "python", "ok": False, "required": True, "detail": "3.10", "fix": doctor.FIXES["python"],
     }
+
+
+def test_every_probe_names_a_fix_when_failing() -> None:
+    report = doctor.run_doctor({}, probes={name: (lambda: (False, "missing")) for name in doctor.PROBES})
+    for check in report["checks"]:
+        assert check["ok"] is False
+        assert isinstance(check.get("fix"), str) and len(check["fix"]) > 10
 
 
 def test_an_optional_failure_is_a_warning_and_ok_stays_true() -> None:

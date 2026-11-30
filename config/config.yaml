@@ -175,7 +175,7 @@ offload:
       sweep_task: "review"
     antigravity_claude:
       label: "Google AI Pro — Antigravity Claude Pool"
-      providers: ["claude"]
+      providers: ["claude", "antigravity-sonnet"]
       cadence: "weekly"
       unit: "requests"
       burn_window_hours: 12
@@ -493,10 +493,12 @@ offload:
     - name: "antigravity"
       mode: "batch"           # `agy -p "..."` is documented headless/print mode
       handoff: "paste"
-      command: ["agy", "-p", "{prompt}", "--mode", "accept-edits", "--output-format", "text",
+      command: ["agy", "-p", "{prompt}", "--model", "gemini-3.8-flash-high",
+                "--mode", "accept-edits", "--output-format", "text",
                 "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
       login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
       family: "google"
+      tier: "subscription"
       optional: true
       read_only: false         # accept-edits approves workspace edits
       timeout_s: 900
@@ -513,20 +515,33 @@ offload:
       # With the venv allow-list above it ran the retention tests live: 18 passed.
       strengths: ["review", "visual", "research"]
       notes: >-
-        [not run] Installed 2026-11-23 as Antigravity CLI 1.5.14 at
-        ~/.local/bin/agy with the official installer. Headless print mode is
-        `-p`; `--mode accept-edits` approves workspace edits while shell tools
-        still follow Antigravity's permission policy (headless soft-denies an
-        approval it cannot obtain). Never add --dangerously-skip-permissions:
-        the rails and the owner review are the gate. Authentication is absent;
-        run `agy` once interactively to sign in with a personal Google account,
-        or configure the documented Gemini API-key provider. The account must
-        have Gemini/Antigravity access. No model slug is pinned in this entry.
+        Installed 2026-11-23 as Antigravity CLI 1.5.14 at ~/.local/bin/agy with
+        the official installer. Pinned to `gemini-3.8-flash-high` for routine
+        reviews (cheapest on quota). `--mode accept-edits` approves workspace
+        edits while shell tools follow Antigravity's permission policy.
         Measured 2026-11-28: with the --settings allow-list it runs the venv
-        python/pytest/ruff (18 passed, live). `--mode plan` is NOT a headless
-        reviewer: it writes an implementation plan and waits for approval. No
-        deny-rule syntax tried (edit/file/write) stopped a file write, so there is
-        no provably read-only variant; run review tasks on a disposable checkout.
+        python/pytest/ruff (18 passed, live). No deny-rule syntax tried
+        stopped a file write, so run review tasks on a disposable checkout.
+    - name: "antigravity-sonnet"
+      mode: "batch"
+      handoff: "paste"
+      command: ["agy", "-p", "{prompt}", "--model", "claude-sonnet-4-6",
+                "--mode", "accept-edits", "--output-format", "text",
+                "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+      login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
+      family: "anthropic"
+      tier: "subscription"
+      optional: true
+      read_only: false
+      timeout_s: 900
+      max_prompt_chars: 24000
+      produces_code: true
+      install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+      strengths: ["review", "implement", "research"]
+      notes: >-
+        [not run] High-importance Antigravity variant pinned to
+        `claude-sonnet-4-6` (shares the `antigravity_claude` pool). Use for
+        high-importance architecture/review tasks once quota resets.
 
 verification_gate:
   enabled: true
@@ -946,7 +961,7 @@ seats:
     # groq: {provider: openai, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", api_key_env: "GROQ_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
   seats:
     dispatcher: {chat: ["chat:local-dispatcher"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:gemini", "cli:opencode"]}
-    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:claude", "cli:copilot-review", "cli:gemini"]}
+    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:antigravity-sonnet", "cli:claude", "cli:copilot-review", "cli:gemini"]}
     builder: {chat: ["chat:local-builder"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:opencode"]}
     vision: {chat: ["chat:local-vision"], vision: true, delegate: ["cli:antigravity"]}
   presets:
