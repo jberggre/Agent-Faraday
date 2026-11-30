@@ -57,6 +57,7 @@ READ_ROUTES = {
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
     "/v1/workbench/projects/discover",
+    "/v1/workbench/diff",
     "/v1/workbench/setup",
     "/v1/workbench/quotas",
     "/v1/workbench/preview",
@@ -82,6 +83,7 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/add-found",
     "/v1/workbench/projects/create",
     "/v1/workbench/projects/remove",
+    "/v1/workbench/projects/attach",
     "/v1/workbench/projects/touch",
     "/v1/workbench/projects/pin",
     "/v1/workbench/runs",
@@ -439,6 +441,11 @@ class ControlHandler(BaseHTTPRequestHandler):
             project = (query.get("project") or [""])[0]
             self._workbench_call(lambda: self.server.workbench.preview(project))
             return
+        if path == "/v1/workbench/diff":
+            project = (query.get("project") or [""])[0]
+            file = (query.get("file") or [""])[0]
+            self._workbench_call(lambda: self.server.workbench.diff(project, file))
+            return
         if path == "/v1/workbench/quotas":
             self._workbench_call(self.server.workbench.quotas)
             return
@@ -703,6 +710,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.create_project(body)
             elif path == "/v1/workbench/projects/remove":
                 payload = self.server.workbench.remove_project(body)
+            elif path == "/v1/workbench/projects/attach":
+                payload = self.server.workbench.attach_image(
+                    body.get("project") if isinstance(body, dict) else "",
+                    body.get("name") if isinstance(body, dict) else "",
+                    body.get("data_base64") if isinstance(body, dict) else "",
+                )
             elif path == "/v1/workbench/projects/touch":
                 payload = self.server.workbench.touch_project(body)
             elif path == "/v1/workbench/projects/pin":

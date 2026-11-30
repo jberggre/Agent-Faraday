@@ -52,9 +52,12 @@ const state = {
   found: [],
   finding: false,
   creating: false,
+  experienceError: "",
   newName: "",
   findNote: "",
   pendingFocusNewProject: false,
+  activeDiff: null,
+  attachedImagesByProject: {},
 };
 
 // The page is rebuilt on every render (a streamed answer renders many times a second).
@@ -473,9 +476,67 @@ async function loadBuildRun(active) {
   connectBuildStream(active);
 }
 
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    if (typeof globalThis.FileReader === "function") {
+      const reader = new globalThis.FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error("Could not read the image."));
+      reader.readAsDataURL(file);
+      return;
+    }
+    if (typeof file?.arrayBuffer === "function") {
+      file.arrayBuffer().then((buffer) => {
+        let binary = "";
+        const bytes = new Uint8Array(buffer);
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        resolve(globalThis.btoa ? globalThis.btoa(binary) : "");
+      }).catch(reject);
+      return;
+    }
+    reject(new Error("Could not read the image."));
+  });
+}
+
+async function attachImageFiles(files) {
+  const path = String(state.route.project || "");
+  if (!path || !files?.length) return;
+  for (const file of Array.from(files)) {
+    const name = String(file?.name || "");
+    if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
+    try {
+      const dataBase64 = await fileToBase64(file);
+      const payload = await api.post("/workbench/projects/attach", {
+        project: path,
+        name,
+        data_base64: dataBase64,
+      });
+      if (!payload?.path) continue;
+      const images = state.attachedImagesByProject[path] || [];
+      state.attachedImagesByProject[path] = [
+        ...images,
+        { name, path: String(payload.path) },
+      ];
+      render();
+    } catch (error) {
+      state.errors.chat = requestError(error);
+      render();
+    }
+  }
+}
+
 async function sendBuildMessage() {
   const path = String(state.route.project || "");
-  const prompt = currentDraft(path).trim();
+  const draft = currentDraft(path).trim();
+  const attachments = state.attachedImagesByProject[path] || [];
+  const attachmentLines = attachments.map((item) =>
+    `[Attached image: ${item.path} — inspect with fs_view_image]`
+  );
+  const prompt = [draft, ...attachmentLines].filter(Boolean).join("\n");
   if (!path) {
     state.errors.chat = "Choose a project first.";
     render();
@@ -490,6 +551,7 @@ async function sendBuildMessage() {
   const turns = state.turnsByProject[path] || [];
   const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId || "";
   setDraft("", path);
+  state.attachedImagesByProject[path] = [];
   state.chatBusy = true;
   state.errors.chat = "";
   render();
@@ -685,6 +747,12 @@ root?.addEventListener("input", (event) => {
 });
 
 root?.addEventListener("change", (event) => {
+  const fileInput = event.target;
+  if (fileInput?.dataset?.action === "attach-file") {
+    void attachImageFiles(fileInput.files);
+    fileInput.value = "";
+    return;
+  }
   const select = event.target;
   const path = String(state.route.project || "");
   const project = state.projects.find((item) => item?.path === path);
@@ -700,6 +768,22 @@ root?.addEventListener("keydown", (event) => {
   if (input?.id === "build-prompt" && event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     input.form?.requestSubmit?.();
+  }
+});
+
+root?.addEventListener("paste", (event) => {
+  const target = event.target;
+  if (target?.id !== "build-prompt") return;
+  const items = event.clipboardData?.items
+    ? Array.from(event.clipboardData.items)
+    : [];
+  const files = items
+    .filter((item) => item?.kind === "file" && /^image\/(png|jpeg|webp)$/i.test(item.type))
+    .map((item) => item.getAsFile?.())
+    .filter(Boolean);
+  if (files.length) {
+    event.preventDefault();
+    void attachImageFiles(files);
   }
 });
 
@@ -773,8 +857,44 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-tab], [data-project-path]');
   if (!target || !root.contains(target)) return;
+  if (target.dataset.action === "attach-image") {
+    root.querySelector('[data-action="attach-file"]')?.click();
+    return;
+  }
+  if (target.dataset.action === "remove-attachment") {
+    const path = String(state.route.project || "");
+    const attachmentPath = target.dataset.path || "";
+    state.attachedImagesByProject[path] = (state.attachedImagesByProject[path] || [])
+      .filter((item) => item.path !== attachmentPath);
+    render();
+    return;
+  }
+  if (target.dataset.action === "inspect-diff") {
+    const project = String(state.route.project || "");
+    const file = target.dataset.file || "";
+    if (!project || !file) return;
+    void api.get("/workbench/diff", { project, file })
+      .then((payload) => {
+        state.activeDiff = { file: String(payload.file || file), diff: String(payload.diff || "") };
+        render();
+      })
+      .catch((error) => {
+        state.errors.chat = requestError(error);
+        render();
+      });
+    return;
+  }
+  if (target.dataset.action === "close-diff") {
+    state.activeDiff = null;
+    render();
+    return;
+  }
+  if (target.dataset.action === "set-experience") {
+    void setExperience(target.dataset.level || "");
+    return;
+  }
   if (target.dataset.action === "build-approve") {
     void decideBuildApproval(target.dataset.runId || "", target.dataset.approvalId || "", target.dataset.approved === "true");
     return;
@@ -850,7 +970,26 @@ root?.addEventListener("click", (event) => {
   if (!changed) void reattachProjectRun(path);
 });
 
+async function setExperience(level) {
+  if (!["never_coded", "know_a_little", "developer"].includes(level)) return;
+  state.experienceError = "";
+  try {
+    await api.put("/workbench/preferences", { experience_level: level });
+    await loadSetup();
+  } catch (error) {
+    state.experienceError = `Could not save your experience preference: ${requestError(error)}`;
+    render();
+  }
+}
+
 async function removeProject(path) {
+  if (!path) return;
+  const project = state.projects.find((item) => item?.path === path);
+  const name = String(project?.name || path);
+  if (typeof globalThis.confirm === "function") {
+    const confirmed = globalThis.confirm(`Remove project "${name}" from Faraday? The folder will not be deleted.`);
+    if (!confirmed) return;
+  }
   try {
     const payload = await api.post("/workbench/projects/remove", { path });
     if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");

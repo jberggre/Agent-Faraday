@@ -197,7 +197,8 @@ def test_setup_route_is_owner_only_and_returns_the_payload(service, tmp_path: Pa
         assert request(socket_path, "/v1/workbench/setup", "")[0] == 401
         status, payload = request(socket_path, "/v1/workbench/setup", token)
         assert status == 200
-        assert set(payload) == {"ok", "steps", "needs"}
+        assert set(payload) == {"ok", "steps", "needs", "experience_level"}
+        assert payload["experience_level"] == "know_a_little"
         assert payload["ok"] is True
         assert all(
             set(step) == {"id", "label", "done", "hint"} for step in payload["steps"]

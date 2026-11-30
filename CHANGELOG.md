@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Experience & autonomy level (`never_coded`, `know_a_little`, `developer`) in the App Setup checklist and `faraday init`, persisted in preferences and auto-injected with bounded `USER.md` / `MEMORY.md` context into agent and delegated prompts.
+- Clickable unified diffs in the App `Changes` panel (`GET /v1/workbench/diff`), image/screenshot upload and clipboard paste in the App composer (`POST /v1/workbench/projects/attach`), and confirmation before removing a project.
+- `faraday init` onboarding wizard (`faraday_ops/init_wizard.py`) and preview-by-default `install.sh` (`--dry-run` / `--yes`).
+- SQLite commitments/reminders ledger (`faraday_ops/commitments.py`) with `commitment_add` and `commitment_list` workbench tools.
+- Telegram inline approval buttons (`Allow` / `Not now` callback queries) and graceful `voice` / `photo` handling in `faraday_ops/gateway.py`.
+- `faraday doctor` now names an actionable `fix` for every failing or warning check.
+- Inline SVG icons in `web/workbench/ui.js`, removing the external FontAwesome CDN request from `web/workbench/index.html`.
 - The App has its own stylesheet: a project sidebar, a centred conversation, a rounded composer and a changes and preview panel. Finished answers render fenced code (with a Copy button), inline code and bold; everything is escaped first.
 - Revert this turn: a finished run's files are put back through the existing checkpoints, after a confirmation and a second one before any file changed since is overwritten (`GET` and `POST /v1/workbench/runs/<id>/rollback`).
 - A Preview tab: the project's static page with its local files inlined, shown in a script-only sandboxed frame that cannot reach the App; nothing outside the project is read (`GET /v1/workbench/preview`).

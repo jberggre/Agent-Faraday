@@ -37,6 +37,7 @@ export function shellProps(state = {}) {
   return {
     ...state,
     turns: state.turnsByProject?.[project] || [],
+    attachedImages: state.attachedImagesByProject?.[project] || [],
     busy: Boolean(state.chatBusy),
     error: state.errors?.chat || "",
     routeChoice: state.routeChoice || "auto",
@@ -95,8 +96,8 @@ function renderQuotaChip(quotas) {
 }
 
 function renderSetupChecklist(setup) {
+  if (!setup) return "";
   const steps = Array.isArray(setup?.steps) ? setup.steps : [];
-  if (!steps.length) return "";
   const rows = steps.map((step) => {
     const done = step?.done === true;
     const hint = String(step?.hint ?? "");
@@ -105,9 +106,23 @@ function renderSetupChecklist(setup) {
       <span><strong>${escapeHtml(step?.label ?? "")}</strong>${!done && hint ? `<small class="fa-app-setup-hint">${escapeHtml(hint)}</small>` : ""}</span>
     </li>`;
   }).join("");
+  const experienceLevels = [
+    ["never_coded", "Never coded"],
+    ["know_a_little", "Know a little"],
+    ["developer", "Developer"],
+  ];
+  const selectedLevel = experienceLevels.some(([level]) => level === setup.experience_level)
+    ? setup.experience_level
+    : "know_a_little";
   return `<section class="fa-app-setup" aria-label="Get started">
     <h2>Get started</h2>
-    <ol>${rows}</ol>
+    ${rows ? `<ol>${rows}</ol>` : ""}
+    <div class="fa-app-experience">
+      <span class="fa-app-experience-label">How much should Faraday handle?</span>
+      <div class="fa-app-experience-choices" role="radiogroup" aria-label="How much should Faraday handle?">${experienceLevels.map(([level, label]) =>
+        `<button type="button" class="fa-app-experience-choice${selectedLevel === level ? " is-active" : ""}" role="radio" aria-checked="${selectedLevel === level}" data-action="set-experience" data-level="${level}">${label}</button>`,
+      ).join("")}</div>
+    </div>
   </section>`;
 }
 
@@ -130,6 +145,8 @@ export function renderShell({
   status = null,
   setup = null,
   quotas = null,
+  activeDiff = null,
+  attachedImages = [],
   newTemplate = "",
   sideTab = "changes",
   preview = null,
@@ -146,6 +163,7 @@ export function renderShell({
   busy = false,
   error = "",
   approvals = [],
+  experienceError = "",
 } = {}) {
   const tab = route?.tab === "dashboard" ? "dashboard" : "build";
   const projectPath = String(route?.project || "");
@@ -188,6 +206,9 @@ export function renderShell({
     ? ""
     : `<p class="fa-app-find-note">${escapeHtml(noteText)}</p>`;
   const setupChecklist = renderSetupChecklist(setup);
+  const setupExperienceError = experienceError
+    ? `<p class="fa-app-experience-error" role="alert">${escapeHtml(experienceError)}</p>`
+    : "";
   const setupNeeds = renderSetupNeeds(setup);
   const setupNeedsStrip = renderSetupNeeds(setup, true);
   const buildMessage = projectPath
@@ -201,10 +222,12 @@ export function renderShell({
         error: "",
         approvals,
         routeChoice,
+        attachedImages,
       })
     : `<div class="fa-app-start">
          <h1>Start something</h1>
        ${setupChecklist}
+       ${setupExperienceError}
        ${setupNeeds}
          <form class="fa-app-create" data-action="create-project">
            <label class="fa-app-start-label" for="new-project-name">What are you building?</label>
@@ -225,8 +248,25 @@ export function renderShell({
     : "GPU budget unavailable";
   const changedFiles = collectChangedFiles(selectedTurns);
   const changeList = changedFiles.length
-    ? `<ul class="fa-app-changes-list">${changedFiles.map((path) => `<li class="fa-app-change">${escapeHtml(path)}</li>`).join("")}</ul>`
+    ? `<ul class="fa-app-changes-list">${changedFiles.map((path) =>
+        `<li><button type="button" class="fa-app-change" data-action="inspect-diff" data-file="${escapeAttr(path)}">${escapeHtml(path)}</button></li>`
+      ).join("")}</ul>`
     : '<p>Files Faraday changes will show up here.</p>';
+  const diffValue = activeDiff && typeof activeDiff === "object" ? activeDiff : {};
+  const diffText = String(diffValue.diff || "");
+  const diffFile = String(diffValue.file || "");
+  const diffPanel = diffFile
+    ? `<section class="fa-app-inline-diff" aria-label="Diff for ${escapeAttr(diffFile)}">
+        <div class="fa-app-inline-diff-head">
+          <strong>${escapeHtml(diffFile)}</strong>
+          <button type="button" class="fa-app-secondary" data-action="close-diff">Close</button>
+        </div>
+        <pre class="fa-app-diff">${diffText.split("\n").map((line) => {
+          const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : line.startsWith("@@") ? "hunk" : "";
+          return `<code class="fa-app-diff-line${kind ? ` fa-app-diff-${kind}` : ""}">${escapeHtml(line)}</code>`;
+        }).join("")}</pre>
+      </section>`
+    : "";
   const body = tab === "dashboard"
     ? '<iframe class="fa-app-dashboard" src="/faraday/" title="Dashboard" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'
     : `<div class="fa-app-build">
@@ -252,7 +292,7 @@ export function renderShell({
             <button type="button" role="tab" class="fa-app-side-tab${sideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${sideTab === "changes"}">Changes</button>
             <button type="button" role="tab" class="fa-app-side-tab${sideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${sideTab === "preview"}">Preview</button>
           </div>
-          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : changeList}
+          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : `${changeList}${diffPanel}`}
         </aside>
       </div>`;
   return `<div class="fa-app-shell">

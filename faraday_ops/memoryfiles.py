@@ -69,19 +69,28 @@ def _read_raw(name: str, *, home: str | os.PathLike[str] | None = None) -> str:
 
 
 def read(
-    name: str, *, home: str | os.PathLike[str] | None = None, limit: int = TOKEN_LIMIT
+    name: str,
+    *,
+    home: str | os.PathLike[str] | None = None,
+    limit: int = TOKEN_LIMIT,
+    max_chars: int | None = None,
 ) -> str:
     """The file as injected into a prompt: never more than `limit` tokens.
 
     `write` refuses an oversized body, but a hand edit does not go through it;
-    the injected copy is cut and says so rather than taxing every prompt.
+    the     injected copy is cut and says so rather than taxing every prompt. `max_chars`
+    applies an additional character bound to callers that need a smaller excerpt.
     """
     text = _read_raw(name, home=home)
-    if not text or estimate_tokens(text) <= limit:
-        return text
-    note = TRUNCATED_NOTE.format(limit=limit)
-    keep = max(0, limit * CHARS_PER_TOKEN - len(note) - CHARS_PER_TOKEN)
-    return text[:keep] + note
+    if text and estimate_tokens(text) > limit:
+        note = TRUNCATED_NOTE.format(limit=limit)
+        keep = max(0, limit * CHARS_PER_TOKEN - len(note) - CHARS_PER_TOKEN)
+        text = text[:keep] + note
+    if max_chars is not None:
+        if max_chars < 0:
+            raise ValueError("max_chars must not be negative")
+        text = text[:max_chars]
+    return text
 
 
 def status(*, home: str | os.PathLike[str] | None = None) -> dict[str, Any]:

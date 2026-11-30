@@ -32,6 +32,7 @@ PREFERENCE_SECTIONS = (
 )
 PREFERENCE_WIDGETS = ("control", "runs", "conversations", "quick_actions")
 PREFERENCE_WALLPAPERS = ("off", "nebula", "buddy", "vesper")
+EXPERIENCE_LEVELS = ("never_coded", "know_a_little", "developer")
 LEGACY_SECTION_MAP = {
     "overview": "home",
     "sites": "website",
@@ -49,6 +50,7 @@ PREFERENCE_DEFAULTS: dict[str, Any] = {
     "home_widgets": list(PREFERENCE_WIDGETS),
     "wallpaper": "off",
     "reduced_motion": False,
+    "experience_level": "know_a_little",
 }
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL DEFAULT '', workspace TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT 'builder', mode TEXT NOT NULL DEFAULT 'build', perms TEXT NOT NULL DEFAULT 'smart', status TEXT NOT NULL DEFAULT 'queued', prompt TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, owner_pid INTEGER, heartbeat_at TEXT, reason TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '{}')",
@@ -126,6 +128,10 @@ def validate_preferences(value: dict[str, Any]) -> dict[str, Any]:
         raise StoreError("wallpaper must be off, nebula, buddy or vesper")
     if not isinstance(merged["reduced_motion"], bool):
         raise StoreError("reduced_motion must be a boolean")
+    if merged["experience_level"] not in EXPERIENCE_LEVELS:
+        raise StoreError(
+            f"experience_level must be one of {', '.join(EXPERIENCE_LEVELS)}"
+        )
     return merged
 
 

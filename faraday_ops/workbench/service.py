@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import base64
+import binascii
 import os
 import shutil
 import stat
+import subprocess
 import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -158,6 +161,8 @@ class WorkbenchService:
         return {"ok": True, "at": _now(), "runs": rows}
 
     def setup(self) -> dict[str, Any]:
+        preferences = self.preferences().get("preferences", {})
+        experience_level = preferences.get("experience_level", "know_a_little")
         connection = self.store.connection()
         has_projects = (
             connection.execute("SELECT 1 FROM projects LIMIT 1").fetchone() is not None
@@ -238,7 +243,12 @@ class WorkbenchService:
                     "how": "Add more time from the Dashboard.",
                 }
             )
-        return {"ok": True, "steps": steps, "needs": needs}
+        return {
+            "ok": True,
+            "steps": steps,
+            "needs": needs,
+            "experience_level": experience_level,
+        }
 
     def preview(self, project: str) -> dict[str, Any]:
         """The project's static page with its local files inlined; the project must be an approved folder."""
@@ -433,6 +443,89 @@ class WorkbenchService:
         # `exists` lets a client show "folder missing" for a project that was moved or deleted.
         listed = [{**row, "exists": Path(row["path"]).is_dir()} for row in self.store.list_projects()]
         return {"ok": True, "projects": listed}
+
+    def diff(self, project: str, rel_path: str) -> dict[str, Any]:
+        if self.workspace_service is None:
+            raise WorkbenchError(400, "bad_project", "no workspace roots are configured")
+        try:
+            root = self.workspace_service.resolve(project)
+        except WorkspaceError as exc:
+            raise WorkbenchError(400, "bad_project", str(exc)) from exc
+        if not isinstance(rel_path, str) or not rel_path.strip():
+            raise WorkbenchError(400, "invalid_file", "file is required")
+        raw = rel_path.strip().replace("\\", "/")
+        path = Path(raw)
+        if path.is_absolute() or ".." in path.parts:
+            raise WorkbenchError(400, "invalid_file", "file must stay inside the project")
+        root = root.resolve()
+        target = (root / path).resolve(strict=False)
+        if not target.is_relative_to(root):
+            raise WorkbenchError(400, "invalid_file", "file must stay inside the project")
+
+        safe_path = path.as_posix()
+        completed = subprocess.run(
+            ["git", "diff", "--", safe_path],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        text = completed.stdout
+        if not text and target.is_file():
+            tracked = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", "--", safe_path],
+                cwd=root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if tracked.returncode != 0:
+                try:
+                    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    lines = []
+                text = "\n".join(f"+{line}" for line in lines)
+        return {"ok": True, "file": safe_path, "diff": text[:16000]}
+
+    def attach_image(
+        self, project: str, name: str, data_base64: str
+    ) -> dict[str, Any]:
+        if self.workspace_service is None:
+            raise WorkbenchError(400, "bad_project", "no workspace roots are configured")
+        try:
+            root = self.workspace_service.resolve(project)
+        except WorkspaceError as exc:
+            raise WorkbenchError(400, "bad_project", str(exc)) from exc
+        if not isinstance(name, str) or not name.strip():
+            raise WorkbenchError(400, "invalid_image_name", "image name is required")
+        leaf = Path(name.strip().replace("\\", "/")).name
+        leaf = "".join(char for char in leaf if unicodedata.category(char) != "Cc").strip()
+        leaf = leaf[:160] or "image"
+        if not leaf.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            raise WorkbenchError(
+                400, "invalid_image_type", "only PNG, JPG, JPEG, and WEBP images are allowed"
+            )
+        if not isinstance(data_base64, str):
+            raise WorkbenchError(400, "invalid_image_data", "base64 image data is required")
+        encoded = data_base64.strip()
+        if len(encoded) > ((5 * 1024 * 1024) * 4 // 3) + 4:
+            raise WorkbenchError(400, "invalid_image_size", "image exceeds 5 MiB")
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise WorkbenchError(
+                400, "invalid_image_data", "image data must be valid base64"
+            ) from exc
+        if len(decoded) > 5 * 1024 * 1024:
+            raise WorkbenchError(400, "invalid_image_size", "image exceeds 5 MiB")
+
+        attachment_dir = root / ".faraday_attachments"
+        attachment_dir.mkdir(parents=True, exist_ok=True)
+        target = attachment_dir / leaf
+        target.write_bytes(decoded)
+        return {"ok": True, "path": f".faraday_attachments/{leaf}"}
 
     def _project_path(self, body: dict[str, Any]) -> str:
         if not isinstance(body, dict):

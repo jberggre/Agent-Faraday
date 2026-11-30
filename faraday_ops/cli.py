@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import io
 import json
 import os
 import platform
@@ -56,6 +58,7 @@ from . import desktop as desktop_mod
 from . import desktop_probe as desktop_probe_mod
 from .eye import run as eye_run
 from . import goals as goals_mod
+from . import init_wizard
 from . import knowledge as knowledge_mod
 from . import needs_owner as needs_owner_mod
 from . import offload as offload_mod
@@ -1029,6 +1032,7 @@ _COMMAND_ORDER = [
     "control",
     "eye",
     "doctor",
+    "init",
     "plugins",
     "ext",
     "run",
@@ -1645,6 +1649,25 @@ def build_parser() -> argparse.ArgumentParser:
     suggest.add_argument("--context", type=int, default=32768, help="context tokens to plan for (default 32768)")
     models_sub.add_parser("catalog", help="every model the advisor knows, with its evidence")
     sub.add_parser("doctor", help="what this machine has and lacks for Faraday; exits 1 only if something required is missing")
+    init = sub.add_parser("init", help="guided first-run setup: experience level, engine, spend cap and sandbox check")
+    init.add_argument(
+        "--experience",
+        choices=["never_coded", "know_a_little", "developer"],
+        default=None,
+        help="how much coding experience to assume (skips the question)",
+    )
+    init.add_argument(
+        "--engine",
+        choices=["local", "cloud"],
+        default=None,
+        help="where models run (skips the question)",
+    )
+    init.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="take defaults instead of asking questions",
+    )
+    init.add_argument("--json", action="store_true", help="machine-readable output")
     sub.add_parser("plugins", help="installed plugins: what loaded, what failed and why")
     ext = sub.add_parser("ext", help="run a command a plugin provides")
     ext.add_argument("ext_command", help="the plugin command name")
@@ -2694,6 +2717,34 @@ def cmd_doctor(cfg: dict, args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_init(cfg: dict, args: argparse.Namespace) -> int:
+    if args.json:
+        sink = io.StringIO()
+        with contextlib.redirect_stdout(sink):
+            result = init_wizard.run_init(
+                cfg,
+                experience_level=args.experience,
+                engine=args.engine,
+                stdin=None if args.non_interactive else sys.stdin,
+                stdout=sys.stdout,
+            )
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        result = init_wizard.run_init(
+            cfg,
+            experience_level=args.experience,
+            engine=args.engine,
+            stdin=None if args.non_interactive else sys.stdin,
+            stdout=sys.stdout,
+        )
+        model = result.get("recommended_model") or "none found on this machine"
+        print(f"Recommended local worker: {model}")
+        hint = result.get("sandbox_hint")
+        if hint:
+            print(f"Sandbox: not ready. {hint}")
+    return 0 if result.get("ok") else 1
+
+
 def cmd_plugins(cfg: dict, args: argparse.Namespace) -> int:
     from . import plugin_api
     from . import plugin_config
@@ -3255,6 +3306,7 @@ _COMMANDS = {
     "run": cmd_run,
     "plugins": cmd_plugins,
     "doctor": cmd_doctor,
+    "init": cmd_init,
     "models": cmd_models,
     "site": cmd_site,
     "ext": cmd_ext,
@@ -3343,7 +3395,7 @@ def main(argv: list[str] | None = None) -> int:
         f"[faraday] command={args.command} color={color_mod.mode()} "
         f"config={args.config or 'default'}"
     )
-    if args.command in ("version", "completion", "help", "doctor", "models"):
+    if args.command in ("version", "completion", "help", "doctor", "models", "init"):
         # Packaging metadata, the parser's own scripts and its help are not
         # operator duties: none reads config or secrets, so an installed copy
         # answers anywhere.

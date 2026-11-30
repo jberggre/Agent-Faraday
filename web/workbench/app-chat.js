@@ -361,6 +361,7 @@ export function renderBuildPanel({
   error = "",
   approvals = [],
   routeChoice = "auto",
+  attachedImages = [],
 } = {}) {
   const name = String(project?.name || project?.path || "this project");
   const selectedRoute = project?.private === true
@@ -375,6 +376,12 @@ export function renderBuildPanel({
   const conversation = rows.length
     ? rows.map(renderTurn).join("")
     : '<p class="fa-app-turn-empty">Tell Faraday what you would like to build.</p>';
+  const attachmentChips = (Array.isArray(attachedImages) ? attachedImages : []).map((item) =>
+    `<span class="fa-app-attachment-chip">
+      <span>${escapeHtml(String(item?.name || item?.path || "Image"))}</span>
+      <button type="button" data-action="remove-attachment" data-path="${escapeAttr(String(item?.path || ""))}" aria-label="Remove attached image">×</button>
+    </span>`
+  ).join("");
   const seen = new Set();
   for (const item of rows) {
     for (const value of Array.isArray(asObject(item).approvals) ? asObject(item).approvals : []) {
@@ -393,9 +400,12 @@ export function renderBuildPanel({
     <form class="fa-app-composer" data-action="build-send">
       <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
       <textarea id="build-prompt" name="prompt" rows="3" maxlength="16000" placeholder="Tell Faraday what to build…"${busy ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
+      ${attachmentChips ? `<div class="fa-app-attachment-chips">${attachmentChips}</div>` : ""}
       <div class="fa-app-composer-row">
         <label class="fw-sr-only" for="build-route">How Faraday should answer</label>
         <select id="build-route" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>
+        <button type="button" class="fa-app-secondary fa-app-attach-button" data-action="attach-image"${busy ? " disabled" : ""}>Attach image</button>
+        <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
         <button type="submit" class="fa-app-primary" data-action="build-send"${busy ? " disabled" : ""}>Send</button>
         ${busy ? '<button type="button" class="fa-app-secondary" data-action="build-stop">Stop</button>' : ""}
       </div>

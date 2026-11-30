@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import importlib.util
 import json
 import os
 import re
@@ -136,7 +137,7 @@ class TelegramUpdates:
                 "offset": offset,
                 "limit": limit,
                 "timeout": timeout_s,
-                "allowed_updates": "message",
+                "allowed_updates": json.dumps(["message", "callback_query"]),
             }
         )
         url = f"{self.api.format(token=self._token)}?{query}"
@@ -406,6 +407,56 @@ def _spool_command(cfg: dict[str, Any], update: dict[str, Any], command: tuple[s
 # ---------------------------------------------------------------------------
 # The turn
 # ---------------------------------------------------------------------------
+def build_inline_keyboard(item_id: str) -> dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "Allow", "callback_data": f"allow:{item_id}"},
+                {"text": "Not now", "callback_data": f"deny:{item_id}"},
+            ]
+        ]
+    }
+
+
+def _api(method: str, payload: dict[str, Any], *, environ: dict[str, str] | None = None) -> dict[str, Any]:
+    bot_token = token(environ if environ is not None else service_environ(config_mod.load()))
+    if not bot_token:
+        raise NotifyError(f"{TELEGRAM_TOKEN_ENV} is not set")
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{bot_token}/{method}",
+        data=urllib.parse.urlencode(
+            {
+                key: json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list)) else str(value)
+                for key, value in payload.items()
+            }
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10.0) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        raise NotifyError(f"telegram {method} failed: {exc}") from exc
+    if not isinstance(body, dict) or not body.get("ok"):
+        detail = body.get("description", body) if isinstance(body, dict) else "non-object response"
+        raise NotifyError(f"telegram {method} rejected: {detail}")
+    return body
+
+
+def send_message(
+    chat_id: int,
+    text: str,
+    *,
+    reply_markup: dict[str, Any] | None = None,
+    environ: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    return _api("sendMessage", payload, environ=environ)
+
+
 def live_facts(cfg: dict[str, Any]) -> str:
     """The read-only brief this turn may quote, or ``""`` when unavailable.
 
@@ -597,15 +648,20 @@ def _deliver(
     update_id: int,
     action: str,
     at: str,
+    reply_markup: dict[str, Any] | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
     chunks = split_message(text)
     body = chunks[0] if len(chunks) == 1 else text
     delivered = True
     reason = ""
-    for chunk in chunks:
+    for index, chunk in enumerate(chunks):
         try:
-            send(chat_id, chunk)
+            send_with_markup = getattr(send, "send_message", None)
+            if index == 0 and reply_markup is not None and callable(send_with_markup):
+                send_with_markup(chat_id, chunk, reply_markup=reply_markup)
+            else:
+                send(chat_id, chunk)
         except NotifyError as exc:
             delivered = False
             reason = str(exc)
@@ -645,6 +701,23 @@ def handle_update(
     text = str(message.get("text") or "").strip()
     if not isinstance(chat_id, int):
         return {"ok": False, "update_id": update_id, "action": "ignored", "reason": "no chat id"}
+
+    if message.get("voice"):
+        reply = (
+            "Voice transcription requires faster-whisper (not installed on this host yet). "
+            "Please send text for now."
+            if importlib.util.find_spec("faster_whisper") is None
+            else "Voice received, but transcription is not configured in this gateway yet. Please send text for now."
+        )
+        return _deliver(send, chat_id, reply, update_id=update_id, action="voice", at=at)
+    if message.get("photo"):
+        photo = message["photo"][-1]
+        file_id = str(photo.get("file_id") or "unknown")
+        caption = str(message.get("caption") or "").strip()
+        reply = f"Photo received (file_id: {file_id})."
+        if caption:
+            reply += f" Caption: {caption}"
+        return _deliver(send, chat_id, reply, update_id=update_id, action="photo", at=at, file_id=file_id)
 
     if not text:
         return _deliver(
@@ -706,6 +779,7 @@ def handle_update(
             update_id=update_id,
             action="queued",
             at=at,
+            reply_markup=build_inline_keyboard(item_id),
             needs_owner=item_id,
             matched=matched,
         )
@@ -759,6 +833,7 @@ def handle_update(
             update_id=update_id,
             action="queued",
             at=at,
+            reply_markup=build_inline_keyboard(item_id),
             needs_owner=item_id,
             matched=reason,
         )
@@ -781,6 +856,87 @@ def handle_update(
     )
 
 
+def handle_callback_query(
+    cfg: dict[str, Any],
+    callback: dict[str, Any],
+    *,
+    send: Callable[[int, str], None],
+    answer_callback: Callable[[str, str], None] | None = None,
+    environ: dict[str, str] | None = None,
+    allowed_senders: set[int] | None = None,
+) -> dict[str, Any]:
+    """Authorize and record one inline decision from an owner."""
+    callback_id = str(callback.get("id") or "")
+    sender = (callback.get("from") or {}).get("id")
+    message = callback.get("message") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    data = str(callback.get("data") or "")
+    decision, separator, item_id = data.partition(":")
+    acknowledgement = "Invalid decision."
+    action = "invalid_callback"
+    extra: dict[str, Any] = {}
+
+    if not isinstance(chat_id, int):
+        result = {"ok": False, "action": action, "reason": "no chat id"}
+    elif sender not in (allowed_senders if allowed_senders is not None else owner_ids(cfg, environ)):
+        acknowledgement = "Not authorized."
+        result = {"ok": False, "chat_id": chat_id, "action": "rejected", "reason": "sender_not_allowlisted"}
+    elif not separator or decision not in {"allow", "deny"} or not item_id:
+        result = {"ok": False, "chat_id": chat_id, "action": action, "reason": "invalid callback data"}
+    else:
+        item = next((entry for entry in needs_owner.open_items(cfg) if entry.get("id") == item_id), None)
+        if item is None:
+            acknowledgement = "This item is no longer open."
+            result = {"ok": False, "chat_id": chat_id, "action": "stale_callback", "needs_owner": item_id}
+        else:
+            resolved = needs_owner.resolve(cfg, item_id)
+            if not resolved.get("ok"):
+                acknowledgement = "This item is no longer open."
+                result = {"ok": False, "chat_id": chat_id, "action": "stale_callback", "needs_owner": item_id}
+            else:
+                at = datetime.now(UTC).isoformat()
+                state = load_state(state_path(cfg))
+                decisions = state.setdefault("callback_decisions", [])
+                decisions.append(
+                    {
+                        "needs_owner": item_id,
+                        "decision": decision,
+                        "sender": sender,
+                        "at": at,
+                    }
+                )
+                state["callback_decisions"] = decisions[-SEEN_LIMIT:]
+                save_state(state_path(cfg), state)
+                action = "allowed" if decision == "allow" else "denied"
+                title = str(item.get("title") or item_id)
+                acknowledgement = f"{'Allowed' if decision == 'allow' else 'Not now'}: {title}"
+                result = {
+                    "ok": True,
+                    "chat_id": chat_id,
+                    "action": action,
+                    "needs_owner": item_id,
+                    "decision": decision,
+                    "acknowledgment": acknowledgement,
+                    "at": at,
+                }
+
+    if answer_callback is not None and callback_id:
+        answer_callback(callback_id, acknowledgement)
+    if isinstance(chat_id, int):
+        sent = _deliver(
+            send,
+            chat_id,
+            acknowledgement,
+            update_id=int(message.get("message_id") or 0),
+            action=str(result.get("action") or action),
+            at=datetime.now(UTC).isoformat(),
+            **extra,
+        )
+        result["delivered"] = sent["delivered"]
+        result["reply"] = acknowledgement
+    return result
+
+
 def poll_once(
     cfg: dict[str, Any],
     transport: Updates,
@@ -788,6 +944,7 @@ def poll_once(
     send: Callable[[int, str], None],
     ask: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
     work: Callable[..., bool] | None = None,
+    answer_callback: Callable[[str, str], None] | None = None,
     environ: dict[str, str] | None = None,
     allow: set[int] | None = None,
     now: datetime | None = None,
@@ -822,8 +979,10 @@ def poll_once(
         state["offset"] = offset
         state["seen"] = seen[-SEEN_LIMIT:]
         save_state(path, state)
-        message = update.get("message") or {}
-        sender = (message.get("from") or {}).get("id")
+        is_callback = isinstance(update.get("callback_query"), dict)
+        callback = update.get("callback_query") or {}
+        message = callback.get("message") or {} if is_callback else update.get("message") or {}
+        sender = (callback.get("from") or {}).get("id") if is_callback else (message.get("from") or {}).get("id")
         if not permitted or sender not in permitted:
             rejected += 1
             outcomes.append(
@@ -835,7 +994,7 @@ def poll_once(
             )
             continue
         chat_id = (message.get("chat") or {}).get("id")
-        text = str(message.get("text") or "").strip()
+        text = str(message.get("text") or message.get("caption") or "").strip()
         # Persist the in-flight turn before the model runs. Without this, a
         # SIGKILL or `systemctl stop` mid-turn consumed the update id and the
         # owner silently got no reply at all; `recover_pending` announces it on
@@ -848,7 +1007,17 @@ def poll_once(
         }
         save_state(path, state)
         try:
-            outcome = handle_update(cfg, update, send=send, ask=ask, now=moment, work=work)
+            if is_callback:
+                outcome = handle_callback_query(
+                    cfg,
+                    callback,
+                    send=send,
+                    answer_callback=answer_callback,
+                    environ=environ,
+                    allowed_senders=permitted,
+                )
+            else:
+                outcome = handle_update(cfg, update, send=send, ask=ask, now=moment, work=work)
         except Exception as exc:  # noqa: BLE001 - one bad turn must not stop the poller
             reason = f"{type(exc).__name__}: {exc}"
             item_id = _queue(
@@ -990,7 +1159,7 @@ def status(cfg: dict[str, Any], environ: dict[str, str] | None = None) -> dict[s
 
 
 def telegram_sender(environ: dict[str, str] | None = None) -> Callable[[int, str], None]:
-    """Outbound through `notify.TelegramNotifier`, one bot, per-chat."""
+    """Outbound through the Telegram API, including optional inline markup."""
     env = environ if environ is not None else os.environ
     bot_token = token(env)
     if not bot_token:
@@ -999,6 +1168,12 @@ def telegram_sender(environ: dict[str, str] | None = None) -> Callable[[int, str
     def send(chat_id: int, text: str) -> None:
         TelegramNotifier(bot_token, str(chat_id)).send(text)
 
+    def send_with_markup(
+        chat_id: int, text: str, *, reply_markup: dict[str, Any]
+    ) -> None:
+        send_message(chat_id, text, reply_markup=reply_markup, environ=env)
+
+    send.send_message = send_with_markup  # type: ignore[attr-defined]
     return send
 
 
@@ -1049,6 +1224,11 @@ def serve(
     try:
         active_send = send or telegram_sender(env)
         active_transport = transport or TelegramUpdates(token(env))
+        answer_callback = lambda callback_id, text: _api(  # noqa: E731
+            "answerCallbackQuery",
+            {"callback_query_id": callback_id, "text": text},
+            environ=env,
+        )
         started = load_state(state_path(cfg))
         started["commit"] = commit()
         started["started_at"] = datetime.now(UTC).isoformat()
@@ -1068,6 +1248,7 @@ def serve(
                 active_transport,
                 send=active_send,
                 ask=ask,
+                answer_callback=answer_callback,
                 environ=env,
                 limit=limit,
                 timeout_s=timeout_s,

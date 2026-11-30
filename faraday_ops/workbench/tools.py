@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import commitments as commitments_mod
 from .. import offload as offload_mod
 from .. import paths
 from .. import session as session_mod
@@ -76,6 +77,7 @@ class ToolContext:
     sandbox: str = "off"
     # The runtime's config, for tools that read Faraday's own registries.
     cfg: dict[str, Any] = field(default_factory=dict)
+    store: Any = None
     # Background processes this run started; created on first use, killed at run end.
     procs: ProcessTable | None = None
     # Relative paths that were declined in this run (first write into a new
@@ -1122,6 +1124,15 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if refused:
         raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
+    preferences = getattr(ctx, "preferences", None)
+    if callable(preferences):
+        preferences = preferences()
+    if not isinstance(preferences, dict) or not preferences.get("experience_level"):
+        store = getattr(ctx, "store", None)
+        preferences = store.preferences() if callable(getattr(store, "preferences", None)) else {}
+    experience_level = preferences.get("experience_level")
+    if experience_level:
+        prompt = f"Owner experience level: {experience_level}.\n\n{prompt}"
     importance = _delegate_importance(args)
     section = _delegate_config(ctx)
     try:
@@ -1743,6 +1754,79 @@ def _memory_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     )
 
 
+COMMITMENT_TITLE_LIMIT = 200
+COMMITMENT_DETAIL_LIMIT = 4000
+COMMITMENT_DUE_LIMIT = 64
+
+
+def _commitment_add(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    title = str(args.get("title") or "").strip()
+    if not title:
+        return _fail("title is required")
+    if len(title) > COMMITMENT_TITLE_LIMIT:
+        return _fail(f"title is longer than {COMMITMENT_TITLE_LIMIT} characters")
+    detail = str(args.get("detail") or "").strip()
+    if len(detail) > COMMITMENT_DETAIL_LIMIT:
+        return _fail(f"detail is longer than {COMMITMENT_DETAIL_LIMIT} characters")
+    due_at = str(args.get("due_at") or "").strip()
+    if len(due_at) > COMMITMENT_DUE_LIMIT:
+        return _fail(f"due_at is longer than {COMMITMENT_DUE_LIMIT} characters")
+    try:
+        stored = commitments_mod.add_commitment(
+            commitments_mod.default_db_path(ctx.cfg),
+            title,
+            due_at=due_at,
+            detail=detail,
+            source="workbench",
+        )
+    except (OSError, ValueError) as exc:
+        return _fail(f"could not record the commitment: {exc}")
+    when = f", due {stored['due_at']}" if stored["due_at"] else ""
+    return ToolResult(
+        True,
+        output=f"added commitment {stored['id']}: {stored['title']}{when}",
+        data={"commitment": stored},
+    )
+
+
+def _commitment_list(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    raw_status = args.get("status")
+    if raw_status in (None, ""):
+        status: str | None = commitments_mod.OPEN
+    elif str(raw_status).strip().lower() == "all":
+        status = None
+    else:
+        status = str(raw_status).strip().lower()
+    if status is not None and status not in commitments_mod.STATUSES:
+        return _fail(
+            f"status must be one of {', '.join(commitments_mod.STATUSES)} or all"
+        )
+    try:
+        limit = int(args.get("limit") or 50)
+    except (TypeError, ValueError):
+        return _fail("limit must be an integer")
+    limit = max(1, min(limit, 200))
+    try:
+        rows = commitments_mod.list_commitments(
+            commitments_mod.default_db_path(ctx.cfg), status=status, limit=limit
+        )
+    except (OSError, ValueError) as exc:
+        return _fail(f"could not read the commitments: {exc}")
+    if not rows:
+        scope = "any status" if status is None else status
+        return ToolResult(
+            True,
+            output=f"No commitments with {scope} status.",
+            data={"commitments": []},
+        )
+    lines = [f"{len(rows)} commitment(s), newest first:"]
+    for row in rows:
+        due = f", due {row['due_at']}" if row["due_at"] else ""
+        detail = f": {row['detail']}" if row["detail"] else ""
+        lines.append(f"- [{row['status']}] {row['title']}{due}{detail} (id {row['id']})")
+    return ToolResult(True, output="\n".join(lines), data={"commitments": rows})
+
+
 # -- read-only looks at Faraday's own state (the owner asks about these in the chat) ----------
 OPS_LINE = 170
 
@@ -2127,6 +2211,35 @@ def _specs() -> dict[str, ToolSpec]:
             "network",
             _memory_note,
         ),
+        "commitment_add": ToolSpec(
+            "commitment_add",
+            "Record a promise or reminder in Faraday's private commitments ledger so it survives a restart.",
+            _schema(
+                {
+                    "title": {"type": "string"},
+                    "due_at": {"type": "string"},
+                    "detail": {"type": "string"},
+                },
+                ("title",),
+            ),
+            "write",
+            _commitment_add,
+        ),
+        "commitment_list": ToolSpec(
+            "commitment_list",
+            "Read commitments from the private ledger, newest first. status defaults to open; use all for every status.",
+            _schema(
+                {
+                    "status": {
+                        "type": "string",
+                        "enum": [*commitments_mod.STATUSES, "all"],
+                    },
+                    "limit": {"type": "integer"},
+                }
+            ),
+            "read",
+            _commitment_list,
+        ),
         "site_create": ToolSpec(
             "site_create",
             "Create a new website in the workspace with Faraday's health dashboard (/api/health, "
@@ -2318,6 +2431,15 @@ class ToolRegistry:
                     str(target.relative_to(ctx.workspace)),
                     _site_preview_text(ctx, target),
                     reason="site_create would create these files and register the site",
+                )
+            if name == "commitment_add":
+                title = str(args.get("title") or "").strip()
+                due_at = str(args.get("due_at") or "").strip()
+                target = f"{title}{f' (due {due_at})' if due_at else ''}" or "commitments ledger"
+                return ToolPreview(
+                    "write",
+                    target,
+                    reason="commitment_add would add this line to the private commitments ledger",
                 )
             if name == "fs_write":
                 path, before, after = _write_preview(ctx, args)

@@ -424,10 +424,10 @@ test("the Changes panel lists changed files newest first and deduplicates them",
       turn({ id: "run-2", files: ["shared.txt", "new.txt"] }),
     ],
   });
-  assert.deepEqual(html.match(/<li class="fa-app-change">.*?<\/li>/g), [
-    '<li class="fa-app-change">new.txt</li>',
-    '<li class="fa-app-change">shared.txt</li>',
-    '<li class="fa-app-change">old.txt</li>',
+  assert.deepEqual(html.match(/data-action="inspect-diff" data-file="[^"]+"/g), [
+    'data-action="inspect-diff" data-file="new.txt"',
+    'data-action="inspect-diff" data-file="shared.txt"',
+    'data-action="inspect-diff" data-file="old.txt"',
   ]);
   assert.doesNotMatch(html, /Files Faraday changes will show up here\./);
 });

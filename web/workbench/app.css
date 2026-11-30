@@ -98,6 +98,10 @@
 .fa-app-composer-row { display: flex; align-items: center; gap: 8px; }
 .fa-app-composer-row select { max-width: 150px; padding: 4px 8px; border: 1px solid var(--fw-line); border-radius: 999px; background: transparent; color: var(--fw-muted); font-size: 0.75rem; cursor: pointer; }
 .fa-app-composer-row .fa-app-primary { margin-left: auto; min-height: 32px; padding: 5px 16px; border-radius: 999px; }
+.fa-app-attachment-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+.fa-app-attachment-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; padding: 3px 6px 3px 8px; border: 1px solid var(--fw-line); border-radius: 999px; color: var(--fw-muted); font-size: 0.6875rem; }
+.fa-app-attachment-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fa-app-attachment-chip button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fw-muted); cursor: pointer; }
 .fa-app-composer-note { margin: 0 auto 14px; max-width: 732px; color: var(--fw-muted); font-size: 0.6875rem; text-align: center; }
 .fa-app-composer textarea:disabled, .fa-app-composer-row select:disabled { opacity: 0.6; cursor: not-allowed; }
 .fa-app-chat-advanced summary { color: var(--fw-muted); font-size: 0.75rem; }
@@ -113,6 +117,12 @@
 .fa-app-setup-step.is-done .fa-app-setup-mark { color: var(--fw-ok); }
 .fa-app-setup-step.is-done strong { color: var(--fw-muted); font-weight: 500; }
 .fa-app-setup-hint { display: block; color: var(--fw-muted); font-size: 0.8125rem; line-height: 1.4; }
+.fa-app-experience { display: grid; gap: 8px; margin-top: 14px; }
+.fa-app-experience-label { color: var(--fw-muted); font-size: 0.8125rem; }
+.fa-app-experience-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.fa-app-experience-choice { padding: 5px 10px; border: 1px solid var(--fw-line); border-radius: 999px; background: transparent; font-size: 0.75rem; cursor: pointer; }
+.fa-app-experience-choice.is-active { border-color: var(--fw-accent); background: color-mix(in srgb, var(--fw-accent) 14%, transparent); }
+.fa-app-experience-error { margin: 0; color: var(--fw-danger); font-size: 0.8125rem; }
 .fa-app-needs li { display: grid; gap: 2px; font-size: 0.875rem; }
 .fa-app-needs--strip { margin: 12px 24px 0; padding: 10px 14px; }
 .fa-app-create { display: grid; gap: 10px; }
@@ -137,7 +147,15 @@
 .fa-app-side-tab.is-active { background: var(--fw-panel); color: var(--fw-text); box-shadow: 0 0 0 1px var(--fw-line); }
 .fa-app-changes p { margin: 0; color: var(--fw-muted); font-size: 0.8125rem; line-height: 1.5; }
 .fa-app-changes-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.fa-app-change { padding: 6px 10px; border-radius: 8px; background: var(--fw-panel-strong); overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; }
+.fa-app-change { width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: var(--fw-panel-strong); overflow-wrap: anywhere; text-align: left; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; cursor: pointer; }
+.fa-app-inline-diff { margin-top: 12px; overflow: hidden; border: 1px solid var(--fw-line); border-radius: 10px; background: var(--fw-panel-strong); }
+.fa-app-inline-diff-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--fw-line); }
+.fa-app-inline-diff-head strong { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; }
+.fa-app-diff { max-height: 420px; margin: 0; overflow: auto; padding: 8px 0; color: var(--fw-muted); font-size: 0.6875rem; line-height: 1.55; }
+.fa-app-diff-line { display: block; min-height: 1.55em; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fa-app-diff-add { color: #78c37a; background: color-mix(in srgb, #78c37a 10%, transparent); }
+.fa-app-diff-remove { color: #e08080; background: color-mix(in srgb, #e08080 10%, transparent); }
+.fa-app-diff-hunk { color: var(--fw-accent); background: color-mix(in srgb, var(--fw-accent) 8%, transparent); }
 .fa-app-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--fw-muted); font-size: 0.75rem; }
 .fa-app-preview { width: 100%; height: min(62vh, 560px); border: 0; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px var(--fw-line); }
 .fa-app-preview-note { margin-top: 6px; font-size: 0.6875rem; }

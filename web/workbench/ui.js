@@ -9,8 +9,44 @@ export function escapeHtml(value) {
 
 export const escapeAttr = escapeHtml;
 
+const ICON_PATHS = {
+  check: '<path d="M3 8.5l3.2 3.2L13 4.8"/>',
+  xmark: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  "triangle-exclamation":
+    '<path d="M8 2.2l6 10.6H2z"/><path d="M8 6v3.2"/><circle cx="8" cy="11.4" r="0.7" fill="currentColor" stroke="none"/>',
+  "circle-info":
+    '<circle cx="8" cy="8" r="6"/><path d="M8 7.2v4"/><circle cx="8" cy="4.8" r="0.7" fill="currentColor" stroke="none"/>',
+  gear:
+    '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/>',
+  robot:
+    '<rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 5V2.8"/><circle cx="8" cy="2" r="0.7" fill="currentColor" stroke="none"/><path d="M6 9h.01M10 9h.01M6.5 11.5h3"/>',
+  bolt: '<path d="M9 1.5L3.5 9H7l-1 5.5L12.5 7H9z"/>',
+  folder: '<path d="M2 4.5h4l1.2 1.5H14v6.5H2z"/>',
+  "arrow-up": '<path d="M8 13V3M4 7l4-4 4 4"/>',
+  "arrow-down": '<path d="M8 3v10M4 9l4 4 4-4"/>',
+  bars: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>',
+  crosshairs:
+    '<circle cx="8" cy="8" r="5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/>',
+  pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  play: '<path d="M5 3.5l7 4.5-7 4.5z"/>',
+  rotate:
+    '<path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5V5h-2.5"/>',
+  stop: '<rect x="4" y="4" width="8" height="8" rx="1"/>',
+  "table-columns":
+    '<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M6.5 3v10M10 3v10"/>',
+  terminal:
+    '<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M4.5 6.5l2 1.8-2 1.8M8.5 10.5h3"/>',
+  "chevron-right": '<path d="M6 3.5l4.5 4.5L6 12.5"/>',
+  "chevron-left": '<path d="M10 3.5L5.5 8l4.5 4.5"/>',
+  "chevron-up": '<path d="M3.5 10L8 5.5l4.5 4.5"/>',
+  "chevron-down": '<path d="M3.5 6L8 10.5 12.5 6"/>',
+};
+
+const ICON_FALLBACK = '<circle cx="8" cy="8" r="2.5"/>';
+
 export function icon(name) {
-  return `<i class="fa-solid fa-${escapeAttr(name)}" aria-hidden="true"></i>`;
+  const body = ICON_PATHS[String(name)] || ICON_FALLBACK;
+  return `<svg class="fw-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 }
 
 export function fmtTime(value) {
