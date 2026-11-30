@@ -18,6 +18,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -85,7 +86,8 @@ def shareable(
             )
         command: tuple[str, ...] | None = None
         if not server.url and server.command:
-            head = _absolute(server.command[0], repo, must_exist=False)
+            raw_head = sys.executable if server.command[0] == "{python}" else server.command[0]
+            head = _absolute(raw_head, repo, must_exist=False)
             rest = tuple(
                 _absolute(arg, server.cwd, must_exist=True) for arg in server.command[1:]
             )

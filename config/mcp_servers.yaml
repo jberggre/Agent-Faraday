@@ -17,6 +17,7 @@ servers:
     cwd: "."
     prefix: "sqlite_memory."
     enabled: true
+    share: true
     agents: ["builder", "embedder"]
     read_only:
       - memory_search
@@ -45,6 +46,7 @@ servers:
     cwd: "."
     prefix: "system_health."
     enabled: true
+    share: true
     agents: ["dispatcher", "architect", "cluster_sentinel"]
     read_only:
       - health_snapshot
