@@ -114,7 +114,7 @@ test("connectors list install state, one-click install and the env names", () =>
   assert.match(html, /0\/1 packs installed · 1 built in · 0 need setup/);
 });
 
-test("a missing GitHub token is named with the control-environment remedy", () => {
+test("a missing GitHub token has a write-only save form", () => {
   const github = {
     ...catalog,
     rows: [
@@ -128,9 +128,10 @@ test("a missing GitHub token is named with the control-environment remedy", () =
   };
   const html = renderConnectors({ catalog: github });
 
-  assert.match(html, /needs a token/i);
   assert.match(html, /GITHUB_TOKEN/);
-  assert.match(html, /control environment/i);
+  assert.match(html, /type="password"/);
+  assert.match(html, /data-action="connector-save-secret" data-env="GITHUB_TOKEN">Save key/);
+  assert.doesNotMatch(html, /control service environment/);
 });
 
 test("an optional unavailable provider reads not installed in a neutral badge", () => {

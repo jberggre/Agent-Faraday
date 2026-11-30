@@ -36,11 +36,20 @@ function setupNote(row) {
   if (row.state !== "needs_setup") return "";
   const missing = Array.isArray(row.missing_env) ? row.missing_env : [];
   if (!missing.length) return "";
-  const names = missing.map((name) => `<code>${escapeHtml(name)}</code>`).join(", ");
-  const guidance = missing.includes("GITHUB_TOKEN")
-    ? `Needs a token: add ${names} to the control service environment, then restart the control service.`
-    : `Needs setup: set ${names} in the control environment.`;
-  return `<br><span class="fw-muted">${guidance}</span>`;
+  return `<br>${secretForms(missing)}`;
+}
+
+function secretForms(names) {
+  return names
+    .map(
+      (name) => {
+        const env = escapeAttr(name);
+        return `<span class="fw-secret-entry"><label class="fw-muted" for="fw-secret-${env}">${escapeHtml(name)}</label>
+          <span class="fw-inline-actions"><input id="fw-secret-${env}" type="password" autocomplete="off" placeholder="Paste key" data-env="${env}">
+          <button type="button" class="fw-btn fw-btn--small fw-btn--primary" data-action="connector-save-secret" data-env="${env}">Save key</button></span></span>`;
+      }
+    )
+    .join("<br>");
 }
 
 function stateNote(row) {
@@ -106,11 +115,7 @@ function resultCard(result) {
     </dl>
     ${
       missing.length
-        ? `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>${missing.includes("GITHUB_TOKEN") ? "Needs a token." : "Needs setup."}</strong> <span>${
-            missing.includes("GITHUB_TOKEN")
-              ? `Add <code>GITHUB_TOKEN</code> to the control service environment, restart the service, then enable the plugin.`
-              : `Set ${missing.map((name) => `<code>${escapeHtml(name)}</code>`).join(", ")} in the control environment, then enable the plugin.`
-          } Values are never shown here.</span></div>`
+        ? `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>Needs setup.</strong> ${secretForms(missing)}</div>`
         : ""
     }
     <p class="fw-muted">${escapeHtml(result.next || "The plugin is installed disabled; enable it when you want it to run.")}</p>`,

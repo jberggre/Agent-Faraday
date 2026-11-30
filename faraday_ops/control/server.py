@@ -73,6 +73,7 @@ READ_ROUTES = {
 }
 WRITE_ROUTES = {
     "/v1/connectors/install",
+    "/v1/workbench/connectors/secret",
     "/v1/autonomy",
     "/v1/gpu/extend",
     "/v1/chat",
@@ -702,6 +703,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return
             if path == "/v1/workbench/preferences":
                 payload = self.server.workbench.save_preferences(body)
+            elif path == "/v1/workbench/connectors/secret":
+                payload = self.server.workbench.save_connector_secret(
+                    body.get("env") if isinstance(body, dict) else "",
+                    body.get("value") if isinstance(body, dict) else "",
+                )
             elif path == "/v1/workbench/projects":
                 payload = self.server.workbench.add_project(body)
             elif path == "/v1/workbench/projects/add-found":

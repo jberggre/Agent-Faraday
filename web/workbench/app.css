@@ -138,7 +138,18 @@
 .fa-app-found-path { overflow-wrap: anywhere; color: var(--fw-muted); font-size: 0.75rem; }
 .fa-app-found-kind { color: var(--fw-muted); font-size: 0.8125rem; }
 .fa-app-found-add { justify-self: start; margin-top: 6px; }
-.fa-app-dashboard { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: var(--fw-bg); }
+.fa-app-dashboard-native { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px; display: grid; align-content: start; gap: 16px; background: var(--fw-bg); }
+.fa-app-dash-nav { display: flex; gap: 2px; width: fit-content; padding: 3px; border-radius: 10px; background: var(--fw-panel-strong); }
+.fa-app-dash-link { padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--fw-muted); font-size: 0.8125rem; cursor: pointer; }
+.fa-app-dash-link:hover { color: var(--fw-text); }
+.fa-app-dash-link.is-active { background: var(--fw-panel); color: var(--fw-text); box-shadow: 0 0 0 1px var(--fw-line); }
+.fa-app-dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.fa-app-dash-card { display: grid; gap: 8px; align-content: start; padding: 14px 16px; border-radius: 12px; background: var(--fw-panel-strong); box-shadow: 0 0 0 1px var(--fw-line); }
+.fa-app-dash-card h3 { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--fw-muted); }
+.fa-app-dash-card p { margin: 0; font-size: 0.875rem; line-height: 1.5; }
+.fa-app-dash-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; overflow-wrap: anywhere; }
+.fa-app-dash-list small { margin-left: 6px; color: var(--fw-muted); font-size: 0.75rem; }
+.fa-app-dash-empty { color: var(--fw-muted); font-size: 0.8125rem; }
 
 /* Right panel */
 .fa-app-side-tabs { display: flex; gap: 2px; margin: 0 0 12px; padding: 3px; border-radius: 10px; background: var(--fw-panel-strong); }
@@ -173,5 +184,5 @@
   .fa-app-conversation { padding: 16px 14px 8px; }
   .fa-app-composer { width: calc(100% - 28px); }
   .fa-app-start { padding: 28px 16px; }
-  .fa-app-dashboard { min-height: calc(100vh - 120px); }
+  .fa-app-dashboard-native { min-height: calc(100vh - 120px); padding: 14px; }
 }

@@ -1034,6 +1034,34 @@ async function installConnector(connectorId) {
   }
 }
 
+async function saveConnectorSecret(envName, button) {
+  const env = String(envName || "").trim();
+  if (!env) return;
+  const entry = button?.closest(".fw-secret-entry");
+  const input = entry?.querySelector("input[type=\"password\"]");
+  const value = String(input?.value || "");
+  if (!value.trim()) {
+    state.connectorsError = `Enter a value for ${env}.`;
+    render();
+    return;
+  }
+  state.connectorsError = "";
+  state.connectorsNotice = "";
+  if (button) button.disabled = true;
+  try {
+    await state.api.post("/workbench/connectors/secret", { env, value });
+    if (input) input.value = "";
+    state.connectorsNotice = `Saved ${env}. The value is no longer displayed.`;
+    state.connectorsPayload = null;
+    await loadConnectors(true);
+  } catch (error) {
+    state.connectorsError = error?.message || `The key for ${env} could not be saved.`;
+  } finally {
+    if (button) button.disabled = false;
+    render();
+  }
+}
+
 async function loadAutonomy(force = false) {
   if (state.autonomyLoading) return;
   if (!force && (state.autonomyPayload || state.autonomyError)) {
@@ -2422,6 +2450,10 @@ function onClick(event) {
   }
   if (action === "connector-install") {
     installConnector(target.dataset.connector);
+    return;
+  }
+  if (action === "connector-save-secret") {
+    saveConnectorSecret(target.dataset.env, target);
     return;
   }
   if (action === "autonomy-focus") {

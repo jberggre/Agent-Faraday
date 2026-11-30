@@ -217,6 +217,14 @@ def run_init(
         else config_mod.data_dir(cfg)
     )
     target_data.mkdir(parents=True, exist_ok=True)
+    try:
+        from .workbench.store import StoreError, WorkbenchStore
+
+        store = WorkbenchStore(target_data / "workbench.db")
+        store.migrate()
+        store.save_preferences({"experience_level": experience_level})
+    except (OSError, StoreError):
+        pass  # non-fatal if store cannot be opened during init
 
     recommended = _recommended_model()
     sandbox_ok, sandbox_hint = _sandbox_status()

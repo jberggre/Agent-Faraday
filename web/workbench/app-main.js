@@ -35,6 +35,8 @@ const state = {
   status: null,
   setup: null,
   quotas: null,
+  dashboardData: null,
+  dashboardSection: "overview",
   newTemplate: "",
   sideTab: "changes",
   preview: null,
@@ -218,6 +220,20 @@ async function loadQuotas() {
   } catch {
     state.quotas = null;
   }
+  render();
+}
+
+async function loadDashboard() {
+  const [bootstrap, plugins, settings] = await Promise.all([
+    api.get("/workbench/bootstrap").catch(() => null),
+    api.get("/workbench/plugins").catch(() => null),
+    api.get("/workbench/settings").catch(() => null),
+  ]);
+  state.dashboardData = {
+    bootstrap,
+    plugins: Array.isArray(plugins?.plugins) ? plugins.plugins : [],
+    settings,
+  };
   render();
 }
 
@@ -857,8 +873,13 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-tab], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-tab], [data-dash-section], [data-project-path]');
   if (!target || !root.contains(target)) return;
+  if (target.dataset.dashSection) {
+    state.dashboardSection = target.dataset.dashSection;
+    render();
+    return;
+  }
   if (target.dataset.action === "attach-image") {
     root.querySelector('[data-action="attach-file"]')?.click();
     return;
@@ -1022,10 +1043,12 @@ globalThis.addEventListener?.("hashchange", () => {
   state.route = parseAppRoute(globalThis.location?.hash || "");
   closeBuildRunForProject(state.route.project);
   render();
+  if (state.route.tab === "dashboard") void loadDashboard();
   void reattachProjectRun(state.route.project);
 });
 
 render();
+if (state.route.tab === "dashboard") void loadDashboard();
 void loadProjects();
 void loadStatus();
 void loadSetup();

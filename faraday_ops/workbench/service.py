@@ -6,6 +6,7 @@ import contextlib
 import base64
 import binascii
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,8 @@ from typing import Any
 
 from .. import agents as agents_mod
 from .. import budget as budget_mod
+from .. import connectors as connectors_mod
+from .. import init_wizard
 from .. import offload
 from .. import quota_pools
 from .. import runner as agent_runner_mod
@@ -749,6 +752,56 @@ class WorkbenchService:
             return self.mcp.reload()
         except McpError as exc:
             raise WorkbenchError(exc.status, exc.code, exc.message) from exc
+
+    def save_connector_secret(self, env_name: str, value: str) -> dict[str, Any]:
+        name = str(env_name or "").strip()
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", name) is None:
+            raise WorkbenchError(
+                400,
+                "invalid_env_name",
+                "env_name must be a safe uppercase identifier",
+            )
+
+        allowed = {
+            "GITHUB_TOKEN",
+            "OPENROUTER_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "HA_TOKEN",
+            "EXA_API_KEY",
+        }
+        for connector in connectors_mod.load():
+            allowed.update(connector.needs)
+        if name not in allowed:
+            raise WorkbenchError(
+                400,
+                "invalid_env_name",
+                f"unknown connector environment variable {name}",
+            )
+
+        secret = str(value or "").strip()
+        if not secret:
+            raise WorkbenchError(
+                400,
+                "invalid_secret",
+                "secret value must not be empty",
+            )
+
+        offload_cfg = self.cfg.get("offload")
+        configured = (
+            offload_cfg.get("secrets_file")
+            if isinstance(offload_cfg, dict)
+            else None
+        )
+        secret_path = (
+            offload.secrets_path(self.cfg)
+            if configured
+            else init_wizard.DEFAULT_SECRETS
+        )
+        init_wizard.write_secret_env(secret_path, {name: secret})
+        os.environ[name] = secret
+        return {"ok": True, "env": name, "saved": True}
 
     def plugins(self) -> dict[str, Any]:
         return self.plugin_registry.list()

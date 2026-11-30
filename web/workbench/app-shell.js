@@ -157,6 +157,62 @@ function renderSetupNeeds(setup, strip = false) {
   </section>`;
 }
 
+const DASH_SECTIONS = [["overview", "Overview"], ["addons", "Add-ons"], ["settings", "Settings"]];
+const SECRET_KEY = /secret|token|password|passwd|credential|api_?key|private/i;
+
+function dashCard(title, inner) {
+  return `<article class="fa-app-dash-card"><h3>${escapeHtml(title)}</h3>${inner}</article>`;
+}
+
+function dashList(items, empty) {
+  return items.length
+    ? `<ul class="fa-app-dash-list">${items.map((item) => `<li>${item}</li>`).join("")}</ul>`
+    : `<p class="fa-app-dash-empty">${escapeHtml(empty)}</p>`;
+}
+
+/** Native Dashboard: calm summary cards, no nested page. Only what was measured is shown. */
+function renderDashboard(data, section, quotas, status) {
+  const active = DASH_SECTIONS.some(([id]) => id === section) ? section : "overview";
+  const d = data && typeof data === "object" ? data : null;
+  const nav = `<nav class="fa-app-dash-nav" aria-label="Dashboard sections">${DASH_SECTIONS.map(([id, label]) =>
+    `<button type="button" class="fa-app-dash-link${id === active ? " is-active" : ""}" data-dash-section="${id}"${id === active ? ' aria-current="true"' : ""}>${label}</button>`
+  ).join("")}</nav>`;
+  let panel;
+  if (!d) {
+    panel = '<p class="fa-app-dash-empty">Loading the dashboard…</p>';
+  } else if (active === "addons") {
+    const plugins = Array.isArray(d.plugins) ? d.plugins : [];
+    panel = dashCard("Add-ons", dashList(plugins.map((plugin) => {
+      const name = String(plugin?.name ?? plugin?.id ?? "");
+      const state = plugin?.status ?? (plugin?.enabled === false ? "off" : "");
+      return `${escapeHtml(name)}${state ? ` <small>${escapeHtml(state)}</small>` : ""}`;
+    }), "No add-ons installed."));
+  } else if (active === "settings") {
+    const raw = d.settings && typeof d.settings === "object" ? (d.settings.settings ?? d.settings.values ?? d.settings) : {};
+    const rows = Object.entries(raw || {})
+      .filter(([key, value]) => !SECRET_KEY.test(key) && ["string", "number", "boolean"].includes(typeof value))
+      .slice(0, 40)
+      .map(([key, value]) => `${escapeHtml(key)} <small>${escapeHtml(String(value))}</small>`);
+    panel = dashCard("Settings", dashList(rows, "No settings to show."));
+  } else {
+    const counts = d.bootstrap?.counts || {};
+    const gpu = status && typeof status === "object" ? status : null;
+    const services = [];
+    if (d.bootstrap?.version) services.push(`Control <small>v${escapeHtml(d.bootstrap.version)}</small>`);
+    if (gpu && Number.isFinite(Number(gpu.remaining))) services.push(`Computer time <small>${escapeHtml(Math.round(Number(gpu.remaining)))} min left</small>`);
+    const approvals = Number(counts.open_approvals);
+    panel = `<div class="fa-app-dash-grid">
+      ${dashCard("System & services", dashList(services, "Nothing reported yet."))}
+      ${dashCard("Quotas & spend", dashList(quotaParts(quotas).map(escapeHtml), "No measured quotas yet."))}
+      ${dashCard("Needs you", Number.isFinite(approvals) && approvals > 0
+        ? `<p><strong>${approvals}</strong> ${approvals === 1 ? "approval is" : "approvals are"} waiting.</p>`
+        : '<p class="fa-app-dash-empty">Nothing is waiting for you.</p>')}
+      ${dashCard("Activity", `<p>${escapeHtml(Number(counts.runs) || 0)} runs · ${escapeHtml(Number(counts.conversations) || 0)} conversations</p>`)}
+    </div>`;
+  }
+  return `<section class="fa-app-dashboard-native" aria-label="Dashboard">${nav}${panel}<div id="fa-app-dashboard-mount"></div></section>`;
+}
+
 export function renderShell({
   route = EMPTY_ROUTE,
   projects = [],
@@ -182,6 +238,8 @@ export function renderShell({
   error = "",
   approvals = [],
   experienceError = "",
+  dashboardData = null,
+  dashboardSection = "overview",
 } = {}) {
   const tab = route?.tab === "dashboard" ? "dashboard" : "build";
   const projectPath = String(route?.project || "");
@@ -286,7 +344,7 @@ export function renderShell({
       </section>`
     : "";
   const body = tab === "dashboard"
-    ? '<iframe class="fa-app-dashboard" src="/faraday/" title="Dashboard" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'
+    ? renderDashboard(dashboardData, dashboardSection, quotas, status)
     : `<div class="fa-app-build">
         <nav class="fa-app-projects" aria-label="Projects">
           <h2>Projects</h2>

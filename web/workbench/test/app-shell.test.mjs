@@ -40,9 +40,32 @@ test("renderShell marks exactly one tab current", () => {
   assert.match(dashboard, /class="fa-app-tab is-active" data-tab="dashboard" aria-current="page"/);
 });
 
-test("dashboard renders the existing page in a restricted iframe", () => {
+test("dashboard renders natively with no iframe", () => {
   const html = renderShell({ route: { tab: "dashboard", project: "" } });
-  assert.match(html, /<iframe[^>]+src="\/faraday\/"[^>]+title="Dashboard"[^>]+sandbox="allow-scripts allow-same-origin allow-forms allow-popups"/);
+  assert.match(html, /<section class="fa-app-dashboard-native" aria-label="Dashboard">/);
+  assert.ok(!html.includes('<iframe class="fa-app-dashboard"'));
+  assert.ok(!html.includes("<iframe"));
+  assert.match(html, /id="fa-app-dashboard-mount"/);
+});
+
+test("dashboard renders summary cards and sub-sections from data", () => {
+  const dashboardData = {
+    bootstrap: { version: "1.2", counts: { open_approvals: 2, runs: 3, conversations: 4 } },
+    plugins: [{ id: "<b>x</b>", status: "ok" }],
+    settings: { theme: "calm", api_token: "hunter2" },
+  };
+  const route = { tab: "dashboard", project: "" };
+  const overview = renderShell({ route, dashboardData, quotas: { ok: true, spend: { usd: 1, cap: 5 } } });
+  assert.match(overview, /System &amp; services/);
+  assert.match(overview, /Needs you/);
+  assert.match(overview, /<strong>2<\/strong> approvals are waiting/);
+  assert.match(overview, /Spent \$1\.00 of \$5\.00/);
+  assert.match(overview, /data-dash-section="addons"/);
+  const addons = renderShell({ route, dashboardData, dashboardSection: "addons" });
+  assert.ok(addons.includes("&lt;b&gt;x&lt;/b&gt;"));
+  const settings = renderShell({ route, dashboardData, dashboardSection: "settings" });
+  assert.match(settings, /theme/);
+  assert.ok(!settings.includes("hunter2"));
 });
 
 test("project values are escaped and a missing folder is marked", () => {
