@@ -21,6 +21,10 @@ backup:
   # newest snapshot; 36 h is one daily run plus a missed-run grace period.
   max_age_hours: 36
   # dir defaults to <data>/backups; set it only to move the snapshots.
+  # The site's own data, relative to operator.site.cwd: databases (VACUUM INTO copies) and folders
+  # (uploads). A restore is not complete without them.
+  site_databases: ["data/shop.db", "data/studio.db"]
+  site_dirs: ["uploads"]
 
 ui:
   default: app       # what bare `faraday` opens: the terminal console, or the App in a browser window

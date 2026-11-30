@@ -372,6 +372,40 @@ def cmd_brief(cfg: dict, args: argparse.Namespace) -> int:
     return 0
 
 
+def _site_backup(cfg: dict) -> tuple[list[Path], list[tuple[Path, str]]]:
+    """Databases and folders of the site that a restore needs, named in `backup.site_*`.
+
+    Paths are relative to `operator.site.cwd` and must stay inside it. Databases are copied with
+    VACUUM INTO like the others; folder files go under `site/<dir>/`. Unnamed or missing entries are skipped.
+    """
+    cwd_raw = config_mod.get(cfg, "operator", "site", "cwd", default="")
+    if not cwd_raw:
+        return [], []
+    root = Path(str(cwd_raw)).expanduser().resolve()
+
+    def inside(relative: object) -> Path | None:
+        text = str(relative or "").strip()
+        if not text or Path(text).is_absolute() or ".." in Path(text).parts:
+            return None
+        target = (root / text).resolve()
+        return target if target == root or target.is_relative_to(root) else None
+
+    databases: list[Path] = []
+    for relative in config_mod.get(cfg, "backup", "site_databases", default=[]) or []:
+        path = inside(relative)
+        if path is not None and path.is_file():
+            databases.append(path)
+    files: list[tuple[Path, str]] = []
+    for relative in config_mod.get(cfg, "backup", "site_dirs", default=[]) or []:
+        folder = inside(relative)
+        if folder is None or not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root):
+                files.append((path, f"site/{path.relative_to(root).as_posix()}"))
+    return databases, files
+
+
 def _backup_extra_files(cfg: dict) -> list[tuple[Path, str]]:
     """The harness and owner files a restore needs, excluding every secret.
 
@@ -472,8 +506,8 @@ def cmd_backup(cfg: dict, args: argparse.Namespace) -> int:
                 config_mod.REPO_ROOT / "config",
                 data_dir / "backups",
                 keep=int(getattr(args, "keep", 7)),
-                extra_databases=[paths_mod.workbench_db()],
-                extra_files=_backup_extra_files(cfg),
+                extra_databases=[paths_mod.workbench_db(), *_site_backup(cfg)[0]],
+                extra_files=[*_backup_extra_files(cfg), *_site_backup(cfg)[1]],
             )
         except BackupError as exc:
             print(f"[faraday] {exc}", file=sys.stderr)

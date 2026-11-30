@@ -48,6 +48,7 @@ Contents:
   harness/     daemons.json and routing.json
   goals/       the owner's FARADAY-GOALS.md
   journals/harness/control-audit.jsonl
+  site/        the site's own folders named in backup.site_dirs (for example uploads)
 
 No token, lease, socket, secrets file or config/local.* file is included.
 
@@ -56,7 +57,9 @@ Restore, with faraday-daemon, faraday-control and faraday-site stopped:
      ~/.faraday/state/;
   2. copy journals/ and state/ back to /var/lib/faraday/;
   3. copy journals/harness/control-audit.jsonl back to ~/.faraday/logs/;
-  4. copy config/*.yaml back to the checkout's config/ directory;
+  4. copy config/*.yaml back to the checkout's config/ directory; databases named
+     in backup.site_databases go back to their folder under the site, and
+     site/<dir>/ back to the site's <dir>/;
   5. copy sessions/*.json to ~/.faraday/sessions/, harness/daemons.json and
      harness/routing.json to ~/.faraday/, and goals/*.md to the path named by
      daemon.goals_file (default FARADAY-GOALS.md in the checkout);
