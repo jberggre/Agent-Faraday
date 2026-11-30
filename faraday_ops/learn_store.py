@@ -16,9 +16,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import config as config_mod
+from . import memory_export
 from . import memoryfiles
 from .compact import estimate_tokens
 from .knowledge import Knowledge
@@ -28,6 +32,49 @@ TOKEN_LIMIT = memoryfiles.TOKEN_LIMIT
 
 START = "<!-- learned:start -->"
 END = "<!-- learned:end -->"
+logger = logging.getLogger(__name__)
+
+
+def _refresh_exports(home: Path, cfg: dict | None) -> None:
+    """Refresh existing opt-in export blocks without making save() fail."""
+    if cfg is None:
+        try:
+            cfg = config_mod.load()
+        except Exception:  # noqa: BLE001 - learning must survive config/parse errors
+            cfg = None
+    if cfg is None:
+        return
+
+    names = config_mod.get(cfg, "memory", "export_targets", default=[])
+    if not isinstance(names, list):
+        return
+
+    try:
+        available = memory_export.targets(cfg, home=home)
+    except (memory_export.ExportError, OSError):
+        logger.warning("memory export refresh failed: could not resolve configured targets")
+        return
+
+    selected_names = {str(name) for name in names}
+    block = memory_export.render(cfg, home=home)
+    failures: list[str] = []
+    for name, path in available.items():
+        if name not in selected_names:
+            continue
+        path = Path(path)
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            if memory_export.START not in path.read_text(encoding="utf-8"):
+                continue
+            if stat.S_IMODE(path.stat().st_mode) & 0o222 == 0:
+                raise memory_export.ExportError(f"{path}: refused, target is read-only")
+            memory_export.apply(path, block)
+        except (memory_export.ExportError, OSError) as exc:
+            failures.append(str(exc))
+
+    if failures:
+        logger.warning("memory export refresh failed: %s", "; ".join(failures))
 
 
 def _sidecar_path(home: Path) -> Path:
@@ -67,7 +114,7 @@ def load(home: Path) -> list[Fact]:
 
 
 def save(
-    facts: Sequence[Fact], *, home: Path, kb: Knowledge
+    facts: Sequence[Fact], *, home: Path, kb: Knowledge, cfg: dict | None = None
 ) -> dict:
     """Merge *facts* into the sidecar, rebuild USER.md, and persist to KB.
 
@@ -116,8 +163,23 @@ def save(
                 source=f"learn:{provider}",
             )
 
-    # Rebuild the USER.md block.
-    return _rebuild_block(home, merged.values())
+    # Rebuild the USER.md block, then refresh already-opted-in export blocks.
+    user_path = Path(memoryfiles.path_for("USER.md", home=home))
+    try:
+        before = user_path.read_text(encoding="utf-8")
+    except (FileNotFoundError, OSError):
+        before = None
+
+    result = _rebuild_block(home, merged.values())
+
+    try:
+        after = user_path.read_text(encoding="utf-8")
+    except (FileNotFoundError, OSError):
+        after = None
+    if before != after:
+        _refresh_exports(home, cfg)
+
+    return result
 
 
 def forget(provider: str, *, home: Path, kb: Knowledge) -> dict:

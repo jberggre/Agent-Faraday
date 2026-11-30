@@ -93,6 +93,59 @@ def check_plugins(cfg: dict[str, Any]) -> tuple[bool, str]:
     return False, "; ".join(parts)
 
 
+def check_memory_export(cfg: dict[str, Any]) -> tuple[bool, str]:
+    from . import memory_export
+
+    names = config_mod.get(cfg, "memory", "export_targets", default=[])
+    if not isinstance(names, list) or not names:
+        return True, "memory export not configured"
+
+    available = memory_export.targets(cfg)
+    block = memory_export.render(cfg)
+    stale: list[str] = []
+    for name in names:
+        name = str(name)
+        path = available.get(name)
+        if path is None:
+            stale.append(f"{name}: missing")
+            continue
+        state = memory_export.check(path, block)
+        if state != "ok":
+            stale.append(f"{name}: {state}")
+    if not stale:
+        return True, "all memory export targets up to date"
+    return False, f"stale or missing memory export: {', '.join(stale)}"
+
+
+def check_connect_export(cfg: dict[str, Any]) -> tuple[bool, str]:
+    from pathlib import Path
+
+    from . import connect_export
+    from . import config as config_mod
+
+    servers = connect_export.shareable(cfg=cfg)
+    if not servers:
+        return True, "connect export not configured"
+
+    home = Path.home()
+    repo = config_mod.REPO_ROOT
+    stale: list[str] = []
+    existing = False
+    for name, target in connect_export.TARGETS.items():
+        path = target.path(home, repo)
+        if not path.is_file():
+            continue
+        existing = True
+        state = connect_export.check(target, path, servers)
+        if state != "ok":
+            stale.append(f"{name}: {state}")
+    if not existing:
+        return True, "connect export not configured"
+    if stale:
+        return False, f"stale MCP export: {', '.join(stale)}"
+    return True, "MCP export up to date"
+
+
 PROBE_FUNCS: dict[str, Callable[[dict[str, Any]], tuple[bool, str]]] = {
     "python": check_python,
     "config": check_config,
@@ -102,6 +155,8 @@ PROBE_FUNCS: dict[str, Callable[[dict[str, Any]], tuple[bool, str]]] = {
     "models": check_models,
     "numpy": check_numpy,
     "plugins": check_plugins,
+    "memory_export": check_memory_export,
+    "connect_export": check_connect_export,
 }
 PROBES = tuple(PROBE_FUNCS)
 
@@ -114,6 +169,8 @@ FIXES: dict[str, str] = {
     "models": "Run `faraday models suggest` to pick a model for this machine or configure a hosted fallback in `config.yaml`.",
     "numpy": "Install numpy in the virtualenv (`uv pip install numpy`) to enable `faraday eye`.",
     "plugins": "Run `faraday plugins` to inspect the failing plugin entry and fix or remove it.",
+    "memory_export": "Run `faraday memory --export` to refresh configured memory export targets.",
+    "connect_export": "Run `faraday connect --export` to refresh MCP export target files.",
 }
 
 

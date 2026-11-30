@@ -752,7 +752,156 @@ def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
         return 2
 
 
+def _split_targets(values: list[str] | None) -> list[str]:
+    """Flatten repeated/comma-separated `--export` values, keeping order, dropping repeats."""
+    names: list[str] = []
+    for value in values or []:
+        for part in str(value).split(","):
+            part = part.strip()
+            if part and part not in names:
+                names.append(part)
+    return names
+
+
+def _print_rows(rows: list[dict]) -> None:
+    for row in rows:
+        detail = f" ({row['error']})" if row.get("error") else ""
+        print(f"{row['target']}: {row['state']} {row['path']}{detail}")
+
+
+def _any_drift(rows: list[dict]) -> bool:
+    return any(row["state"] in ("stale", "missing", "refused") for row in rows)
+
+
+def _planned_state(current: str, path: Path) -> str:
+    """What a write would do, from a `check` result."""
+    if current == "ok":
+        return "unchanged"
+    return "updated" if path.exists() else "created"
+
+
+def _memory_export(cfg: dict, args: argparse.Namespace) -> int:
+    from . import memory_export as export_mod
+
+    known = export_mod.targets(cfg)
+    names = _split_targets(args.export)
+    if not names and args.check:
+        configured = config_mod.get(cfg, "memory", "export_targets", default=[]) or []
+        names = _split_targets(
+            [configured] if isinstance(configured, str) else [str(n) for n in configured]
+        )
+        if not names:
+            print(
+                "[faraday] --check needs --export TARGET or memory.export_targets in config; "
+                f"known targets: {', '.join(known)}",
+                file=sys.stderr,
+            )
+            return 2
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        print(
+            f"[faraday] unknown memory export target(s): {', '.join(unknown)}; "
+            f"known: {', '.join(known)}",
+            file=sys.stderr,
+        )
+        return 2
+    block = export_mod.render(cfg)
+    dry = bool(args.dry_run and not args.check)
+    rows: list[dict] = []
+    for name in names:
+        path = known[name]
+        row: dict = {"target": name, "path": str(path)}
+        try:
+            if args.check:
+                row["state"] = export_mod.check(path, block)
+            elif dry:
+                hits = export_mod.scan_secrets(block)
+                if hits:
+                    raise export_mod.ExportError(
+                        f"{path}: refused, block matches secret pattern(s) {', '.join(hits)}"
+                    )
+                row["state"] = _planned_state(export_mod.check(path, block), path)
+                row["dry_run"] = True
+            else:
+                row.update(export_mod.apply(path, block))
+        except export_mod.ExportError as exc:
+            row["state"] = "refused"
+            row["error"] = str(exc)
+        rows.append(row)
+    bad = _any_drift(rows)
+    if args.json:
+        payload: dict = {"ok": not bad, "targets": rows}
+        if dry:
+            payload["block"] = block
+        print(json.dumps(payload, indent=2))
+    else:
+        if dry:
+            print(block)
+        _print_rows(rows)
+    return 1 if bad else 0
+
+
+def cmd_connect(cfg: dict, args: argparse.Namespace) -> int:
+    from . import connect_export as export_mod
+
+    known = export_mod.TARGETS
+    names = _split_targets(args.export)
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        print(
+            f"[faraday] unknown connect target(s): {', '.join(unknown)}; "
+            f"known: {', '.join(known)} (codex is unverified and never written)",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        servers = export_mod.shareable(cfg=cfg)
+    except export_mod.ExportError as exc:
+        print(f"[faraday] connect: {exc}", file=sys.stderr)
+        return 1
+    home = Path.home()
+    repo = Path(config_mod.REPO_ROOT)
+    listing = not names and not args.check
+    writing = bool(names) and not args.check and not args.dry_run
+    rows: list[dict] = []
+    for name in names or list(known):
+        target = known[name]
+        path = target.path(home, repo)
+        row: dict = {"target": name, "path": str(path)}
+        try:
+            if writing:
+                row.update(export_mod.apply(target, path, servers))
+            else:
+                state = export_mod.check(target, path, servers)
+                if names and args.dry_run and not args.check:
+                    state = _planned_state(state, path)
+                    row["dry_run"] = True
+                row["state"] = state
+        except export_mod.ExportError as exc:
+            row["state"] = "refused"
+            row["error"] = str(exc)
+        rows.append(row)
+    if listing:
+        rows.append(
+            {"target": "codex", "path": str(home / ".codex" / "config.toml"), "state": "unverified"}
+        )
+    bad = _any_drift(rows)
+    if args.json:
+        print(
+            json.dumps(
+                {"ok": not bad, "servers": [s.id for s in servers], "targets": rows}, indent=2
+            )
+        )
+    else:
+        if listing:
+            print("shareable servers: " + (", ".join(s.id for s in servers) or "none"))
+        _print_rows(rows)
+    return 0 if listing else (1 if bad else 0)
+
+
 def cmd_memory(cfg: dict, args: argparse.Namespace) -> int:
+    if args.export or args.check:
+        return _memory_export(cfg, args)
     db = knowledge_mod.database_path()
     try:
         if args.forget:
@@ -1040,6 +1189,7 @@ _COMMAND_ORDER = [
     "retention",
     "reflect",
     "memory",
+    "connect",
     "offload",
     "needs-owner",
     "telegram",
@@ -1268,8 +1418,42 @@ def build_parser() -> argparse.ArgumentParser:
     memory.add_argument(
         "--merge", metavar='"FROM TO"', help="fold a duplicate id into the canonical one"
     )
+    memory.add_argument(
+        "--export",
+        metavar="TARGET[,TARGET]",
+        action="append",
+        help="write the owner-memory block into agents, claude, claude-home or codex-home",
+    )
+    memory.add_argument(
+        "--check",
+        action="store_true",
+        help="with --export (or memory.export_targets): report drift, write nothing",
+    )
+    memory.add_argument(
+        "--dry-run", action="store_true", help="with --export: print the block and write nothing"
+    )
+    memory.add_argument(
+        "--json", action="store_true", help="machine-readable --export/--check output"
+    )
     memory.add_argument("--persona", default="nebula", choices=["nebula", "buddy"])
     memory.add_argument("--limit", type=int, default=10)
+
+    connect = sub.add_parser(
+        "connect", help="project shared MCP servers into claude, copilot and opencode configs"
+    )
+    connect.add_argument(
+        "--export",
+        metavar="TARGET[,TARGET]",
+        action="append",
+        help="write faraday-* entries into claude, copilot or opencode",
+    )
+    connect.add_argument(
+        "--check", action="store_true", help="exit 1 on stale or missing; write nothing"
+    )
+    connect.add_argument(
+        "--dry-run", action="store_true", help="report what --export would do; write nothing"
+    )
+    connect.add_argument("--json", action="store_true", help="machine-readable output")
 
     learn = sub.add_parser(
         "learn",
@@ -3363,6 +3547,7 @@ _COMMANDS = {
     "retention": cmd_retention,
     "reflect": cmd_reflect,
     "memory": cmd_memory,
+    "connect": cmd_connect,
     "gpu": cmd_gpu,
     "rollback": cmd_rollback,
     "learn": cmd_learn,

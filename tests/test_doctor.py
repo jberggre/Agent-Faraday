@@ -102,3 +102,67 @@ def test_the_models_check_warns_when_no_local_worker_fits_and_never_fails_the_do
     monkeypatch.setattr(hardware, "detect", lambda env=None: machine)
     ok, detail = doctor.check_models({})
     assert ok is True and "qwen3.6:35b-a3b" in detail
+
+
+def test_memory_export_probe_unconfigured_is_optional_and_ok(monkeypatch) -> None:
+    ok, detail = doctor.check_memory_export({})
+    assert ok is True and "not configured" in detail
+    report = doctor.run_doctor({}, probes=_probes(memory_export=lambda: (ok, detail)))
+    check = next(c for c in report["checks"] if c["name"] == "memory_export")
+    assert check["required"] is False
+
+
+def test_memory_export_probe_reports_stale(monkeypatch, tmp_path) -> None:
+    from faraday_ops import memory_export
+
+    target = tmp_path / "AGENTS.md"
+    monkeypatch.setattr(memory_export, "targets", lambda cfg: {"agents": target})
+    monkeypatch.setattr(memory_export, "render", lambda cfg: "fresh block")
+    monkeypatch.setattr(memory_export, "check", lambda path, block: "stale")
+
+    ok, detail = doctor.check_memory_export({"memory": {"export_targets": ["agents"]}})
+    assert ok is False and "stale or missing memory export" in detail
+    report = doctor.run_doctor(
+        {"memory": {"export_targets": ["agents"]}},
+        probes=_probes(memory_export=lambda: (ok, detail)),
+    )
+    check = next(c for c in report["checks"] if c["name"] == "memory_export")
+    assert check["required"] is False
+
+
+def test_connect_export_probe_unconfigured_is_optional_and_ok(monkeypatch) -> None:
+    from faraday_ops import connect_export
+
+    monkeypatch.setattr(connect_export, "shareable", lambda cfg=None: [])
+    ok, detail = doctor.check_connect_export({})
+    assert ok is True and "not configured" in detail
+    report = doctor.run_doctor({}, probes=_probes(connect_export=lambda: (ok, detail)))
+    check = next(c for c in report["checks"] if c["name"] == "connect_export")
+    assert check["required"] is False
+
+
+def test_connect_export_probe_reports_stale(monkeypatch, tmp_path) -> None:
+    from faraday_ops import connect_export
+
+    server = connect_export.ShareServer("demo", ("echo",), None, (), None)
+    monkeypatch.setattr(connect_export, "shareable", lambda cfg=None: [server])
+    target = tmp_path / ".claude.json"
+    target.write_text("{}")
+    target_obj = connect_export.TARGETS["claude"]
+    monkeypatch.setitem(
+        connect_export.TARGETS,
+        "claude",
+        connect_export.Target(
+            "claude",
+            target_obj.key,
+            lambda home, repo: target,
+            target_obj.entry,
+        ),
+    )
+    monkeypatch.setattr(connect_export, "check", lambda target, path, servers: "stale")
+
+    ok, detail = doctor.check_connect_export({})
+    assert ok is False and "stale MCP export" in detail
+    report = doctor.run_doctor({}, probes=_probes(connect_export=lambda: (ok, detail)))
+    check = next(c for c in report["checks"] if c["name"] == "connect_export")
+    assert check["required"] is False

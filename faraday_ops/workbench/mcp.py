@@ -72,6 +72,12 @@ class McpServer:
     # read from the environment variable `bearer_env` (never stored here).
     url: str = ""
     bearer_env: str = ""
+    # Opt-in: only servers with `share: true` are projected into other tools'
+    # configs (see faraday_ops/connect_export.py). Default is not shared.
+    share: bool = False
+    # Keys of an optional literal `env:` mapping whose value is not a bare
+    # `${NAME}` reference. Names only, never values; the exporter refuses these.
+    env_literal_keys: tuple[str, ...] = ()
 
     def canonical(self, remote: str) -> str:
         base = remote.removesuffix("_tool")
@@ -518,6 +524,14 @@ class McpManager:
                         "mcp_registry_invalid",
                         f"{server_id}.{label} must be a list of strings",
                     )
+            env_map = spec.get("env")
+            literal_keys: tuple[str, ...] = ()
+            if isinstance(env_map, dict):
+                literal_keys = tuple(
+                    str(key)
+                    for key, value in env_map.items()
+                    if not re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", str(value or ""))
+                )
             servers[str(server_id)] = McpServer(
                 id=str(server_id),
                 command=tuple(command),
@@ -532,6 +546,8 @@ class McpManager:
                 prefix=str(spec.get("prefix") or ""),
                 url=url,
                 bearer_env=str(spec.get("bearer_env") or "").strip(),
+                share=spec.get("share", False) is True,
+                env_literal_keys=literal_keys,
             )
         if not servers:
             raise McpError(

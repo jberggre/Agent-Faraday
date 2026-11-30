@@ -4,6 +4,11 @@
 system:
   project_name: "Project Faraday"
   source_of_truth: "github"
+# Opt-in projection of USER.md / MEMORY.md into other local harnesses'
+# instruction files (agents, claude, claude-home, codex-home). Empty = none.
+memory:
+  export_targets: []
+
 storage:
   sqlite_path: "~/.faraday/data/knowledge.db"
   extensions:

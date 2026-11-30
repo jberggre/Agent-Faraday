@@ -1,0 +1,300 @@
+"""Project Faraday's shareable MCP servers into other tools' config files.
+
+The registry (`config/mcp_servers.yaml`, loaded by `workbench.mcp`) stays the
+single source. Only servers with `share: true` are projected, and only
+environment-variable *names* travel: every target references a variable by name
+(`${NAME}` or `{env:NAME}`), never by value.
+
+Ownership: an entry is Faraday's only if its key starts with `faraday-`. Entries
+with any other key are never read as managed, never modified and never deleted.
+The prefix is used, not an in-entry marker key, because only the names were
+verified in `docs/superpowers/reports/2026-11-30-mcp-target-formats.md`; whether
+each tool tolerates an unknown key inside an entry was not measured.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import config as config_mod
+from .workbench.mcp import McpError, McpManager
+
+PREFIX = "faraday-"
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class ExportError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ShareServer:
+    id: str
+    command: tuple[str, ...] | None
+    url: str | None
+    env_names: tuple[str, ...]
+    bearer_env: str | None
+
+
+# -- registry -> neutral model ------------------------------------------------
+def _absolute(part: str, base: Path, *, must_exist: bool) -> str:
+    """Make a relative path (either slash style) absolute; bare names stay."""
+    text = part.replace("\\", "/")
+    if text.startswith("/") or re.match(r"^[A-Za-z]:/", text) or "/" not in text:
+        return part
+    candidate = base / text
+    if must_exist and not candidate.exists():
+        return part
+    return os.path.normpath(candidate)
+
+
+def shareable(
+    registry_path: Path | None = None, *, cfg: dict | None = None
+) -> list[ShareServer]:
+    """Servers marked `share: true`, read through `McpManager._load`.
+
+    `cfg` is accepted for callers that already hold the loaded config; the
+    registry location is not read from it.
+    """
+    del cfg
+    repo = Path(config_mod.REPO_ROOT)
+    manager = McpManager(
+        config_path=Path(registry_path) if registry_path else None, repo_root=repo
+    )
+    try:
+        servers = manager._load()
+    except McpError as exc:
+        raise ExportError(exc.message) from exc
+    out: list[ShareServer] = []
+    for server in servers.values():
+        if not server.share:
+            continue
+        if server.env_literal_keys:
+            keys = ", ".join(server.env_literal_keys)
+            raise ExportError(
+                f"{server.id}: env holds a literal value for {keys}; "
+                "use env_names (or a ${NAME} reference) so no secret is exported"
+            )
+        command: tuple[str, ...] | None = None
+        if not server.url and server.command:
+            head = _absolute(server.command[0], repo, must_exist=False)
+            rest = tuple(
+                _absolute(arg, server.cwd, must_exist=True) for arg in server.command[1:]
+            )
+            command = (head, *rest)
+        out.append(
+            ShareServer(
+                id=server.id,
+                command=command,
+                url=server.url or None,
+                env_names=tuple(server.env_names),
+                bearer_env=server.bearer_env or None,
+            )
+        )
+    return out
+
+
+# -- targets ------------------------------------------------------------------
+Entry = Callable[[ShareServer], dict[str, Any]]
+
+
+def _claude_like(ref: str, *, copilot: bool) -> Entry:
+    def build(s: ShareServer) -> dict[str, Any]:
+        if s.url:
+            entry: dict[str, Any] = {"type": "http", "url": s.url}
+            if s.bearer_env:
+                entry["headers"] = {"Authorization": f"Bearer {ref % s.bearer_env}"}
+        else:
+            assert s.command
+            entry = {"command": s.command[0], "args": list(s.command[1:])}
+            if copilot:
+                entry = {"type": "local", **entry}
+            if s.env_names:
+                entry["env"] = {n: ref % n for n in s.env_names}
+        if copilot:
+            entry["tools"] = ["*"]
+        return entry
+
+    return build
+
+
+def _opencode_entry(s: ShareServer) -> dict[str, Any]:
+    if s.url:
+        entry: dict[str, Any] = {"type": "remote", "url": s.url}
+        if s.bearer_env:
+            entry["headers"] = {"Authorization": f"Bearer {{env:{s.bearer_env}}}"}
+        return entry
+    assert s.command
+    entry = {"type": "local", "command": list(s.command)}
+    if s.env_names:
+        entry["environment"] = {n: f"{{env:{n}}}" for n in s.env_names}
+    return entry
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    key: str
+    _path: Callable[[Path, Path], Path]
+    _entry: Entry
+
+    def path(self, home: Path, repo: Path) -> Path:
+        return self._path(home, repo)
+
+    def entry(self, server: ShareServer) -> dict[str, Any]:
+        return self._entry(server)
+
+    def read_managed(self, existing: str) -> set[str]:
+        section = _section(self, _parse(existing, self.name))
+        return {k for k in section if k.startswith(PREFIX)}
+
+    def render(self, existing: str, servers: list[ShareServer]) -> str:
+        return _plan(self, existing, servers)[0]
+
+
+def _opencode_path(home: Path, repo: Path) -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(xdg) if xdg and os.path.isabs(xdg) else home / ".config"
+    return base / "opencode" / "opencode.json"
+
+
+TARGETS: dict[str, Target] = {
+    "claude": Target(
+        "claude",
+        "mcpServers",
+        lambda home, repo: home / ".claude.json",
+        _claude_like("${%s}", copilot=False),
+    ),
+    "copilot": Target(
+        "copilot",
+        "mcpServers",
+        lambda home, repo: home / ".copilot" / "mcp-config.json",
+        _claude_like("${%s}", copilot=True),
+    ),
+    "opencode": Target("opencode", "mcp", _opencode_path, _opencode_entry),
+}
+
+
+# -- rendering ----------------------------------------------------------------
+def _parse(text: str, label: str) -> dict[str, Any]:
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ExportError(f"{label}: existing config is not valid JSON ({exc})") from exc
+    if not isinstance(data, dict):
+        raise ExportError(f"{label}: existing config is not a JSON object")
+    return data
+
+
+def _section(target: Target, data: dict[str, Any]) -> dict[str, Any]:
+    section = data.get(target.key, {})
+    if not isinstance(section, dict):
+        raise ExportError(f"{target.name}: {target.key!r} is not a JSON object")
+    return section
+
+
+def _plan(
+    target: Target, existing: str, servers: list[ShareServer]
+) -> tuple[str, list[str], list[str], list[dict[str, str]]]:
+    data = _parse(existing, target.name)
+    section = _section(target, data)
+    desired: dict[str, dict[str, Any]] = {}
+    skipped: list[dict[str, str]] = []
+    for s in servers:
+        names = [*s.env_names, *([s.bearer_env] if s.bearer_env else [])]
+        bad = [n for n in names if not _ENV_NAME.fullmatch(n)]
+        if bad:
+            skipped.append(
+                {"id": s.id, "reason": "environment variable name cannot be referenced"}
+            )
+        elif not s.url and not s.command:
+            skipped.append({"id": s.id, "reason": "no command or url"})
+        else:
+            desired[PREFIX + s.id] = target.entry(s)
+    managed = {k for k in section if k.startswith(PREFIX)}
+    removed = sorted(managed - desired.keys())
+    added = [k for k in desired if k not in section]
+    new_section = {k: v for k, v in section.items() if k not in removed}
+    for key, entry in desired.items():
+        new_section[key] = entry
+    if new_section == section:
+        return existing, [], [], skipped
+    new_data = dict(data)
+    if new_section or target.key in data:
+        new_data[target.key] = new_section
+    text = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"
+    return (
+        text,
+        [k.removeprefix(PREFIX) for k in added],
+        [k.removeprefix(PREFIX) for k in removed],
+        skipped,
+    )
+
+
+# -- file operations ----------------------------------------------------------
+def _read(path: Path, label: str) -> tuple[str | None, int | None]:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    if stat.S_ISLNK(st.st_mode):
+        raise ExportError(f"{label}: {path} is a symlink; refusing to write through it")
+    if not stat.S_ISREG(st.st_mode):
+        raise ExportError(f"{label}: {path} is not a regular file")
+    try:
+        return path.read_text(encoding="utf-8"), stat.S_IMODE(st.st_mode)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ExportError(f"{label}: cannot read {path}: {exc}") from exc
+
+
+def apply(target: Target, path: Path, servers: list[ShareServer]) -> dict[str, Any]:
+    path = Path(path)
+    existing, mode = _read(path, target.name)
+    text, added, removed, skipped = _plan(target, existing or "", servers)
+    result: dict[str, Any] = {
+        "path": str(path),
+        "state": "unchanged",
+        "added": added,
+        "removed": removed,
+        "skipped": skipped,
+    }
+    if existing is not None and text == existing:
+        return result
+    if existing is None and not text.strip():
+        return result  # nothing to project; do not create an empty file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, mode if mode is not None else 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    result["state"] = "created" if existing is None else "updated"
+    return result
+
+
+def check(target: Target, path: Path, servers: list[ShareServer]) -> str:
+    """`ok`, `stale` or `missing`. Reads only; creates nothing."""
+    existing, _ = _read(Path(path), target.name)
+    text, added, _removed, _skipped = _plan(target, existing or "", servers)
+    if text == (existing or ""):
+        return "ok"
+    if existing is None:
+        return "missing"
+    return "missing" if added else "stale"
