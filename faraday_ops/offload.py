@@ -2156,6 +2156,43 @@ def _empty_result(name: str) -> dict[str, Any]:
     }
 
 
+_CONNECTOR_TARGETS: dict[str, tuple[str, str]] = {
+    "claude": ("claude", ".mcp.json"),
+    "copilot": ("copilot", ".mcp.json"),
+    "copilot-review": ("copilot", ".mcp.json"),
+    "opencode": ("opencode", "opencode.json"),
+    "opencode-zen": ("opencode", "opencode.json"),
+}
+
+
+def _share_connectors(
+    cfg: dict[str, Any], name: str, provider: Any, workdir: Path
+) -> str | None:
+    """Project the shared MCP servers into the helper's own worktree (opt-in).
+
+    Writes only `<workdir>/.mcp.json` or `<workdir>/opencode.json`, never the
+    owner's home. Returns a note on failure; a projection must not fail a run.
+    """
+    if not config_mod.get(cfg, "offload", "share_connectors", default=False):
+        return None
+    binary = Path(str(provider.command[0])).name.lower() if provider.command else ""
+    entry = _CONNECTOR_TARGETS.get(name.strip().lower()) or _CONNECTOR_TARGETS.get(binary)
+    if entry is None:
+        return None
+    from . import connect_export
+    import yaml
+
+    target_name, filename = entry
+    try:
+        servers = connect_export.shareable(cfg=cfg)
+        connect_export.apply(
+            connect_export.TARGETS[target_name], Path(workdir) / filename, servers
+        )
+    except (connect_export.ExportError, OSError, yaml.YAMLError) as exc:
+        return f"connectors not shared: {exc}"
+    return None
+
+
 def _run_one(
     cfg: dict[str, Any],
     name: str,
@@ -2255,6 +2292,10 @@ def _run_one(
             f"daily_cap_reached: {spend['runs']} of {spend['daily_cap']} runs used today"
         )
         return result
+
+    share_note = _share_connectors(cfg, name, provider, workdir)
+    if share_note:
+        result["connectors_note"] = share_note
 
     marker = (
         f"{provider.done_marker}_{uuid4().hex[:6]}"

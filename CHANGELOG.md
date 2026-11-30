@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Cross-surface owner-memory export (`faraday memory --export`, `--check`, `learn_store` auto-refresh) and shared MCP connector projection (`faraday connect`, per-server `share: true` flag, env-name-only projection for Claude Code, Copilot, and OpenCode, plus opt-in `offload.share_connectors` worktree injection).
+- Native Dashboard view in the App (`Overview | Add-ons | Settings`), replacing the nested `/faraday/` iframe, plus write-only connector secret entry (`POST /v1/workbench/connectors/secret`).
 - Experience & autonomy level (`never_coded`, `know_a_little`, `developer`) in the App Setup checklist and `faraday init`, persisted in preferences and auto-injected with bounded `USER.md` / `MEMORY.md` context into agent and delegated prompts.
 - Clickable unified diffs in the App `Changes` panel (`GET /v1/workbench/diff`), image/screenshot upload and clipboard paste in the App composer (`POST /v1/workbench/projects/attach`), and confirmation before removing a project.
 - `faraday init` onboarding wizard (`faraday_ops/init_wizard.py`) and preview-by-default `install.sh` (`--dry-run` / `--yes`).
