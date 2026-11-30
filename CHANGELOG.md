@@ -5,6 +5,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A write tool call with no `path`, or one aimed at a directory, now says so and points at `fs_patch`, instead of failing with a raw `IsADirectoryError` that a local model repeated unchanged.
+- A finished answer that says it wrote a file which is not in the workspace now carries a check note naming the file.
+- The validation campaign loop pauses for an hour after three sessions in a row end in under 90 seconds (a step waiting on the owner), instead of repeating the same refusal every five minutes.
+- The `sqlite_memory` server is no longer marked `share: true`: it also exposes write tools that other tools could call.
+
 ### Added
 - Cross-surface owner-memory export (`faraday memory --export`, `--check`, `learn_store` auto-refresh) and shared MCP connector projection (`faraday connect`, per-server `share: true` flag, env-name-only projection for Claude Code, Copilot, and OpenCode, plus opt-in `offload.share_connectors` worktree injection).
 - Native Dashboard view in the App (`Overview | Add-ons | Settings`), replacing the nested `/faraday/` iframe, plus write-only connector secret entry (`POST /v1/workbench/connectors/secret`).

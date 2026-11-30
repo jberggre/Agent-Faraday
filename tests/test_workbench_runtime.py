@@ -1301,3 +1301,19 @@ def test_a_long_streamed_chunk_is_published_whole_not_cut_at_4000(tmp_path: Path
         str((e.get("data") or {}).get("text") or "") for e in payload["events"] if e["kind"] == "run.delta"
     )
     assert streamed == long
+
+
+def test_a_finished_answer_that_names_a_file_it_never_wrote_carries_a_warning(
+    tmp_path: Path,
+) -> None:
+    runtime, _fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [ModelReply(text="Done. I have prepared the final report in `NIGHT-REPORT.md`.")]
+    )
+    started = runtime.start(RunRequest("report", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded"})
+
+    done = next(event for event in payload["events"] if event["kind"] == "run.done")
+    assert "NIGHT-REPORT.md" in done["data"]["text"]
+    assert "not in the workspace" in done["data"]["text"]
+    record = session.load_session(started["session_id"])
+    assert "not in the workspace" in record["transcript"][-1]["content"]

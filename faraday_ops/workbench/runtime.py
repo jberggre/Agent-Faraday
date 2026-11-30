@@ -38,6 +38,7 @@ from .. import sprint as sprint_mod
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
 from .checkpoint import CheckpointError, CheckpointStore
+from . import claims as claims_mod
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import failure as failure_mod
@@ -2394,6 +2395,11 @@ class AgentRuntime:
         budget = self._settle_budget(control)
         if status == "failed":
             text = failure_mod.ensure_text(text, reason, control.activity, control.last_text)
+        elif status == "succeeded" and text:
+            with contextlib.suppress(OSError, ValueError):
+                missing = claims_mod.missing_claimed_files(text, Path(control.workspace))
+                if missing:
+                    text = text.rstrip() + claims_mod.warning(missing)
         if text:
             try:
                 try:

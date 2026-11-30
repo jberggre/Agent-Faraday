@@ -451,8 +451,28 @@ def _fs_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     )
 
 
+def _write_target(ctx: ToolContext, args: dict[str, Any], tool: str, *, must_exist: bool) -> Path:
+    """Resolve a write target, refusing a missing path or a directory in words the model can act on.
+
+    `resolve` defaults a missing path to the workspace root, which made a call that left `path`
+    out die with a raw IsADirectoryError that a local model repeated unchanged.
+    """
+    if args.get("path") is None or not str(args.get("path")).strip():
+        raise ToolError(
+            f"{tool} needs a `path` argument: the file's path relative to the workspace, "
+            "for example src/app.py. For a large file prefer fs_patch with a small old/new pair."
+        )
+    path = ctx.resolve(args.get("path"), must_exist=must_exist, write=True)
+    if path.is_dir():
+        relative = path.relative_to(ctx.workspace)
+        raise ToolError(
+            f"{relative or '.'} is a directory, not a file: give the path of a file inside it"
+        )
+    return path
+
+
 def _write_preview(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, str, str]:
-    path = ctx.resolve(args.get("path"), must_exist=False, write=True)
+    path = _write_target(ctx, args, "fs_write", must_exist=False)
     content = str(args.get("content") or "")
     if len(content.encode("utf-8")) > MAX_FILE_BYTES:
         raise ToolError(f"content is larger than the {MAX_FILE_BYTES}-byte write limit")
@@ -634,7 +654,7 @@ def _replace_once(before: str, old: str, new: str) -> str:
 
 
 def _patch_preview(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, str, str]:
-    path = ctx.resolve(args.get("path"), must_exist=True, write=True)
+    path = _write_target(ctx, args, "fs_patch", must_exist=True)
     old = str(args.get("old") or "")
     new = str(args.get("new") or "")
     if not old:

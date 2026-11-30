@@ -1026,3 +1026,34 @@ def test_argv_still_refuses_shell_syntax_and_says_what_to_do(tmp_path: Path) -> 
     off = context(tmp_path, sandbox="off")
     with pytest.raises(tools_mod.ToolError, match="sandbox, which is off"):
         tools_mod._shell_argv(off, {"argv": ["cd", "sub"]})
+
+
+def test_a_write_without_a_path_says_what_is_missing(tmp_path: Path) -> None:
+    # A local model sent a whole file as `content` and left `path` out. The old behaviour
+    # defaulted to the workspace root and failed with a raw IsADirectoryError, which the
+    # model could not act on: it repeated the identical call five times.
+    root = workspace(tmp_path)
+    registry = ToolRegistry()
+    ctx = context(root)
+
+    for tool, args in (
+        ("fs_write", {"content": "x"}),
+        ("fs_patch", {"old": "a", "new": "b"}),
+    ):
+        result = registry.call(tool, args, ctx)
+        assert result.ok is False
+        assert "path" in result.error
+        assert "IsADirectoryError" not in result.error
+
+
+def test_a_write_to_a_directory_names_the_directory_and_the_fix(tmp_path: Path) -> None:
+    root = workspace(tmp_path)
+    (root / "assets").mkdir()
+    registry = ToolRegistry()
+    ctx = context(root)
+
+    for target in ("assets", "."):
+        result = registry.call("fs_write", {"path": target, "content": "x"}, ctx)
+        assert result.ok is False
+        assert "directory" in result.error
+        assert "IsADirectoryError" not in result.error

@@ -17,7 +17,9 @@ servers:
     cwd: "."
     prefix: "sqlite_memory."
     enabled: true
-    share: true
+    # Not shared: this server also exposes write tools (memory_index, memory_entity,
+    # memory_link) and other tools cannot see the read_only list below. Share it only
+    # after a read-only mode exists and a test proves the write calls fail.
     agents: ["builder", "embedder"]
     read_only:
       - memory_search
