@@ -80,7 +80,7 @@ def test_changed_tests_are_named_and_new_ones_are_not(tmp_path, monkeypatch):
 def test_the_check_has_no_network_and_cannot_write_outside(tmp_path, monkeypatch):
     run, checks, _t, _f = go(
         tmp_path, monkeypatch, [ModelReply(text="x")] * 5,
-        command=f"echo x > {Path.home()}/faraday-until-probe; tail -n +3 /proc/net/dev | cut -d: -f1; exit 1",
+        command=f"(echo x > {Path.home()}/faraday-until-probe) 2>/dev/null; tail -n +3 /proc/net/dev | cut -d: -f1; exit 1",
     )
     assert run["status"] == "failed" and checks[0]["tail"].split()[0] == "lo" and "eth" not in checks[0]["tail"]
     assert not (Path.home() / "faraday-until-probe").exists()
