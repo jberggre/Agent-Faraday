@@ -332,3 +332,6 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
   .fa-app-addon-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .fa-app-addon-note { margin: 0; font-size: 0.8125rem; color: var(--fw-bad); }
+.fa-app-inline-diff > p, .fa-app-inline-diff > .fa-app-changes-list, .fa-app-inline-diff > .fa-app-approval-actions { margin: 8px 10px; }
+.fa-app-until { margin: 6px 0 0; }
+.fa-app-until input { width: 100%; box-sizing: border-box; min-height: 34px; padding: 6px 10px; border: 1px solid var(--fw-line); border-radius: 10px; background: transparent; color: inherit; font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

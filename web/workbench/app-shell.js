@@ -1,3 +1,4 @@
+import { renderCopyButton, renderCopyPanel, renderDiffLines, renderTreeChoice } from "./components/copy.js";
 import { escapeAttr, escapeHtml } from "./ui.js";
 import { collectChangedFiles, renderBuildPanel } from "./app-chat.js";
 import { renderMarket } from "./views/market.js";
@@ -40,6 +41,8 @@ export function shellProps(state = {}) {
   return {
     ...state,
     turns: state.turnsByProject?.[project] || [],
+    activeCopy: state.activeCopy?.project === project ? state.activeCopy : null,
+    treeChoice: state.treeChoice?.project === project ? state.treeChoice : null,
     attachedImages: state.attachedImagesByProject?.[project] || [],
     contextItems: state.contextItemsByProject?.[project] || [],
     contextMenuOpen: Boolean(state.contextMenuOpen),
@@ -52,6 +55,8 @@ export function shellProps(state = {}) {
     contextMention: Number.isInteger(state.contextMentionStart),
     busy: Boolean(state.chatBusy),
     listening: Boolean(state.activeRun && state.activeRun.project === state.route?.project),
+    until: state.untilByProject?.[project] || "",
+    untilOpen: Boolean(state.untilOpen),
     error: state.errors?.chat || "",
     routeChoice: state.routeChoice || "auto",
   };
@@ -251,6 +256,10 @@ export function renderShell({
   setup = null,
   quotas = null,
   activeDiff = null,
+  activeCopy = null,
+  until = "",
+  untilOpen = false,
+  treeChoice = null,
   attachedImages = [],
   contextItems = [],
   contextMenuOpen = false,
@@ -351,6 +360,8 @@ export function renderShell({
         contextPickerQuery,
         contextPickerSelected,
         contextMention,
+        until,
+        untilOpen,
       })
     : `<div class="fa-app-start">
          <h1>Start something</h1>
@@ -389,12 +400,10 @@ export function renderShell({
           <strong>${escapeHtml(diffFile)}</strong>
           <button type="button" class="fa-app-secondary" data-action="close-diff">Close</button>
         </div>
-        <pre class="fa-app-diff">${diffText.split("\n").map((line) => {
-          const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : line.startsWith("@@") ? "hunk" : "";
-          return `<code class="fa-app-diff-line${kind ? ` fa-app-diff-${kind}` : ""}">${escapeHtml(line)}</code>`;
-        }).join("")}</pre>
+        <pre class="fa-app-diff">${renderDiffLines(diffText)}</pre>
       </section>`
     : "";
+  const copyPanel = renderCopyButton(selectedTurns, busy) + renderCopyPanel(activeCopy);
   const body = tab === "dashboard"
     ? renderDashboard(dashboardData, dashboardSection, quotas, status)
     : tab === "addons"
@@ -414,7 +423,7 @@ export function renderShell({
         </nav>
         <main class="fa-app-workspace">
           <section class="${projectPath ? "fa-app-build-pane" : "fa-app-build-empty"}" aria-label="Build">
-            ${projectPath ? setupNeedsStrip : ""}${buildMessage}
+            ${projectPath ? setupNeedsStrip : ""}${buildMessage}${projectPath ? renderTreeChoice(treeChoice) : ""}
           </section>
         </main>
         <aside class="fa-app-changes" aria-label="Changes and preview">
@@ -422,7 +431,7 @@ export function renderShell({
             <button type="button" role="tab" class="fa-app-side-tab${sideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${sideTab === "changes"}">Changes</button>
             <button type="button" role="tab" class="fa-app-side-tab${sideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${sideTab === "preview"}">Preview</button>
           </div>
-          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : `${changeList}${diffPanel}`}
+          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : `${changeList}${diffPanel}${copyPanel}`}
         </aside>
       </div>`;
   return `<div class="fa-app-shell">

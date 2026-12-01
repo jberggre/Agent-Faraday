@@ -122,7 +122,8 @@ def drive(
                 runtime.approve(run_id, approval["id"], "skip")
             else:
                 runtime.approve(run_id, approval["id"], True)
-        if time.monotonic() > deadline:
+        waited = getattr(runtime, "paused_s", None)  # the owner's turn on the GPU is not this run's time
+        if time.monotonic() > deadline + (waited(run_id) if callable(waited) else 0.0):
             runtime.cancel(run_id)
             cancel_deadline = time.monotonic() + 10
             while True:

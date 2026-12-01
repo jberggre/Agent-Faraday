@@ -63,9 +63,12 @@ def driver_overrides(config_z: str) -> dict[str, str]:
     """
     filters: list[str] = []
     diffs: list[str] = []
+    external = False
     for record in config_z.split("\0"):
         key = record.split("\n", 1)[0]
         section, _, rest = key.partition(".")
+        if key.lower() == "diff.external":
+            external = True  # an empty program: a diff without --no-ext-diff stops instead of running it
         name, dot, _variable = rest.rpartition(".")
         if not dot or not name:
             continue
@@ -74,7 +77,7 @@ def driver_overrides(config_z: str) -> dict[str, str]:
             filters.append(name)
         elif section == "diff" and name not in diffs:
             diffs.append(name)
-    pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, str]] = [("diff.external", "")] if external else []
     for name in filters:
         pairs += [
             (f"filter.{name}.clean", "cat"),

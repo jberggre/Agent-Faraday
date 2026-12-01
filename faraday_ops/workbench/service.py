@@ -8,7 +8,6 @@ import binascii
 import os
 import shutil
 import stat
-import subprocess
 import unicodedata
 import uuid
 from collections.abc import Callable
@@ -25,6 +24,7 @@ from .. import quota_pools
 from .. import usage_widget as usage_widget_mod
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
+from . import gitsafe
 from . import context_items as context_items_mod
 from . import modelcheck as modelcheck_mod
 from . import preview as preview_mod
@@ -378,7 +378,7 @@ class WorkbenchService:
                 }
             except WorkspaceError as exc:
                 raise WorkbenchError(403, "workspace_not_allowed", str(exc)) from exc
-        result = self.runtime.start(RunRequest.from_body(body))
+        result = self.runtime.start(RunRequest.from_body(body), own_tree=True)
         # A new run creates a canonical session; refresh the read-only index so
         # the Home/chat lists see it immediately without a service restart.
         with contextlib.suppress(Exception):
@@ -406,6 +406,15 @@ class WorkbenchService:
 
     def rollback(self, run_id: str, force: bool = False) -> dict[str, Any]:
         return self.runtime.rollback(run_id, force=force)
+
+    def copy(self, run_id: str) -> dict[str, Any]:
+        return self.runtime.copy(run_id)
+
+    def copy_bring(self, run_id: str, digest: str) -> dict[str, Any]:
+        return self.runtime.copy_bring(run_id, digest)
+
+    def copy_drop(self, run_id: str) -> dict[str, Any]:
+        return self.runtime.copy_drop(run_id)
 
     def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
         return self.runtime.approve(
@@ -482,7 +491,7 @@ class WorkbenchService:
             trust_mod.trust(path)
         return self.project_trust(path)
 
-    def diff(self, project: str, rel_path: str) -> dict[str, Any]:
+    def diff(self, project: str, rel_path: str, run_id: str = "") -> dict[str, Any]:
         if self.workspace_service is None:
             raise WorkbenchError(400, "bad_project", "no workspace roots are configured")
         try:
@@ -496,29 +505,18 @@ class WorkbenchService:
         if path.is_absolute() or ".." in path.parts:
             raise WorkbenchError(400, "invalid_file", "file must stay inside the project")
         root = root.resolve()
+        if run_id:  # a conversation's own copy of this project
+            root = self.runtime.folder_of(run_id, root)
         target = (root / path).resolve(strict=False)
         if not target.is_relative_to(root):
             raise WorkbenchError(400, "invalid_file", "file must stay inside the project")
 
         safe_path = path.as_posix()
-        completed = subprocess.run(
-            ["git", "diff", "--", safe_path],
-            cwd=root,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
+        git = ["git", *gitsafe.SAFE_OPTIONS, "-C", str(root)]
+        completed = gitsafe.run([*git, "diff", "--no-ext-diff", "--no-textconv", "--", safe_path], root)
         text = completed.stdout
         if not text and target.is_file():
-            tracked = subprocess.run(
-                ["git", "ls-files", "--error-unmatch", "--", safe_path],
-                cwd=root,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
+            tracked = gitsafe.run([*git, "ls-files", "--error-unmatch", "--", safe_path], root)
             if tracked.returncode != 0:
                 try:
                     lines = target.read_text(encoding="utf-8", errors="replace").splitlines()

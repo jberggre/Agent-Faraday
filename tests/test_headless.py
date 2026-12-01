@@ -319,3 +319,23 @@ def test_an_unattended_run_commits_when_asked(tmp_path: Path, prompt: str) -> No
     ws = _repo(tmp_path)
     code, _out, _ = _run(tmp_path, _commit_model(), prompt=prompt, fmt="json")
     assert code == 0 and _commits(ws) == 1
+
+
+@needs_sandbox
+def test_what_the_report_adds_is_printed_after_a_streamed_answer(tmp_path: Path) -> None:
+    class Streaming:
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, *args, on_delta=None, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return ModelReply(tool_calls=[{"name": "fs_write", "arguments": {"path": "i.html", "content": "<p>$7.25</p>"}}])
+            if on_delta:
+                on_delta("Ready.")
+            return ModelReply(text="Ready.")
+
+    code, out, _ws = _run(tmp_path, Streaming())
+    assert code == 0 and out.count("Ready.") == 1 and "`$7.25`" in out

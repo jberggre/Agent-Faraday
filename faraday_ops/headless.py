@@ -46,6 +46,7 @@ def run_headless(
     approve: str = "sandboxed",
     fmt: str = "text",
     timeout_s: float = 1800.0,
+    until: str = "",
     out: TextIO | None = None,
     model_factory: Any = None,
     store_path: Any = None,
@@ -85,7 +86,7 @@ def run_headless(
         cfg, store=store, bus=EventBus(store), model_factory=model_factory, **runtime_kwargs
     )
     try:
-        started = runtime.start(RunRequest(prompt.strip(), resolved, agent=agent, mode=mode))
+        started = runtime.start(RunRequest(prompt.strip(), resolved, agent=agent, mode=mode, until=until.strip()))
     except WorkbenchError as exc:
         return _refuse(str(exc), out, fmt)
     run_id = started["run_id"]
@@ -147,11 +148,15 @@ def run_headless(
             report["cancel_pending"] = True
         print(json.dumps(report, default=str), file=out)
     elif fmt == "text":
-        streamed = any(e["kind"] == "run.delta" for e in events)
+        streamed = "".join(str(e["data"].get("text") or "") for e in events if e["kind"] == "run.delta")
         if not streamed and text:
             print(text, file=out)
         elif streamed:
             print(file=out)
+            # What the report adds to the streamed answer, such as a detail that may be made up.
+            added = [part for part in text.split("\n\n") if part.strip() and part.strip() not in streamed]
+            if status == "succeeded" and added:
+                print("\n" + "\n\n".join(added), file=out)
         if code:
             print(f"[faraday] run {status}: {text}" if text else f"[faraday] run {status}", file=sys.stderr)
     return code

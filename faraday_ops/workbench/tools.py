@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ from .. import commitments as commitments_mod
 from .. import offload as offload_mod
 from .. import paths
 from .. import session as session_mod
+from . import documents
 from . import gitsafe
 from . import sandbox as sandbox_mod
 from .checkpoint import CheckpointError
@@ -89,6 +90,8 @@ class ToolContext:
     # Checkpoint store and run id for pre-write snapshots; None/"" when disabled.
     checkpoints: Any = None
     run_id: str = ""
+    # The project a conversation's worktree belongs to; None when the tools work in the project itself.
+    project: Path | None = None
     delegate_count: int = 0
     # Set on a private turn: the restricted tool list is enforced again here so
     # a stale or repaired call cannot reopen a network path.
@@ -353,17 +356,38 @@ def _require_read(ctx: ToolContext, path: Path, current: str, *, whole: bool = F
         )
 
 
+# A missing library for a file that `fs_read` reads by itself.
+_READER = re.compile(
+    r"No module named '(?:pandas|openpyxl|xlrd|docx|PyPDF2|pypdf|pdfplumber|fitz)|"
+    r"Missing optional dependency '(?:openpyxl|xlrd)|(?:pdftotext|xlsx2csv|docx2txt): (?:command )?not found"
+)
+_READER_HINT = (
+    "That library is not here and is not needed: fs_read returns the text of a Word, Excel, PDF, notebook or "
+    "SQLite file. Read the file with fs_read and work from what it returns."
+)
+_CONFLICT = re.compile(r"^<{7} .*?^={7}$.*?^>{7} ", re.M | re.S)
+
+
 def _fs_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     path = ctx.resolve(args.get("path"), must_exist=True)
     if not path.is_file():
         return _fail(f"not a regular file: {path.relative_to(ctx.workspace)}")
     size = path.stat().st_size
-    if size > MAX_FILE_BYTES:
+    document = documents.KINDS.get(path.suffix.lower(), "")
+    if document == "notebook" and args.get("raw") is True:
+        document = ""
+    if document:
+        try:
+            text = documents.extract(path, ctx.workspace)
+        except (documents.DocumentError, OSError) as exc:
+            return _fail(f"cannot read {path.relative_to(ctx.workspace)}: {exc}")
+    elif size > MAX_FILE_BYTES:
         return _fail(f"file is larger than the {MAX_FILE_BYTES}-byte read limit")
-    try:
-        text = _read_text(path)
-    except (OSError, UnicodeDecodeError) as exc:
-        return _fail(f"cannot read {path.relative_to(ctx.workspace)}: {exc}")
+    else:
+        try:
+            text = _read_text(path)
+        except (OSError, UnicodeDecodeError) as exc:
+            return _fail(f"cannot read {path.relative_to(ctx.workspace)}: {exc}")
     lines = text.splitlines(keepends=True)
     offset = args.get("offset")
     limit = args.get("limit")
@@ -377,18 +401,23 @@ def _fs_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         shown = "".join(lines[first - 1 : first - 1 + count])
     else:
         shown = text
+    if document:
+        shown = f"[{path.name} is a {document} file; its contents, read as text:]\n{shown}"
     bounded, truncated = _bounded(shown, ctx.max_output)
-    _remember(ctx, path, text, whole=not paged and not truncated)
-    return ToolResult(
-        True,
-        output=bounded,
-        truncated=truncated,
-        data={
-            "path": str(path.relative_to(ctx.workspace)),
-            "bytes": size,
-            "total_lines": len(lines),
-        },
-    )
+    data: dict[str, Any] = {
+        "path": str(path.relative_to(ctx.workspace)),
+        "bytes": size,
+        "total_lines": len(lines),
+    }
+    if document:
+        data["document"] = document  # its text is not the file, so nothing may be written back over it
+    else:
+        _remember(ctx, path, text, whole=not paged and not truncated)
+        conflicts = len(_CONFLICT.findall(text))
+        if conflicts:
+            data["conflict_blocks"] = conflicts
+            bounded += f"\n[{conflicts} unresolved merge conflict(s) in this file]\n"
+    return ToolResult(True, output=bounded, truncated=truncated, data=data)
 
 
 def _fs_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -1232,7 +1261,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from . import consent as consent_mod
 
     names = names[:1] + [
-        name for name in names[1:] if consent_mod.granted(ctx.cfg, str(ctx.workspace.resolve()), name)
+        name for name in names[1:] if consent_mod.granted(ctx.cfg, str((ctx.project or ctx.workspace).resolve()), name)
     ]
     object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
     run_cfg = _delegate_run_cfg(ctx)
@@ -1311,7 +1340,11 @@ def _run_argv(ctx: ToolContext, argv: Sequence[str], *, network: bool = False) -
     result = _run_argv_unscanned(ctx, argv, network=network)
     if not scan:
         return result
-    moved = _quarantine(ctx, sandbox_mod.planted_entries(ctx.workspace) - before)
+    from . import convtree
+
+    new = sandbox_mod.planted_entries(ctx.workspace) - before
+    # Another conversation's worktree can appear while this command runs.
+    moved = _quarantine(ctx, {entry for entry in new if not convtree.made_here(ctx.workspace, entry)})
     if not moved:
         return result
     note = (
@@ -2172,7 +2205,7 @@ def _session_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     hits = recall.search(
         ctx.cfg,
         ctx.store,
-        ctx.workspace,
+        ctx.project or ctx.workspace,
         query,
         current_session=str((row or {}).get("session_id") or ""),
     )
@@ -2196,9 +2229,11 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "fs_read": ToolSpec(
             "fs_read",
-            "Read a UTF-8 file inside the workspace; offset/limit page by line (1-based).",
+            "Read a file inside the workspace; offset/limit page by line (1-based). Word, Excel, PDF, notebook and "
+            "SQLite files come back as text here, so no other program is needed; raw=true reads a notebook's own JSON, to edit it.",
             _schema(
-                {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
+                {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"},
+                 "raw": {"type": "boolean"}},
                 ("path",),
             ),
             "read",
@@ -2789,6 +2824,8 @@ class ToolRegistry:
                 error=f"{type(exc).__name__}: {exc}",
                 duration_ms=int((time.perf_counter() - started) * 1000),
             )
+        if not result.ok and spec.kind == "shell" and _READER.search(f"{result.output}\n{result.error}"):
+            result = replace(result, output=f"{result.output}\n[{_READER_HINT}]")
         output, truncated = _bounded(result.output, ctx.max_output)
         return ToolResult(
             result.ok,

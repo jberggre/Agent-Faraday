@@ -154,8 +154,13 @@ def acquire(
     ttl_s: float = 120.0,
     now: datetime | None = None,
     interactive: bool = False,
+    front: bool = False,
+    after_front: bool = False,
 ) -> dict[str, Any]:
     """Take the lease atomically. Interactive always wins; a sprint never steals.
+
+    `front` marks a run the owner started; `after_front` is for a run nobody is waiting for, which does not
+    take the lease from one that is marked.
 
     Each acquisition carries a random `token`, so a holder that is preempted and
     loses the lease cannot release (or later unload) a lease that now belongs to
@@ -172,6 +177,8 @@ def acquire(
         if interactive:
             # Preemption is the `interactive` flag; the recorded owner stays what
             # the caller said, so a drive releases the lease it actually took.
+            if after_front and _is_front(existing, moment):
+                return {"ok": False, "owner": holder, "reason": "the owner's run goes first"}
             recorded = owner or INTERACTIVE
             payload = {
                 "owner": recorded,
@@ -180,6 +187,8 @@ def acquire(
                 "expires": (moment + timedelta(seconds=ttl_s)).isoformat(),
                 "token": token,
             }
+            if front:
+                payload["front"] = True
             write_lease(path, payload)
             return {
                 "ok": True,
@@ -203,6 +212,31 @@ def acquire(
         }
         write_lease(path, payload)
         return {"ok": True, "preempted": False, "owner": owner, "token": token}
+
+
+def _is_front(lease: dict[str, Any] | None, moment: datetime) -> bool:
+    """A run the owner started holds it, has not run out of time and its process is still there."""
+    if not lease or lease.get("front") is not True:
+        return False
+    expiry = _expiry(lease)
+    if expiry is None or expiry <= moment:
+        return False
+    pid = lease.get("pid")
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError):
+        pass  # it is there and belongs to somebody else
+    return True
+
+
+def front_held(path: str | os.PathLike[str], token: str = "", *, now: datetime | None = None) -> bool:
+    """Does a run the owner started hold the lease, and is it not the one with `token`?"""
+    lease = read_lease(path)
+    return _is_front(lease, now or datetime.now(UTC)) and str((lease or {}).get("token") or "") != token
 
 
 def release(

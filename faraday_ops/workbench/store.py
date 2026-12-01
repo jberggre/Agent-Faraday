@@ -53,7 +53,7 @@ PREFERENCE_DEFAULTS: dict[str, Any] = {
     "experience_level": "know_a_little",
 }
 SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL DEFAULT '', workspace TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT 'builder', mode TEXT NOT NULL DEFAULT 'build', perms TEXT NOT NULL DEFAULT 'smart', status TEXT NOT NULL DEFAULT 'queued', prompt TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, owner_pid INTEGER, heartbeat_at TEXT, reason TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '{}')",
+    "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL DEFAULT '', workspace TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT 'builder', mode TEXT NOT NULL DEFAULT 'build', perms TEXT NOT NULL DEFAULT 'smart', status TEXT NOT NULL DEFAULT 'queued', prompt TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, owner_pid INTEGER, heartbeat_at TEXT, reason TEXT NOT NULL DEFAULT '', budget TEXT NOT NULL DEFAULT '{}', worktree TEXT NOT NULL DEFAULT '')",
     "CREATE TABLE IF NOT EXISTS run_events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, seq INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(run_id, seq))",
     "CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, kind TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, expires_at TEXT)",
     "CREATE TABLE IF NOT EXISTS conversation_index (session_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', turns INTEGER NOT NULL DEFAULT 0, cwd TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, search_text TEXT NOT NULL DEFAULT '', available INTEGER NOT NULL DEFAULT 1, detail TEXT NOT NULL DEFAULT '')",
@@ -214,6 +214,9 @@ class WorkbenchStore:
                 connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         with self.transaction() as connection:
             connection.execute(PROJECTS_SCHEMA)
+            # Added without a new version, so a database this code opened still opens in the code before it.
+            if not any(row[1] == "worktree" for row in connection.execute("PRAGMA table_info(runs)")):
+                connection.execute("ALTER TABLE runs ADD COLUMN worktree TEXT NOT NULL DEFAULT ''")
         return self.schema_version
 
     def _project(self, path: str) -> dict[str, Any] | None:
@@ -279,7 +282,7 @@ class WorkbenchStore:
     def list_runs(self, *, workspace: str = "", limit: int = 10) -> list[dict[str, Any]]:
         """Newest runs first, for one workspace or across all (indexed on workspace and time)."""
         limit = max(1, min(50, int(limit)))
-        columns = "id, session_id, workspace, agent, mode, perms, status, reason, prompt, created_at, updated_at"
+        columns = "id, session_id, workspace, agent, mode, perms, status, reason, prompt, created_at, updated_at, worktree"
         with self.transaction() as connection:
             if workspace:
                 cursor = connection.execute(
@@ -307,13 +310,14 @@ class WorkbenchStore:
         heartbeat_at: str | None = None,
         reason: str = "",
         budget: dict[str, Any] | None = None,
+        worktree: str = "",
     ) -> dict[str, Any]:
         now = _now()
         with self.transaction() as connection:
             connection.execute(
                 "INSERT INTO runs (id, session_id, workspace, agent, mode, perms, status, prompt, "
-                "created_at, updated_at, owner_pid, heartbeat_at, reason, budget) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "created_at, updated_at, owner_pid, heartbeat_at, reason, budget, worktree) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     session_id,
@@ -329,6 +333,7 @@ class WorkbenchStore:
                     heartbeat_at or now,
                     reason,
                     json.dumps(budget or {}, sort_keys=True, default=str),
+                    worktree,
                 ),
             )
         return self.run(run_id) or {}
@@ -340,7 +345,7 @@ class WorkbenchStore:
         rows = (
             self.connection()
             .execute(
-                "SELECT id, session_id, prompt, budget FROM runs WHERE session_id = ? "
+                "SELECT id, session_id, prompt, budget, workspace, worktree FROM runs WHERE session_id = ? "
                 "ORDER BY created_at, rowid",
                 (session_id,),
             )

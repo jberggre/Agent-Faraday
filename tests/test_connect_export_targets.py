@@ -5,6 +5,7 @@ import os
 import stat
 
 import pytest
+import yaml
 
 from faraday_ops import connect_export as ce
 
@@ -12,6 +13,10 @@ STDIO = ce.ShareServer("stdio", ("/abs/bin", "arg1"), None, ("DEMO_ENV",), None)
 HTTP = ce.ShareServer("web", None, "http://127.0.0.1:9999/mcp", (), "TOKEN_ENV")
 BOTH = [STDIO, HTTP]
 NAMES = sorted(ce.TARGETS)
+
+
+def dump(target, data):
+    return yaml.safe_dump(data) if target.yaml else json.dumps(data)
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +31,7 @@ def target_path(tmp_path, name):
 
 
 def section(name, path):
-    return json.loads(path.read_text())[ce.TARGETS[name].key]
+    return yaml.safe_load(path.read_text())[ce.TARGETS[name].key]
 
 
 def test_exact_paths(tmp_path):
@@ -91,10 +96,10 @@ def test_keeps_hand_written_entries(tmp_path, name):
     path.parent.mkdir(parents=True)
     mine = {"command": "/mine", "note": "keep"}
     path.write_text(
-        json.dumps({"theme": "dark", target.key: {"mine": mine, "faraday": mine}})
+        dump(target, {"theme": "dark", target.key: {"mine": mine, "faraday": mine}})
     )
     ce.apply(target, path, BOTH)
-    data = json.loads(path.read_text())
+    data = yaml.safe_load(path.read_text())
     assert data["theme"] == "dark"
     assert data[target.key]["mine"] == mine
     assert data[target.key]["faraday"] == mine  # no trailing dash: not ours
@@ -115,7 +120,7 @@ def test_removes_only_entries_it_wrote(tmp_path, name):
     target = ce.TARGETS[name]
     path = target_path(tmp_path, name)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({target.key: {"handmade": {"command": "/x"}}}))
+    path.write_text(dump(target, {target.key: {"handmade": {"command": "/x"}}}))
     ce.apply(target, path, BOTH)
     result = ce.apply(target, path, [STDIO])
     assert result["removed"] == ["web"] and result["state"] == "updated"

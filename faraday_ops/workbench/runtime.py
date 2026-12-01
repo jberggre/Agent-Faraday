@@ -42,9 +42,12 @@ from .checkpoint import CheckpointError, CheckpointStore
 from . import claims as claims_mod
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
+from . import convtree
 from . import failure as failure_mod
+from . import invented as invented_mod
 from . import sandbox as sandbox_mod
 from . import trust as trust_mod
+from . import until as until_mod
 from . import toolrepair
 from .reasoning import ReasoningStreamFilter, strip_reasoning
 from .model import (
@@ -129,6 +132,11 @@ class RunRequest:
     session_id: str = ""
     parent_run_id: str = ""
     route: str = "auto"
+    # A new conversation's own worktree: "" asks the setting, "commit" leaves uncommitted work out, "off" refuses
+    # one, and "ask" stops when there is uncommitted work so the owner can say which.
+    worktree: str = ""
+    # A command the owner typed: the run is done when it passes.
+    until: str = ""
 
     @classmethod
     def from_body(cls, body: Any) -> RunRequest:
@@ -170,6 +178,8 @@ class RunRequest:
             session_id=str(body.get("session_id") or "").strip(),
             parent_run_id=str(body.get("parent_run_id") or "").strip(),
             route=route,
+            until=body["until"].strip() if isinstance(body.get("until"), str) else "",
+            worktree=body.get("worktree") if body.get("worktree") in ("ask", "commit", "off") else "",
         )
 
 
@@ -339,6 +349,19 @@ class _Control:
     steering_closed: bool = False
     # The sandbox this run's commands get, and why it is weaker than configured.
     sandbox: str = "off"
+    # The owner started it and is waiting; any other run goes after such a one on the GPU.
+    front: bool = False
+    paused_s: float = 0.0
+    yields: int = 0
+    lease_pending: bool = False  # it started behind the owner's run and has no lease yet
+    # What this run was given or read, and the pages it wrote: to name details nobody gave it.
+    sources: list[str] = field(default_factory=list)
+    sources_chars: int = 0
+    pages: list[str] = field(default_factory=list)
+    # What decides that the run is done, when the owner asked for one.
+    check: Any = None
+    # Set when `workspace` is this conversation's worktree of it.
+    project: Path | None = None
     sandbox_note: str = ""
     finished: bool = False
     steps: int = 0
@@ -390,6 +413,7 @@ class _GpuBudgetMonitor:
         self.on_blocked = on_blocked
         self.errors: list[str] = []
         self.blocked = False
+        self.hold = False  # the GPU is at work for another run, which counts its own minutes
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._loop, name="workbench-gpu-budget", daemon=True
@@ -429,9 +453,12 @@ class _GpuBudgetMonitor:
 
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
-            self.beat()
+            if not self.hold:
+                self.beat()
 
 
+MAX_YIELDS = 20  # model calls one background run gives up and repeats for the owner
+MAX_PAUSE_S = 3600.0  # the most one background run waits for the owner, altogether
 _PENDING_LEASE = "pending"  # reserves the GPU slot between the budget check and the lease
 
 
@@ -514,7 +541,60 @@ class AgentRuntime:
         self.store.reconcile_orphans(os.getpid())
 
     # -- lifecycle ---------------------------------------------------------
-    def start(self, request: RunRequest | dict[str, Any]) -> dict[str, Any]:
+    def _allow_until(self, request: RunRequest) -> None:
+        if not request.until:
+            return
+        why = ""
+        if len(request.until) > until_mod.MAX_COMMAND:
+            why = f"the check is longer than {until_mod.MAX_COMMAND} characters"
+        elif request.mode == "plan":
+            why = "a plan changes nothing, so there is nothing to check"
+        elif self.sandbox_state(request.mode)[0] != "workspace-write":
+            why = "the check runs what the model wrote, so it needs the sandbox"
+        if why:
+            raise WorkbenchError(400, "until_refused", why)
+
+    def _check_until(self, control: _Control, ctx: ToolContext, text: str) -> tuple[str, str]:
+        """Run the owner's check. (what to ask the model next, or "" when the run is over; the report)"""
+        check = control.check
+        left = control.runtime_s - (time.monotonic() - control.started)
+        self._mood(control, "working")
+        outcome = check.run(ctx, left)
+        with contextlib.suppress(StoreError):
+            self.bus.publish(control.run_id, "run.check", outcome)
+        if control.cancel.is_set():
+            self._finish(control, "cancelled", "owner cancelled the run")
+            return "", ""
+        if outcome["ok"]:
+            return "", text.rstrip() + check.passed()
+        why = check.gives_up()
+        if not why:
+            return check.ask(outcome), ""
+        self._finish(
+            control, "failed", why,
+            text=f"{text.rstrip()}\n\nThe check does not pass: {why}. Its last output:\n\n```\n{outcome['tail']}\n```",
+        )
+        return "", ""
+
+    def _wants_tree(self, request: RunRequest, project: Path, earlier: list[dict[str, Any]], own_tree: bool) -> bool:
+        """A conversation works where it began: in its worktree, or in the project itself."""
+        began = [
+            row for row in earlier
+            if row.get("workspace") == str(project) and (row.get("budget") or {}).get("allowed", True)
+        ]
+        if began:
+            return any(row.get("worktree") for row in began)
+        return own_tree and request.worktree != "off" and config_mod.get(
+            self.cfg, "workbench", "runtime", "worktree_per_conversation", default=False
+        ) is True
+
+    @staticmethod
+    def _home(control: _Control) -> Path:
+        """The folder the owner knows this run by; its tools may work in a worktree of it."""
+        return control.project or control.workspace
+
+    def start(self, request: RunRequest | dict[str, Any], *, own_tree: bool = False) -> dict[str, Any]:
+        """`own_tree`: the owner is here, so a new conversation may get a worktree of its own."""
         if not isinstance(request, RunRequest):
             request = RunRequest.from_body(request)
         try:
@@ -530,6 +610,7 @@ class AgentRuntime:
                 400, "invalid_workspace", "workspace must be a directory"
             )
         self._require_sandbox(request.mode)
+        self._allow_until(request)
         # Read the session's history and record a private decision under one lock, so two
         # starts racing on the same session cannot split private and hosted.
         with self._lock:
@@ -576,7 +657,13 @@ class AgentRuntime:
             chat_spec["allow_hosted"] = False
         model_cfg = dict(self.cfg)
         model_cfg["workbench"] = {**(self.cfg.get("workbench") or {}), "runtime": chat_spec}
-        key = str(workspace)
+        project = workspace
+        continuing = any(row.get("worktree") for row in earlier)
+        wants_tree = self._wants_tree(request, project, earlier, own_tree)
+        new_id = "" if request.session_id else session_mod.new_session_id()
+        tree: convtree.Tree | None = None
+        tree_note = ""
+        key = str(convtree.place(project, request.session_id or new_id)) if wants_tree else str(workspace)
         with self._lock:
             if key in self._workspaces:
                 raise WorkbenchError(
@@ -646,6 +733,7 @@ class AgentRuntime:
         if not budget.get("allowed", True):
             return self._refused_start(request, workspace, why, budget, resolution)
         lease_token = ""
+        lease_pending = False
         try:
             if not hosted_only:
                 try:
@@ -658,11 +746,17 @@ class AgentRuntime:
                             self.limits(request.mode)[1] + self.approval_timeout_s + 60.0,
                         ),
                         interactive=True,
+                        front=own_tree,
+                        after_front=not own_tree,
                     )
                 except OSError as exc:
                     raise WorkbenchError(
                         503, "gpu_unavailable", f"could not take the GPU lease: {exc}"
                     ) from exc
+                if not lease.get("ok") and not own_tree:
+                    # The owner's run has the GPU. This one starts and waits its turn before its first call.
+                    lease = {"ok": True, "token": uuid.uuid4().hex}
+                    lease_pending = True
                 lease_token = str(lease.get("token") or "")
                 if not lease.get("ok") or not lease_token:
                     raise WorkbenchError(
@@ -678,12 +772,35 @@ class AgentRuntime:
                 raise ModelError(f"{type(exc).__name__}: {exc}") from exc
             if model is None:
                 raise ModelError("model factory returned no model")
-            record, session_id = self._session(request, workspace)
+            if wants_tree:
+                try:
+                    tree = convtree.open(
+                        project, request.session_id or new_id, from_commit=request.worktree == "commit"
+                    )
+                    workspace = tree.path
+                except convtree.Unavailable as exc:
+                    if continuing:
+                        raise WorkbenchError(
+                            409, "worktree_unavailable",
+                            f"this conversation works in its own copy of the project, which cannot be used: {exc}",
+                        ) from exc
+                    if request.worktree == "ask" and isinstance(exc, convtree.Uncommitted):
+                        raise WorkbenchError(409, "worktree_choice", str(exc)) from exc
+                    tree_note = f"working in the project folder itself: {exc}"
+                    with self._lock:
+                        if str(project) in self._workspaces:
+                            raise WorkbenchError(
+                                409, "workspace_busy", "a run already owns this workspace"
+                            ) from exc
+                        self._workspaces.discard(key)
+                        key = str(project)
+                        self._workspaces.add(key)
+            record, session_id = self._session(request, project, new_id)
             run_id = f"run-{uuid.uuid4().hex[:12]}"
             self.store.create_run(
                 run_id,
                 session_id=session_id,
-                workspace=str(workspace),
+                workspace=str(project),
                 agent=request.agent,
                 mode=request.mode,
                 perms=request.perms,
@@ -691,6 +808,7 @@ class AgentRuntime:
                 status="running",
                 owner_pid=os.getpid(),
                 budget=budget,
+                worktree=str(tree.path) if tree else "",
             )
         except Exception as exc:
             with self._lock:
@@ -718,6 +836,10 @@ class AgentRuntime:
                 budget_start_minutes=float(budget.get("minutes") or 0.0),
                 resolution=resolution,
                 hosted_only=hosted_only,
+                front=own_tree,
+                lease_pending=lease_pending,
+                project=project if tree else None,
+                check=until_mod.Check(request.until, workspace) if request.until else None,
             )
             control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
             with self._lock:
@@ -740,7 +862,9 @@ class AgentRuntime:
                 {
                     "run_id": run_id,
                     "session_id": session_id,
-                    "workspace": str(workspace),
+                    "workspace": str(project),
+                    "worktree": str(tree.path) if tree else "",
+                    "worktree_note": tree_note,
                     "agent": request.agent,
                     "mode": request.mode,
                     "perms": request.perms,
@@ -904,7 +1028,7 @@ class AgentRuntime:
         return response
 
     def _session(
-        self, request: RunRequest, workspace: Path
+        self, request: RunRequest, workspace: Path, new_id: str = ""
     ) -> tuple[dict[str, Any], str]:
         if request.session_id:
             record = session_mod.load_session(
@@ -912,7 +1036,7 @@ class AgentRuntime:
             )
         else:
             record = {
-                "id": session_mod.new_session_id(),
+                "id": new_id or session_mod.new_session_id(),
                 "cwd": str(workspace),
                 "created_at": _now(),
                 "transcript": [],
@@ -1058,7 +1182,7 @@ class AgentRuntime:
         return {
             "ok": True,
             "run_id": run_id,
-            "workspace": str(row.get("workspace") or ""),
+            "workspace": str(row.get("worktree") or row.get("workspace") or ""),
             "can_revert": bool(files),
             "files": files,
             "steps": len(pending),
@@ -1068,7 +1192,7 @@ class AgentRuntime:
         """Undo this run's file writes. Files the owner changed since are refused unless `force`."""
         row, store = self._rollback_target(run_id)
         try:
-            result = store.restore(run_id, Path(str(row["workspace"])), force=bool(force))
+            result = store.restore(run_id, Path(str(row["worktree"] or row["workspace"])), force=bool(force))
         except CheckpointError as exc:
             raise WorkbenchError(409, "rollback_refused", str(exc)) from exc
         return {"ok": True, "run_id": run_id, "forced": bool(force), **result}
@@ -1085,7 +1209,74 @@ class AgentRuntime:
             raise WorkbenchError(409, "run_active", "stop this run before reverting it")
         if not row.get("workspace"):
             raise WorkbenchError(409, "no_workspace", "this run has no recorded folder")
+        self.folder_of(run_id, Path(str(row["workspace"])))
         return row, self._checkpoint_store
+
+    def _copy_of(self, run_id: str) -> tuple[Path, str, str]:
+        row = self.store.run(run_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        if not row.get("worktree"):
+            raise WorkbenchError(409, "no_copy", "this conversation works in the project folder itself")
+        return Path(str(row["workspace"])), str(row["session_id"]), str(row["worktree"])
+
+    def folder_of(self, run_id: str, project: Path) -> Path:
+        """Where a run of `project` works: its conversation's own copy, or the project itself."""
+        row = self.store.run(run_id)
+        if row is None or str(row.get("workspace")) != str(project):
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r} in this project")
+        if not row.get("worktree"):
+            return project
+        try:
+            there = convtree.state(project, str(row["session_id"]))
+        except convtree.Unavailable as exc:
+            raise WorkbenchError(409, "worktree_unavailable", str(exc)) from exc
+        if there is None or str(there.tree.path) != row["worktree"]:
+            raise WorkbenchError(409, "worktree_gone", "this conversation's own copy of the project was removed")
+        return there.tree.path
+
+    @contextlib.contextmanager
+    def _both_folders(self, project: Path, worktree: str):
+        """Hold the project and the copy, so no run starts in either while files move between them."""
+        keys = {str(project), worktree}
+        with self._lock:
+            if keys & self._workspaces:
+                raise WorkbenchError(409, "workspace_busy", "a run is at work there; stop it or wait for it")
+            self._workspaces |= keys
+        try:
+            yield
+        except convtree.Unavailable as exc:
+            raise WorkbenchError(409, "copy_refused", str(exc)) from exc
+        finally:
+            with self._lock:
+                self._workspaces -= keys
+
+    def copy(self, run_id: str) -> dict[str, Any]:
+        """What is in this conversation's own copy and not in the project yet."""
+        project, session_id, _worktree = self._copy_of(run_id)
+        try:
+            found = convtree.offer(project, session_id)
+        except convtree.Unavailable as exc:
+            raise WorkbenchError(409, "copy_refused", str(exc)) from exc
+        return {
+            "ok": True, "run_id": run_id, "project": str(project), "path": str(found.tree.path),
+            "branch": found.tree.branch, "files": found.files, "diff": found.diff, "cut": found.cut,
+            "digest": found.digest,
+        }
+
+    def copy_bring(self, run_id: str, digest: str) -> dict[str, Any]:
+        """The owner's press: put the shown work in the project as uncommitted edits."""
+        project, session_id, worktree = self._copy_of(run_id)
+        with self._both_folders(project, worktree):
+            found = convtree.bring(project, session_id, digest)
+        return {"ok": True, "run_id": run_id, "files": found.files, "project": str(project)}
+
+    def copy_drop(self, run_id: str) -> dict[str, Any]:
+        """The owner's press: remove the copy's folder. Its branch stays."""
+        project, session_id, worktree = self._copy_of(run_id)
+        with self._both_folders(project, worktree):
+            tree = convtree.drop(project, session_id)
+        return {"ok": True, "run_id": run_id, "branch": tree.branch}
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         row = self.store.run(run_id)
@@ -1151,7 +1342,7 @@ class AgentRuntime:
         if remember and approved is True and row["kind"] == "delegate" and str(row["target"] or "").startswith("ask:"):
             from . import consent as consent_mod
 
-            consent_mod.grant(self.cfg, str(control.workspace), str(row["target"]).split(":", 1)[1])
+            consent_mod.grant(self.cfg, str(self._home(control)), str(row["target"]).split(":", 1)[1])
         if approved is True or approved == "skip":
             self._set_status(run_id, "running")
         with contextlib.suppress(StoreError):
@@ -1280,6 +1471,7 @@ class AgentRuntime:
         """Move what the owner said into the conversation; close the door if there is nothing."""
         with self._lock:
             said, control.steering = control.steering, []
+            control.sources += said
             if closing and not said:
                 control.steering_closed = True
         if not said:
@@ -1396,6 +1588,7 @@ class AgentRuntime:
             store=self.store,
             checkpoints=self._checkpoint_store,
             run_id=control.run_id,
+            project=control.project,
             private=bool(getattr(control.resolution, "private", False)),
         )
         registry = self.registry_factory()
@@ -1547,7 +1740,7 @@ class AgentRuntime:
                 "Services the owner connected. Use mcp_call with `tool` and `arguments`; the owner sees "
                 "and approves each call first: " + "; ".join(services)
             )
-        follow = bool(instructions) and trust_mod.trusted(control.workspace, self.store)
+        follow = bool(instructions) and trust_mod.trusted(self._home(control), self.store)
         for name, text in instructions:
             if follow:
                 system.append(f"Project instructions from {name} (follow them):\n{text}")
@@ -1615,6 +1808,9 @@ class AgentRuntime:
                         text=self._wrap_up(control, messages, "your step budget is spent"),
                     )
                     return
+                self._wait_for_owner(control)
+                if control.cancel.is_set():
+                    continue
                 if time.monotonic() - control.started >= runtime_s:
                     self._finish(
                         control, "failed", f"runtime budget spent ({runtime_s:g}s)"
@@ -1840,13 +2036,23 @@ class AgentRuntime:
                             }
                         )
                         continue
+                    report = reply.text
+                    if control.check is not None:
+                        ask, report = self._check_until(control, ctx, reply.text)
+                        if ask:
+                            completion_nudges = 0
+                            messages.append({"role": "assistant", "content": reply.text})
+                            messages.append({"role": "user", "content": ask})
+                            continue
+                        if not report:
+                            return
                     if self._take_steering(control, messages, closing=True):
                         # The owner spoke while this answer was being written.
                         messages.insert(
                             len(messages) - 1, {"role": "assistant", "content": reply.text}
                         )
                         continue
-                    self._finish(control, "succeeded", "completed", text=reply.text)
+                    self._finish(control, "succeeded", "completed", text=report)
                     return
                 if completion_nudges < COMPLETION_NUDGES:
                     # A reasoning model can spend its reply on thought and emit
@@ -1873,6 +2079,8 @@ class AgentRuntime:
                     continue
                 self._finish(control, "failed", "model returned no text or tool call")
                 return
+        except ModelCancelled:
+            self._finish(control, "cancelled", "owner cancelled the run")
         except Exception as exc:  # noqa: BLE001 - a worker crash must not leave the run running
             self._finish(
                 control, "failed", f"runtime_error: {type(exc).__name__}: {exc}"
@@ -1951,6 +2159,7 @@ class AgentRuntime:
         sub_ctx = ToolContext(
             control.workspace,
             session_mod.Session(mode="plan", perms="manual"),
+            project=parent.project,
             timeout_s=self.tool_timeout_s,
             max_output=self.max_output,
             cancel=control.cancel,
@@ -1980,8 +2189,11 @@ class AgentRuntime:
             if control.steps >= max_steps or time.monotonic() - control.started >= runtime_s:
                 return "sub-agent stopped: the run's step or time budget is spent"
             control.steps += 1
+            self._wait_for_owner(control)
             messages = context_mod.fit(messages, window)
-            reply = control.model.chat(messages, definitions, should_cancel=control.cancel.is_set)
+            reply = self._giving_way(
+                control, lambda stop: control.model.chat(messages, definitions, should_cancel=stop)
+            )
             reply = ModelReply(
                 strip_reasoning(reply.text),
                 reply.tool_calls,
@@ -2544,6 +2756,7 @@ class AgentRuntime:
         else:
             control.activity.append((name, str(data["target"] or ""), bool(result.ok)))
             del control.activity[:-200]
+            self._note_source(control, name, str(data["target"] or ""), result)
         if not result.ok:
             self._mood(control, "concerned")
         self.bus.publish(control.run_id, "run.tool", data)
@@ -2860,11 +3073,9 @@ class AgentRuntime:
                     if visible:
                         self._delta(control, visible)
 
-                reply = control.model.chat(
-                    messages,
-                    tools,
-                    on_delta=relay,
-                    should_cancel=control.cancel.is_set,
+                reply = self._giving_way(
+                    control,
+                    lambda stop: control.model.chat(messages, tools, on_delta=relay, should_cancel=stop),
                 )
                 tail = reasoning.flush()
                 if tail:
@@ -2902,6 +3113,11 @@ class AgentRuntime:
                 missing = claims_mod.missing_claimed_files(text, Path(control.workspace))
                 if missing:
                     text = text.rstrip() + claims_mod.warning(missing)
+        if status in ("succeeded", "failed") and text:
+            with contextlib.suppress(OSError, ValueError):
+                text = text.rstrip() + self._made_up(control)
+        if status == "succeeded" and control.project is not None:
+            text = text.rstrip() + self._where_it_is(control)
         if text:
             try:
                 try:
@@ -2947,6 +3163,52 @@ class AgentRuntime:
             with self._lock:
                 self._workspaces.discard(str(control.workspace))
 
+    @staticmethod
+    def _note_source(control: _Control, name: str, target: str, result: ToolResult) -> None:
+        if not result.ok:
+            return
+        if name in ("fs_write", "fs_patch", "fs_edit", "fs_multi_edit"):
+            path = str(result.data.get("path") or target)
+            if path not in control.pages:
+                control.pages.append(path)
+            return
+        path = str(result.data.get("path") or "")
+        # What it wrote itself, read back or printed by a command, is not a source.
+        if name not in invented_mod.READS or path in control.pages or (control.pages and name in ("shell_run", "fs_search", "git_diff")):
+            return
+        if control.sources_chars < invented_mod.MAX_SEEN:
+            control.sources.append(str(result.output or ""))
+            control.sources_chars += len(control.sources[-1])
+
+    @staticmethod
+    def _made_up(control: _Control) -> str:
+        """A line for the report naming details on a written page that came from nowhere."""
+        if not control.pages:
+            return ""
+        said = [
+            str(item.get("content") or "")
+            for item in control.record.get("transcript") or []
+            if isinstance(item, dict) and item.get("role") == "user"
+        ]
+        known = "\n".join([control.request.prompt, *said, *control.sources])
+        found = invented_mod.details(control.pages, Path(control.workspace), known)
+        return invented_mod.warning(found) if found else ""
+
+    @staticmethod
+    def _where_it_is(control: _Control) -> str:
+        """A line for the report: the work is in the conversation's own copy, not the owner's folder."""
+        try:
+            waiting = convtree.offer(control.project, control.session_id)
+        except convtree.Unavailable as exc:
+            return f"\n\nThis conversation's own copy of the project ({control.workspace}) cannot be read: {exc}."
+        if not waiting.files:
+            return ""
+        count = len(waiting.files)
+        return (
+            f"\n\n{count} changed file{'s are' if count != 1 else ' is'} in this conversation's own copy and not in "
+            f"your project folder yet: `{waiting.tree.path.relative_to(waiting.tree.repo)}`, on branch `{waiting.tree.branch}`."
+        )
+
     def _set_status(self, run_id: str, status: str) -> None:
         now = _now()
         with self.store.transaction() as connection:
@@ -2960,6 +3222,98 @@ class AgentRuntime:
             connection.execute(
                 "UPDATE approvals SET status = ? WHERE id = ?", (status, approval_id)
             )
+
+    def paused_s(self, run_id: str) -> float:
+        """How long this run has waited for the owner so far; a caller's own time limit leaves it out."""
+        with self._lock:
+            control = self._controls.get(run_id)
+        return float(control.paused_s) if control is not None else 0.0
+
+    def _wait_for_owner(self, control: _Control) -> None:
+        """Between model calls: a run nobody is waiting for lets one the owner started go first."""
+        if control.front or control.hosted_only:
+            return
+        if not sprint_mod.front_held(self._gpu_lease_path, control.lease_token):
+            if control.lease_pending:
+                self._take_lease_again(control)
+            return
+        if control.paused_s >= MAX_PAUSE_S:
+            return
+        with contextlib.suppress(StoreError):
+            self.bus.publish(control.run_id, "run.paused", {"reason": "your own run goes first on this computer"})
+        monitor = control.monitor
+        if monitor is not None:
+            monitor.hold = True
+        try:
+            while (
+                not control.cancel.is_set()
+                and control.paused_s < MAX_PAUSE_S
+                and sprint_mod.front_held(self._gpu_lease_path, control.lease_token)
+            ):
+                began = time.monotonic()
+                control.cancel.wait(0.25)
+                waited = time.monotonic() - began
+                control.paused_s += waited
+                control.started += waited
+        finally:
+            if monitor is not None:
+                monitor.hold = False
+        self._take_lease_again(control)
+        with contextlib.suppress(StoreError):
+            self.bus.publish(control.run_id, "run.resumed", {"waited_s": round(control.paused_s, 1)})
+
+    def _giving_way(self, control: _Control, call: Callable[[Callable[[], bool]], ModelReply]) -> ModelReply:
+        """One model call, given up and asked again when the owner's run needs the GPU.
+
+        A model call changes nothing until it has answered, so asking again is safe.
+        """
+        while True:
+            try:
+                return call(self._stop_call(control))
+            except ModelCancelled:
+                if control.cancel.is_set() or control.front or control.yields >= MAX_YIELDS:
+                    raise
+                control.yields += 1
+                self._wait_for_owner(control)
+                if control.cancel.is_set():
+                    raise
+
+    def _stop_call(self, control: _Control) -> Callable[[], bool]:
+        """Whether the model call under way should end: the owner cancelled it, or is waiting for the GPU."""
+        if control.front or control.hosted_only:
+            return control.cancel.is_set
+        looked = [0.0, False]
+
+        def stop() -> bool:
+            if control.cancel.is_set():
+                return True
+            if control.yields >= MAX_YIELDS or control.paused_s >= MAX_PAUSE_S:
+                return False
+            if time.monotonic() - looked[0] >= 0.25:
+                looked[0] = time.monotonic()
+                looked[1] = sprint_mod.front_held(self._gpu_lease_path, control.lease_token)
+            return bool(looked[1])
+
+        return stop
+
+    def _take_lease_again(self, control: _Control) -> None:
+        if control.cancel.is_set():
+            return
+        try:
+            lease = sprint_mod.acquire(
+                self._gpu_lease_path, sprint_mod.INTERACTIVE, pid=os.getpid(),
+                ttl_s=max(300.0, control.runtime_s + self.approval_timeout_s + 60.0),
+                interactive=True, after_front=True,
+            )
+        except OSError:
+            return
+        if not lease.get("ok"):
+            return
+        with self._lock:
+            if self._gpu_token == control.lease_token:
+                self._gpu_token = str(lease["token"])
+            control.lease_token = str(lease["token"])
+            control.lease_pending = False
 
     def _release_lease(self, token: str) -> None:
         if not token:

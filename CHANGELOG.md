@@ -7,6 +7,13 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- A copy of the project for each conversation (`worktree_per_conversation`, off by default), with a panel that shows
+  its work and brings it into the project.
+- `faraday run --until COMMAND`, and the same in the App: keep going until a command passes.
+- Word, Excel, PDF, notebook and SQLite files are read as text, and unresolved merge conflicts are pointed out.
+- A run's report names details on a page that nobody gave it, such as prices and phone numbers.
+- Connections can be shared with Hermes Agent.
+- A run you start goes first on the GPU; background runs wait for it and then go on.
 - A live screen (`/faraday/live.html`): an animated ASCII face with three characters and colour palettes
   that follows run events, local speech in and out, optional Gemini voices (`voice.google`, off by default,
   refused for private runs) and pictures you confirm before they are attached.
@@ -37,6 +44,8 @@ All notable changes are listed here. The format follows
   you and ones Faraday can retry. The nightshift service does not write it automatically yet.
 
 ### Fixed
+- The App showed a streamed answer without what the finished report added, such as a file that was claimed and not written.
+- The App's diff ran plain git in a project; it now goes through the same protections as every other git call.
 - A write tool call with no `path`, or one aimed at a directory, now says so and points at `fs_patch`, instead of failing with a raw `IsADirectoryError` that a local model repeated unchanged.
 - A finished answer that says it wrote a file which is not in the workspace now carries a check note naming the file.
 - The validation campaign loop pauses for an hour after three sessions in a row end in under 90 seconds (a step waiting on the owner), instead of repeating the same refusal every five minutes.

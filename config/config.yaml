@@ -1067,6 +1067,9 @@ workbench:
     # read-only, or off. Plan mode is always read-only; with no usable bwrap the
     # runtime falls back to off and says so in the run's context event.
     sandbox: workspace-write
+    # true: a new conversation in a git project works in its own copy (.worktrees/conv-<id>, on
+    # a branch of its own) instead of the project folder. Uncommitted work keeps it in the folder.
+    worktree_per_conversation: false
     max_steps: 60
     # Each approved file write is snapshotted first (under ~/.faraday/rollback, kept 14 days) so a
     # run's changes can be rolled back. Set enabled: false to stop taking snapshots.

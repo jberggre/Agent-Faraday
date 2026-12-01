@@ -7,11 +7,12 @@ import threading
 from pathlib import Path
 
 import pytest
+import yaml
 
 from faraday_ops import connect_export as ce
 from faraday_ops import connectors, everywhere, market
 
-CONNECTION = ("claude", "copilot", "opencode", "gemini", "qwen", "antigravity")
+CONNECTION = ("claude", "copilot", "opencode", "gemini", "qwen", "antigravity", "hermes")
 SECTION = {name: ce.TARGETS[name].key for name in CONNECTION}
 
 
@@ -54,12 +55,13 @@ def theirs(tool, home):
     """A config the person already has, with their own entry and a setting of theirs."""
     target = path_of(tool, home)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({"theme": "dark", SECTION[tool]: {"mine": {"command": "mine"}}}, indent=2) + "\n")
+    data = {"theme": "dark", SECTION[tool]: {"mine": {"command": "mine"}}}
+    target.write_text(yaml.safe_dump(data) if tool == "hermes" else json.dumps(data, indent=2) + "\n")
     return target
 
 
 def read(path):
-    return json.loads(path.read_text())
+    return yaml.safe_load(path.read_text())  # JSON is read the same
 
 
 def levels(item):
@@ -72,7 +74,7 @@ def row(item, tool):
 
 # -- what works where ---------------------------------------------------------
 def test_a_connection_works_where_there_is_a_place_for_it(home, rows):
-    assert levels("connector:a") == {**dict.fromkeys(CONNECTION, "Works"), "hermes": "Not possible"}
+    assert levels("connector:a") == dict.fromkeys(CONNECTION, "Works")
 
 
 def test_a_skill_goes_only_to_folders_that_were_verified(home, rows):
@@ -114,7 +116,7 @@ def test_where_is_the_real_path(home, rows):
 
 
 def test_only_tools_that_were_looked_at(home, rows):
-    assert set(everywhere.TOOLS) == {*CONNECTION, "hermes"}
+    assert set(everywhere.TOOLS) == set(CONNECTION)
 
 
 @pytest.mark.parametrize("item", ["connector:nope", "skill:nope", "", "x", "connector:", "connector:../a"])
@@ -154,7 +156,7 @@ def test_undo_keeps_what_the_person_changed_meanwhile(home, rows, tool):
     everywhere.share("connector:a", [tool])
     now = read(path)
     now["theme"], now[SECTION[tool]]["new"] = "light", {"command": "new"}
-    path.write_text(json.dumps(now))
+    path.write_text(yaml.safe_dump(now) if tool == "hermes" else json.dumps(now))
     everywhere.unshare("connector:a")
     assert read(path) == {"theme": "light", SECTION[tool]: {"mine": {"command": "mine"}, "new": {"command": "new"}}}
 
@@ -500,6 +502,7 @@ ENTRY = {
     "gemini": {"command": "npx", "args": ["-y", "a@1.0.0"]},
     "qwen": {"command": "npx", "args": ["-y", "a@1.0.0"]},
     "antigravity": {"command": "npx", "args": ["-y", "a@1.0.0"]},
+    "hermes": {"command": "npx", "args": ["-y", "a@1.0.0"]},
 }
 
 

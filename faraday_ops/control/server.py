@@ -607,7 +607,8 @@ class ControlHandler(BaseHTTPRequestHandler):
         if path == "/v1/workbench/diff":
             project = (query.get("project") or [""])[0]
             file = (query.get("file") or [""])[0]
-            self._workbench_call(lambda: self.server.workbench.diff(project, file))
+            run = (query.get("run") or [""])[0]
+            self._workbench_call(lambda: self.server.workbench.diff(project, file, run))
             return
         if path == "/v1/workbench/quotas":
             self._workbench_call(self.server.workbench.quotas)
@@ -807,6 +808,13 @@ class ControlHandler(BaseHTTPRequestHandler):
                     self._json(404, {"ok": False, "error": f"unknown route {path}"})
                     return
                 self._workbench_call(lambda: self.server.workbench.rollback_preview(run_id))
+                return
+            if rest.endswith("/copy"):
+                run_id = rest[: -len("/copy")].strip("/")
+                if not run_id or "/" in run_id:
+                    self._json(404, {"ok": False, "error": f"unknown route {path}"})
+                    return
+                self._workbench_call(lambda: self.server.workbench.copy(run_id))
                 return
             if rest.endswith("/events"):
                 run_id = rest[: -len("/events")].strip("/")
@@ -1117,6 +1125,13 @@ class ControlHandler(BaseHTTPRequestHandler):
                     payload = self.server.workbench.cancel(pieces[0])
                 elif len(pieces) == 2 and pieces[1] == "rollback":
                     payload = self.server.workbench.rollback(pieces[0], force=body.get("force") is True)
+                elif len(pieces) == 3 and pieces[1:] == ["copy", "bring"]:
+                    digest = body.get("digest")
+                    payload = self.server.workbench.copy_bring(
+                        pieces[0], digest if isinstance(digest, str) else ""
+                    )
+                elif len(pieces) == 3 and pieces[1:] == ["copy", "drop"]:
+                    payload = self.server.workbench.copy_drop(pieces[0])
                 elif len(pieces) == 2 and pieces[1] == "steer":
                     payload = self.server.workbench.steer(pieces[0], body.get("text"))
                 elif len(pieces) == 3 and pieces[1] == "approvals":
@@ -1200,7 +1215,7 @@ class ControlHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _workbench_mutation(path: str) -> bool:
         if path.startswith("/v1/workbench/runs/"):
-            return path.endswith(("/cancel", "/rollback", "/steer")) or "/approvals/" in path
+            return path.endswith(("/cancel", "/rollback", "/steer", "/copy/bring", "/copy/drop")) or "/approvals/" in path
         if path.startswith("/v1/workbench/conversations/"):
             return path.endswith(("/rename", "/trash"))
         if path.startswith("/v1/workbench/automations/"):

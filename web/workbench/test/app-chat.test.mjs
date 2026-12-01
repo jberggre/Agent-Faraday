@@ -208,6 +208,7 @@ test("the build request includes the selected route", () => {
       perms: "smart",
       session_id: "session-1",
       route: "fast",
+      worktree: "ask",
     },
   );
 });

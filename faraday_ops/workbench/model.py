@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import config as config_mod
+from . import interrupt
 from .reasoning import ReasoningStreamFilter, strip_reasoning
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
@@ -361,7 +362,7 @@ class OllamaModel:
         reasoning = ReasoningStreamFilter()
         deadline = _call_deadline(self.cfg)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with interrupt.opened(request, self.timeout_s, should_cancel) as (response, _held):
                 for raw in response:
                     if should_cancel is not None and should_cancel():
                         raise ModelCancelled(
@@ -405,6 +406,8 @@ class OllamaModel:
                         break
         except ModelCancelled:
             raise
+        except interrupt.HungUp as exc:
+            raise ModelCancelled("run cancelled while the model was working") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise _transport_error(exc, "the local model") from exc
         except ValueError as exc:
@@ -558,7 +561,7 @@ class OpenAICompatModel:
         reasoning = ReasoningStreamFilter()
         try:
             deadline = _call_deadline(self.cfg)
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with interrupt.opened(request, self.timeout_s, should_cancel) as (response, _held):
                 for raw in response:
                     if should_cancel is not None and should_cancel():
                         raise ModelCancelled("run cancelled while the model was streaming")
@@ -592,6 +595,8 @@ class OpenAICompatModel:
                         fragments.extend(delta.get("tool_calls") or [])
         except ModelCancelled:
             raise
+        except interrupt.HungUp as exc:
+            raise ModelCancelled("run cancelled while the model was working") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise _transport_error(exc, "the model endpoint") from exc
         except ValueError as exc:

@@ -308,6 +308,8 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 return self._grant_session(destination)
         if not self._authorized():
+            # The body is not read, so what follows on this connection would be taken as the next request.
+            self.close_connection = True
             return self._refuse(
                 403,
                 "this workbench host is owner-only; open the URL `faraday dashboard` printed",

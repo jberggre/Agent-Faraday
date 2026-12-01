@@ -423,3 +423,20 @@ def test_the_launch_nonce_is_single_use(served) -> None:
     assert first == 302
     again, _ = _host_request(instance.port, "GET", f"/faraday/?k={instance.nonce}")
     assert again == 403
+
+
+def test_a_refused_body_is_not_read_as_the_next_request(served) -> None:
+    instance, _upstream = served
+    body = b'{"path": "/x"}'
+    conn = http.client.HTTPConnection("127.0.0.1", instance.port, timeout=5)
+    try:
+        conn.putrequest("POST", "/admin/api/faraday/workbench/projects", skip_host=True)
+        conn.putheader("Host", f"127.0.0.1:{instance.port}")
+        conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders(body)
+        response = conn.getresponse()
+        assert response.status == 403
+        response.read()
+        assert response.will_close or conn.sock is None or conn.sock.recv(1) == b""
+    finally:
+        conn.close()

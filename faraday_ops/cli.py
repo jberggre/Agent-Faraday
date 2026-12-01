@@ -2154,6 +2154,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--format", dest="run_format", choices=["text", "json", "jsonl"], default="text")
     run.add_argument("--timeout", type=float, default=1800.0)
     run.add_argument(
+        "--until", default="", metavar="COMMAND",
+        help="keep going until this command passes (run in the sandbox, six times at most), e.g. --until 'pytest -q'",
+    )
+    run.add_argument(
         "--max-steps",
         type=_max_steps_type,
         default=None,
@@ -4006,6 +4010,7 @@ def cmd_run(cfg: dict, args: argparse.Namespace) -> int:
         fmt=args.run_format,
         timeout_s=args.timeout,
         max_steps=args.max_steps,
+        until=args.until,
     )
 
 

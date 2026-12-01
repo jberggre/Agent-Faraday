@@ -11,6 +11,7 @@ const TERMINAL_STATUSES = {
   "run.failed": "failed",
   "run.cancelled": "cancelled",
 };
+const REPORT_LIMIT = 12000;
 const ROUTE_STORAGE_KEY = "faraday.workbench.route-choice.v1";
 const ROUTE_CHOICES = new Set(["auto", "deep", "fast", "private"]);
 const ROUTE_OPTIONS = [
@@ -94,7 +95,7 @@ export function saveRouteChoice(projectPath, choice, storage) {
   }
 }
 
-export function buildRunRequest({ prompt, workspace, sessionId, route } = {}) {
+export function buildRunRequest({ prompt, workspace, sessionId, route, worktree, until } = {}) {
   return {
     prompt: String(prompt || ""),
     workspace: String(workspace || ""),
@@ -103,6 +104,8 @@ export function buildRunRequest({ prompt, workspace, sessionId, route } = {}) {
     perms: "smart",
     session_id: String(sessionId || ""),
     route: ROUTE_CHOICES.has(route) ? route : "auto",
+    worktree: ["commit", "off"].includes(worktree) ? worktree : "ask",
+    ...(String(until || "").trim() ? { until: String(until).trim() } : {}),
   };
 }
 
@@ -173,6 +176,8 @@ export function applyRunEvent(turns, event) {
     }
     if (typeof data.private === "boolean") routed.private = data.private;
     else if (typeof routed.private !== "boolean") routed.private = false;
+    const worktree = String(data.worktree || "");
+    const notices = data.worktree_note ? [String(data.worktree_note)] : [];
     if (index >= 0) {
       next[index] = {
         ...next[index],
@@ -180,6 +185,8 @@ export function applyRunEvent(turns, event) {
         status: "running",
         sessionId: String(next[index].sessionId || "") || String(data.session_id || ""),
         routed,
+        worktree,
+        notices,
       };
       return next;
     }
@@ -196,6 +203,8 @@ export function applyRunEvent(turns, event) {
         approvals: [],
         sessionId: String(data.session_id || ""),
         routed,
+        worktree,
+        notices,
       },
     ];
   }
@@ -239,6 +248,16 @@ export function applyRunEvent(turns, event) {
     return next;
   }
 
+  if (kind === "run.check") {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    if (index < 0) return current;
+    next[index].steps.push({ tool: "check", target: String(data.command || ""), ok: data.ok === true });
+    // What comes next is another try, not more of the same answer.
+    next[index].text = "";
+    return next;
+  }
+
   if (kind === "run.approval") {
     const next = cloneTurns(current);
     const index = targetIndex(next, runId);
@@ -269,7 +288,11 @@ export function applyRunEvent(turns, event) {
     if (index < 0) return current;
     next[index].status = TERMINAL_STATUSES[kind];
     if (data.reason !== undefined) next[index].reason = String(data.reason || "");
-    if (data.text && !String(next[index].text || "")) next[index].text = String(data.text);
+    // The finished report can say more than what was streamed, such as a file it claimed and did not write.
+    // It is cut at REPORT_LIMIT, so a longer streamed answer is kept.
+    const report = String(data.text || "");
+    const streamed = String(next[index].text || "");
+    if (report && (!streamed || report.length < REPORT_LIMIT || streamed.length < report.length)) next[index].text = report;
     if (data.session_id && !next[index].sessionId) next[index].sessionId = String(data.session_id);
     return next;
   }
@@ -297,6 +320,8 @@ function stepLabel(step) {
   const target = String(step?.target || "");
   if (FILE_TOOLS.has(tool)) return target ? `Changed ${target}` : "Changed a file";
   if (READ_TOOLS.has(tool) || tool === "fs_read_file") return "Read a file";
+  if (tool === "check") return `Checked: ${target} ${step?.ok === true ? "passed" : "did not pass"}`;
+  if (tool === "git_commit") return "Made a commit";
   if (SHELL_TOOLS.has(tool)) return "Ran a command";
   if (tool === "web_fetch" || tool === "web_search") return "Looked something up";
   return "Took an action";
@@ -316,6 +341,7 @@ function approvalText(approval) {
   const tool = String(approval?.tool || "");
   const kind = String(approval?.kind || "");
   const target = String(approval?.target || "");
+  if (tool === "git_commit") return target ? `Faraday wants to commit ${target}` : "Faraday wants to make a commit";
   if (FILE_TOOLS.has(tool) || kind === "write") {
     return target ? `Faraday wants to change ${target}` : "Faraday wants to change a file";
   }
@@ -473,6 +499,8 @@ function renderTurn(turn) {
     .join("");
   const notes = (Array.isArray(value.notes) ? value.notes : [])
     .map((text) => `<p class="fa-app-turn-said">You added: ${escapeHtml(String(text))}</p>`).join("");
+  const notices = (Array.isArray(value.notices) ? value.notices : [])
+    .map((text) => `<p class="fa-app-turn-note">${escapeHtml(String(text))}</p>`).join("");
   const minutes = Number(asObject(value.extend).minutes);
   const extend = status === "failed" && Number.isFinite(minutes) && minutes > 0
     ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-extend" data-run-id="${escapeAttr(value.runId || value.id || "")}">Add ${escapeHtml(String(Math.round(minutes)))} minutes and try again</button></div>`
@@ -483,7 +511,7 @@ function renderTurn(turn) {
     : "";
   return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}" data-run-id="${escapeAttr(value.runId || value.id || "")}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
-    ${notes}${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}
+    ${notes}${notices}${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}
   </article>`;
 }
 
@@ -506,6 +534,8 @@ export function renderBuildPanel({
   contextPickerQuery = "",
   contextPickerSelected = 0,
   contextMention = false,
+  until = "",
+  untilOpen = false,
 } = {}) {
   const name = String(project?.name || project?.path || "this project");
   const selectedRoute = project?.private === true
@@ -601,6 +631,11 @@ export function renderBuildPanel({
         ${contextEntry}
         ${contextPicker}
       </div>
+      ${busy ? "" : `<details class="fa-app-advanced fa-app-until"${untilOpen || until ? " open" : ""}>
+        <summary>Keep going until a check passes</summary>
+        <label class="fw-sr-only" for="build-until">Command that must pass</label>
+        <input id="build-until" name="until" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="A command, for example: pytest -q" value="${escapeAttr(until)}">
+      </details>`}
       <div class="fa-app-composer-row">
         <label class="fw-sr-only" for="build-route">How Faraday should answer</label>
         <select id="build-route" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>
@@ -752,6 +787,7 @@ export function turnFromRun(runPayload) {
     const turn = turns[index];
     if (!turn.prompt && run.prompt) turn.prompt = String(run.prompt);
     if (!turn.sessionId && run.session_id) turn.sessionId = String(run.session_id);
+    turn.worktree = String(run.worktree || turn.worktree || "");
     const hasTerminal = events.some((event) => TERMINAL_STATUSES[String(asObject(event).kind || "")]);
     if (!hasTerminal) turn.status = runStatusToTurnStatus(run.status);
     if (run.reason && !turn.reason) turn.reason = String(run.reason);

@@ -59,7 +59,7 @@ _TOOL_ROWS = (
     _tool("gemini", "Gemini", "gemini", "gemini"),
     _tool("qwen", "Qwen", "qwen", "qwen"),
     _tool("antigravity", "Antigravity", "agy", "antigravity"),
-    _tool("hermes", "Hermes", "hermes", None),
+    _tool("hermes", "Hermes", "hermes", "hermes"),
 )
 TOOLS = {tool.id: tool for tool in _TOOL_ROWS}
 TOOLS_BY_ID = TOOLS
@@ -391,7 +391,7 @@ def _share_one(
         old_entry = previous_record["entry"] if previous_record else None
         try:
             text, _mode = ce._read(path, tool.id)
-            section = ce._section(ce.TARGETS[tool.connection], ce._parse(text or "", tool.id))
+            section = ce._section(ce.TARGETS[tool.connection], ce.TARGETS[tool.connection].parse(text or ""))
         except (ce.ExportError, OSError) as exc:
             return {"tool": tool.id, "state": "failed", "reason": str(exc)}
         current = section.get(key)
@@ -510,7 +510,7 @@ def _unshare_one(
     if text is None:
         return {"tool": tool.id, "state": "missing"}
     try:
-        data = ce._parse(text, tool.id)
+        data = ce.TARGETS[tool.connection].parse(text)
         section = ce._section(ce.TARGETS[tool.connection], data)
     except ce.ExportError as exc:
         return {"tool": tool.id, "state": "failed", "reason": str(exc)}

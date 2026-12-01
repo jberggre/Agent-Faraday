@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import yamlsection
 from .workbench.mcp import McpError, McpManager
 
 PREFIX = "faraday-"
@@ -167,6 +168,7 @@ class Target:
     # Checked only once the owner has connected it: a tool that is merely
     # installed has a config file too, and that is not drift.
     opt_in: bool = False
+    yaml: bool = False
 
     def path(self, home: Path, repo: Path) -> Path:
         return self._path(home, repo)
@@ -175,8 +177,28 @@ class Target:
         return self._entry(server)
 
     def read_managed(self, existing: str) -> set[str]:
-        section = _section(self, _parse(existing, self.name))
-        return {k for k in section if k.startswith(PREFIX) and not k.startswith(ADDON_PREFIX)}
+        section = _section(self, self.parse(existing))
+        return {k for k in section if str(k).startswith(PREFIX) and not k.startswith(ADDON_PREFIX)}
+
+    def parse(self, text: str) -> dict[str, Any]:
+        if not self.yaml:
+            return _parse(text, self.name)
+        try:
+            return yamlsection.load(text)
+        except yamlsection.YamlSectionError as exc:
+            raise ExportError(f"{self.name}: existing config is {exc}") from exc
+
+    def write(self, existing: str, data: dict[str, Any], section: dict[str, Any]) -> str:
+        """The whole file with its section replaced. A YAML file keeps every line it can."""
+        if not self.yaml:
+            new = dict(data)
+            if section or self.key in data:
+                new[self.key] = section
+            return json.dumps(new, indent=2, ensure_ascii=False) + "\n"
+        try:
+            return yamlsection.change(existing, self.key, section)
+        except yamlsection.YamlSectionError as exc:
+            raise ExportError(f"{self.name}: {exc}") from exc
 
     def render(self, existing: str, servers: list[ShareServer]) -> str:
         return _plan(self, existing, servers)[0]
@@ -225,6 +247,15 @@ TARGETS: dict[str, Target] = {
         _url_keyed("serverUrl"),
         opt_in=True,
     ),
+    # Nous Research's Hermes Agent: YAML with the owner's comments, so only Faraday's lines change.
+    "hermes": Target(
+        "hermes",
+        "mcp_servers",
+        lambda home, repo: home / ".hermes" / "config.yaml",
+        _url_keyed("url"),
+        opt_in=True,
+        yaml=True,
+    ),
 }
 
 
@@ -242,16 +273,16 @@ def _parse(text: str, label: str) -> dict[str, Any]:
 
 
 def _section(target: Target, data: dict[str, Any]) -> dict[str, Any]:
-    section = data.get(target.key, {})
+    section = data.get(target.key) or {} if target.yaml else data.get(target.key, {})
     if not isinstance(section, dict):
-        raise ExportError(f"{target.name}: {target.key!r} is not a JSON object")
+        raise ExportError(f"{target.name}: {target.key!r} is not a {'mapping' if target.yaml else 'JSON object'}")
     return section
 
 
 def _plan(
     target: Target, existing: str, servers: list[ShareServer]
 ) -> tuple[str, list[str], list[str], list[dict[str, str]]]:
-    data = _parse(existing, target.name)
+    data = target.parse(existing)
     section = _section(target, data)
     desired: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, str]] = []
@@ -266,7 +297,7 @@ def _plan(
             skipped.append({"id": s.id, "reason": "no command or url"})
         else:
             desired[PREFIX + s.id] = target.entry(s)
-    managed = {k for k in section if k.startswith(PREFIX) and not k.startswith(ADDON_PREFIX)}
+    managed = {k for k in section if str(k).startswith(PREFIX) and not k.startswith(ADDON_PREFIX)}
     removed = sorted(managed - desired.keys())
     added = [k for k in desired if k not in section]
     new_section = {k: v for k, v in section.items() if k not in removed}
@@ -274,12 +305,8 @@ def _plan(
         new_section[key] = entry
     if new_section == section:
         return existing, [], [], skipped
-    new_data = dict(data)
-    if new_section or target.key in data:
-        new_data[target.key] = new_section
-    text = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"
     return (
-        text,
+        target.write(existing, data, new_section),
         [k.removeprefix(PREFIX) for k in added],
         [k.removeprefix(PREFIX) for k in removed],
         skipped,
@@ -389,7 +416,7 @@ def change(
             "reason": f"{target.name}: folder of {path} does not exist",
         }
     try:
-        data = _parse(existing or "", target.name)
+        data = target.parse(existing or "")
         section = _section(target, data)
     except ExportError as exc:
         return {**result, "state": "refused", "reason": str(exc)}
@@ -418,10 +445,10 @@ def change(
         new_section[key] = entry
     if new_section == section:
         return result
-    new_data = dict(data)
-    if new_section or target.key in data:
-        new_data[target.key] = new_section
-    text = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"
+    try:
+        text = target.write(existing or "", data, new_section)
+    except ExportError as exc:
+        return {**result, "state": "refused", "reason": str(exc)}
     if existing is not None and text == existing:
         return result
     try:

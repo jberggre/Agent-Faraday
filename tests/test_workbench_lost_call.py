@@ -6,6 +6,7 @@ times out of five. Without the nested-list tool the first try worked.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 
@@ -39,7 +40,11 @@ def server(monkeypatch):
         sent.append(json.loads(request.data))
         return io.BytesIO(answers.pop(0))
 
-    monkeypatch.setattr(model_mod.urllib.request, "urlopen", urlopen)
+    @contextlib.contextmanager
+    def opened(request, timeout, should_cancel):
+        yield urlopen(request, timeout), model_mod.interrupt.Held()
+
+    monkeypatch.setattr(model_mod.interrupt, "opened", opened)
     return sent, answers
 
 

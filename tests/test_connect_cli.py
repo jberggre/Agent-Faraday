@@ -46,6 +46,7 @@ def test_no_flags_lists_servers_and_states(capsys):
         "gemini": "missing",
         "qwen": "missing",
         "antigravity": "missing",
+        "hermes": "missing",
         "codex": "unverified",
     }
 

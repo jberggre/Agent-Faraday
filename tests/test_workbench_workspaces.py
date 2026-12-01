@@ -90,7 +90,7 @@ class FakeRuntime:
     def __init__(self) -> None:
         self.requests = []
 
-    def start(self, request):
+    def start(self, request, *, own_tree=False):
         self.requests.append(request)
         return {
             "ok": True,

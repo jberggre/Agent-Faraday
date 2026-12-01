@@ -1,5 +1,6 @@
 import { WorkbenchApi } from "./api.js";
 import { revertTurnFlow } from "./components/revert.js";
+import { bringCopy, dropCopy, openCopy } from "./components/copy.js";
 import { AddonsView } from "./views/addons.js";
 import { LessonsView } from "./views/lessons.js";
 import { ServicesView } from "./views/services.js";
@@ -26,6 +27,7 @@ const BUILD_EVENT_KINDS = [
   "run.model_fallback",
   "run.delta",
   "run.tool",
+  "run.check",
   "run.approval",
   "run.steer",
   "run.done",
@@ -84,6 +86,10 @@ const state = {
   findNote: "",
   pendingFocusNewProject: false,
   activeDiff: null,
+  activeCopy: null,
+  untilByProject: {},
+  untilOpen: false,
+  treeChoice: null,
   attachedImagesByProject: {},
   contextItemsByProject: {},
   contextPickerFilesByProject: {},
@@ -153,6 +159,8 @@ function render() {
   if (previousAddonsAdvanced) {
     state.addonsAdvancedOpen = Boolean(previousAddonsAdvanced.open);
   }
+  const previousUntil = root.querySelector(".fa-app-until");
+  if (previousUntil) state.untilOpen = Boolean(previousUntil.open);
   const savedFocus = captureFocus();
   root.innerHTML = renderShell(shellProps({
     ...state,
@@ -267,6 +275,15 @@ async function revertTurn(runId) {
   const turn = Object.values(state.turnsByProject).flat().find((item) => item && (item.runId === runId || item.id === runId));
   if (turn && outcome.reverted) turn.reverted = true;
   if (outcome.message) state.errors.chat = outcome.message;
+  render();
+}
+
+// One step of the panel for a conversation's own copy; another project's answer never replaces this one's.
+async function copyStep(step, details) {
+  const project = String(state.route.project || "");
+  const next = await step({ api, confirm: globalThis.confirm?.bind(globalThis), describe: requestError, ...details });
+  if (project !== String(state.route.project || "")) return;
+  state.activeCopy = next ? { ...next, project } : null;
   render();
 }
 
@@ -822,7 +839,7 @@ function selectProjectFile(file) {
   closeProjectFilePicker();
 }
 
-async function sendBuildMessage() {
+async function sendBuildMessage(worktree = "") {
   const path = String(state.route.project || "");
   const draft = currentDraft(path).trim();
   const attachments = state.attachedImagesByProject[path] || [];
@@ -850,6 +867,8 @@ async function sendBuildMessage() {
   setDraft("", path);
   state.chatBusy = true;
   state.errors.chat = "";
+  state.treeChoice = null;
+  state.activeCopy = null;
   render();
   try {
     const payload = await api.post(
@@ -859,12 +878,17 @@ async function sendBuildMessage() {
         workspace: path,
         sessionId: previousSession,
         route: selectedRoute(path),
+        worktree,
+        until: state.untilByProject[path] || "",
       }),
+      { timeoutMs: 150000 }, // a first turn may check out its own copy of a large project
     );
     const runId = String(payload.run_id || "");
     if (!runId) throw new Error("Faraday could not start the work.");
     state.attachedImagesByProject[path] = [];
     state.contextItemsByProject[path] = [];
+    state.untilByProject[path] = ""; // one message's check is not the next one's
+    state.untilOpen = false;
     state.turnsByProject[path] = [
       ...turns,
       {
@@ -892,7 +916,8 @@ async function sendBuildMessage() {
   } catch (error) {
     state.chatBusy = false;
     setDraft(draft, path);
-    state.errors.chat = friendlyRunError(error);
+    if (error?.code === "worktree_choice") state.treeChoice = { project: path, message: requestError(error) };
+    else state.errors.chat = friendlyRunError(error);
     render();
   }
 }
@@ -1099,6 +1124,9 @@ root?.addEventListener("input", (event) => {
   if (input?.name === "name" && input.form?.dataset.action === "create-project") {
     state.newName = input.value;
   }
+  if (input?.name === "until" && input.form?.dataset.action === "build-send") {
+    state.untilByProject[String(state.route.project || "")] = input.value;
+  }
   if (input?.name === "prompt" && input.form?.dataset.action === "build-send") {
     setDraft(input.value);
     const path = String(state.route.project || "");
@@ -1292,7 +1320,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.dashSection) {
     state.dashboardSection = target.dataset.dashSection;
@@ -1380,7 +1408,8 @@ root?.addEventListener("click", (event) => {
     const project = String(state.route.project || "");
     const file = target.dataset.file || "";
     if (!project || !file) return;
-    void api.get("/workbench/diff", { project, file })
+    const run = [...(state.turnsByProject[project] || [])].reverse().find((item) => item?.worktree)?.runId || "";
+    void api.get("/workbench/diff", { project, file, run })
       .then((payload) => {
         state.activeDiff = { file: String(payload.file || file), diff: String(payload.diff || "") };
         render();
@@ -1438,6 +1467,34 @@ root?.addEventListener("click", (event) => {
     render();
     const composer = root.querySelector("#build-prompt");
     composer?.focus();
+    return;
+  }
+  if (target.dataset.action === "copy-open") {
+    const runId = target.dataset.runId || "";
+    state.activeCopy = { runId, project: String(state.route.project || ""), files: [], busy: true, message: "Looking…" };
+    render();
+    void copyStep(openCopy, { runId });
+    return;
+  }
+  if (target.dataset.action === "copy-bring" || target.dataset.action === "copy-drop") {
+    if (!state.activeCopy || state.activeCopy.busy || state.activeCopy.runId !== target.dataset.runId) return;
+    const copy = state.activeCopy;
+    state.activeCopy = { ...copy, busy: true };
+    render();
+    void copyStep(target.dataset.action === "copy-bring" ? bringCopy : dropCopy, { copy });
+    return;
+  }
+  if (target.dataset.action === "copy-close") {
+    state.activeCopy = null;
+    render();
+    return;
+  }
+  if (target.dataset.action === "tree-choice") {
+    const choice = target.dataset.choice || "";
+    const waiting = state.treeChoice;
+    state.treeChoice = null;
+    if (choice && waiting?.project === String(state.route.project || "")) void sendBuildMessage(choice);
+    else render();
     return;
   }
   if (target.dataset.action === "revert-turn") {
