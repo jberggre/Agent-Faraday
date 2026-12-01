@@ -1,5 +1,6 @@
 import { WorkbenchApi } from "./api.js";
 import { revertTurnFlow } from "./components/revert.js";
+import { openReview } from "./components/review.js";
 import { bringCopy, dropCopy, openCopy } from "./components/copy.js";
 import { AddonsView } from "./views/addons.js";
 import { LessonsView } from "./views/lessons.js";
@@ -87,6 +88,7 @@ const state = {
   pendingFocusNewProject: false,
   activeDiff: null,
   activeCopy: null,
+  activeReview: null,
   untilByProject: {},
   untilOpen: false,
   treeChoice: null,
@@ -275,6 +277,17 @@ async function revertTurn(runId) {
   const turn = Object.values(state.turnsByProject).flat().find((item) => item && (item.runId === runId || item.id === runId));
   if (turn && outcome.reverted) turn.reverted = true;
   if (outcome.message) state.errors.chat = outcome.message;
+  render();
+}
+
+async function showReview(runId) {
+  const project = String(state.route.project || "");
+  state.activeReview = { runId, project, message: "Looking…" };
+  render();
+  const found = await openReview({ api, runId, describe: requestError });
+  // A later press, another project or Close wins over a slower answer.
+  if (state.activeReview?.runId !== runId || state.activeReview?.project !== project) return;
+  state.activeReview = { ...found, project };
   render();
 }
 
@@ -1320,7 +1333,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.dashSection) {
     state.dashboardSection = target.dataset.dashSection;
@@ -1467,6 +1480,16 @@ root?.addEventListener("click", (event) => {
     render();
     const composer = root.querySelector("#build-prompt");
     composer?.focus();
+    return;
+  }
+  if (target.dataset.action === "review-open") {
+    state.sideTab = "changes"; // the panel is there
+    void showReview(target.dataset.runId || "");
+    return;
+  }
+  if (target.dataset.action === "review-close") {
+    state.activeReview = null;
+    render();
     return;
   }
   if (target.dataset.action === "copy-open") {

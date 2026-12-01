@@ -13,6 +13,8 @@ All notable changes are listed here. The format follows
 - Word, Excel, PDF, notebook and SQLite files are read as text, and unresolved merge conflicts are pointed out.
 - A run's report names details on a page that nobody gave it, such as prices and phone numbers.
 - Connections can be shared with Hermes Agent.
+- Rules for certain files, Faraday's own and those written for Claude Code, Cursor and Copilot, in trusted folders.
+- `faraday review`, and *What happened* in the App: what a run did, from its own record.
 - A run you start goes first on the GPU; background runs wait for it and then go on.
 - A live screen (`/faraday/live.html`): an animated ASCII face with three characters and colour palettes
   that follows run events, local speech in and out, optional Gemini voices (`voice.google`, off by default,

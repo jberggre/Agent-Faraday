@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -473,6 +474,7 @@ def test_all_mutating_tools_wait_for_approval(tmp_path: Path) -> None:
                 ),
                 ModelReply(text="done"),
             ],
+            mcp=SimpleNamespace(knows=lambda _n: True, call_by_tool=lambda *_a, **_k: {"success": True, "result": {}}),
         )
         if name == "fs_patch":
             (workspace / "patch.txt").write_text("before\n", encoding="utf-8")

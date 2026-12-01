@@ -708,6 +708,19 @@ def cmd_gpu(cfg: dict, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review(cfg: dict, args: argparse.Namespace) -> int:
+    """What a run did, from its own record. Reads only."""
+    from . import paths as paths_mod
+    from .workbench import review as review_mod
+
+    found = review_mod.load(Path(paths_mod.workbench_db()), args.run_id or "")
+    if found is None:
+        print(f"[faraday] review: {'no run called ' + args.run_id if args.run_id else 'there are no runs yet'}", file=sys.stderr)
+        return 1
+    print(json.dumps(found, indent=2) if args.json else review_mod.text(found))
+    return 0
+
+
 def cmd_rollback(cfg: dict, args: argparse.Namespace) -> int:
     """List checkpointed runs, or undo one run's approved writes in a workspace."""
     from . import paths as paths_mod
@@ -1548,6 +1561,9 @@ def build_parser() -> argparse.ArgumentParser:
     gpu.add_argument("minutes", nargs="?", type=float, default=None, help="minutes to add (extend; default: the configured step)")
     gpu.add_argument("--yes", action="store_true", help="confirm a reset")
 
+    reviewing = sub.add_parser("review", help="what a run did, what changed and what went wrong")
+    reviewing.add_argument("run_id", nargs="?", default="", help="the run (default: the latest)")
+    reviewing.add_argument("--json", action="store_true")
     rollback = sub.add_parser(
         "rollback", help="list snapshot runs or undo a run's file writes"
     )
@@ -4663,6 +4679,7 @@ _COMMANDS = {
     "memory": cmd_memory,
     "connect": cmd_connect,
     "gpu": cmd_gpu,
+    "review": cmd_review,
     "rollback": cmd_rollback,
     "learn": cmd_learn,
     "offload": cmd_offload,

@@ -407,6 +407,9 @@ class WorkbenchService:
     def rollback(self, run_id: str, force: bool = False) -> dict[str, Any]:
         return self.runtime.rollback(run_id, force=force)
 
+    def review(self, run_id: str) -> dict[str, Any]:
+        return self.runtime.review(run_id)
+
     def copy(self, run_id: str) -> dict[str, Any]:
         return self.runtime.copy(run_id)
 

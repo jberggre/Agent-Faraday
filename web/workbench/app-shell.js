@@ -1,4 +1,5 @@
 import { renderCopyButton, renderCopyPanel, renderDiffLines, renderTreeChoice } from "./components/copy.js";
+import { renderReviewPanel } from "./components/review.js";
 import { escapeAttr, escapeHtml } from "./ui.js";
 import { collectChangedFiles, renderBuildPanel } from "./app-chat.js";
 import { renderMarket } from "./views/market.js";
@@ -42,6 +43,7 @@ export function shellProps(state = {}) {
     ...state,
     turns: state.turnsByProject?.[project] || [],
     activeCopy: state.activeCopy?.project === project ? state.activeCopy : null,
+    activeReview: state.activeReview?.project === project ? state.activeReview : null,
     treeChoice: state.treeChoice?.project === project ? state.treeChoice : null,
     attachedImages: state.attachedImagesByProject?.[project] || [],
     contextItems: state.contextItemsByProject?.[project] || [],
@@ -257,6 +259,7 @@ export function renderShell({
   quotas = null,
   activeDiff = null,
   activeCopy = null,
+  activeReview = null,
   until = "",
   untilOpen = false,
   treeChoice = null,
@@ -431,7 +434,7 @@ export function renderShell({
             <button type="button" role="tab" class="fa-app-side-tab${sideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${sideTab === "changes"}">Changes</button>
             <button type="button" role="tab" class="fa-app-side-tab${sideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${sideTab === "preview"}">Preview</button>
           </div>
-          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : `${changeList}${diffPanel}${copyPanel}`}
+          ${sideTab === "preview" ? renderPreview(preview, Boolean(projectPath)) : `${changeList}${diffPanel}${copyPanel}${renderReviewPanel(activeReview)}`}
         </aside>
       </div>`;
   return `<div class="fa-app-shell">

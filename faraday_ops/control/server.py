@@ -809,6 +809,13 @@ class ControlHandler(BaseHTTPRequestHandler):
                     return
                 self._workbench_call(lambda: self.server.workbench.rollback_preview(run_id))
                 return
+            if rest.endswith("/review"):
+                run_id = rest[: -len("/review")].strip("/")
+                if not run_id or "/" in run_id:
+                    self._json(404, {"ok": False, "error": f"unknown route {path}"})
+                    return
+                self._workbench_call(lambda: self.server.workbench.review(run_id))
+                return
             if rest.endswith("/copy"):
                 run_id = rest[: -len("/copy")].strip("/")
                 if not run_id or "/" in run_id:

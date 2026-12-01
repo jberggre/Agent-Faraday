@@ -414,6 +414,25 @@ class McpManager:
             404, "mcp_unknown_tool", f"unknown registered MCP tool {requested!r}"
         )
 
+    def knows(self, name: str) -> bool:
+        """Could `call_by_tool` find this name? No connector of the owner's is started to find out."""
+        requested = _text(name)
+        if not requested:
+            return False
+        servers = list(self._load().values())
+        if any(requested.startswith(server.prefix or f"{server.id}.") for server in servers):
+            return True
+        for server in servers:
+            if server.connector:
+                continue
+            try:
+                records = self.tools(server.id)["tools"]
+            except McpError:
+                continue
+            if any(requested in (record["name"], record["remote"]) for record in records):
+                return True
+        return False
+
     # -- internals ---------------------------------------------------------
     def _load(self) -> dict[str, McpServer]:
         servers = dict(self._load_registry())

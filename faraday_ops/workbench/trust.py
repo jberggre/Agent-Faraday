@@ -16,6 +16,7 @@ from typing import Any
 
 from .. import paths
 from . import context as context_mod
+from . import rules as rules_mod
 
 
 def _file() -> Path:
@@ -99,6 +100,7 @@ def trusted(folder: str | os.PathLike[str], store: Any = None) -> bool:
 def describe(folder: str | os.PathLike[str], store: Any = None) -> dict[str, Any]:
     """What the owner is asked about: the files, their text, and a digest of exactly that."""
     loaded = context_mod.load_instructions(Path(folder))
+    loaded += [(rule.name, rule.text) for rule in rules_mod.load(Path(folder))]
     files = [{"name": name, "text": text} for name, text in loaded]
     whole = json.dumps(loaded)
     return {

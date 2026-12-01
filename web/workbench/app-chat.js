@@ -1,3 +1,4 @@
+import { renderReviewButton } from "./components/review.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { WorkbenchApi } from "./api.js";
 import { renderMarkdown } from "./components/markdown.js";
@@ -509,9 +510,11 @@ function renderTurn(turn) {
   const revert = ["done", "failed", "cancelled"].includes(status) && changed.length && !value.reverted
     ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-secondary" data-action="revert-turn" data-run-id="${escapeAttr(value.runId || value.id || "")}">Revert this turn (${escapeHtml(String(changed.length))} file${changed.length === 1 ? "" : "s"})</button></div>`
     : "";
+  const review = ["done", "failed", "cancelled"].includes(status)
+    ? `<div class="fa-app-approval-actions">${renderReviewButton(String(value.runId || value.id || ""))}</div>` : "";
   return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}" data-run-id="${escapeAttr(value.runId || value.id || "")}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
-    ${notes}${notices}${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}
+    ${notes}${notices}${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}${review}
   </article>`;
 }
 

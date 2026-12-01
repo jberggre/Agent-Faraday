@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from collections.abc import Iterable
@@ -45,6 +45,9 @@ from . import context as context_mod
 from . import convtree
 from . import failure as failure_mod
 from . import invented as invented_mod
+from . import promises
+from . import review as review_mod
+from . import rules as rules_mod
 from . import sandbox as sandbox_mod
 from . import trust as trust_mod
 from . import until as until_mod
@@ -60,7 +63,7 @@ from .model import (
     effective_spec,
 )
 from .store import StoreError, WorkbenchStore, _now
-from .tools import ToolContext, ToolPreview, ToolRegistry, ToolResult, vision_enabled
+from .tools import ToolContext, ToolError, ToolPreview, ToolRegistry, ToolResult, vision_enabled
 
 COMPLETION_NUDGES = 3
 
@@ -358,6 +361,8 @@ class _Control:
     sources: list[str] = field(default_factory=list)
     sources_chars: int = 0
     pages: list[str] = field(default_factory=list)
+    # Rules for certain files, in a folder the owner trusts; each is given with the first file it is for.
+    rules: Any = None
     # What decides that the run is done, when the owner asked for one.
     check: Any = None
     # Set when `workspace` is this conversation's worktree of it.
@@ -1212,6 +1217,11 @@ class AgentRuntime:
         self.folder_of(run_id, Path(str(row["workspace"])))
         return row, self._checkpoint_store
 
+    def review(self, run_id: str) -> dict[str, Any]:
+        """What this run did and what went wrong, from its own record."""
+        payload = self.inspect(run_id)
+        return review_mod.review(payload["run"], self.bus.since(run_id, 0), payload["approvals"])
+
     def _copy_of(self, run_id: str) -> tuple[Path, str, str]:
         row = self.store.run(run_id)
         if row is None:
@@ -1635,6 +1645,8 @@ class AgentRuntime:
         tool_definitions = registry.tool_definitions(
             self.cfg, private=private, screen_available=screen_available
         )
+        if self.mcp is None:
+            tool_definitions = [d for d in tool_definitions if d["function"]["name"] != "mcp_call"]
         tool_names = {
             str((d.get("function") or {}).get("name") or "") for d in tool_definitions
         }
@@ -1740,7 +1752,9 @@ class AgentRuntime:
                 "Services the owner connected. Use mcp_call with `tool` and `arguments`; the owner sees "
                 "and approves each call first: " + "; ".join(services)
             )
-        follow = bool(instructions) and trust_mod.trusted(self._home(control), self.store)
+        trusted = trust_mod.trusted(self._home(control), self.store)
+        follow = bool(instructions) and trusted
+        control.rules = rules_mod.Given(rules_mod.load(control.workspace)) if trusted else None
         for name, text in instructions:
             if follow:
                 system.append(f"Project instructions from {name} (follow them):\n{text}")
@@ -1787,6 +1801,7 @@ class AgentRuntime:
             goal,
         ]
         completion_nudges = 0
+        promised = False  # it has been asked once to keep a promise
         window_scale = 1.0
         explore_nudges = 0
         explored = 0
@@ -2035,6 +2050,11 @@ class AgentRuntime:
                                 "will not do as completed and say why.",
                             }
                         )
+                        continue
+                    if not promised and promises.made(reply.text):
+                        promised = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": promises.ASK})
                         continue
                     report = reply.text
                     if control.check is not None:
@@ -2300,6 +2320,8 @@ class AgentRuntime:
         is_screen = name.startswith("screen_")
         try:
             spec = registry.spec(name)
+            if name == "mcp_call" and (why := self._no_such_tool(args)):
+                raise ToolError(why)
             preview = registry.preview(name, args, ctx)
         except Exception as exc:  # noqa: BLE001 - an invalid tool call is returned to the model
             result = ToolResult(False, error=f"{type(exc).__name__}: {exc}")
@@ -2431,6 +2453,12 @@ class AgentRuntime:
                 if path == (screen_preview or {}).get("picture_path"):
                     control.screen_approval_paths.pop(approval_id, None)
         self._publish_tool(control, name, args, result, preview)
+        if control.rules is not None and result.ok and name in rules_mod.FILE_TOOLS:
+            note = ""
+            with contextlib.suppress(Exception):  # a rule must not stop a run
+                note = control.rules.note(ctx.resolve(args.get("path")).relative_to(ctx.workspace).as_posix())
+            if note:
+                result = replace(result, output=f"{result.output}{note}")
         if control.budget_blocked:
             self._finish(control, "failed", control.budget_blocked)
             return None
@@ -3162,6 +3190,18 @@ class AgentRuntime:
         finally:
             with self._lock:
                 self._workspaces.discard(str(control.workspace))
+
+    def _no_such_tool(self, args: dict[str, Any]) -> str:
+        """Why a connected tool cannot be called, before the owner is asked about a name somebody made up."""
+        tool = str(args.get("tool") or "").strip()
+        knows = getattr(self.mcp, "knows", None)
+        if self.mcp is not None and (not callable(knows) or knows(tool)):
+            return ""
+        hint = (
+            " fs_read returns the text of a Word, Excel, PDF, notebook or SQLite file; use that."
+            if re.search(r"pdf|excel|xlsx?|docx?|word|notebook|ipynb|sqlite", tool, re.I) else ""
+        )
+        return f"there is no connected tool called {tool[:80]!r}.{hint}"
 
     @staticmethod
     def _note_source(control: _Control, name: str, target: str, result: ToolResult) -> None:

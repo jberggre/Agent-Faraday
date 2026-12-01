@@ -67,6 +67,7 @@ FROZEN_PATHS = frozenset(
         "faraday_ops/workbench/convtree.py",
         "faraday_ops/workbench/gitsafe.py",
         "faraday_ops/workbench/host.py",
+        "faraday_ops/workbench/rules.py",
         "faraday_ops/workbench/runtime.py",
         "faraday_ops/workbench/sandbox.py",
         "faraday_ops/workbench/screen_tools.py",
