@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import random
 import socket
 import struct
@@ -515,3 +516,11 @@ def _expect_error(fn) -> None:
 def test_old_site_local_addresses_are_refused(address: str) -> None:
     with pytest.raises(EgressError):
         addresses("x.org", 443, resolve=lambda *_a, **_k: [(socket.AF_INET6, 1, 6, "", (address, 443, 0, 0))])
+
+
+def test_an_ipv4_address_inside_ipv6_is_refused_whatever_the_python_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 3.12.3 calls these reserved; later versions ask the IPv4 address inside, which may be public.
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_reserved", property(lambda _self: False))
+    for text in ("::ffff:93.184.216.34", "::ffff:127.0.0.1"):
+        with pytest.raises(EgressError):
+            addresses("a.com", 443, resolve=lambda *_a: [(10, 1, 6, "", (text, 443, 0, 0))])

@@ -327,7 +327,7 @@ def _is_public_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         or not addr.is_global
     ):
         return False
-    if addr.ipv4_mapped is not None and not _is_public_ipv4(addr.ipv4_mapped):
+    if addr.ipv4_mapped is not None:  # Python versions disagree about these, and no site needs one
         return False
     if addr.sixtofour is not None and not _is_public_ipv4(addr.sixtofour):
         return False
