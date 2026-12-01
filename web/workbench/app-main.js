@@ -1,5 +1,6 @@
 import { WorkbenchApi } from "./api.js";
 import { revertTurnFlow } from "./components/revert.js";
+import { AddonsView } from "./views/addons.js";
 import { LessonsView } from "./views/lessons.js";
 import { ServicesView } from "./views/services.js";
 import { TrustCard } from "./views/trust.js";
@@ -39,6 +40,7 @@ const root = document.querySelector("#faraday-app");
 const api = new WorkbenchApi();
 const services = new ServicesView({ document, api });
 const lessons = new LessonsView({ document, api });
+const addons = new AddonsView({ document, api });
 const trust = new TrustCard({ document, api });
 const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
@@ -68,6 +70,7 @@ const state = {
   routeChoicesByProject: {},
   draftsByProject: {},
   advancedOpenByProject: {},
+  addonsAdvancedOpen: false,
   chatBusy: false,
   activeRun: null,
   lastProject: "",
@@ -146,6 +149,10 @@ function render() {
   if (previousAdvanced && projectPath) {
     state.advancedOpenByProject[projectPath] = Boolean(previousAdvanced.open);
   }
+  const previousAddonsAdvanced = root.querySelector(".fa-app-addons-advanced");
+  if (previousAddonsAdvanced) {
+    state.addonsAdvancedOpen = Boolean(previousAddonsAdvanced.open);
+  }
   const savedFocus = captureFocus();
   root.innerHTML = renderShell(shellProps({
     ...state,
@@ -167,10 +174,15 @@ function render() {
   }));
   services.attach(root.querySelector("#fa-app-services-mount"));
   lessons.attach(root.querySelector("#fa-app-lessons"));
+  addons.attach(root.querySelector("#fa-app-addons"));
   trust.attach(root.querySelector("#fa-app-trust"), projectPath);
   const advanced = root.querySelector(".fa-app-advanced");
   if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
     advanced.open = true;
+  }
+  const addonsAdvanced = root.querySelector(".fa-app-addons-advanced");
+  if (addonsAdvanced && state.addonsAdvancedOpen) {
+    addonsAdvanced.open = true;
   }
   const errorLine = root.querySelector("#app-error");
   const errors = Object.entries(state.errors)
@@ -1284,7 +1296,6 @@ root?.addEventListener("click", (event) => {
   if (!target || !root.contains(target)) return;
   if (target.dataset.dashSection) {
     state.dashboardSection = target.dataset.dashSection;
-    if (state.dashboardSection === "addons") void loadMarket();
     render();
     return;
   }
@@ -1468,10 +1479,11 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.tab) {
     const nextProject = target.dataset.tab === "build" ? state.lastProject : "";
     closeBuildRunForProject(nextProject);
-    navigate({
+    const changed = navigate({
       tab: target.dataset.tab,
       project: nextProject,
     });
+    if (!changed && state.route.tab === "addons") void loadMarket();
     return;
   }
   const path = target.dataset.projectPath || "";
@@ -1549,11 +1561,13 @@ globalThis.addEventListener?.("hashchange", () => {
   closeBuildRunForProject(state.route.project);
   render();
   if (state.route.tab === "dashboard") void loadDashboard();
+  if (state.route.tab === "addons") void loadMarket();
   void reattachProjectRun(state.route.project);
 });
 
 render();
 if (state.route.tab === "dashboard") void loadDashboard();
+if (state.route.tab === "addons") void loadMarket();
 void loadProjects();
 void loadStatus();
 void loadSetup();

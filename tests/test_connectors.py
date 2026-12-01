@@ -9,7 +9,7 @@ from faraday_ops import connectors
 def test_the_catalog_has_builtins_and_mcp_entries():
     rows = connectors.load()
     assert any(row.id == "telegram" and row.kind == "builtin" for row in rows)
-    assert any(row.id == "github" and row.kind == "mcp" for row in rows)
+    assert any(row.id == "notion" and row.kind == "mcp" for row in rows)
     assert all(connectors.ID_RE.match(row.id) for row in rows)
 
 
@@ -21,14 +21,14 @@ def test_a_builtin_is_already_available():
 
 def test_installing_an_mcp_connector_writes_a_pack_and_names_the_missing_env(tmp_path, monkeypatch):
     monkeypatch.setattr(connectors, "plugins_dir", lambda: tmp_path)
-    result = connectors.install("github", environ={})
+    result = connectors.install("notion", environ={})
     assert result["ok"] is True
     assert result["status"] == "installed_disabled"
-    assert result["missing_env"] == ["GITHUB_TOKEN"]
-    manifest = json.loads((tmp_path / "github" / "plugin.json").read_text())
+    assert result["missing_env"] == ["NOTION_TOKEN"]
+    manifest = json.loads((tmp_path / "notion" / "plugin.json").read_text())
     assert manifest["kind"] == "mcp"
-    assert manifest["id"] == "github"
-    assert (tmp_path / "github" / "connector.json").is_file()
+    assert manifest["id"] == "notion"
+    assert (tmp_path / "notion" / "connector.json").is_file()
 
 
 def test_rows_mark_a_connector_that_needs_setup(tmp_path, monkeypatch):

@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -252,8 +252,12 @@ class McpManager:
             server, True, "ok", "", int((time.perf_counter() - started) * 1000)
         )
 
-    def tools(self, server_id: str, *, refresh: bool = False) -> dict[str, Any]:
+    def tools(
+        self, server_id: str, *, refresh: bool = False, timeout_s: float | None = None
+    ) -> dict[str, Any]:
         server = self._server(server_id)
+        if timeout_s is not None:
+            server = replace(server, timeout_s=timeout_s)
         if not server.enabled:
             raise McpError(409, "mcp_disabled", f"MCP server {server.id!r} is disabled")
         with self._lock:
@@ -695,7 +699,8 @@ class McpManager:
                     action(session), timeout=max(0.1, timeout_s)
                 )
 
-        return self._loop.run(execute(), timeout_s + 2.0)
+        # Room to stop the program: giving up first would leave it running.
+        return self._loop.run(execute(), timeout_s + 12.0)
 
     def _records(self, server: McpServer, result: Any) -> list[_ToolRecord]:
         records: list[_ToolRecord] = []

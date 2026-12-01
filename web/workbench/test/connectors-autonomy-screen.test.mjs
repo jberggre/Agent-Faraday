@@ -104,6 +104,12 @@ test("the three owner tools have routes, labels and always-visible nav links", (
   assert.match(html, /aria-current="page"/);
 });
 
+test("the old Connectors page says where add-ons moved and links there", () => {
+  const html = renderConnectors({});
+  assert.match(html, /Add-ons have moved to the App\./);
+  assert.match(html, /href="\/faraday\/app\.html#\/addons"/);
+});
+
 test("connectors list install state, one-click install and the env names", () => {
   const html = renderConnectors({ catalog });
   assert.match(html, /GitHub/);

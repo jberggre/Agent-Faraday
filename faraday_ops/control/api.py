@@ -5,6 +5,7 @@ import base64
 import io
 import sqlite3
 from datetime import UTC, datetime
+import time
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +208,57 @@ def market_payload() -> dict[str, Any]:
         "problems": problems,
         "catalog": market_mod.catalog(),
     }
+
+
+_FOUND_SKILLS: tuple[float, int] = (float("-inf"), 0)
+FOUND_SKILLS_S = 300.0
+
+
+def found_skills() -> int:
+    """How many skills other tools keep on this computer. Walking those folders is slow, so not every time."""
+    global _FOUND_SKILLS
+    from .. import market as market_mod
+
+    read_at, count = _FOUND_SKILLS
+    if time.monotonic() - read_at > FOUND_SKILLS_S:
+        found = market_mod.discover(Path.home())
+        count = sum(1 for row in found if row.get("ok") and row.get("source") != "faraday")
+        _FOUND_SKILLS = (time.monotonic(), count)
+    return count
+
+
+def addons_payload(workbench: Any) -> dict[str, Any]:
+    from .. import accounts as accounts_mod
+    from .. import addons as addons_mod
+    from .. import connectors as connectors_mod
+    from .. import market as market_mod
+
+    def connector_source() -> dict[str, Any]:
+        rows = connectors_mod.rows()
+        return {
+            "rows": rows,
+            "gone": connectors_mod.gone(),
+            "changed": connectors_mod.changed(),
+            "problem": connectors_mod.owner_file_error(),
+        }
+
+    def skill_source() -> list[dict[str, Any]]:
+        return market_mod.installed()
+
+    def plugin_source() -> list[dict[str, Any]]:
+        service = getattr(workbench, "plugin_registry", None)
+        return service.list().get("plugins", []) if service is not None else []
+
+    def account_source() -> Any:
+        return accounts_mod.store.scan()
+
+    return addons_mod.listing(
+        connectors=connector_source,
+        skills=skill_source,
+        found_skills=found_skills,
+        plugins=plugin_source,
+        accounts=account_source,
+    )
 
 
 def _market_candidate(body: dict[str, Any]) -> dict[str, Any]:

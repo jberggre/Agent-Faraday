@@ -20,6 +20,7 @@ import tempfile
 import threading
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,8 +32,14 @@ from . import paths as paths_mod
 
 CATALOG = config_mod.REPO_ROOT / "config" / "connectors.yaml"
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
+GROUPS = ("email", "code", "design", "files", "home", "faraday")
 VERSION = "0.1.0"
+FIRST_START_S = 240.0  # turning one on may download it first
 ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PINNED_ARG_RE = re.compile(r"^\S+@(\d+\.\d+\.\d+)$")
+LICENSES = frozenset({"MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"})
 ENV_BLOCKED = ("LD_", "DYLD_", "PYTHON", "GIT_")
 SHELLS = {
     "sh", "bash", "zsh", "dash", "fish", "cmd", "powershell", "pwsh",
@@ -57,6 +64,15 @@ class Connector:
     needs: tuple[str, ...] = ()
     mcp: dict[str, Any] | None = None
     owner: bool = False
+    publisher: str = ""
+    source: str = ""
+    license: str = ""
+    version: str = ""
+    group: str = ""
+    checked_at: str = ""
+    checked_version: str = ""
+    can: tuple[str, ...] = ()
+    leaves_computer: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -68,6 +84,15 @@ class Connector:
             "needs": list(self.needs),
             "mcp": dict(self.mcp or {}),
             "owner": self.owner,
+            "publisher": self.publisher,
+            "source": self.source,
+            "license": self.license,
+            "version": self.version,
+            "group": self.group,
+            "checked_at": self.checked_at,
+            "checked_version": self.checked_version,
+            "can": list(self.can),
+            "leaves_computer": list(self.leaves_computer),
         }
 
 
@@ -87,32 +112,162 @@ def owner_file_error() -> str:
     return _OWNER_ERROR
 
 
-def _read_shipped(target: Path) -> list[Connector]:
+def _https_source(value: Any) -> bool:
+    text = _text(value)
+    if not text.startswith("https://"):
+        return False
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return False
+    return bool(parsed.hostname) and parsed.scheme == "https" and not parsed.fragment
+
+
+def _plain_list(value: Any) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and bool(value)
+        and all(isinstance(item, str) and item.strip() for item in value)
+    )
+
+
+def _one_pinned_argument(mcp: dict[str, Any], version: str) -> bool:
+    args = mcp.get("args")
+    if not isinstance(args, (list, tuple)):
+        return False
+    found = 0
+    for arg in args:
+        match = PINNED_ARG_RE.fullmatch(str(arg))
+        if match and match.group(1) == version:
+            found += 1
+    return found == 1
+
+
+def _entry_problems(item: dict[str, Any]) -> list[str]:
+    cid = _text(item.get("id"))
+    prefix = f"{cid or '?'}: "
+    said: list[str] = []
+
+    def bad(word: str, detail: str = "") -> None:
+        said.append(f"{prefix}{word}{detail}")
+
+    if not ID_RE.fullmatch(cid):
+        bad("id", " must be a lowercase slug")
+    if _text(item.get("kind")) not in {"builtin", "mcp", "skill"}:
+        bad("kind", " must be builtin, mcp or skill")
+    if _text(item.get("group")) not in GROUPS:
+        bad("group", " must be one of " + ", ".join(GROUPS))
+    for field in ("can", "leaves_computer"):
+        if not _plain_list(item.get(field)):
+            bad(field, " must be a non-empty list of plain sentences")
+    if _text(item.get("kind")) != "mcp":
+        return said
+
+    publisher = _text(item.get("publisher"))
+    if not publisher:
+        bad("publisher", " is required")
+    if not _https_source(item.get("source")):
+        bad("source", " must be an https address")
+    licenses = [part.strip() for part in _text(item.get("license")).split(" AND ")]
+    if not licenses or any(part not in LICENSES for part in licenses):
+        bad("license", " must use only the allowed open source licenses")
+    version = _text(item.get("version"))
+
+    checked = _text(item.get("checked_at"))
+    if checked:
+        try:
+            valid = bool(ISO_DATE_RE.fullmatch(checked)) and bool(date.fromisoformat(checked))
+        except ValueError:
+            valid = False
+        if not valid:
+            bad("checked_at", " must be empty or a real ISO date")
+        if _text(item.get("checked_version")) != version:
+            bad("checked_version", " must be the version offered: that is the one that was checked")
+
+    mcp = item.get("mcp")
+    if not isinstance(mcp, dict) or not mcp:
+        bad("mcp", " must be a command or an https address")
+    else:
+        url = _text(mcp.get("url"))
+        if url:
+            if not _https_source(url):
+                bad("mcp", " url must be an https address")
+        elif not _text(mcp.get("command")) or not _one_pinned_argument(mcp, version):
+            bad("version", " must appear exactly once in the command arguments")
+    if not version and not (isinstance(mcp, dict) and _text(mcp.get("url"))):
+        bad("version", " must be a pinned x.y.z version")
+    elif version and not SEMVER_RE.fullmatch(version):
+        bad("version", " must be a pinned x.y.z version")
+
+    needs = item.get("needs") or []
+    if not isinstance(needs, (list, tuple)):
+        bad("needs", " must be a list of environment names")
+    else:
+        for name in needs:
+            try:
+                validate_env_name(name)
+            except ConnectorError:
+                bad("needs", f" has an unsafe name: {_text(name)}")
+    return said
+
+
+def _raw_rows(target: Path) -> list[Any]:
     try:
         raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return []
     rows = raw.get("connectors") if isinstance(raw, dict) else None
-    out: list[Connector] = []
-    for item in rows or []:
+    return rows if isinstance(rows, list) else []
+
+
+def problems(path: str | os.PathLike[str] | None = None) -> list[str]:
+    """Everything wrong with the shipped catalog, each line named after its entry."""
+    target = Path(path) if path else CATALOG
+    seen: set[str] = set()
+    said: list[str] = []
+    if not _raw_rows(target):
+        said.append(f"{target.name}: cannot be read, or lists nothing")
+    for item in _raw_rows(target):
         if not isinstance(item, dict):
+            said.append("?: entry must be an object")
             continue
         cid = _text(item.get("id"))
-        if not ID_RE.match(cid):
+        if cid in seen:
+            said.append(f"{cid or '?'}: id appears twice in the catalog")
+        seen.add(cid)
+        said.extend(_entry_problems(item))
+    return said
+
+
+def _read_shipped(target: Path) -> list[Connector]:
+    out: list[Connector] = []
+    seen: set[str] = set()
+    for item in _raw_rows(target):
+        if not isinstance(item, dict) or _entry_problems(item):
             continue
-        kind = _text(item.get("kind")) or "builtin"
-        if kind not in {"builtin", "mcp", "skill"}:
+        cid = _text(item.get("id"))
+        if cid in seen:
             continue
+        seen.add(cid)
         needs = item.get("needs") or []
         out.append(
             Connector(
                 id=cid,
                 name=_text(item.get("name")) or cid,
-                kind=kind,
+                kind=_text(item.get("kind")) or "builtin",
                 summary=_text(item.get("summary")),
                 detail=_text(item.get("detail")),
                 needs=tuple(str(name) for name in needs if str(name).strip()),
                 mcp=item.get("mcp") if isinstance(item.get("mcp"), dict) else None,
+                publisher=_text(item.get("publisher")),
+                source=_text(item.get("source")),
+                license=_text(item.get("license")),
+                version=_text(item.get("version")),
+                group=_text(item.get("group")),
+                checked_at=_text(item.get("checked_at")),
+                checked_version=_text(item.get("checked_version")),
+                can=tuple(str(text) for text in item.get("can") or []),
+                leaves_computer=tuple(str(text) for text in item.get("leaves_computer") or []),
             )
         )
     return out
@@ -551,7 +706,10 @@ def state_path() -> Path:
 
 def _pin(connector: Connector) -> str:
     """What the owner turned on. A changed program, address or variable is a new decision."""
-    said = json.dumps([connector.mcp or {}, list(connector.needs)], sort_keys=True)
+    parts: list[Any] = [connector.mcp or {}, list(connector.needs)]
+    if connector.can or connector.leaves_computer:
+        parts += [list(connector.can), list(connector.leaves_computer)]
+    said = json.dumps(parts, sort_keys=True)
     return hashlib.sha256(said.encode("utf-8")).hexdigest()
 
 
@@ -564,6 +722,22 @@ def _state() -> dict[str, dict[str, Any]]:
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+
+
+def gone() -> list[str]:
+    """Ids the owner turned on that the current catalog no longer offers."""
+    offered = {row.id for row in load()}
+    if owner_file_error():
+        return []  # the owner's own could not be read, which is not the same as withdrawn
+    return sorted(cid for cid in _state() if cid not in offered)
+
+
+def changed() -> list[str]:
+    """Ids the owner turned on that are not what they were then, so are off."""
+    state = _state()
+    return sorted(
+        row.id for row in load() if row.kind == "mcp" and row.id in state and state[row.id].get("pin") != _pin(row)
+    )
 
 
 def _write_state(state: dict[str, dict[str, Any]]) -> None:
@@ -631,7 +805,7 @@ def enable(connector_id: str, manager: Any) -> dict[str, Any]:
         state[connector.id] = {"pin": _pin(connector), "tools": []}
         _write_state(state)
     try:
-        found = manager.tools(connector.id, refresh=True)["tools"]
+        found = manager.tools(connector.id, refresh=True, timeout_s=FIRST_START_S)["tools"]
     except Exception as exc:  # noqa: BLE001 - whatever a program does wrong, it stays off
         disable(connector.id)
         raise ConnectorError(f"it did not start: {getattr(exc, 'message', exc)}"[:500]) from None

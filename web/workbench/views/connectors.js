@@ -270,6 +270,7 @@ export function renderConnectors({
       <div><p class="fw-eyebrow">Owner connectors</p><h1>Connectors</h1><p class="fw-muted">Every service Faraday can use on this machine, with its install state and the environment names it still needs.</p></div>
       <div class="fw-page-actions"><span class="fw-card-meta">${installed}/${packs} packs installed · ${builtins} built in · ${needsSetup} need setup</span><button type="button" class="fw-btn fw-btn--small" data-action="refresh">${icon("rotate")} Refresh</button></div>
     </header>
+    <p class="fw-muted">Add-ons have moved to the App. <a href="/faraday/app.html#/addons">Open Add-ons</a></p>
     ${content}
   </div>`;
 }

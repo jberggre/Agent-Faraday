@@ -60,6 +60,7 @@ READ_ROUTES = {
     "/v1/agents",
     "/v1/knowledge",
     "/v1/market",
+    "/v1/addons",
     "/v1/sessions",
     "/v1/connectors",
     "/v1/autonomy",
@@ -513,6 +514,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/market":
             self._json(200, api.market_payload())
+            return
+        if path == "/v1/addons":
+            self._json(200, api.addons_payload(self.server.workbench))
             return
         if path == "/v1/autonomy":
             self._json(200, api.autonomy_payload(self.server.cfg))

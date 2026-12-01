@@ -10,7 +10,7 @@
 
 /* Top bar */
 .fa-app-topbar { grid-row: 1; display: flex; align-items: center; gap: 16px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--fw-line); background: var(--fw-bg); }
-.fa-app-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--fw-panel-strong); }
+.fa-app-tabs { display: flex; flex-wrap: wrap; gap: 2px; max-width: 100%; padding: 3px; border-radius: 10px; background: var(--fw-panel-strong); }
 .fa-app-tab { padding: 4px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--fw-muted); font-size: 0.875rem; cursor: pointer; }
 .fa-app-tab:hover { color: var(--fw-text); }
 .fa-app-tab.is-active { background: var(--fw-panel); color: var(--fw-text); box-shadow: 0 0 0 1px var(--fw-line); }
@@ -166,7 +166,7 @@
 
 /* Owner-reviewed skill add-ons */
 .fa-market { display: grid; gap: 12px; min-width: 0; }
-.fa-market-head, .fa-market-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.fa-market-head, .fa-market-row-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .fa-market-head h2, .fa-market-row h3 { margin: 0; font-size: 1rem; }
 .fa-market-head p, .fa-market-row-head p, .fa-market-catalog p { margin: 2px 0 0; color: var(--fw-muted); font-size: 0.8125rem; }
 .fa-market-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; padding: 10px; border: 1px solid var(--fw-line); border-radius: 12px; background: var(--fw-panel-strong); }
@@ -234,16 +234,19 @@
   .fa-app-composer-row select { max-width: 100%; }
   .fa-app-start { padding: 28px 16px; }
   .fa-app-dashboard-native { min-height: calc(100vh - 120px); padding: 14px; }
+  .fa-app-addons-page { min-height: calc(100vh - 120px); padding: 14px; }
+  .fa-market-filters label { flex: 1 1 140px; min-width: 0; }
+  .fa-market-filters input, .fa-market-filters select { width: 100%; min-width: 0; box-sizing: border-box; }
 }
 .fa-app-turn-said { margin: 4px 0; color: var(--fw-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
 a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none; }
 
-.fa-app-services { display: grid; gap: 12px; margin-top: 12px; }
-.fa-app-services > div { display: grid; gap: 12px; }
-.fa-app-service { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--fw-line); }
+.fa-app-services { display: grid; gap: 12px; min-width: 0; margin-top: 12px; }
+.fa-app-services > div { display: grid; gap: 12px; min-width: 0; }
+.fa-app-service { display: grid; gap: 6px; min-width: 0; padding: 10px 0; border-top: 1px solid var(--fw-line); }
 .fa-app-service code, .fa-app-service-line { overflow-wrap: anywhere; font-size: 0.8125rem; }
-.fa-app-service-field { display: grid; gap: 4px; font-size: 0.875rem; }
-.fa-app-service-field input, .fa-app-service-field textarea { padding: 8px 10px; border: 1px solid var(--fw-line); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.fa-app-service-field { display: grid; gap: 4px; min-width: 0; font-size: 0.875rem; }
+.fa-app-service-field input, .fa-app-service-field textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--fw-line); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
 .fa-app-service-field button { justify-self: start; }
 
 .fa-app-approval-detail { max-height: 22rem; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; box-shadow: 0 0 0 1px var(--fw-line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8125rem; }
@@ -260,3 +263,60 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
 .fa-app-lesson-meta { margin: 0; font-size: 0.75rem; color: var(--fw-muted); }
 .fa-app-lesson-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .fa-app-lesson .fa-app-error { padding: 0; border-bottom: 0; background: transparent; }
+
+/* Add-ons page */
+.fa-app-addons-page { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 20px 24px; display: grid; align-content: start; gap: 20px; background: var(--fw-bg); }
+.fa-app-addons-advanced { min-width: 0; padding: 12px 14px; border: 1px solid var(--fw-line); border-radius: 12px; background: var(--fw-panel-strong); }
+.fa-app-addons-advanced > summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--fw-text); }
+.fa-app-addons-advanced-body { display: grid; gap: 16px; min-width: 0; margin-top: 14px; }
+.fa-app-addons { display: grid; gap: 16px; min-width: 0; max-width: 100%; align-content: start; }
+.fa-app-addons :is(button, input, summary):focus-visible { outline: 2px solid var(--fw-accent); outline-offset: 2px; }
+.fa-app-addon-heading { margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--fw-text); }
+.fa-app-addon-search { display: grid; gap: 6px; min-width: 0; max-width: 480px; }
+.fa-app-addon-search-label { color: var(--fw-muted); font-size: 0.875rem; }
+.fa-app-addon-search-input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--fw-line); border-radius: var(--fw-radius); background: var(--fw-panel-strong); color: var(--fw-text); font: inherit; }
+.fa-app-addon-status { margin: 0; padding: 10px 12px; border-radius: var(--fw-radius); background: var(--fw-panel-strong); box-shadow: 0 0 0 1px var(--fw-line); color: var(--fw-text); font-size: 0.875rem; overflow-wrap: anywhere; }
+.fa-app-addon-status[hidden], .fa-app-addon-notices[hidden], .fa-app-addon-empty[hidden], .fa-app-addon-panel[hidden], .fa-app-addon-detail-error[hidden] { display: none; }
+.fa-app-addon-notices { display: grid; gap: 8px; min-width: 0; }
+.fa-app-addon-notice, .fa-app-addon-found { display: grid; gap: 8px; min-width: 0; padding: 10px 14px; border-radius: var(--fw-radius); background: var(--fw-panel-strong); box-shadow: 0 0 0 1px var(--fw-line); overflow-wrap: anywhere; }
+.fa-app-addon-notice--error { box-shadow: 0 0 0 1px var(--fw-bad); }
+.fa-app-addon-notice--warn { box-shadow: 0 0 0 1px var(--fw-warn); }
+.fa-app-addon-notice-text, .fa-app-addon-found-text, .fa-app-addon-empty-text { margin: 0; font-size: 0.875rem; color: var(--fw-text); }
+.fa-app-addon-groups { display: grid; gap: 20px; min-width: 0; }
+.fa-app-addon-group { display: grid; gap: 10px; min-width: 0; }
+.fa-app-addon-group-heading { margin: 0; font-size: 1rem; font-weight: 600; color: var(--fw-text); }
+.fa-app-addon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; min-width: 0; }
+.fa-app-addon-card { display: grid; gap: 10px; align-content: start; min-width: 0; padding: 14px 16px; border-radius: var(--fw-radius); background: var(--fw-panel-strong); box-shadow: 0 0 0 1px var(--fw-line); overflow-wrap: anywhere; }
+.fa-app-addon-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.fa-app-addon-name { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--fw-text); }
+.fa-app-addon-state { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--fw-panel); box-shadow: 0 0 0 1px var(--fw-line); font-size: 0.75rem; font-weight: 600; }
+.fa-app-addon-state--on { color: var(--fw-ok); }
+.fa-app-addon-state--needs_you { color: var(--fw-warn); }
+.fa-app-addon-state--off { color: var(--fw-muted); }
+.fa-app-addon-summary { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--fw-text); }
+.fa-app-addon-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--fw-muted); font-size: 0.75rem; }
+.fa-app-addon-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fa-app-addon-btn { min-height: 36px; padding: 8px 14px; border-radius: 10px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.fa-app-addon-btn--primary { border: 0; background: var(--fw-accent); color: var(--fw-bg); }
+.fa-app-addon-btn--primary:hover { background: var(--fw-accent-light); }
+.fa-app-addon-btn--secondary { border: 1px solid var(--fw-line); background: transparent; color: var(--fw-text); }
+.fa-app-addon-btn--secondary:hover { border-color: var(--fw-accent); }
+.fa-app-addon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.fa-app-addon-panel { display: grid; gap: 10px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--fw-line); }
+.fa-app-addon-panel-section { display: grid; gap: 4px; min-width: 0; }
+.fa-app-addon-panel-label { margin: 0; font-size: 0.75rem; font-weight: 600; color: var(--fw-muted); }
+.fa-app-addon-list { margin: 0; padding-left: 18px; font-size: 0.8125rem; color: var(--fw-text); }
+.fa-app-addon-sandbox, .fa-app-addon-fact { margin: 0; font-size: 0.8125rem; color: var(--fw-muted); overflow-wrap: anywhere; }
+.fa-app-addon-key-field { display: grid; gap: 6px; min-width: 0; }
+.fa-app-addon-key-label { font-size: 0.8125rem; color: var(--fw-text); }
+.fa-app-addon-key-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.fa-app-addon-key-input { flex: 1 1 140px; min-width: 0; padding: 8px 10px; border: 1px solid var(--fw-line); border-radius: 8px; background: var(--fw-bg); color: var(--fw-text); font: inherit; }
+.fa-app-addon-details { min-width: 0; font-size: 0.8125rem; color: var(--fw-muted); }
+.fa-app-addon-details-summary { cursor: pointer; }
+.fa-app-addon-detail-line { margin: 6px 0 0; overflow-wrap: anywhere; }
+.fa-app-addon-detail-error { margin: 6px 0 0; color: var(--fw-bad); overflow-wrap: anywhere; }
+.fa-app-addon-empty { display: grid; gap: 10px; justify-items: start; padding: 14px 16px; border-radius: var(--fw-radius); background: var(--fw-panel-strong); box-shadow: 0 0 0 1px var(--fw-line); }
+@media (max-width: 700px) {
+  .fa-app-addon-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.fa-app-addon-note { margin: 0; font-size: 0.8125rem; color: var(--fw-bad); }

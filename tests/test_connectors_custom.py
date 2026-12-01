@@ -62,15 +62,15 @@ def test_custom_entries_merge_after_shipped_and_cannot_replace(tmp_path, monkeyp
     owner_row = next(row for row in connectors.rows() if row["id"] == owner["id"])
     assert owner_row["owner_label"] == "yours"
     with pytest.raises(connectors.ConnectorError):
-        connectors.add("GitHub", command="notes-agent")
-    assert connectors.get("github") is not None
+        connectors.add("Notion", command="notes-agent")
+    assert connectors.get("notion") is not None
 
 
 def test_broken_owner_file_is_reported_without_hiding_shipped(tmp_path, monkeypatch):
     monkeypatch.setenv(paths.HOME_ENV, str(tmp_path))
     (tmp_path / "connectors.yaml").write_text("connectors: [", encoding="utf-8")
 
-    assert any(row.id == "github" for row in connectors.load())
+    assert any(row.id == "notion" for row in connectors.load())
     assert connectors.owner_file_error()
 
 

@@ -14,6 +14,7 @@ const FOUND_KIND_LABELS = {
 export function parseAppRoute(hash = "") {
   const raw = String(hash || "").replace(/^#/, "");
   if (raw === "/dashboard") return { tab: "dashboard", project: "" };
+  if (raw === "/addons") return { tab: "addons", project: "" };
   if (raw === "/build") return { ...EMPTY_ROUTE };
   const match = raw.match(/^\/build\/([^/]+)$/);
   if (!match) return { ...EMPTY_ROUTE };
@@ -27,6 +28,7 @@ export function parseAppRoute(hash = "") {
 
 export function appRouteHash({ tab, project } = {}) {
   if (tab === "dashboard") return "#/dashboard";
+  if (tab === "addons") return "#/addons";
   const path = String(project || "");
   return path ? `#/build/${encodeURIComponent(path)}` : "#/build";
 }
@@ -168,7 +170,7 @@ function renderSetupNeeds(setup, strip = false) {
   </section>`;
 }
 
-const DASH_SECTIONS = [["overview", "Overview"], ["addons", "Add-ons"], ["settings", "Settings"]];
+const DASH_SECTIONS = [["overview", "Overview"], ["settings", "Settings"]];
 const SECRET_KEY = /secret|token|password|passwd|credential|api_?key|private/i;
 
 function dashCard(title, inner) {
@@ -182,7 +184,7 @@ function dashList(items, empty) {
 }
 
 /** Native Dashboard: calm summary cards, no nested page. Only what was measured is shown. */
-function renderDashboard(data, section, quotas, status, marketState) {
+function renderDashboard(data, section, quotas, status) {
   const active = DASH_SECTIONS.some(([id]) => id === section) ? section : "overview";
   const d = data && typeof data === "object" ? data : null;
   const nav = `<nav class="fa-app-dash-nav" aria-label="Dashboard sections">${DASH_SECTIONS.map(([id, label]) =>
@@ -191,14 +193,6 @@ function renderDashboard(data, section, quotas, status, marketState) {
   let panel;
   if (!d) {
     panel = '<p class="fa-app-dash-empty">Loading the dashboard…</p>';
-  } else if (active === "addons") {
-    const plugins = Array.isArray(d.plugins) ? d.plugins : [];
-    const pluginList = dashCard("Installed plugins", dashList(plugins.map((plugin) => {
-      const name = String(plugin?.name ?? plugin?.id ?? "");
-      const state = plugin?.status ?? (plugin?.enabled === false ? "off" : "");
-      return `${escapeHtml(name)}${state ? ` <small>${escapeHtml(state)}</small>` : ""}`;
-    }), "No add-ons installed."));
-    panel = `${pluginList}${renderMarket(marketState || {})}<div id="fa-app-services-mount"></div>`;
   } else if (active === "settings") {
     const raw = d.settings && typeof d.settings === "object" ? (d.settings.settings ?? d.settings.values ?? d.settings) : {};
     const rows = Object.entries(raw || {})
@@ -223,6 +217,19 @@ function renderDashboard(data, section, quotas, status, marketState) {
     </div><div id="fa-app-lessons"></div>`;
   }
   return `<section class="fa-app-dashboard-native" aria-label="Dashboard">${nav}${panel}<div id="fa-app-dashboard-mount"></div></section>`;
+}
+
+function renderAddons(marketState) {
+  return `<section class="fa-app-addons-page" aria-label="Add-ons">
+    <div id="fa-app-addons"></div>
+    <details class="fa-app-addons-advanced">
+      <summary>Advanced</summary>
+      <div class="fa-app-addons-advanced-body">
+        ${renderMarket(marketState || {})}
+        <div id="fa-app-services-mount"></div>
+      </div>
+    </details>
+  </section>`;
 }
 
 export function renderShell({
@@ -264,7 +271,7 @@ export function renderShell({
   dashboardSection = "overview",
   marketState = null,
 } = {}) {
-  const tab = route?.tab === "dashboard" ? "dashboard" : "build";
+  const tab = route?.tab === "dashboard" ? "dashboard" : route?.tab === "addons" ? "addons" : "build";
   const projectPath = String(route?.project || "");
   const project = projects.find((item) => item?.path === projectPath);
   const projectName = project ? String(project.name ?? "") : projectPath;
@@ -377,8 +384,10 @@ export function renderShell({
       </section>`
     : "";
   const body = tab === "dashboard"
-    ? renderDashboard(dashboardData, dashboardSection, quotas, status, marketState)
-    : `<div class="fa-app-build">
+    ? renderDashboard(dashboardData, dashboardSection, quotas, status)
+    : tab === "addons"
+      ? renderAddons(marketState)
+      : `<div class="fa-app-build">
         <nav class="fa-app-projects" aria-label="Projects">
           <h2>Projects</h2>
           <button type="button" class="fa-app-new-project" data-action="focus-new-project">New project</button>
@@ -410,6 +419,7 @@ export function renderShell({
         <button type="button" class="fa-app-tab${tab === "build" ? " is-active" : ""}" data-tab="build"${tab === "build" ? ' aria-current="page"' : ""}>Build</button>
         <button type="button" class="fa-app-tab${tab === "dashboard" ? " is-active" : ""}" data-tab="dashboard"${tab === "dashboard" ? ' aria-current="page"' : ""}>Dashboard</button>
         <a class="fa-app-tab" href="/faraday/live.html">Live</a>
+        <button type="button" class="fa-app-tab${tab === "addons" ? " is-active" : ""}" data-tab="addons"${tab === "addons" ? ' aria-current="page"' : ""}>Add-ons</button>
       </nav>
       <strong class="fa-app-project-title">${selectedProjectName}</strong>
       ${renderQuotaChip(quotas)}

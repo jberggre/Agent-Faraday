@@ -192,3 +192,36 @@ def test_a_declined_call_never_reaches_the_service(tmp_path, demo):
     runtime.approve(run_id, asked.get("approval_id") or asked["id"], "skip")
     wait_for(runtime, run_id, {"succeeded"})
     assert starts(log) == before
+
+
+def test_the_first_start_may_take_as_long_as_a_download(demo, monkeypatch):
+    """Turning one on downloads it; later uses do not, and keep the short limit."""
+    manager, _log, _script = demo
+    connectors.install("my-notes")
+    limits = []
+    real = manager._run
+
+    def watched(server, action, timeout_s):
+        limits.append((timeout_s, server.timeout_s))
+        return real(server, action, timeout_s)
+
+    monkeypatch.setattr(manager, "_run", watched)
+    connectors.enable("my-notes", manager)
+    manager.tools("my-notes", refresh=True)
+    assert limits == [(connectors.FIRST_START_S, connectors.FIRST_START_S), (20.0, 20.0)]
+    assert connectors.FIRST_START_S >= 180
+
+
+def test_a_first_start_that_never_answers_leaves_no_program_running(demo, monkeypatch, tmp_path):
+    manager, _log, script = demo
+    mark = tmp_path / "pid"
+    script.write_text(f"import os,time\nopen({str(mark)!r},'w').write(str(os.getpid()))\ntime.sleep(120)\n", encoding="utf-8")
+    connectors.install("my-notes")
+    monkeypatch.setattr(connectors, "FIRST_START_S", 2.0)
+    with pytest.raises(connectors.ConnectorError, match="did not start"):
+        connectors.enable("my-notes", manager)
+    manager.close()
+    pid, deadline = int(mark.read_text()), time.monotonic() + 10
+    while time.monotonic() < deadline and Path(f"/proc/{pid}").exists() and "Z" not in Path(f"/proc/{pid}/stat").read_text().split()[2]:
+        time.sleep(0.1)
+    assert not Path(f"/proc/{pid}").exists() or "Z" in Path(f"/proc/{pid}/stat").read_text().split()[2]

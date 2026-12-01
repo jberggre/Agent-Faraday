@@ -12,10 +12,17 @@ test("parses each App route", () => {
     project: "/home/owner/project",
   });
   assert.deepEqual(parseAppRoute("#/dashboard"), { tab: "dashboard", project: "" });
+  assert.deepEqual(parseAppRoute("#/addons"), { tab: "addons", project: "" });
+});
+
+test("addons route round-trips through appRouteHash and parseAppRoute", () => {
+  const hash = appRouteHash({ tab: "addons" });
+  assert.equal(hash, "#/addons");
+  assert.deepEqual(parseAppRoute(hash), { tab: "addons", project: "" });
 });
 
 test("empty, unknown and malformed App routes fall back to Build", () => {
-  for (const hash of ["", "#", "#/unknown", "#/dashboard/extra", "#/build/%", "#/build/%E0%A4%A"]) {
+  for (const hash of ["", "#", "#/unknown", "#/dashboard/extra", "#/addons/extra", "#/build/%", "#/build/%E0%A4%A"]) {
     assert.deepEqual(parseAppRoute(hash), { tab: "build", project: "" }, hash);
   }
 });
@@ -38,6 +45,28 @@ test("renderShell marks exactly one tab current", () => {
   const dashboard = renderShell({ route: { tab: "dashboard", project: "" } });
   assert.equal((dashboard.match(/aria-current="page"/g) || []).length, 1);
   assert.match(dashboard, /class="fa-app-tab is-active" data-tab="dashboard" aria-current="page"/);
+
+  const addons = renderShell({ route: { tab: "addons", project: "" } });
+  assert.equal((addons.match(/aria-current="page"/g) || []).length, 1);
+  assert.match(addons, /class="fa-app-tab is-active" data-tab="addons" aria-current="page"/);
+});
+
+test("Add-ons tab renders the add-ons mount and puts skills and services inside a closed Advanced details", () => {
+  const html = renderShell({
+    route: { tab: "addons", project: "" },
+    marketState: { found: [{ name: "sample-skill", description: "Skill desc", source: "faraday", ok: true }], enabled: [] },
+  });
+  assert.match(html, /class="fa-app-tab is-active" data-tab="addons" aria-current="page"/);
+  assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
+  assert.match(html, /id="fa-app-addons"/);
+  assert.doesNotMatch(html, /fa-app-dash-nav/);
+  const detailsMatch = html.match(/<details\b([^>]*)>\s*<summary>Advanced<\/summary>([\s\S]*?)<\/details>/);
+  assert.ok(detailsMatch, "expected closed <details> with summary Advanced");
+  assert.doesNotMatch(detailsMatch[1], /\bopen\b/);
+  assert.match(detailsMatch[2], /class="fa-market"/);
+  assert.match(detailsMatch[2], /sample-skill/);
+  assert.match(detailsMatch[2], /id="fa-app-services-mount"/);
+  assert.ok(html.indexOf('href="/faraday/live.html"') < html.indexOf('data-tab="addons"'));
 });
 
 test("dashboard renders natively with no iframe", () => {
@@ -60,9 +89,13 @@ test("dashboard renders summary cards and sub-sections from data", () => {
   assert.match(overview, /Needs you/);
   assert.match(overview, /<strong>2<\/strong> approvals are waiting/);
   assert.match(overview, /Spent \$1\.00 of \$5\.00/);
-  assert.match(overview, /data-dash-section="addons"/);
-  const addons = renderShell({ route, dashboardData, dashboardSection: "addons" });
-  assert.ok(addons.includes("&lt;b&gt;x&lt;/b&gt;"));
+  assert.doesNotMatch(overview, /data-dash-section="addons"/);
+  assert.match(overview, /data-dash-section="overview"/);
+  assert.match(overview, /data-dash-section="settings"/);
+  const oldAddons = renderShell({ route, dashboardData, dashboardSection: "addons" });
+  assert.match(oldAddons, /System &amp; services/);
+  assert.match(oldAddons, /data-dash-section="overview" aria-current="true"/);
+  assert.doesNotMatch(oldAddons, /id="fa-app-services-mount"/);
   const settings = renderShell({ route, dashboardData, dashboardSection: "settings" });
   assert.match(settings, /theme/);
   assert.ok(!settings.includes("hunter2"));

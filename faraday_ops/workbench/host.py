@@ -38,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .. import connectors as connectors_mod
 from .. import paths
 from .uploads import body_limit
 from ..app_launcher import APP_PATH
@@ -67,6 +68,11 @@ STATIC_TYPES = {
 
 class HostError(Exception):
     """The host cannot start. The message is safe to show the owner."""
+
+
+def upstream_timeout(route: str) -> float:
+    """Turning an add-on on may download it first; everything else answers soon."""
+    return connectors_mod.FIRST_START_S + 30.0 if route.split("?", 1)[0] == "/v1/connectors/enable" else 30.0
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -231,7 +237,7 @@ class _Handler(BaseHTTPRequestHandler):
         }
         if body is not None:
             headers["Content-Type"] = "application/json"
-        connection = _UnixConnection(self.server.socket_path)
+        connection = _UnixConnection(self.server.socket_path, upstream_timeout(upstream))
         try:
             connection.request(method, upstream, body=body, headers=headers)
             # Held now: a `Connection: close` reply detaches it from `connection`.

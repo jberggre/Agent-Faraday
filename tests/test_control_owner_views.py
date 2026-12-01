@@ -230,25 +230,25 @@ def test_the_connectors_route_installs_a_pack_and_names_the_missing_env(tmp_path
         token = token_path.read_text(encoding="utf-8").strip()
         status, payload = _request(socket_path, "/v1/connectors", token)
         assert status == 200
-        row = next(item for item in payload["rows"] if item["id"] == "github")
+        row = next(item for item in payload["rows"] if item["id"] == "notion")
         assert row["can_install"] is True
         assert row["installed"] is False
 
-        status, payload = _request(socket_path, "/v1/connectors/install", token, method="POST", body={"id": "github"})
+        status, payload = _request(socket_path, "/v1/connectors/install", token, method="POST", body={"id": "notion"})
         assert status == 200, payload
         assert payload["ok"] is True
         assert payload["status"] == "installed_disabled"
-        assert payload["missing_env"] == ["GITHUB_TOKEN"]
+        assert payload["missing_env"] == ["NOTION_TOKEN"]
         assert payload["state"] == "needs_setup"
-        on_disk = plugins / "github" / "plugin.json"
+        on_disk = plugins / "notion" / "plugin.json"
         assert on_disk.is_file()
-        assert json.loads(on_disk.read_text(encoding="utf-8"))["id"] == "github"
+        assert json.loads(on_disk.read_text(encoding="utf-8"))["id"] == "notion"
 
         status, payload = _request(socket_path, "/v1/connectors", token)
-        row = next(item for item in payload["rows"] if item["id"] == "github")
+        row = next(item for item in payload["rows"] if item["id"] == "notion")
         assert row["installed"] is True
         assert row["state"] == "needs_setup"
-        assert row["missing_env"] == ["GITHUB_TOKEN"]
+        assert row["missing_env"] == ["NOTION_TOKEN"]
     finally:
         server.shutdown()
         server.server_close()

@@ -72,6 +72,6 @@ def test_default_secrets_path_is_hermetic_when_not_configured(tmp_path, monkeypa
     monkeypatch.setattr(init_wizard, "DEFAULT_SECRETS", target)
     service = bare_service({})
 
-    service.save_connector_secret("NOTION_API_KEY", "notion-secret")
+    service.save_connector_secret("NOTION_TOKEN", "notion-secret")
 
-    assert target.read_text(encoding="utf-8") == "NOTION_API_KEY=notion-secret\n"
+    assert target.read_text(encoding="utf-8") == "NOTION_TOKEN=notion-secret\n"

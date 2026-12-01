@@ -9,72 +9,125 @@ connectors:
   - id: telegram
     name: Telegram
     kind: builtin
-    summary: Owner alerts and the inbound gateway.
+    summary: Send you alerts and receive the messages you choose to connect.
     detail: Uses FARADAY_TELEGRAM_TOKEN / FARADAY_TELEGRAM_CHAT_ID.
+    group: faraday
+    can: ["Send you alerts and read the messages you connect"]
+    leaves_computer: ["Only to Telegram"]
+    checked_at: ""
   - id: memory
     name: SQLite memory
     kind: builtin
-    summary: The knowledge store and its vector index.
+    summary: Keep what Faraday has learned in a searchable store on this computer.
     detail: Built in; see `faraday memory --stats`.
-  - id: github
-    name: GitHub
-    kind: mcp
-    summary: Issues, pull requests and code search.
-    needs: [GITHUB_TOKEN]
-    mcp:
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-github"]
-  - id: filesystem
-    name: Filesystem
-    kind: mcp
-    summary: Read and write files under an allowlisted root.
-    needs: [CONNECTOR_ROOT]
-    mcp:
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-filesystem", "${CONNECTOR_ROOT}"]
-  - id: gmail
-    name: Gmail
-    kind: mcp
-    summary: Search and read mail; sending stays a separate grant.
-    needs: [GMAIL_CREDENTIALS]
-    mcp:
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-gmail"]
-  - id: google-drive
-    name: Google Drive
-    kind: mcp
-    summary: Search and fetch documents.
-    needs: [GOOGLE_APPLICATION_CREDENTIALS]
-    mcp:
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-gdrive"]
-  - id: notion
-    name: Notion
-    kind: mcp
-    summary: Read pages and databases.
-    needs: [NOTION_API_KEY]
-    mcp:
-      command: npx
-      args: ["-y", "@notionhq/notion-mcp-server"]
-  - id: home-assistant
-    name: Home Assistant
-    kind: mcp
-    summary: Lights, sensors and scenes on the LAN.
-    needs: [HA_URL, HA_TOKEN]
-    mcp:
-      command: npx
-      args: ["-y", "@modelcontextprotocol/server-home-assistant"]
+    group: faraday
+    can: ["Remember and find notes from earlier work"]
+    leaves_computer: ["Nothing"]
+    checked_at: ""
+  - id: accounts
+    name: Email and calendar
+    kind: builtin
+    summary: Read the mail and calendar accounts you have connected.
+    detail: Uses the accounts already saved in Faraday.
+    group: email
+    can: ["Read the mail and calendar you connect"]
+    leaves_computer: ["To the provider you connect, and what it reads to the model you use"]
+    checked_at: ""
   - id: playwright
     name: Browser (Playwright)
     kind: mcp
-    summary: Drive a real browser for research and checks.
+    summary: Open a web page and use a browser to check it for you.
+    publisher: Microsoft
+    source: https://github.com/microsoft/playwright-mcp
+    license: Apache-2.0
+    version: 0.0.86
+    group: code
+    checked_at: "2026-12-01"
+    checked_version: "0.0.86"
+    can: ["Open and read pages", "Click, fill in and send forms, and run scripts on them"]
+    leaves_computer: ["Whatever is typed or sent on the pages it opens"]
     mcp:
       command: npx
-      args: ["-y", "@playwright/mcp@latest"]
-  - id: docker
-    name: Docker
+      args: ["-y", "@playwright/mcp@0.0.86"]
+  - id: context7
+    name: Context7
     kind: mcp
-    summary: List containers and read logs; no compose writes.
+    summary: Look up current software documentation when you need it.
+    publisher: Upstash
+    source: https://github.com/upstash/context7
+    license: MIT
+    version: 4.9.1
+    group: code
+    checked_at: "2026-12-01"
+    checked_version: "4.9.1"
+    can: ["Find documentation for the libraries you name"]
+    leaves_computer: ["The names of the libraries you ask about"]
     mcp:
       command: npx
-      args: ["-y", "docker-mcp"]
+      args: ["-y", "@upstash/context7-mcp@4.9.1"]
+  - id: netlify
+    name: Netlify
+    kind: mcp
+    summary: Publish and manage the sites in your Netlify account.
+    publisher: Netlify
+    source: https://github.com/netlify/netlify-mcp
+    license: ISC
+    version: 1.22.1
+    group: code
+    checked_at: "2026-12-01"
+    checked_version: "1.22.1"
+    can: ["Read your sites", "Create, change and publish sites in your account", "Change their settings and secrets"]
+    leaves_computer: ["What you ask it to read or publish, to Netlify"]
+    mcp:
+      command: npx
+      args: ["-y", "@netlify/mcp@1.22.1"]
+  - id: firebase
+    name: Firebase
+    kind: mcp
+    summary: Set up and manage your Firebase projects.
+    publisher: Google
+    source: https://github.com/firebase/firebase-tools
+    license: MIT
+    version: 15.37.0
+    group: code
+    checked_at: "2026-12-01"
+    checked_version: "15.37.0"
+    can: ["Read your Firebase projects", "Create, change and publish them", "Change their data and the people who can sign in"]
+    leaves_computer: ["What you ask it to read or publish, to Firebase"]
+    mcp:
+      command: npx
+      args: ["-y", "firebase-tools@15.37.0", "mcp"]
+  - id: notion
+    name: Notion
+    kind: mcp
+    summary: Read and edit the Notion pages you share with it.
+    publisher: Notion
+    source: https://github.com/makenotion/notion-mcp-server
+    license: MIT
+    version: 2.6.1
+    group: files
+    checked_at: ""
+    checked_version: ""
+    needs: [NOTION_TOKEN]
+    can: ["Read the pages you share with it in Notion", "Create and change them"]
+    leaves_computer: ["What you ask it to read or write, to Notion"]
+    mcp:
+      command: npx
+      args: ["-y", "@notionhq/notion-mcp-server@2.6.1"]
+  - id: filesystem
+    name: Filesystem
+    kind: mcp
+    summary: Read and write files in one folder you choose on this computer.
+    publisher: MCP project
+    source: https://github.com/modelcontextprotocol/servers
+    license: "MIT AND Apache-2.0"
+    version: 2.4.1
+    group: files
+    checked_at: ""
+    checked_version: ""
+    needs: [CONNECTOR_ROOT]
+    can: ["Read, write and move files inside the folder you allow"]
+    leaves_computer: ["Nothing by itself; an online model sees what it is shown"]
+    mcp:
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1", "${CONNECTOR_ROOT}"]
