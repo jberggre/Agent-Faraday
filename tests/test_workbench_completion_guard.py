@@ -180,3 +180,13 @@ def test_writing_a_different_file_each_time_never_triggers_the_nudge(tmp_path: P
     started = runtime.start(RunRequest("many files", str(workspace)))
     _approve_until_done(runtime, started["run_id"])
     assert not any("without writing" in str(m.get("content", "")) for call in fake.calls for m in call["messages"])
+
+
+def test_an_empty_reply_is_told_what_is_left_to_do(tmp_path: Path) -> None:
+    runtime, fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [_todos("pending"), ModelReply(), ModelReply(text="stopped")] + [ModelReply(text="stopped")] * 4
+    )
+    started = runtime.start(RunRequest("do it", str(workspace)))
+    wait_for(runtime, started["run_id"], {"succeeded"})
+    said = [m["content"] for m in fake.calls[2]["messages"] if m["role"] == "user"]
+    assert any("reply was empty" in text and "step 0" in text for text in said), said

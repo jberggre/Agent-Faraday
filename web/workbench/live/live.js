@@ -5,6 +5,7 @@ import { daySections, spokenDay } from "./day.js";
 import { OutboxView } from "../views/outbox.js";
 import { ImproveView } from "../views/improve.js";
 import { NebulaFace } from "./nebula-face.js";
+import { NodeView } from "./node.js";
 import { caption, expressionForEvent, isDelegating, MoodBoard, moodForEvent } from "./mood.js";
 import { Sight } from "./sight.js";
 import { Voice } from "./voice.js";
@@ -91,17 +92,28 @@ function isEditable(node) {
 
 const REST_MS = 5 * 60_000;
 
+/** How many approvals still need the person; none once the run is over. */
+export function pendingApprovals(turn) {
+  if (!isActiveRunStatus(turn?.status)) return 0;
+  const approvals = Array.isArray(turn.approvals) ? turn.approvals : [];
+  return approvals.filter((approval) => String(approval?.status || "pending") === "pending").length;
+}
+
 export class LiveApp {
   constructor({ document: doc = globalThis.document, api = new WorkbenchApi() } = {}) {
     this.document = doc;
     this.api = api;
     this.captionNode = doc.querySelector("#live-caption");
     this.projectSelect = doc.querySelector("#live-project");
+    this.promptForm = doc.querySelector("#live-prompt-form");
     this.prompt = doc.querySelector("#live-prompt");
     this.sendButton = doc.querySelector("#live-send");
     this.stopButton = doc.querySelector("#live-stop");
     this.speakButton = doc.querySelector("#live-speak");
     this.talkButton = doc.querySelector("#live-talk");
+    this.nodeButton = doc.querySelector("#live-node");
+    this.nodeApprovalsClose = doc.querySelector("#node-approvals-close");
+    this.lastSubmit = null;
     this.note = doc.querySelector("#live-device-note");
     this.replyNode = doc.querySelector("#live-reply");
     this.approvalsNode = doc.querySelector("#live-approvals");
@@ -167,6 +179,13 @@ export class LiveApp {
     this.pictureData = null;
     this.reconnectDelay = 750;
     this.recordingRequest = 0;
+    this.nodeView = doc.querySelector("#node-view")
+      ? new NodeView({
+        document: doc,
+        live: this.buildNodeAdapter(),
+      })
+      : null;
+    if (globalThis.navigator?.onLine === false) this.nodeView?.handle("offline");
     this.moodTimer = globalThis.setInterval(() => {
       if (this.active) this.board.touch(`run:${this.active.id}`);
       if (this.active) this.wake();
@@ -183,6 +202,56 @@ export class LiveApp {
 
   wake() {
     this.lastActivity = Date.now();
+  }
+
+  buildNodeAdapter() {
+    const app = this;
+    return {
+      get microphone() {
+        return app.voiceReady === true && Boolean(globalThis.navigator?.mediaDevices?.getUserMedia);
+      },
+      startRecording: () => app.startRecording(),
+      stopRecording: (options) => app.stopRecording(options),
+      submit: (text) => app.submitFromNode(text),
+      stopRun: () => app.stopRun(),
+      projects: () => app.projects,
+      selectedProject: () => app.selectedProject(),
+      chooseProject: (path) => {
+        app.projectSelect.value = String(path || "");
+        const EventCtor = globalThis.Event;
+        if (EventCtor) app.projectSelect.dispatchEvent?.(new EventCtor("change"));
+      },
+      openApprovals: () => app.openNodeApprovals(),
+      setRate: (fps) => app.face.setRate(fps),
+    };
+  }
+
+  openNodeApprovals() {
+    this.document.body?.classList?.add("node-approvals-open");
+    if (this.nodeApprovalsClose) this.nodeApprovalsClose.hidden = false;
+    this.approvalsNode.querySelector("button, input")?.focus();
+  }
+
+  closeNodeApprovals() {
+    this.document.body?.classList?.remove("node-approvals-open");
+    if (this.nodeApprovalsClose) this.nodeApprovalsClose.hidden = true;
+  }
+
+  async submitForm() {
+    if (this.active) return this.sendNote();
+    return this.startRun();
+  }
+
+  async submitFromNode(text) {
+    this.prompt.value = String(text || "");
+    this.lastSubmit = null;
+    const EventCtor = globalThis.Event;
+    if (EventCtor && this.promptForm?.dispatchEvent) {
+      this.promptForm.dispatchEvent(new EventCtor("submit", { cancelable: true }));
+    } else {
+      this.lastSubmit = this.submitForm();
+    }
+    if (this.lastSubmit) await this.lastSubmit;
   }
 
   bindColours() {
@@ -222,11 +291,16 @@ export class LiveApp {
   }
 
   bind() {
-    this.document.querySelector("#live-prompt-form").addEventListener("submit", (event) => {
+    this.promptForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (this.active) void this.sendNote();
-      else void this.startRun();
+      this.lastSubmit = this.submitForm();
+      void this.lastSubmit.catch(() => {});
     });
+    this.nodeButton?.addEventListener("click", () => {
+      this.options.open = false;
+      this.nodeView?.enter();
+    });
+    this.nodeApprovalsClose?.addEventListener("click", () => this.closeNodeApprovals());
     this.projectSelect.addEventListener("change", () => {
       this.turns = [];
       this.render();
@@ -274,12 +348,15 @@ export class LiveApp {
     globalThis.addEventListener("keydown", (event) => {
       if (event.code !== "Space" || event.repeat || isEditable(event.target)) return;
       if (event.target instanceof Element && event.target.closest("button, summary, select, a") && event.target !== this.talkButton) return;
+      if (this.nodeView?.active) return;
       event.preventDefault();
       void this.startRecording();
     });
     globalThis.addEventListener("keyup", (event) => {
-      if (event.code === "Space") this.stopRecording();
+      if (event.code === "Space" && !this.nodeView?.active) this.stopRecording();
     });
+    globalThis.addEventListener("offline", () => this.nodeView?.handle("offline"));
+    globalThis.addEventListener("online", () => this.nodeView?.handle("online"));
     globalThis.addEventListener("blur", () => this.stopRecording());
     this.document.querySelector("#live-camera").addEventListener("click", () => this.takePicture("camera"));
     this.document.querySelector("#live-screen").addEventListener("click", () => this.takePicture("screen"));
@@ -296,6 +373,7 @@ export class LiveApp {
       this.approvalsNode.querySelector(`[data-live-action="answer-typed"][data-approval-id="${CSS.escape(approvalId)}"]`)?.click();
     });
     globalThis.addEventListener("pagehide", () => {
+      this.nodeView?.destroy?.();
       this.stopRecording();
       this.sight.stopTracks();
       this.voice.stop();
@@ -321,6 +399,7 @@ export class LiveApp {
         this.projectSelect.append(option);
       }
       this.renderProjectState();
+      this.nodeView?.sync();
       this.sayCaption(this.projects.length ? "Choose a project to begin." : "No projects are available.");
     } catch {
       this.sayCaption("Projects could not be loaded. Check the connection and reload the page.");
@@ -387,6 +466,7 @@ export class LiveApp {
     this.note.textContent = this.voiceReady
       ? "Hold Space or the talk button to record one short message."
       : "Local speech recognition is not installed. Captions stay on screen.";
+    this.nodeView?.sync();
   }
 
   selectedProject() {
@@ -424,6 +504,7 @@ export class LiveApp {
           timer: 0,
         };
         this.updateControls();
+        this.nodeView?.handle("runStarted");
         const events = Array.isArray(detail.events) ? detail.events : [];
         const latest = events[events.length - 1];
         const mood = moodForEvent(latest) || (String(turn.status) === "awaiting_approval" ? "listening" : "thinking");
@@ -432,6 +513,7 @@ export class LiveApp {
         this.sayCaption(latest ? caption(latest) : "Faraday is working.");
         await this.syncRun();
       } else {
+        this.nodeView?.handle("runEnded");
         this.sayCaption(turn.status === "done" ? "Faraday is done." : turn.status === "failed" ? "Faraday could not finish." : "The last run has stopped.");
       }
     } catch {
@@ -444,11 +526,11 @@ export class LiveApp {
     const prompt = this.prompt.value.trim();
     if (!project) {
       this.sayCaption("Choose a project first.");
-      return;
+      throw new Error("Choose a project first.");
     }
     if (!prompt) {
       this.sayCaption("Write or dictate a message first.");
-      return;
+      throw new Error("Write or dictate a message first.");
     }
     this.sendButton.disabled = true;
     this.prompt.disabled = true;
@@ -477,11 +559,13 @@ export class LiveApp {
       }];
       this.active = { id: runId, project, seen: new Set(), stream: null, stopped: false, timer: 0 };
       this.updateControls();
+      this.nodeView?.handle("runStarted");
       await this.syncRun();
     } catch (error) {
       this.sayCaption(error?.message || "Faraday could not start the run.");
       this.prompt.disabled = false;
       this.sendButton.disabled = false;
+      throw error;
     }
   }
 
@@ -490,12 +574,14 @@ export class LiveApp {
     if (!active || active.stopped) return;
     try {
       const detail = await this.api.get(`/workbench/runs/${encodeURIComponent(active.id)}`);
+      this.nodeView?.handle("online");
       for (const event of Array.isArray(detail.events) ? detail.events : []) this.applyEvent(event);
       if (!this.active || this.active !== active) return;
       this.turns = mergeRunApprovals(this.turns, detail.approvals, active.id);
       this.render();
     } catch {
       this.sayCaption("Connection dropped. Reconnecting to Faraday.");
+      this.nodeView?.handle("offline");
     }
     this.openStream();
   }
@@ -516,6 +602,7 @@ export class LiveApp {
     if (!active || active.stopped) return;
     if (!("EventSource" in globalThis)) {
       this.sayCaption("Connection unavailable. Retrying the run updates.");
+      this.nodeView?.handle("offline");
       this.scheduleReconnect();
       return;
     }
@@ -524,6 +611,7 @@ export class LiveApp {
       stream = new EventSource(this.api.eventSource("/workbench/events", { run_id: active.id }));
     } catch {
       this.sayCaption("Connection dropped. Reconnecting to Faraday.");
+      this.nodeView?.handle("offline");
       this.scheduleReconnect();
       return;
     }
@@ -543,11 +631,13 @@ export class LiveApp {
     }
     stream.onopen = () => {
       this.reconnectDelay = 750;
+      this.nodeView?.handle("online");
     };
     stream.onerror = () => {
       if (!this.active || this.active !== active || active.stopped) return;
       this.closeStream();
       this.sayCaption("Connection dropped. Reconnecting to Faraday.");
+      this.nodeView?.handle("offline");
       this.scheduleReconnect();
     };
   }
@@ -593,6 +683,7 @@ export class LiveApp {
       this.face.setMood(this.board.current());
     }
     this.sayCaption(caption(event));
+    if (String(event.kind || "") === "run.started") this.nodeView?.handle("runStarted");
     this.render();
     this.updateControls();
     if (TERMINAL_KINDS.has(String(event.kind || ""))) {
@@ -601,14 +692,23 @@ export class LiveApp {
       active.stopped = true;
       this.active = null;
       this.updateControls();
+      this.nodeView?.handle("runEnded");
     }
   }
 
   render() {
     const turn = this.turns[this.turns.length - 1];
-    this.replyNode.textContent = String(turn?.text || "");
+    const replyText = String(turn?.text || "");
+    this.replyNode.textContent = replyText;
+    this.nodeView?.setReply?.(replyText);
+    const approvals = Array.isArray(turn?.approvals) ? turn.approvals : [];
+    const pendingCount = pendingApprovals(turn);
+    this.nodeView?.handle("waiting", pendingCount);
+    if (pendingCount === 0 && this.document?.body?.classList?.contains("node-approvals-open")) {
+      this.closeNodeApprovals();
+    }
     // Rebuilding on every update would erase an answer being typed.
-    const signature = JSON.stringify(Array.isArray(turn?.approvals) ? turn.approvals : []);
+    const signature = JSON.stringify(approvals);
     if (signature === this.approvalsSignature) return;
     this.approvalsSignature = signature;
     this.approvalsNode.replaceChildren();
@@ -737,6 +837,7 @@ export class LiveApp {
     } catch (error) {
       this.prompt.value = text;
       this.sayCaption(error?.message || "Could not send your note.");
+      throw error;
     }
   }
 
@@ -764,7 +865,13 @@ export class LiveApp {
 
   async startRecording() {
     if (this.recording || this.recordingPending || !this.voiceReady) {
-      if (!this.voiceReady) this.note.textContent = "Local speech recognition is not installed.";
+      if (!this.voiceReady) {
+        this.note.textContent = "Local speech recognition is not installed.";
+        if (this.nodeView?.active) {
+          this.nodeView.handle("discard");
+          this.nodeView.sync();
+        }
+      }
       return;
     }
     const requestId = ++this.recordingRequest;
@@ -776,6 +883,10 @@ export class LiveApp {
       if (status?.ready !== true) {
         this.voiceReady = false;
         this.note.textContent = "Local speech recognition is not installed.";
+        if (this.nodeView?.active) {
+          this.nodeView.handle("discard");
+          this.nodeView.sync();
+        }
         return;
       }
       stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -785,7 +896,9 @@ export class LiveApp {
       }
       const recorder = new MediaRecorder(stream);
       const chunks = [];
-      this.recording = { stream, recorder, chunks };
+      const take = { stream, recorder, chunks, discarded: false };
+      this.recording = take;
+      this.lastTake = take;
       this.note.textContent = "Listening. Release to send the recording for local transcription.";
       recorder.addEventListener("dataavailable", (event) => {
         if (event.data?.size) chunks.push(event.data);
@@ -793,7 +906,7 @@ export class LiveApp {
       recorder.addEventListener("stop", () => {
         for (const track of stream.getTracks()) track.stop();
         this.recording = null;
-        void this.transcribe(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+        if (!take.discarded) void this.transcribe(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }), take);
       }, { once: true });
       recorder.start();
       const limit = globalThis.setTimeout(() => {
@@ -803,35 +916,59 @@ export class LiveApp {
     } catch {
       for (const track of stream?.getTracks?.() || []) track.stop();
       this.recording = null;
-      if (requestId === this.recordingRequest) this.note.textContent = "Microphone access is unavailable.";
+      if (requestId === this.recordingRequest) {
+        this.note.textContent = "Microphone access is unavailable.";
+        if (this.nodeView?.active) {
+          this.nodeView.handle("discard");
+          this.nodeView.sync();
+        }
+      }
     } finally {
       if (requestId === this.recordingRequest) this.recordingPending = false;
     }
   }
 
-  stopRecording() {
+  /** `discard` throws the take away: nothing is written down, even if it is already being worked out. */
+  stopRecording({ discard = false } = {}) {
+    const opening = this.recordingPending;
     this.recordingRequest += 1;
     this.recordingPending = false;
+    if (discard && this.lastTake) this.lastTake.discarded = true;
     const active = this.recording;
-    if (!active) return;
+    if (!active) {
+      // Let go before the microphone opened: no take will ever arrive.
+      if (opening && !discard && this.nodeView?.active) this.nodeView.handle("noSpeech");
+      return;
+    }
     if (active.recorder.state !== "inactive") active.recorder.stop();
     for (const track of active.stream.getTracks()) track.stop();
     this.recording = null;
   }
 
-  async transcribe(blob) {
+  async transcribe(blob, take = null) {
     try {
       const status = await this.api.get("/voice/status");
+      if (take?.discarded) return;
       if (status?.ready !== true) {
         this.note.textContent = "Local speech recognition is not installed.";
+        if (this.nodeView?.active) this.nodeView.handle("noSpeech");
         return;
       }
-      if (!blob.size) return;
+      if (!blob.size) {
+        if (this.nodeView?.active) this.nodeView.handle("noSpeech");
+        return;
+      }
       const response = await this.api.post("/voice/transcribe", {
         audio_base64: await toBase64(blob),
         mime_type: blob.type || "audio/webm",
       });
+      if (take?.discarded) return;
       const transcript = String(response.text || response.transcript || "");
+      if (this.nodeView?.active) {
+        if (transcript.trim()) this.nodeView.handle("transcript", transcript);
+        else this.nodeView.handle("noSpeech");
+        return;
+      }
       if (transcript) {
         appendToDraft(this.prompt, transcript);
         this.note.textContent = "Transcript added to the message. Review it and press Start run.";
@@ -839,7 +976,9 @@ export class LiveApp {
         this.note.textContent = "No speech was recognized.";
       }
     } catch (error) {
+      if (take?.discarded) return;
       this.note.textContent = error?.message || "The recording could not be transcribed.";
+      if (this.nodeView?.active) this.nodeView.handle("noSpeech");
     }
   }
 

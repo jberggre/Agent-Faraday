@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#070b16">
   <title>Faraday live</title>
   <link rel="stylesheet" href="/faraday/assets/live.css">
+  <link rel="stylesheet" href="/faraday/assets/live/node.css">
 </head>
 <body>
   <main class="live-app">
@@ -46,6 +47,7 @@
             <button type="button" id="live-speak" aria-pressed="false">Turn speech on</button>
             <button type="button" id="live-camera">Take a camera picture</button>
             <button type="button" id="live-screen">Take a screen picture</button>
+            <button type="button" id="live-node">Node mode</button>
           </div>
         </div>
       </details>
@@ -87,9 +89,32 @@
       <section id="live-outbox-card" class="live-card" aria-label="Mail drafts" hidden></section>
       <section id="live-improve-card" class="live-card" aria-label="Improvement cards" hidden></section>
       <section id="live-reply" class="live-reply" aria-label="Faraday's reply"></section>
+      <button type="button" id="node-approvals-close" hidden>Back to node</button>
       <section id="live-approvals" class="live-approvals" aria-label="Approvals and questions"></section>
     </section>
+    <section id="node-view" class="node-view" aria-label="Node mode" hidden>
+      <header class="node-top">
+        <button type="button" id="node-leave">Exit node mode</button>
+        <button type="button" id="node-waiting" class="node-waiting" hidden></button>
+      </header>
+      <p id="node-caption" class="node-caption" aria-live="polite" aria-atomic="true">Ready to listen</p>
+      <div class="node-middle">
+        <div id="node-projects" class="node-projects" hidden></div>
+        <p id="node-heard" class="node-heard" hidden></p>
+        <section id="node-reply" class="node-reply" aria-label="Faraday's reply"></section>
+      </div>
+      <div class="node-controls">
+        <textarea id="node-text" class="node-text" rows="2" maxlength="16000" aria-label="Message Faraday" placeholder="Type a message..." hidden></textarea>
+        <div class="node-actions">
+          <button type="button" id="node-send" hidden>Send</button>
+          <button type="button" id="node-again" hidden>Try again</button>
+          <button type="button" id="node-stop" hidden>Stop</button>
+          <button type="button" id="node-talk">Hold to talk</button>
+        </div>
+      </div>
+    </section>
   </main>
+  <script type="module" src="/faraday/assets/live/node.js"></script>
   <script type="module" src="/faraday/assets/live/live.js"></script>
 </body>
 </html>

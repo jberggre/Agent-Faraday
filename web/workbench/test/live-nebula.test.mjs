@@ -166,3 +166,15 @@ test("a feeling shows for a moment, and never hides a fault or a question", () =
   f.step(8100);
   assert.equal(f.state.phase, "thinking");
 });
+
+test("a face that stands still is drawn again after the picture is resized, then rests", () => {
+  const face = Object.create(NebulaFace.prototype);
+  let drawn = 0;
+  Object.assign(face, { lastDraw: 50, canvas: { getBoundingClientRect: () => ({ width: 10, height: 10 }) }, step: () => { drawn += 1; }, paint: () => {} });
+  face.setRate(0);
+  const tick = (now) => { try { face.tick(now); } catch {} };
+  tick(1000); assert.equal(drawn, 0);
+  face.resize();
+  tick(2000); tick(3000);
+  assert.equal(drawn, 1);
+});

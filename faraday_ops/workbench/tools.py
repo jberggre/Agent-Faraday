@@ -718,6 +718,12 @@ def _multi_preview(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, str, s
     edits = args.get("edits")
     if not isinstance(edits, list) or not edits:
         raise ToolError("edits must be a non-empty list of {old, new}")
+    for number, edit in enumerate(edits, 1):
+        if isinstance(edit, dict) and edit.get("path") and ctx.resolve(edit["path"]) != path:
+            raise ToolError(
+                f"fs_multi_edit changes one file per call, and edit {number} names {edit['path']}; "
+                "nothing was changed - call it once for each file"
+            )
     before = _read_text(path)
     _require_read(ctx, path, before)
     after = before
@@ -973,8 +979,9 @@ def _site_create(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         True,
         output=(
             f"created {site['name']} in {target.relative_to(ctx.workspace)}; "
-            f"run: PORT={site['port']} node server/server.mjs; dashboard {site['dashboard_url']}; "
-            f"host with deploy/{site['unit']}; registered for faraday check"
+            f"nothing is running yet, so do not say it is hosted or live. To start it: "
+            f"PORT={site['port']} node server/server.mjs, then the page is {site['url']} and the dashboard "
+            f"{site['dashboard_url']}; host with deploy/{site['unit']}; registered for faraday check"
         ),
         data=site,
     )
@@ -2429,8 +2436,9 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "site_create": ToolSpec(
             "site_create",
-            "Create a new website in the workspace with Faraday's health dashboard (/api/health, "
-            "dashboard.html), a systemd unit for hosting, and register it for health checks.",
+            "Set up a website that will be hosted: a Node server with Faraday's health dashboard "
+            "(/api/health, dashboard.html), a systemd unit, and registration for health checks. It "
+            "starts nothing. For a plain page, write an index.html with fs_write instead.",
             _schema(
                 {"name": {"type": "string"}, "path": {"type": "string"}, "port": {"type": "integer"}},
                 ("name", "path", "port"),

@@ -56,6 +56,26 @@ def test_hostile_paths_and_controls_cannot_break_the_account():
     assert "\x1b" not in text and "\x00" not in text
 
 
+def test_every_tool_that_writes_files_counts_as_writing():
+    # A run that had edited a file with fs_multi_edit told its owner it "wrote nothing".
+    from faraday_ops.workbench.tools import ToolRegistry
+
+    names = {name for name, spec in ToolRegistry()._specs.items() if spec.kind == "write"}
+    assert names - {"commitment_add"} == set(failure.WRITE_TOOLS) | set(failure.COMMIT_TOOLS)
+    for name in failure.WRITE_TOOLS:
+        assert "- wrote a.py" in failure.account("x", [(name, "a.py", True)], "")
+    committed = failure.account("x", [("git_commit", "a.py, b.py", True)], "")
+    assert "- committed a.py, b.py" in committed and "wrote nothing" in committed
+
+
+def test_it_does_not_vouch_for_what_its_commands_wrote():
+    text = failure.account("x", [("shell_run", "python build.py", True)], "")
+    assert "- wrote nothing itself; a command it ran may have" in text
+    delegated = failure.account("x", [("delegate", "opencode", True)], "")
+    assert "- wrote nothing itself; an agent it called may have" in delegated
+    assert "- wrote nothing\n" in failure.account("x", [("fs_read", "a.py", True)], "")
+
+
 # -- through the real runtime ---------------------------------------------------------------
 def _listing(path="."):
     return ModelReply(tool_calls=[{"name": "fs_list", "arguments": {"path": path}}])

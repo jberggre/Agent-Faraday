@@ -170,6 +170,12 @@ def test_the_agent_can_create_a_site_inside_its_workspace(tmp_path: Path, monkey
     assert result.ok, result.error
     assert (workspace / "agent-site" / "dashboard.html").is_file()
     assert [row["slug"] for row in sites.load()] == ["agent-site"]
+    # A local model repeated the address as "hosted at"; the result says what is true.
+    assert "nothing is running yet" in result.output
+    assert "index.html" in registry.spec("site_create").description
+    taken = registry.call("site_create", {"name": "Agent Site", "path": "other", "port": 8312}, ctx)
+    assert not taken.ok and "choose another name" in taken.error
+    assert not (workspace / "other").exists()
     escape = registry.call("site_create", {"name": "X", "path": "../x", "port": 8311}, ctx)
     assert not escape.ok
 

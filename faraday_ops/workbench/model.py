@@ -223,6 +223,20 @@ def _tool_calls(raw: Any) -> list[dict[str, Any]]:
     return calls
 
 
+# A reply with no text, no call and at least this many tokens generated was a tool call
+# the server could not parse (about 60 in every measured case); a bare stop is one or two.
+LOST_CALL_TOKENS = 8
+
+
+def _nested_list(tool: dict[str, Any]) -> bool:
+    """Whether a tool takes a list of objects, the shape small models close wrongly."""
+    properties = ((tool.get("function") or {}).get("parameters") or {}).get("properties") or {}
+    return any(
+        isinstance(spec, dict) and spec.get("type") == "array" and (spec.get("items") or {}).get("type") == "object"
+        for spec in properties.values()
+    )
+
+
 class OllamaModel:
     """Streaming ``/api/chat`` adapter for the configured local Ollama host."""
 
@@ -267,6 +281,33 @@ class OllamaModel:
         on_delta: Callable[[str], None] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> ModelReply:
+        tools = [tool for tool in tools if not self._unwritable(tool)]
+        reply, lost = self._chat_once(messages, tools, on_delta=on_delta, should_cancel=should_cancel)
+        simpler = [tool for tool in tools if not _nested_list(tool)] if lost else []
+        if not simpler or len(simpler) == len(tools):
+            return reply
+        # The server could not read the call and dropped it. The same request gives the same
+        # nothing, so ask once more without the shapes a small model gets wrong.
+        said = "Your last tool call was malformed and was not run. Carry on with the next step using only the tools you have"
+        if any((tool.get("function") or {}).get("name") == "fs_patch" for tool in simpler):
+            said += ": fs_patch for one change to one file"
+        told = [*messages, {"role": "user", "content": said + "."}]
+        again, _lost = self._chat_once(told, simpler, on_delta=on_delta, should_cancel=should_cancel)
+        usage = {key: reply.usage.get(key, 0) + again.usage.get(key, 0) for key in ("prompt", "completion")}
+        return ModelReply(again.text, again.tool_calls, usage, again.truncated)
+
+    def _unwritable(self, tool: dict[str, Any]) -> bool:
+        """gemma closes fs_multi_edit's nested list wrongly and the call is lost; fs_patch does the same work."""
+        return self.model.startswith("gemma") and (tool.get("function") or {}).get("name") == "fs_multi_edit"
+
+    def _chat_once(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        on_delta: Callable[[str], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> tuple[ModelReply, bool]:
         if should_cancel is not None and should_cancel():
             raise ModelCancelled("run cancelled before the model request")
         payload: dict[str, Any] = {
@@ -314,6 +355,7 @@ class OllamaModel:
         )
         text: list[str] = []
         truncated = False
+        thought = False
         calls: list[dict[str, Any]] = []
         usage: dict[str, int] = {}
         reasoning = ReasoningStreamFilter()
@@ -341,6 +383,7 @@ class OllamaModel:
                         if isinstance(packet.get("message"), dict)
                         else {}
                     )
+                    thought = thought or bool(message.get("thinking"))
                     chunk = str(message.get("content") or "")
                     if chunk:
                         text.append(chunk)
@@ -370,7 +413,8 @@ class OllamaModel:
             tail = reasoning.flush()
             if tail:
                 on_delta(tail)
-        return ModelReply(strip_reasoning("".join(text)), calls, usage, truncated)
+        lost = not (text or calls or truncated or thought) and usage.get("completion", 0) >= LOST_CALL_TOKENS
+        return ModelReply(strip_reasoning("".join(text)), calls, usage, truncated), lost
 
 
 GOOGLE_HOST = "generativelanguage.googleapis.com"

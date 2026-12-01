@@ -1,6 +1,7 @@
 """Answer a run's approvals without a human, for headless runs and benchmarks.
 
-`approve="sandboxed"` grants every approval except network ones, so a caller
+`approve="sandboxed"` grants every approval except network ones and a commit the
+task did not ask for, so a caller
 must first have checked that a usable sandbox bounds what a command can reach.
 `approve="none"` grants nothing: the run waits, then is cancelled at the timeout.
 `approve="readonly"` declines every approval at once ("skip": the model is told and
@@ -8,11 +9,23 @@ carries on), so a run can read and answer but never change anything.
 """
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from typing import Any
 
 from . import consent as consent_mod
+
+# Whether the task asked for a commit. Standing instructions already say "only when the
+# task asks", but the local model still committed unasked in 2 of 6 measured runs.
+_NO_COMMIT = re.compile(r"\b(?:don'?t|do not|never|without|no need to|not)\s+(?:\w+\s+){0,2}?(?:commit|check\w* in)\w*", re.IGNORECASE)
+_COMMIT = re.compile(r"\bcommit(?!ment)|\bcheck(?:ed|ing)?(?: (?:it|this|that|them|everything|the changes))? in\b(?! (?:the|with|on)\b)", re.IGNORECASE)
+
+
+def asks_for_commit(task: str) -> bool:
+    """Whether the owner's words ask for a commit; anything they rule out does not count."""
+    return bool(_COMMIT.search(_NO_COMMIT.sub(" ", task.replace("\u2019", "'"))))
+
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
@@ -59,6 +72,9 @@ def drive(
                 runtime.approve(run_id, approval["id"], "skip")
             elif approve == "readonly":
                 refused.append(f"{tool}: read-only run")
+                runtime.approve(run_id, approval["id"], "skip")
+            elif tool == "git_commit" and not asks_for_commit(str(payload["run"].get("prompt") or "")):
+                refused.append("git_commit: the task did not ask for a commit")
                 runtime.approve(run_id, approval["id"], "skip")
             elif approval.get("kind") == "delegate":
                 workbench = getattr(runtime, "cfg", {}).get("workbench") or {}

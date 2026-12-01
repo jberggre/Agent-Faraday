@@ -1057,3 +1057,19 @@ def test_a_write_to_a_directory_names_the_directory_and_the_fix(tmp_path: Path) 
         assert result.ok is False
         assert "directory" in result.error
         assert "IsADirectoryError" not in result.error
+
+
+def test_multi_edit_with_a_path_in_an_edit_says_it_changes_one_file(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "a.py").write_text("x = 1\n")
+    (root / "b.py").write_text("x = 1\n")
+    ctx = context(root)
+    registry = ToolRegistry()
+    edits = [{"path": "a.py", "old": "1", "new": "2"}, {"path": "b.py", "old": "1", "new": "2"}]
+    result = registry.call("fs_multi_edit", {"path": "a.py", "edits": edits}, ctx)
+    assert not result.ok and "one file" in result.error and "b.py" in result.error
+    assert (root / "a.py").read_text() == "x = 1\n"
+    registry.call("fs_read", {"path": "a.py"}, ctx)
+    same = registry.call("fs_multi_edit", {"path": "a.py", "edits": edits[:1]}, ctx)
+    assert same.ok, same.error

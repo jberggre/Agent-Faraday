@@ -60,6 +60,16 @@ from .store import StoreError, WorkbenchStore, _now
 from .tools import ToolContext, ToolPreview, ToolRegistry, ToolResult, vision_enabled
 
 COMPLETION_NUDGES = 3
+
+# Measured with gemma4:12b: asked how to ssh into this computer, it searched an empty folder and
+# reported itself blocked, 0 of 7 answers usable.
+HOW_TO_RULE = (
+    "A how-to or general question is answered from what you know, step by step with the exact "
+    "commands, even when the workspace is empty or has nothing to do with it. Do not search the "
+    "workspace for such an answer and never call it blocked. Write what only the person knows as a "
+    "placeholder, such as ssh USER@ADDRESS, and say how to find it. Only claims about this project "
+    "or this machine's current state need evidence. Write plain text, not LaTeX."
+)
 # A run that only reads for this many steps in a row is told to write something
 # or hand work off. Measured 2026-11-28: three runs on a 52k-token model made 34
 # steps in 30 minutes, 39 file reads and no write, because every step re-read
@@ -1483,7 +1493,8 @@ class AgentRuntime:
             "The answer is a report, not your working: do the checking with tools before you answer, "
             "never narrate re-checking or second thoughts in it, and never list a defect or claim "
             "you did not verify against the code. If you could not verify something, say so in one "
-            "line instead of asserting it. Prefer a search to reading a whole large file."
+            "line instead of asserting it. Prefer a search to reading a whole large file.",
+            HOW_TO_RULE,
         ]
         if screen_available:
             system.append(
@@ -1855,6 +1866,9 @@ class AgentRuntime:
                             "Your last reply was empty. Continue with the next "
                             "step using a tool call, or give your final answer."
                         )
+                        unfinished = [t["content"] for t in ctx.todos if t["status"] != "completed"]
+                        if unfinished:
+                            said += " Still on your list: " + "; ".join(unfinished[:8]) + "."
                     messages.append({"role": "user", "content": said})
                     continue
                 self._finish(control, "failed", "model returned no text or tool call")

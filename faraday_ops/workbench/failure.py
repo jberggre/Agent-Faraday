@@ -14,7 +14,8 @@ from collections.abc import Sequence
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 READ_TOOLS = frozenset({"fs_read", "fs_list", "fs_glob", "memory_read"})
 SEARCH_TOOLS = frozenset({"fs_search"})
-WRITE_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch"})
+WRITE_TOOLS = frozenset({"fs_write", "fs_patch", "fs_multi_edit", "site_create"})
+COMMIT_TOOLS = frozenset({"git_commit"})
 RUN_TOOLS = frozenset({"shell_run", "proc_start", "test_run"})
 SHOWN = 6  # file names listed before "and N more"
 EXCERPT_CHARS = 600
@@ -70,7 +71,17 @@ def account(reason: str, activity: Sequence[tuple[str, str, bool]], last_text: s
         if ran:
             failed = sum(1 for ok in ran if not ok)
             lines.append(f"- ran {len(ran)} command{'s' if len(ran) != 1 else ''}" + (f" ({failed} failed)" if failed else ""))
-        lines.append(f"- wrote {_shown(wrote)}" if wrote else "- wrote nothing")
+        committed = [_clean(t, 80) for n, t, ok in activity if n in COMMIT_TOOLS and t and ok]
+        if wrote:
+            lines.append(f"- wrote {_shown(wrote)}")
+        elif ran:
+            lines.append("- wrote nothing itself; a command it ran may have")
+        elif any(n == "delegate" for n, _t, _ok in activity):
+            lines.append("- wrote nothing itself; an agent it called may have")
+        else:
+            lines.append("- wrote nothing")
+        if committed:
+            lines.append(f"- committed {_shown(committed)}")
     said = _clean(last_text, EXCERPT_CHARS)
     if said:
         lines += ["", f'The last thing I said was: "{said}"']

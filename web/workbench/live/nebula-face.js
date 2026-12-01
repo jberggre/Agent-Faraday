@@ -83,6 +83,7 @@ export class NebulaFace {
     this.time = 0;
     this.last = 0;
     this.lastDraw = 0;
+    this.frameMs = FRAME_MS;
     this.scale = 1;
     this.frame = 0;
     this.gaze = { x: 0, y: 0 };
@@ -194,6 +195,7 @@ export class NebulaFace {
     this.ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
     this.canvas.width = Math.floor(this.width * this.ratio);
     this.canvas.height = Math.floor(this.height * this.ratio);
+    this.lastDraw = 0; // resizing clears the picture, so draw once even when standing still
   }
 
   resume() {
@@ -216,9 +218,16 @@ export class NebulaFace {
     this.canvas?.removeEventListener?.("pointerdown", this.onDown);
   }
 
+  setRate(fps) {
+    const rate = Number(fps);
+    if (!Number.isFinite(rate) || rate < 0) this.frameMs = FRAME_MS;
+    else if (rate === 0) this.frameMs = Infinity;
+    else this.frameMs = 1000 / Math.min(60, rate);
+  }
+
   tick(now) {
     this.frame = globalThis.requestAnimationFrame?.(this.tick) || 0;
-    if (now - this.lastDraw < FRAME_MS - 2) return;
+    if (this.lastDraw && now - this.lastDraw < this.frameMs - 2) return;
     this.lastDraw = now;
     const started = performance.now();
     this.step(now);

@@ -1,0 +1,270 @@
+body.node-mode {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+body.node-mode .live-app {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.node-mode .live-header,
+body.node-mode .live-work {
+  display: none;
+}
+
+body.node-mode .live-face-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  pointer-events: none;
+}
+
+body.node-mode .live-device-indicator {
+  top: 0.75rem;
+  right: 0.75rem;
+  bottom: auto;
+  z-index: 12;
+}
+
+.node-view {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 0.65rem;
+  width: 100%;
+  max-width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  padding: clamp(0.6rem, 2.2vw, 1.25rem);
+  overflow: hidden;
+  background: rgb(5 7 12 / 26%);
+}
+
+.node-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.node-view button,
+.node-view textarea {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.node-view button {
+  min-height: 56px;
+  min-width: 56px;
+  padding: 0.65rem 1rem;
+  font-weight: 600;
+}
+
+.node-waiting {
+  border-color: #ffd78a;
+  background: #4a310c;
+  color: #fff4d6;
+  font-weight: 700;
+}
+
+.node-caption {
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.6rem;
+  background: rgb(7 11 22 / 72%);
+  font-size: clamp(1rem, 2.4vw, 1.25rem);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.node-middle {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  padding-right: 0.15rem;
+}
+
+.node-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.node-projects button {
+  flex: 1 1 13rem;
+  min-height: 60px;
+}
+
+.node-heard,
+.node-reply {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #526b98;
+  border-radius: 0.75rem;
+  background: rgb(11 18 34 / 84%);
+  color: #f2f5ff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.node-heard {
+  border-color: #9db8e8;
+  font-size: 1.05rem;
+}
+
+.node-reply:empty {
+  display: none;
+}
+
+.node-controls {
+  display: grid;
+  gap: 0.55rem;
+  background: rgb(7 11 22 / 82%);
+  border: 1px solid #40557d;
+  border-radius: 0.9rem;
+  padding: 0.65rem;
+}
+
+.node-text {
+  width: 100%;
+  min-height: 56px;
+  max-height: 22vh;
+  resize: vertical;
+  border: 1px solid #9db8e8;
+  border-radius: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  background: #0c1527;
+}
+
+.node-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+#node-talk {
+  flex: 1 1 11rem;
+  min-height: 64px;
+  font-size: 1.1rem;
+  font-weight: 700;
+  touch-action: none;
+  user-select: none;
+}
+
+#node-send {
+  min-height: 64px;
+  min-width: 7rem;
+  border-color: #b7d0ff;
+  background: #25457a;
+  font-weight: 700;
+}
+
+#node-stop {
+  min-height: 64px;
+  min-width: 7rem;
+  border-color: #ff9c9c;
+  background: #5a1c24;
+  font-weight: 700;
+}
+
+#node-again {
+  min-height: 64px;
+  min-width: 6.5rem;
+}
+
+.node-view :focus-visible,
+body.node-mode :focus-visible {
+  outline: 3px solid #ffe08a;
+  outline-offset: 3px;
+}
+
+body.node-mode.node-dimmed .live-face-wrap {
+  opacity: 0.35;
+}
+
+body.node-mode.node-dimmed .node-view {
+  background: rgb(2 4 8 / 74%);
+}
+
+body.node-mode.node-dimmed .node-view > * {
+  opacity: 0.42;
+}
+
+body.node-mode.node-approvals-open .live-work {
+  display: grid;
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  align-content: start;
+  gap: 0.75rem;
+  padding: clamp(0.75rem, 2.5vw, 1.5rem);
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: rgb(7 11 22 / 94%);
+}
+
+body.node-mode.node-approvals-open .live-work > :not(#live-approvals):not(#node-approvals-close) {
+  display: none;
+}
+
+body.node-mode.node-approvals-open #node-approvals-close {
+  justify-self: start;
+  min-height: 56px;
+  min-width: 56px;
+}
+
+body.node-mode.node-approvals-open #live-approvals button,
+body.node-mode.node-approvals-open #live-approvals input {
+  min-height: 56px;
+  min-width: 56px;
+}
+
+@media (max-height: 460px) {
+  .node-view {
+    gap: 0.4rem;
+    padding: 0.5rem;
+  }
+
+  .node-controls {
+    padding: 0.45rem;
+    gap: 0.4rem;
+  }
+
+  #node-talk,
+  #node-send,
+  #node-stop,
+  #node-again,
+  .node-view button {
+    min-height: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-view,
+  .node-view *,
+  body.node-mode .live-face-wrap {
+    transition: none !important;
+    animation: none !important;
+  }
+}

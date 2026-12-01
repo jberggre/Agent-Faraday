@@ -160,9 +160,9 @@ def check_available(name: str, port: int) -> None:
     slug = slugify(name)
     for row in load():
         if row.get("slug") == slug:
-            raise SiteError(f"a Faraday site named {slug!r} already exists at {row.get('path')}")
+            raise SiteError(f"a Faraday site named {slug!r} already exists, in {row.get('path')}; choose another name")
         if int(row.get("port") or 0) == int(port):
-            raise SiteError(f"port {port} is already used by another Faraday site ({row.get('slug')})")
+            raise SiteError(f"port {port} is already used by another Faraday site ({row.get('slug')}); choose another port")
 
 
 def register(site: dict[str, Any]) -> list[dict[str, Any]]:

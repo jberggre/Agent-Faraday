@@ -1317,3 +1317,12 @@ def test_a_finished_answer_that_names_a_file_it_never_wrote_carries_a_warning(
     assert "not in the workspace" in done["data"]["text"]
     record = session.load_session(started["session_id"])
     assert "not in the workspace" in record["transcript"][-1]["content"]
+
+
+def test_a_how_to_question_is_not_limited_to_the_workspace(tmp_path: Path) -> None:
+    runtime, fake, workspace, _store, _bus = make_runtime(tmp_path, [ModelReply(text="ok")])
+    started = runtime.start(RunRequest("how do I ssh into this computer", str(workspace)))
+    wait_for(runtime, started["run_id"], {"succeeded"})
+    told = " ".join(str(m["content"]) for m in fake.calls[0]["messages"] if m["role"] == "system")
+    assert "how-to or general question is answered from what you know" in told
+    assert "never call it blocked" in told and "Only claims about this project" in told

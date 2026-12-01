@@ -272,3 +272,50 @@ def test_run_help_mentions_max_steps(tmp_path) -> None:
         sys.stdout = old
     help_text = captured.getvalue()
     assert "max-steps" in help_text
+
+
+def _commit_model() -> FakeModel:
+    return FakeModel(
+        [
+            ModelReply(tool_calls=[{"name": "git_commit", "arguments": {"paths": ["a.py"], "message": "Fix a"}}]),
+            ModelReply(text="done"),
+        ]
+    )
+
+
+def _repo(tmp_path: Path) -> Path:
+    import subprocess
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.py").write_text("x = 1\n")
+    for argv in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"]):
+        subprocess.run(["git", *argv], cwd=ws, check=True)
+    return ws
+
+
+def _commits(ws: Path) -> int:
+    import subprocess
+
+    done = subprocess.run(["git", "rev-list", "--count", "--all"], cwd=ws, capture_output=True, text=True, check=True)
+    return int(done.stdout.strip() or 0)
+
+
+@needs_sandbox
+@pytest.mark.parametrize("prompt", ["my tests fail, make them pass", "fix it, but do not commit", "fix it without committing", "never commit this"])
+def test_an_unattended_run_does_not_commit_unless_it_was_asked_to(tmp_path: Path, prompt: str) -> None:
+    ws = _repo(tmp_path)
+    model = _commit_model()
+    code, out, _ = _run(tmp_path, model, prompt=prompt, fmt="json")
+    report = json.loads(out)
+    assert code == 0 and _commits(ws) == 0
+    assert report["refused"] == ["git_commit: the task did not ask for a commit"]
+    assert model.calls[1]["messages"][-1]["role"] == "tool"
+
+
+@needs_sandbox
+@pytest.mark.parametrize("prompt", ["fix it and commit it", "Commit the three files one by one", "fix it, check it in", "do not push, just commit a.py"])
+def test_an_unattended_run_commits_when_asked(tmp_path: Path, prompt: str) -> None:
+    ws = _repo(tmp_path)
+    code, _out, _ = _run(tmp_path, _commit_model(), prompt=prompt, fmt="json")
+    assert code == 0 and _commits(ws) == 1
