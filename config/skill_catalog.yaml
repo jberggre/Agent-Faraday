@@ -1,0 +1,13 @@
+# Skills Faraday can list for the owner to fetch by hand.
+#
+# A catalog entry is a listing, not a download. Faraday shows the source, the
+# pinned commit and the exact git command; it never fetches the repository or
+# runs anything from it. `kind` is fixed at `skill` for this file.
+skills:
+  - id: unslop
+    name: unslop
+    summary: Turn an AI-looking interface into a designed one with its own character.
+    source_url: https://github.com/heydamir/unslop
+    commit: 620163eedb3529d9cd23a3994ed8d287d06f760d
+    license: CC-BY-4.0
+    kind: skill

@@ -52,7 +52,10 @@ def drive(
             if approval.get("status") != "pending" or approve == "none":
                 continue
             tool = approval.get("tool")
-            if approve == "readonly":
+            if approval.get("kind") == "question":
+                refused.append(f"question: {approval.get('target') or ''}")
+                runtime.approve(run_id, approval["id"], "skip")
+            elif approve == "readonly":
                 refused.append(f"{tool}: read-only run")
                 runtime.approve(run_id, approval["id"], "skip")
             elif approval.get("kind") == "delegate":

@@ -2081,6 +2081,20 @@ async function cancelRun(id) {
   }
 }
 
+async function settleQuestion(runId, approvalId, body) {
+  try {
+    await state.api.post(
+      `/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
+      body
+    );
+    await loadRun(runId);
+  } catch (error) {
+    setError(error);
+  } finally {
+    render();
+  }
+}
+
 async function decideApproval(runId, approvalId, approved) {
   state.runBusy = true;
   try {
@@ -2349,6 +2363,12 @@ function onClick(event) {
   }
   if (action === "set-wallpaper") {
     settingsPatch({ wallpaper: target.dataset.mode });
+    return;
+  }
+  if (action === "answer" || action === "answer-skip") {
+    const typed = action === "answer" ? target.dataset.answer || globalThis.prompt?.("Your answer", "") : "";
+    if (action === "answer" && !String(typed || "").trim()) return;
+    settleQuestion(target.dataset.run, target.dataset.approvalId, action === "answer" ? { answer: typed } : { approved: "skip" });
     return;
   }
   if (action === "approve") {

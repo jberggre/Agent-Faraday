@@ -10,6 +10,7 @@ export function escapeHtml(value) {
 export const escapeAttr = escapeHtml;
 
 const ICON_PATHS = {
+  lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>',
   check: '<path d="M3 8.5l3.2 3.2L13 4.8"/>',
   xmark: '<path d="M4 4l8 8M12 4l-8 8"/>',
   "triangle-exclamation":

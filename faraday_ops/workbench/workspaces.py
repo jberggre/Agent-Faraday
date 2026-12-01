@@ -217,11 +217,14 @@ class WorkspaceService:
         self._extra_roots = self._read_extra_roots()
         base = self._resolve_roots(self.configured)
         if self.projects_home is not None:
+            # It exists only because New project made it, so it stays allowed after a
+            # restart; a link or a file in its place never is.
             try:
+                self._validate_projects_home(self.projects_home)
                 project_home = self.projects_home.resolve(strict=True)
-            except OSError:
+            except (OSError, ProjectsHomeError):
                 project_home = None
-            if project_home is not None and project_home in self._roots:
+            if project_home is not None:
                 if project_home in base:
                     base.remove(project_home)
                 base.insert(0, project_home)

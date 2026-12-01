@@ -27,6 +27,7 @@ from . import authwatch as authwatch_mod
 from . import compact as compact_mod
 from . import config as config_mod
 from . import costing as costing_mod
+from . import custom_commands as custom_commands_mod
 from . import daemon as daemon_mod
 from . import history as history_mod
 from . import hooks as hooks_mod
@@ -959,29 +960,7 @@ def _handle(
     state.last_hooks = []
     try:
         if not text.startswith("/"):
-            state.session.last_prompt = text
-            outcome = turn(state, text, on_delta=on_delta)
-            state.last_hooks = list(outcome.get("hooks") or [])
-            if not outcome.get("ok"):
-                failed = {"ok": False, "output": str(outcome.get("reason") or "turn failed"), "exit": False}
-                if outcome.get("rule"):
-                    failed["rule"] = outcome["rule"]  # a budget stop is the eye's alert
-                return failed
-            inner = outcome.get("result") or {}
-            body = str(inner.get("stdout") or inner.get("text") or "").strip()
-            suffix = "" if inner.get("ok") else f"\n[provider failed: {inner.get('reason') or inner.get('blocker') or ''}]"
-            note = ""
-            if outcome.get("compacted"):
-                record = outcome.get("compaction") or {}
-                note = (
-                    f"\n[context compacted {record.get('tokens_before')} -> "
-                    f"{record.get('tokens_after')} tokens]"
-                )
-            return {
-                "ok": True,
-                "output": f"({outcome['provider']}) unverified\n{body or '(no output)'}{suffix}{note}",
-                "exit": False,
-            }
+            return _plain_text_turn(state, text, on_delta=on_delta)
         parts = split_line(text)
         command, args = parts[0].lower(), parts[1:]
         policy = command_policy(state, command, args)
@@ -1018,7 +997,15 @@ def _handle(
         if command in ("/quit", "/exit", "/q"):
             return {"ok": True, "output": "", "exit": True}
         if command == "/help":
-            return {"ok": True, "output": HELP, "exit": False}
+            commands = custom_commands_mod.load()
+            help_text = HELP
+            if commands:
+                entries = "\n".join(
+                    f"  /{item.name}  {item.description or '(no description)'}"
+                    for item in commands.values()
+                )
+                help_text = f"{HELP}\n\nyour commands\n{entries}"
+            return {"ok": True, "output": help_text, "exit": False}
         if command == "/status":
             return {"ok": True, "output": status_text(state), "exit": False}
         if command == "/cost":
@@ -1297,11 +1284,58 @@ def _handle(
                 "output": json.dumps([spec.as_dict() for spec in specs], indent=2),
                 "exit": False,
             }
+        custom = custom_commands_mod.load().get(command[1:])
+        if custom is not None:
+            raw_line = (line or "").lstrip()
+            token = raw_line.split(None, 1)[0] if raw_line else ""
+            arguments = raw_line[len(token) :].lstrip()
+            return _plain_text_turn(
+                state,
+                custom_commands_mod.expand(custom, arguments),
+                on_delta=on_delta,
+            )
         return {"ok": False, "output": f"unknown command {command}; /help", "exit": False}
     except (session_mod.SessionError, router_mod.RoutingError, offload_mod.OffloadError) as exc:
         return {"ok": False, "output": str(exc), "exit": False}
     except Exception as exc:  # noqa: BLE001 - one bad command must not end the session
         return {"ok": False, "output": f"{type(exc).__name__}: {exc}", "exit": False}
+
+
+def _plain_text_turn(
+    state: ReplState, prompt: str, *, on_delta: Any = None
+) -> dict[str, Any]:
+    """Use the ordinary delegated-turn path for plain text and custom prompts."""
+    state.session.last_prompt = prompt
+    outcome = turn(state, prompt, on_delta=on_delta)
+    state.last_hooks = list(outcome.get("hooks") or [])
+    if not outcome.get("ok"):
+        failed = {
+            "ok": False,
+            "output": str(outcome.get("reason") or "turn failed"),
+            "exit": False,
+        }
+        if outcome.get("rule"):
+            failed["rule"] = outcome["rule"]
+        return failed
+    inner = outcome.get("result") or {}
+    body = str(inner.get("stdout") or inner.get("text") or "").strip()
+    suffix = (
+        ""
+        if inner.get("ok")
+        else f"\n[provider failed: {inner.get('reason') or inner.get('blocker') or ''}]"
+    )
+    note = ""
+    if outcome.get("compacted"):
+        record = outcome.get("compaction") or {}
+        note = (
+            f"\n[context compacted {record.get('tokens_before')} -> "
+            f"{record.get('tokens_after')} tokens]"
+        )
+    return {
+        "ok": True,
+        "output": f"({outcome['provider']}) unverified\n{body or '(no output)'}{suffix}{note}",
+        "exit": False,
+    }
 
 
 def handle(

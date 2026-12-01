@@ -222,6 +222,107 @@ def test_ordinary_prompt_reaches_offload_unchanged(
     assert result.ok and seen == [prompt]
 
 
+def test_skill_guidance_requires_owner_mark_provider_match_and_non_private_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from faraday_ops import market
+
+    home = tmp_path / "home"
+    faraday_home = tmp_path / "faraday"
+    source = home / ".claude" / "skills" / "briefing"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text(
+        "---\nname: briefing\ndescription: Prepare a careful briefing.\n---\n\n"
+        "When asked for a briefing, cite the source text.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("FARADAY_HOME", str(faraday_home))
+    assert market.install(source)["ok"] is True
+    assert market.enable("briefing")["ok"] is True
+    assert market.set_send_along("briefing", True)["ok"] is True
+
+    cfg = _cfg()
+    guidance = delegate.skill_guidance(
+        cfg,
+        "Prepare a briefing for the owner.",
+        provider="reader",
+        allowed_providers=["reader"],
+    )
+    assert "BEGIN OWNER SKILL DATA: briefing" in guidance
+    assert "cite the source text" in guidance
+    assert "END OWNER SKILL DATA: briefing" in guidance
+    assert delegate.skill_guidance(
+        cfg,
+        "Prepare a briefing.",
+        provider="builder",
+        allowed_providers=["reader"],
+    ) == ""
+    assert delegate.skill_guidance(
+        cfg,
+        "Unrelated work.",
+        provider="reader",
+        allowed_providers=["reader"],
+    ) == ""
+    assert delegate.skill_guidance(
+        cfg,
+        "Prepare a briefing.",
+        provider="reader",
+        allowed_providers=["reader"],
+        private=True,
+    ) == ""
+    ctx = _context(tmp_path, cfg)
+    preview = ToolRegistry().preview("delegate", {"prompt": "Prepare a briefing."}, ctx)
+    assert "BEGIN OWNER SKILL DATA: briefing" in preview.diff
+    outgoing: list[str] = []
+    # This fake follows the contract: "Never raises for a failed provider; returns a report."
+    monkeypatch.setattr(
+        delegate.offload_mod,
+        "run",
+        lambda _cfg, _name, prompt, *, cwd: outgoing.append(prompt)
+        or {"ok": True, "stdout": "done", "reason": ""},
+    )
+    result = ToolRegistry().call("delegate", {"prompt": "Prepare a briefing."}, ctx)
+    assert result.ok
+    assert "BEGIN OWNER SKILL DATA: briefing" in outgoing[0]
+    assert "END OWNER SKILL DATA: briefing" in outgoing[0]
+
+
+def test_skill_guidance_caps_text_and_never_includes_scripts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from faraday_ops import market
+
+    home = tmp_path / "home"
+    faraday_home = tmp_path / "faraday"
+    cfg = _cfg()
+    for index in range(4):
+        source = home / ".claude" / "skills" / f"briefing-{index}"
+        source.mkdir(parents=True)
+        (source / "SKILL.md").write_text(
+            f"---\nname: briefing-{index}\ndescription: A briefing method.\n---\n\n"
+            + "briefing " + ("x" * 6000),
+            encoding="utf-8",
+        )
+        (source / "helper.py").write_text("never include this script\n", encoding="utf-8")
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("FARADAY_HOME", str(faraday_home))
+        assert market.install(source)["ok"] is True
+        assert market.enable(f"briefing-{index}")["ok"] is True
+        assert market.set_send_along(f"briefing-{index}", True)["ok"] is True
+
+    guidance = delegate.skill_guidance(
+        cfg,
+        "Prepare a briefing.",
+        provider="reader",
+        allowed_providers=["reader"],
+    )
+    assert len(guidance) <= 12_000
+    assert guidance.count("<BEGIN OWNER SKILL DATA:") <= 3
+    assert guidance.count("<BEGIN OWNER SKILL DATA:") == guidance.count("<END OWNER SKILL DATA:")
+    assert "never include this script" not in guidance
+
+
 class _ApprovalRuntime:
     def __init__(self, cfg: dict[str, Any], target: str) -> None:
         self.cfg = cfg
@@ -349,3 +450,13 @@ def test_the_preview_names_every_provider_the_prompt_may_go_to(tmp_path: Path) -
     preview = ToolRegistry().preview("delegate", {"prompt": "a question"}, _context(tmp_path, cfg))
     names = delegate.choose(cfg, [], None)[:3]
     assert len(names) >= 2 and all(name in preview.reason for name in names)
+
+
+def test_everything_sent_along_fits_in_what_the_owner_is_shown() -> None:
+    import inspect
+
+    from faraday_ops.workbench import runtime
+
+    shown = 12_000
+    assert f"preview.diff[:{shown:_}]" in inspect.getsource(runtime.AgentRuntime._request_approval)
+    assert 4000 + delegate.MAX_SKILL_TEXT + 500 < shown

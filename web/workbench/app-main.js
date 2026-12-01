@@ -1,12 +1,17 @@
 import { WorkbenchApi } from "./api.js";
 import { revertTurnFlow } from "./components/revert.js";
+import { ServicesView } from "./views/services.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
 import {
   applyRunEvent,
   buildRunRequest,
+  contextPromptLines,
   friendlyRunError,
   loadRouteChoice,
   mergeReattachedTurn,
+  pendingQuestion,
+  mentionAt,
+  projectFilePickerKey,
   pickActiveRun,
   saveRouteChoice,
   turnFromRun,
@@ -19,6 +24,7 @@ const BUILD_EVENT_KINDS = [
   "run.delta",
   "run.tool",
   "run.approval",
+  "run.steer",
   "run.done",
   "run.failed",
   "run.cancelled",
@@ -29,6 +35,7 @@ const BUILD_POLL_MS = 2000;
 
 const root = document.querySelector("#faraday-app");
 const api = new WorkbenchApi();
+const services = new ServicesView({ document, api });
 const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
   projects: [],
@@ -37,6 +44,17 @@ const state = {
   quotas: null,
   dashboardData: null,
   dashboardSection: "overview",
+  marketData: null,
+  marketLoading: false,
+  marketError: "",
+  marketNotice: "",
+  marketBusy: "",
+  marketPreview: null,
+  marketQuery: "",
+  marketSource: "all",
+  marketTool: "all",
+  marketLimit: 50,
+  marketSendAlong: {},
   newTemplate: "",
   sideTab: "changes",
   preview: null,
@@ -60,6 +78,18 @@ const state = {
   pendingFocusNewProject: false,
   activeDiff: null,
   attachedImagesByProject: {},
+  contextItemsByProject: {},
+  contextPickerFilesByProject: {},
+  contextMenuOpen: false,
+  contextEntryMode: "",
+  contextEntryValue: "",
+  contextPickerOpen: false,
+  contextPickerQuery: "",
+  contextPickerSelected: 0,
+  contextMentionStart: null,
+  contextMentionQuery: "",
+  contextFileRequest: 0,
+  contextUiProject: "",
 };
 
 // The page is rebuilt on every render (a streamed answer renders many times a second).
@@ -96,13 +126,42 @@ function setDraft(value, path = String(state.route.project || "")) {
 function render() {
   if (!root) return;
   const projectPath = String(state.route.project || "");
+  if (state.contextUiProject !== projectPath) {
+    state.contextUiProject = projectPath;
+    state.contextMenuOpen = false;
+    state.contextEntryMode = "";
+    state.contextEntryValue = "";
+    state.contextPickerOpen = false;
+    state.contextPickerQuery = "";
+    state.contextPickerSelected = 0;
+    state.contextMentionStart = null;
+    state.contextMentionQuery = "";
+  }
   if (projectPath) state.lastProject = projectPath;
   const previousAdvanced = root.querySelector(".fa-app-advanced");
   if (previousAdvanced && projectPath) {
     state.advancedOpenByProject[projectPath] = Boolean(previousAdvanced.open);
   }
   const savedFocus = captureFocus();
-  root.innerHTML = renderShell(shellProps({ ...state, draft: currentDraft(projectPath), routeChoice: selectedRoute() }));
+  root.innerHTML = renderShell(shellProps({
+    ...state,
+    draft: currentDraft(projectPath),
+    routeChoice: selectedRoute(),
+    marketState: {
+      ...(state.marketData || {}),
+      loading: state.marketLoading,
+      error: state.marketError,
+      notice: state.marketNotice,
+      busy: state.marketBusy,
+      preview: state.marketPreview,
+      query: state.marketQuery,
+      source: state.marketSource,
+      tool: state.marketTool,
+      sendAlong: state.marketSendAlong,
+      limit: state.marketLimit,
+    },
+  }));
+  services.attach(root.querySelector("#fa-app-services-mount"));
   const advanced = root.querySelector(".fa-app-advanced");
   if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
     advanced.open = true;
@@ -234,6 +293,110 @@ async function loadDashboard() {
     plugins: Array.isArray(plugins?.plugins) ? plugins.plugins : [],
     settings,
   };
+  render();
+}
+
+async function loadMarket(force = false) {
+  if (state.marketLoading) return;
+  if (!force && (state.marketData || state.marketError)) {
+    render();
+    return;
+  }
+  state.marketLoading = true;
+  state.marketError = "";
+  render();
+  try {
+    const payload = await api.get("/market");
+    if (!Array.isArray(payload?.found) || !Array.isArray(payload?.enabled)) {
+      throw new Error("The skill list response was invalid.");
+    }
+    state.marketData = payload;
+  } catch (error) {
+    state.marketError = requestError(error);
+  } finally {
+    state.marketLoading = false;
+    render();
+  }
+}
+
+async function marketAction(target) {
+  const action = String(target?.dataset?.marketAction || "");
+  const name = String(target?.dataset?.marketName || "");
+  if (!action || !name || state.marketBusy) return;
+  const body = {
+    name,
+    source: String(target.dataset.marketSource || ""),
+    path: String(target.dataset.marketPath || ""),
+    ...(target.dataset.marketDigest ? { digest: target.dataset.marketDigest } : {}),
+    ...(target.dataset.marketTool ? { tool: target.dataset.marketTool } : {}),
+  };
+  if (action === "enable" || action === "approve" || action === "disable") {
+    const installed = state.marketData?.enabled?.find((row) => row.name === name);
+    body.send_along = Object.hasOwn(state.marketSendAlong, name)
+      ? state.marketSendAlong[name] === true
+      : installed?.send_along === true;
+  }
+  state.marketBusy = `${name}:${action}`;
+  state.marketError = "";
+  state.marketNotice = "";
+  render();
+  try {
+    const payload = await api.post(`/market/${action}`, body, { timeoutMs: 60_000 });
+    if (payload?.ok === false) throw new Error(payload.reason || "The skill action was refused.");
+    if (action === "scan") {
+      state.marketPreview = payload;
+      const installed = state.marketData?.enabled?.find((row) => row.name === name);
+      state.marketSendAlong[name] = installed?.send_along === true;
+      state.marketNotice = "Scan complete. Review the findings and full skill text before turning it on.";
+      return;
+    }
+    state.marketPreview = null;
+    state.marketNotice = action === "share"
+      ? `Shared ${name} with ${body.tool}.`
+      : action === "unshare"
+        ? `Stopped sharing ${name} with ${body.tool}.`
+        : action === "approve"
+          ? `Approved the current files for ${name}.`
+          : action === "disable"
+            ? `Turned off ${name}.`
+            : `Turned on ${name}.`;
+    await loadMarket(true);
+  } catch (error) {
+    state.marketError = error?.status === 409
+      ? "The skill files changed during review. Scan again before approving or turning it on."
+      : requestError(error);
+  } finally {
+    state.marketBusy = "";
+    render();
+  }
+}
+
+async function changeMarketSendAlong(input) {
+  const name = String(input?.dataset?.marketSendAlong || "");
+  if (!name) return;
+  const value = input.checked === true;
+  state.marketSendAlong[name] = value;
+  const installed = state.marketData?.enabled?.find((row) => row.name === name);
+  if (installed?.enabled && !installed.changed) {
+    state.marketBusy = `${name}:send-along`;
+    state.marketError = "";
+    render();
+    try {
+      const preview = state.marketPreview?.name === name ? state.marketPreview : null;
+      await api.post("/market/enable", {
+        name,
+        digest: preview?.digest || installed.sha256,
+        send_along: value,
+      });
+      await loadMarket(true);
+    } catch (error) {
+      state.marketError = requestError(error);
+    } finally {
+      state.marketBusy = "";
+      render();
+    }
+    return;
+  }
   render();
 }
 
@@ -501,7 +664,7 @@ function fileToBase64(file) {
         const comma = result.indexOf(",");
         resolve(comma >= 0 ? result.slice(comma + 1) : result);
       };
-      reader.onerror = () => reject(reader.error || new Error("Could not read the image."));
+      reader.onerror = () => reject(reader.error || new Error("Could not read the file."));
       reader.readAsDataURL(file);
       return;
     }
@@ -514,7 +677,7 @@ function fileToBase64(file) {
       }).catch(reject);
       return;
     }
-    reject(new Error("Could not read the image."));
+    reject(new Error("Could not read the file."));
   });
 }
 
@@ -545,14 +708,111 @@ async function attachImageFiles(files) {
   }
 }
 
+function addContextItem(path, item) {
+  const items = state.contextItemsByProject[path] || [];
+  const id = globalThis.crypto?.randomUUID?.() || `context-${Date.now()}-${items.length}`;
+  state.contextItemsByProject[path] = [...items, { ...item, id }];
+}
+
+async function attachContextFiles(files) {
+  const path = String(state.route.project || "");
+  if (!path || !files?.length) return;
+  for (const file of Array.from(files)) {
+    const name = String(file?.name || "");
+    if (/\.(png|jpe?g|webp)$/i.test(name)) {
+      await attachImageFiles([file]);
+      continue;
+    }
+    try {
+      const dataBase64 = await fileToBase64(file);
+      const payload = await api.post("/workbench/projects/attach-file", {
+        project: path,
+        name,
+        data_base64: dataBase64,
+      });
+      if (!payload?.path) throw new Error("The uploaded file path was missing.");
+      addContextItem(path, { type: "file", path: String(payload.path) });
+      state.errors.chat = "";
+      render();
+    } catch (error) {
+      state.errors.chat = requestError(error);
+      render();
+    }
+  }
+}
+
+async function refreshProjectFiles(path, query) {
+  const request = ++state.contextFileRequest;
+  try {
+    const payload = await api.get("/workbench/projects/files", {
+      project: path,
+      q: query,
+      limit: 50,
+    });
+    if (request !== state.contextFileRequest || path !== String(state.route.project || "")) return;
+    state.contextPickerFilesByProject[path] = Array.isArray(payload.files)
+      ? payload.files.filter((file) => typeof file === "string")
+      : [];
+    state.contextPickerSelected = 0;
+    render();
+  } catch (error) {
+    if (request !== state.contextFileRequest) return;
+    state.errors.chat = requestError(error);
+    state.contextPickerFilesByProject[path] = [];
+    render();
+  }
+}
+
+function openProjectFilePicker(query = "", mentionStart = null, mentionQuery = "") {
+  const path = String(state.route.project || "");
+  if (!path) return;
+  state.contextMenuOpen = false;
+  state.contextEntryMode = "";
+  state.contextPickerOpen = mentionStart === null;
+  state.contextPickerQuery = query;
+  state.contextMentionStart = mentionStart;
+  state.contextMentionQuery = mentionQuery;
+  state.contextPickerSelected = 0;
+  state.contextPickerFilesByProject[path] = [];
+  render();
+  void refreshProjectFiles(path, query);
+}
+
+function closeProjectFilePicker() {
+  state.contextPickerOpen = false;
+  state.contextMentionStart = null;
+  state.contextMentionQuery = "";
+  render();
+}
+
+function selectProjectFile(file) {
+  const path = String(state.route.project || "");
+  if (!path || !file) return;
+  const start = state.contextMentionStart;
+  if (Number.isInteger(start)) {
+    const input = root.querySelector("#build-prompt");
+    if (input) {
+      const end = start + 1 + state.contextMentionQuery.length;
+      const value = `${input.value.slice(0, start)}${file}${input.value.slice(end)}`;
+      const caret = start + file.length;
+      input.value = value;
+      input.setSelectionRange(caret, caret);
+      setDraft(value, path);
+    }
+  }
+  addContextItem(path, { type: "project", path: file });
+  closeProjectFilePicker();
+}
+
 async function sendBuildMessage() {
   const path = String(state.route.project || "");
   const draft = currentDraft(path).trim();
   const attachments = state.attachedImagesByProject[path] || [];
+  const contextItems = state.contextItemsByProject[path] || [];
   const attachmentLines = attachments.map((item) =>
     `[Attached image: ${item.path} — inspect with fs_view_image]`
   );
-  const prompt = [draft, ...attachmentLines].filter(Boolean).join("\n");
+  const prompt = [draft, ...attachmentLines, ...contextPromptLines(contextItems)].filter(Boolean).join("\n");
   if (!path) {
     state.errors.chat = "Choose a project first.";
     render();
@@ -563,11 +823,13 @@ async function sendBuildMessage() {
     render();
     return;
   }
-  if (state.chatBusy) return;
+  if (state.chatBusy) {
+    await talkToRun(path, prompt, draft);
+    return;
+  }
   const turns = state.turnsByProject[path] || [];
   const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId || "";
   setDraft("", path);
-  state.attachedImagesByProject[path] = [];
   state.chatBusy = true;
   state.errors.chat = "";
   render();
@@ -583,6 +845,8 @@ async function sendBuildMessage() {
     );
     const runId = String(payload.run_id || "");
     if (!runId) throw new Error("Faraday could not start the work.");
+    state.attachedImagesByProject[path] = [];
+    state.contextItemsByProject[path] = [];
     state.turnsByProject[path] = [
       ...turns,
       {
@@ -609,7 +873,7 @@ async function sendBuildMessage() {
     await loadBuildRun(active);
   } catch (error) {
     state.chatBusy = false;
-    setDraft(prompt, path);
+    setDraft(draft, path);
     state.errors.chat = friendlyRunError(error);
     render();
   }
@@ -635,6 +899,66 @@ async function extendAndRetry(runId) {
   state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => (item === failed ? { ...item, extend: null } : item));
   setDraft(failed.prompt, path);
   await sendBuildMessage();
+}
+
+// While a run works, the composer answers its question or adds a note to it.
+async function talkToRun(path, text, draft = text) {
+  const active = state.activeRun;
+  if (!active || active.project !== path || !text) return;
+  const question = pendingQuestion(state.turnsByProject[path] || []);
+  const run = `/workbench/runs/${encodeURIComponent(active.id)}`;
+  setDraft("", path);
+  state.errors.chat = "";
+  render();
+  try {
+    if (question) await api.post(`${run}/approvals/${encodeURIComponent(question.id)}`, { answer: text });
+    else await api.post(`${run}/steer`, { text });
+    state.contextItemsByProject[path] = [];
+    state.attachedImagesByProject[path] = [];
+    render();
+  } catch (error) {
+    setDraft(draft, path);
+    state.errors.chat = `Could not send: ${requestError(error)}`;
+    render();
+  }
+}
+
+function addContextEntry() {
+  const path = String(state.route.project || "");
+  const value = state.contextEntryValue.trim();
+  if (state.contextEntryMode === "link") {
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      state.errors.chat = "Enter a valid http or https link.";
+      render();
+      return;
+    }
+    if (!["http:", "https:"].includes(url.protocol)) {
+      state.errors.chat = "Only http and https links can be added.";
+      render();
+      return;
+    }
+    addContextItem(path, { type: "link", url: value });
+  } else if (state.contextEntryMode === "note" && value) {
+    addContextItem(path, { type: "note", text: value });
+  }
+  state.contextEntryMode = "";
+  state.contextEntryValue = "";
+  state.errors.chat = "";
+  render();
+}
+
+async function settleQuestion(runId, approvalId, body) {
+  if (!runId || !approvalId) return;
+  try {
+    await api.post(`/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, body);
+    state.errors.chat = "";
+  } catch (error) {
+    state.errors.chat = `Could not answer: ${requestError(error)}`;
+  }
+  render();
 }
 
 async function decideBuildApproval(runId, approvalId, approved) {
@@ -759,6 +1083,37 @@ root?.addEventListener("input", (event) => {
   }
   if (input?.name === "prompt" && input.form?.dataset.action === "build-send") {
     setDraft(input.value);
+    const path = String(state.route.project || "");
+    const before = input.value.slice(0, input.selectionStart);
+    const mention = mentionAt(before);
+    if (mention && path) {
+      const { start, query } = mention;
+      if (state.contextMentionStart !== start || state.contextMentionQuery !== query) {
+        state.contextMentionStart = start;
+        state.contextMentionQuery = query;
+        state.contextPickerOpen = false;
+        state.contextPickerQuery = query;
+        state.contextPickerSelected = 0;
+        state.contextPickerFilesByProject[path] = [];
+        render();
+        void refreshProjectFiles(path, query);
+      }
+    } else if (Number.isInteger(state.contextMentionStart)) {
+      state.contextMentionStart = null;
+      state.contextMentionQuery = "";
+      render();
+    }
+  }
+  if (input?.id === "context-entry-value") {
+    state.contextEntryValue = input.value;
+  }
+  if (input?.id === "context-file-search") {
+    state.contextPickerQuery = input.value;
+    state.contextPickerSelected = 0;
+    const path = String(state.route.project || "");
+    state.contextPickerFilesByProject[path] = [];
+    render();
+    void refreshProjectFiles(path, input.value);
   }
 });
 
@@ -767,6 +1122,13 @@ root?.addEventListener("change", (event) => {
   if (fileInput?.dataset?.action === "attach-file") {
     void attachImageFiles(fileInput.files);
     fileInput.value = "";
+    return;
+  }
+  if (fileInput?.dataset?.action === "context-file") {
+    void attachContextFiles(fileInput.files);
+    fileInput.value = "";
+    state.contextMenuOpen = false;
+    render();
     return;
   }
   const select = event.target;
@@ -781,6 +1143,32 @@ root?.addEventListener("change", (event) => {
 
 root?.addEventListener("keydown", (event) => {
   const input = event.target;
+  // The box is inside the composer's form, where Enter would send the message.
+  if (input?.id === "context-entry-value" && event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    addContextEntry();
+    return;
+  }
+  if (
+    (input?.id === "build-prompt" || input?.id === "context-file-search")
+    && (state.contextPickerOpen || Number.isInteger(state.contextMentionStart))
+  ) {
+    const path = String(state.route.project || "");
+    const files = state.contextPickerFilesByProject[path] || [];
+    const result = projectFilePickerKey(event.key, state.contextPickerSelected, files.length);
+    if (result.handled) {
+      event.preventDefault();
+      if (result.action === "move") {
+        state.contextPickerSelected = result.selectedIndex;
+        render();
+      } else if (result.action === "select") {
+        selectProjectFile(files[result.selectedIndex]);
+      } else if (result.action === "close") {
+        closeProjectFilePicker();
+      }
+      return;
+    }
+  }
   if (input?.id === "build-prompt" && event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     input.form?.requestSubmit?.();
@@ -801,6 +1189,19 @@ root?.addEventListener("paste", (event) => {
     event.preventDefault();
     void attachImageFiles(files);
   }
+});
+
+root?.addEventListener("dragover", (event) => {
+  if (!event.target?.closest?.(".fa-app-composer") || !Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+  event.preventDefault();
+});
+
+root?.addEventListener("drop", (event) => {
+  if (!event.target?.closest?.(".fa-app-composer")) return;
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  void attachContextFiles(files);
 });
 
 root?.addEventListener("submit", async (event) => {
@@ -873,15 +1274,81 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-tab], [data-dash-section], [data-project-path]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.dashSection) {
     state.dashboardSection = target.dataset.dashSection;
+    if (state.dashboardSection === "addons") void loadMarket();
     render();
+    return;
+  }
+  if (target.hasAttribute("data-market-refresh")) {
+    state.marketLimit = 50;
+    void loadMarket(true);
+    return;
+  }
+  if (target.hasAttribute("data-market-more")) {
+    state.marketLimit += 50;
+    render();
+    return;
+  }
+  if (target.dataset.marketAction) {
+    void marketAction(target);
     return;
   }
   if (target.dataset.action === "attach-image") {
     root.querySelector('[data-action="attach-file"]')?.click();
+    return;
+  }
+  if (target.dataset.action === "add-context") {
+    state.contextMenuOpen = !state.contextMenuOpen;
+    state.contextEntryMode = "";
+    state.contextPickerOpen = false;
+    state.contextMentionStart = null;
+    state.contextMentionQuery = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "context-upload") {
+    root.querySelector('[data-action="context-file"]')?.click();
+    return;
+  }
+  if (target.dataset.action === "context-pick") {
+    openProjectFilePicker();
+    root.querySelector("#context-file-search")?.focus();
+    return;
+  }
+  if (target.dataset.action === "context-link" || target.dataset.action === "context-note") {
+    state.contextMenuOpen = false;
+    state.contextPickerOpen = false;
+    state.contextMentionStart = null;
+    state.contextMentionQuery = "";
+    state.contextEntryMode = target.dataset.action === "context-link" ? "link" : "note";
+    state.contextEntryValue = "";
+    render();
+    root.querySelector("#context-entry-value")?.focus();
+    return;
+  }
+  if (target.dataset.action === "context-entry-add") {
+    addContextEntry();
+    return;
+  }
+  if (target.dataset.action === "context-entry-cancel") {
+    state.contextEntryMode = "";
+    state.contextEntryValue = "";
+    closeProjectFilePicker();
+    return;
+  }
+  if (target.dataset.action === "context-file-pick") {
+    selectProjectFile(target.dataset.path || "");
+    return;
+  }
+  if (target.dataset.action === "remove-context-item") {
+    const path = String(state.route.project || "");
+    const index = Number(target.dataset.index);
+    state.contextItemsByProject[path] = (state.contextItemsByProject[path] || [])
+      .filter((_item, itemIndex) => itemIndex !== index);
+    render();
     return;
   }
   if (target.dataset.action === "remove-attachment") {
@@ -914,6 +1381,14 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "set-experience") {
     void setExperience(target.dataset.level || "");
+    return;
+  }
+  if (target.dataset.action === "build-answer") {
+    void settleQuestion(target.dataset.runId || "", target.dataset.approvalId || "", { answer: target.dataset.answer || "" });
+    return;
+  }
+  if (target.dataset.action === "build-skip") {
+    void settleQuestion(target.dataset.runId || "", target.dataset.approvalId || "", { approved: "skip" });
     return;
   }
   if (target.dataset.action === "build-approve") {
@@ -1000,6 +1475,30 @@ root?.addEventListener("click", (event) => {
   const changed = navigate(state.route);
   void touchProject(path);
   if (!changed) void reattachProjectRun(path);
+});
+
+root?.addEventListener("input", (event) => {
+  const target = event.target;
+  if (target?.id === "fa-market-search") {
+    state.marketQuery = target.value;
+    state.marketLimit = 50;
+    render();
+  }
+});
+
+root?.addEventListener("change", (event) => {
+  const target = event.target;
+  if (target?.id === "fa-market-source") {
+    state.marketSource = target.value || "all";
+    state.marketLimit = 50;
+    render();
+  } else if (target?.id === "fa-market-tool") {
+    state.marketTool = target.value || "all";
+    state.marketLimit = 50;
+    render();
+  } else if (target?.matches?.("[data-market-send-along]")) {
+    void changeMarketSendAlong(target);
+  }
 });
 
 async function setExperience(level) {

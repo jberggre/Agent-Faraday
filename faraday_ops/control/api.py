@@ -15,6 +15,7 @@ from .. import knowledge as knowledge_mod
 from .. import paths
 from .. import session as session_mod
 from ..dashboard import control as dashboard_control
+from ..outbox import DigestMismatch
 from ..optional import pack
 
 _shop_site = pack("shop_site")
@@ -119,7 +120,11 @@ def config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
 def connectors() -> dict[str, Any]:
     from .. import connectors as connectors_mod
 
-    return {"at": _now(), "rows": connectors_mod.rows()}
+    return {
+        "at": _now(),
+        "rows": connectors_mod.rows(),
+        "owner_file_error": connectors_mod.owner_file_error(),
+    }
 
 
 def connector_install(body: dict[str, Any]) -> dict[str, Any]:
@@ -127,6 +132,197 @@ def connector_install(body: dict[str, Any]) -> dict[str, Any]:
 
     connector_id = str((body or {}).get("id") or "").strip().lower()
     return connectors_mod.install(connector_id)
+
+
+def connector_add(body: dict[str, Any]) -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    return connectors_mod.add(
+        body.get("name"),
+        command=body.get("command"),
+        args=body.get("args"),
+        needs=body.get("needs"),
+        summary=body.get("summary", ""),
+        url=body.get("url"),
+    )
+
+
+def connector_switch(body: dict[str, Any], on: bool, manager: Any) -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+
+    wanted = body.get("id")
+    return connectors_mod.enable(wanted, manager) if on else connectors_mod.disable(wanted)
+
+
+def connector_remove(body: dict[str, Any]) -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    return connectors_mod.remove(body.get("id"))
+
+
+def market_payload() -> dict[str, Any]:
+    from .. import market as market_mod
+
+    found = market_mod.discover(Path.home())
+    discovered = {
+        row["name"]: row for row in found if row.get("source") == "faraday"
+    }
+    enabled = [
+        {
+            **discovered.get(row["name"], {}),
+            **row,
+            "origin": row["source"],
+            "source": "faraday",
+        }
+        for row in market_mod.installed()
+    ]
+    problems = [
+        {
+            "name": row.get("name", ""),
+            "source": row.get("source", ""),
+            "reason": row.get("reason", ""),
+            "warnings": row.get("warnings", []),
+        }
+        for row in found
+        if not row.get("ok")
+    ]
+    problems.extend(
+        {
+            "name": row["name"],
+            "source": "faraday",
+            "reason": "files changed since approval" if row["changed"] else "",
+            "warnings": [],
+        }
+        for row in enabled
+        if row["changed"]
+    )
+    return {
+        "found": found,
+        "enabled": enabled,
+        "shared": market_mod.status(),
+        "problems": problems,
+        "catalog": market_mod.catalog(),
+    }
+
+
+def _market_candidate(body: dict[str, Any]) -> dict[str, Any]:
+    from .. import market as market_mod
+
+    name = str(body.get("name") or "").strip()
+    source = str(body.get("source") or "").strip().lower()
+    path = str(body.get("path") or "").strip()
+    if not name:
+        raise ValueError("skill name is required")
+    for row in market_mod.discover(Path.home()):
+        if row["name"] != name or (source and row["source"] != source):
+            continue
+        if path and row["path"] != path:
+            continue
+        if row.get("ok"):
+            return row
+        raise ValueError(str(row.get("reason") or "skill cannot be read"))
+    raise ValueError("skill is not in the current discovery list")
+
+
+def _market_preview(path: Path, name: str, source: str) -> dict[str, Any]:
+    from .. import market as market_mod
+
+    before = market_mod._hash_tree(path)
+    inspected = market_mod._inspect(path, source)
+    if not inspected["ok"]:
+        raise ValueError(str(inspected.get("reason") or "skill cannot be scanned"))
+    try:
+        text = (path / market_mod.SKILL_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"skill text cannot be read: {exc}") from exc
+    _metadata, body = market_mod._split_frontmatter(text)
+    warnings = market_mod.scan(path)
+    digest = market_mod._hash_tree(path)
+    if digest != before:
+        raise DigestMismatch("skill files changed while they were being scanned")
+    return {
+        "name": name,
+        "source": source,
+        "path": str(path),
+        "body": (body or "").strip(),
+        "digest": digest,
+        "warnings": warnings,
+        "note": market_mod.SCAN_NOTE,
+    }
+
+
+def market_action(action: str, body: dict[str, Any]) -> dict[str, Any]:
+    from .. import market as market_mod
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise ValueError("skill name is required")
+
+    if action == "scan":
+        candidate = _market_candidate(body)
+        return {"ok": True, **_market_preview(Path(candidate["path"]), name, candidate["source"])}
+
+    if action == "enable":
+        installed = next((row for row in market_mod.installed() if row["name"] == name), None)
+        expected = str(body.get("digest") or "")
+        if installed is None:
+            candidate = _market_candidate(body)
+            preview = _market_preview(Path(candidate["path"]), name, candidate["source"])
+            if not expected or expected != preview["digest"]:
+                raise DigestMismatch("skill files changed since they were scanned")
+            result = market_mod.install(candidate["path"])
+            if not result.get("ok"):
+                return result
+            if expected != result.get("sha256"):
+                raise DigestMismatch("skill files changed while they were being installed")
+        elif expected:
+            current = market_mod._hash_tree(Path(installed["path"]))
+            if current != expected:
+                raise DigestMismatch("skill files changed since they were scanned")
+        if "send_along" in body:
+            marked = market_mod.set_send_along(name, body["send_along"] is True)
+            if not marked.get("ok"):
+                return marked
+        result = market_mod.enable(name)
+    elif action == "approve":
+        installed = next((row for row in market_mod.installed() if row["name"] == name), None)
+        if installed is None:
+            raise ValueError("skill is not installed")
+        expected = str(body.get("digest") or "")
+        if not expected:
+            raise ValueError("scan the skill before approving it")
+        current = market_mod._hash_tree(Path(installed["path"]))
+        if current != expected:
+            raise DigestMismatch("skill files changed since they were scanned")
+        result = market_mod.approve(name, expected_sha256=expected)
+        if result.get("status") == 409:
+            raise DigestMismatch(str(result.get("reason") or "skill files changed since they were scanned"))
+        if result.get("ok") and "send_along" in body:
+            result = {**result, **market_mod.set_send_along(name, body["send_along"] is True)}
+    elif action == "disable":
+        result = market_mod.disable(name)
+        if result.get("ok") and "send_along" in body:
+            result = {**result, **market_mod.set_send_along(name, body["send_along"] is True)}
+    elif action in {"share", "unshare"}:
+        tool = str(body.get("tool") or "").strip().lower()
+        if not tool:
+            raise ValueError("tool is required")
+        result = (
+            market_mod.share(name, tool)
+            if action == "share"
+            else market_mod.unshare(name, tool)
+        )
+    else:
+        raise ValueError(f"unknown market action: {action}")
+
+    row = next((item for item in market_mod.installed() if item["name"] == name), None)
+    return {**result, "skill": row} if row is not None else result
 
 
 def autonomy_payload(cfg: dict[str, Any]) -> dict[str, Any]:

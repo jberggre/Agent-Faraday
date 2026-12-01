@@ -1,5 +1,6 @@
 import { escapeAttr, escapeHtml } from "./ui.js";
 import { collectChangedFiles, renderBuildPanel } from "./app-chat.js";
+import { renderMarket } from "./views/market.js";
 
 const EMPTY_ROUTE = { tab: "build", project: "" };
 const FOUND_KIND_LABELS = {
@@ -38,7 +39,17 @@ export function shellProps(state = {}) {
     ...state,
     turns: state.turnsByProject?.[project] || [],
     attachedImages: state.attachedImagesByProject?.[project] || [],
+    contextItems: state.contextItemsByProject?.[project] || [],
+    contextMenuOpen: Boolean(state.contextMenuOpen),
+    contextEntryMode: state.contextEntryMode || "",
+    contextEntryValue: state.contextEntryValue || "",
+    contextPickerOpen: Boolean(state.contextPickerOpen),
+    contextPickerFiles: state.contextPickerFilesByProject?.[project] || [],
+    contextPickerQuery: state.contextPickerQuery || "",
+    contextPickerSelected: state.contextPickerSelected || 0,
+    contextMention: Number.isInteger(state.contextMentionStart),
     busy: Boolean(state.chatBusy),
+    listening: Boolean(state.activeRun && state.activeRun.project === state.route?.project),
     error: state.errors?.chat || "",
     routeChoice: state.routeChoice || "auto",
   };
@@ -171,7 +182,7 @@ function dashList(items, empty) {
 }
 
 /** Native Dashboard: calm summary cards, no nested page. Only what was measured is shown. */
-function renderDashboard(data, section, quotas, status) {
+function renderDashboard(data, section, quotas, status, marketState) {
   const active = DASH_SECTIONS.some(([id]) => id === section) ? section : "overview";
   const d = data && typeof data === "object" ? data : null;
   const nav = `<nav class="fa-app-dash-nav" aria-label="Dashboard sections">${DASH_SECTIONS.map(([id, label]) =>
@@ -182,11 +193,12 @@ function renderDashboard(data, section, quotas, status) {
     panel = '<p class="fa-app-dash-empty">Loading the dashboard…</p>';
   } else if (active === "addons") {
     const plugins = Array.isArray(d.plugins) ? d.plugins : [];
-    panel = dashCard("Add-ons", dashList(plugins.map((plugin) => {
+    const pluginList = dashCard("Installed plugins", dashList(plugins.map((plugin) => {
       const name = String(plugin?.name ?? plugin?.id ?? "");
       const state = plugin?.status ?? (plugin?.enabled === false ? "off" : "");
       return `${escapeHtml(name)}${state ? ` <small>${escapeHtml(state)}</small>` : ""}`;
     }), "No add-ons installed."));
+    panel = `${pluginList}${renderMarket(marketState || {})}<div id="fa-app-services-mount"></div>`;
   } else if (active === "settings") {
     const raw = d.settings && typeof d.settings === "object" ? (d.settings.settings ?? d.settings.values ?? d.settings) : {};
     const rows = Object.entries(raw || {})
@@ -221,6 +233,15 @@ export function renderShell({
   quotas = null,
   activeDiff = null,
   attachedImages = [],
+  contextItems = [],
+  contextMenuOpen = false,
+  contextEntryMode = "",
+  contextEntryValue = "",
+  contextPickerOpen = false,
+  contextPickerFiles = [],
+  contextPickerQuery = "",
+  contextPickerSelected = 0,
+  contextMention = false,
   newTemplate = "",
   sideTab = "changes",
   preview = null,
@@ -235,11 +256,13 @@ export function renderShell({
   draft = "",
   routeChoice = "auto",
   busy = false,
+  listening = false,
   error = "",
   approvals = [],
   experienceError = "",
   dashboardData = null,
   dashboardSection = "overview",
+  marketState = null,
 } = {}) {
   const tab = route?.tab === "dashboard" ? "dashboard" : "build";
   const projectPath = String(route?.project || "");
@@ -295,10 +318,20 @@ export function renderShell({
         turns: selectedTurns,
         draft,
         busy,
+        listening,
         error: "",
         approvals,
         routeChoice,
         attachedImages,
+        contextItems,
+        contextMenuOpen,
+        contextEntryMode,
+        contextEntryValue,
+        contextPickerOpen,
+        contextPickerFiles,
+        contextPickerQuery,
+        contextPickerSelected,
+        contextMention,
       })
     : `<div class="fa-app-start">
          <h1>Start something</h1>
@@ -344,7 +377,7 @@ export function renderShell({
       </section>`
     : "";
   const body = tab === "dashboard"
-    ? renderDashboard(dashboardData, dashboardSection, quotas, status)
+    ? renderDashboard(dashboardData, dashboardSection, quotas, status, marketState)
     : `<div class="fa-app-build">
         <nav class="fa-app-projects" aria-label="Projects">
           <h2>Projects</h2>
@@ -376,6 +409,7 @@ export function renderShell({
       <nav class="fa-app-tabs" aria-label="App sections">
         <button type="button" class="fa-app-tab${tab === "build" ? " is-active" : ""}" data-tab="build"${tab === "build" ? ' aria-current="page"' : ""}>Build</button>
         <button type="button" class="fa-app-tab${tab === "dashboard" ? " is-active" : ""}" data-tab="dashboard"${tab === "dashboard" ? ' aria-current="page"' : ""}>Dashboard</button>
+        <a class="fa-app-tab" href="/faraday/live.html">Live</a>
       </nav>
       <strong class="fa-app-project-title">${selectedProjectName}</strong>
       ${renderQuotaChip(quotas)}

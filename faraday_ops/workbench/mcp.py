@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import agents as agents_mod
+from .. import connectors as connectors_mod
 
 try:  # PyYAML is already a Faraday dependency; keep a named failure if it is absent.
     import yaml
@@ -75,6 +76,8 @@ class McpServer:
     # Opt-in: only servers with `share: true` are projected into other tools'
     # configs (see faraday_ops/connect_export.py). Default is not shared.
     share: bool = False
+    # Something the owner connected, not one of Faraday's own servers.
+    connector: bool = False
     # Keys of an optional literal `env:` mapping whose value is not a bare
     # `${NAME}` reference. Names only, never values; the exporter refuses these.
     env_literal_keys: tuple[str, ...] = ()
@@ -390,7 +393,8 @@ class McpManager:
             for server in servers
             if requested.startswith(server.prefix or f"{server.id}.")
         ]
-        for server in matching or servers:
+        # A name nobody owns is never offered to the owner's connectors to try.
+        for server in matching or [row for row in servers if not row.connector]:
             try:
                 records = self.tools(server.id)["tools"]
             except McpError:
@@ -408,6 +412,29 @@ class McpManager:
 
     # -- internals ---------------------------------------------------------
     def _load(self) -> dict[str, McpServer]:
+        servers = dict(self._load_registry())
+        for row in connectors_mod.active():
+            # One of Faraday's own names is never taken over.
+            if row.id in servers:
+                continue
+            try:
+                command, url = connectors_mod.launch(row)
+            except connectors_mod.ConnectorError:
+                continue
+            servers[row.id] = McpServer(
+                id=row.id,
+                command=tuple(command),
+                cwd=connectors_mod.install_dir(row.id),
+                env_names=row.needs,
+                url=url,
+                bearer_env=row.needs[0] if url and row.needs else "",
+                timeout_s=20.0,
+                tool_timeout_s=60.0,
+                connector=True,
+            )
+        return servers
+
+    def _load_registry(self) -> dict[str, McpServer]:
         with self._lock:
             if self._servers is not None:
                 return self._servers
@@ -594,7 +621,8 @@ class McpManager:
     def _child_env(self, server: McpServer) -> dict[str, str]:
         keep = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ")
         env = {name: os.environ[name] for name in keep if name in os.environ}
-        env["PYTHONPATH"] = str(self.repo_root)
+        if not server.connector:
+            env["PYTHONPATH"] = str(self.repo_root)
         env["PYTHONUNBUFFERED"] = "1"
         for name in server.env_names:
             if name in os.environ:
@@ -738,6 +766,9 @@ class McpManager:
         if owner:
             return bool(record.read_only)
         name = _text(agent)
+        if server.connector:
+            # The run's own approval, with the arguments shown, comes before this.
+            return bool(name)
         if not name or (server.agents and name not in server.agents):
             return False
         roster = self._roster_value()

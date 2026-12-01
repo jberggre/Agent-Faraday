@@ -27,6 +27,7 @@ from typing import Any
 from .. import budget as budget_mod
 from .. import compact as compact_mod
 from .. import config as config_mod
+from .. import connectors as connectors_mod
 from .. import eye_publish
 from .. import hooks as hooks_mod
 from .. import context_glue
@@ -63,6 +64,8 @@ COMPLETION_NUDGES = 3
 # steps in 30 minutes, 39 file reads and no write, because every step re-read
 # the same full window.
 EXPLORE_LIMIT = 12
+# Tools that hand work to another agent, announced while it happens.
+HANDOFF_TOOLS = frozenset({"delegate", "agent_spawn"})
 PROGRESS_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch", "delegate", "agent_spawn"})
 def _user_profile_context(
     store: WorkbenchStore, cfg: dict[str, Any] | None = None, query: str = ""
@@ -162,6 +165,9 @@ class RunRequest:
 LOOP_WARN = 3  # consecutive failures of one tool before the model is told to stop
 LOOP_STOP = 8  # ...and before the run is ended with a report
 REPEAT_MIN_OUTCOME = 40  # a shorter result is too thin to call a repeat
+MAX_QUESTIONS = 5  # questions one run may put to the owner
+MAX_STEERS = 20
+MAX_OWNER_TEXT = 4000
 _ALERT_REASONS = ("budget", "gpu", "thermal", "policy_refused")
 
 
@@ -304,8 +310,15 @@ class _Control:
     monitor: Any = None
     cancel: threading.Event = field(default_factory=threading.Event)
     approval_event: threading.Event = field(default_factory=threading.Event)
-    approval_decision: bool | None = None
+    approval_decision: bool | str | None = None
     approval_id: str = ""
+    # The owner's reply to a pending question, and how many were asked.
+    answer_text: str = ""
+    questions: int = 0
+    # What the owner said while the run worked; closed once the run stops listening.
+    steering: list[str] = field(default_factory=list)
+    steers: int = 0
+    steering_closed: bool = False
     # The sandbox this run's commands get, and why it is weaker than configured.
     sandbox: str = "off"
     sandbox_note: str = ""
@@ -1059,6 +1072,34 @@ class AgentRuntime:
             raise WorkbenchError(
                 400, "invalid_approval", "approved must be true, false or \"skip\""
             )
+        row, control = self._pending(run_id, approval_id)
+        if row["kind"] == "question" and approved is True:
+            raise WorkbenchError(
+                400, "invalid_approval", "a question needs an answer, not an approval"
+            )
+        status = "approved" if approved is True else "denied"
+        self._set_approval(approval_id, status)
+        if remember and approved is True and row["kind"] == "delegate" and str(row["target"] or "").startswith("ask:"):
+            from . import consent as consent_mod
+
+            consent_mod.grant(self.cfg, str(control.workspace), str(row["target"]).split(":", 1)[1])
+        if approved is True or approved == "skip":
+            self._set_status(run_id, "running")
+        with contextlib.suppress(StoreError):
+            self.bus.publish(
+                run_id, "run.approval", {"approval_id": approval_id, "status": status}
+            )
+        control.approval_decision = approved
+        control.approval_event.set()
+        return {
+            "ok": True,
+            "approved": approved,
+            "run_id": run_id,
+            "approval_id": approval_id,
+        }
+
+    def _pending(self, run_id: str, approval_id: str) -> tuple[Any, _Control]:
+        """The pending approval or question, and the run that waits for it."""
         row = (
             self.store.connection()
             .execute(
@@ -1090,26 +1131,97 @@ class AgentRuntime:
             raise WorkbenchError(
                 409, "approval_stale", "the run is no longer waiting for this approval"
             )
-        status = "approved" if approved is True else "denied"
-        self._set_approval(approval_id, status)
-        if remember and approved is True and row["kind"] == "delegate" and str(row["target"] or "").startswith("ask:"):
-            from . import consent as consent_mod
+        return row, control
 
-            consent_mod.grant(self.cfg, str(control.workspace), str(row["target"]).split(":", 1)[1])
-        if approved is True or approved == "skip":
-            self._set_status(run_id, "running")
+    def answer(self, run_id: str, approval_id: str, text: Any) -> dict[str, Any]:
+        """Answer a question the run asked, and let it continue."""
+        said = self._owner_text(text, "answer")
+        row, control = self._pending(run_id, approval_id)
+        if row["kind"] != "question":
+            raise WorkbenchError(409, "not_a_question", "this is an approval, not a question")
+        self._refuse_private(control, said)
+        self._set_approval(approval_id, "answered")
+        self._set_status(run_id, "running")
         with contextlib.suppress(StoreError):
             self.bus.publish(
-                run_id, "run.approval", {"approval_id": approval_id, "status": status}
+                run_id,
+                "run.approval",
+                {"approval_id": approval_id, "status": "answered", "answer": said},
             )
-        control.approval_decision = approved
+        control.answer_text = said
+        control.approval_decision = "answered"
         control.approval_event.set()
-        return {
-            "ok": True,
-            "approved": approved,
-            "run_id": run_id,
-            "approval_id": approval_id,
-        }
+        return {"ok": True, "run_id": run_id, "approval_id": approval_id, "answer": said}
+
+    def steer(self, run_id: str, text: Any) -> dict[str, Any]:
+        """Say something to a run while it works; it is read before the next step."""
+        said = self._owner_text(text, "message")
+        if self.store.run(run_id) is None:
+            raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
+        with self._lock:
+            control = self._controls.get(run_id)
+            if control is None or control.finished or control.steering_closed or control.cancel.is_set():
+                raise WorkbenchError(409, "run_finished", "the run is no longer listening")
+            self._refuse_private(control, said)
+            if control.steers >= MAX_STEERS:
+                raise WorkbenchError(
+                    429, "too_many_messages", f"a run takes at most {MAX_STEERS} messages"
+                )
+            control.steers += 1
+            control.steering.append(said)
+        with contextlib.suppress(StoreError):
+            self.bus.publish(run_id, "run.steer", {"text": said})
+        return {"ok": True, "run_id": run_id, "text": said}
+
+    def _refuse_private(self, control: _Control, text: str) -> None:
+        # The seat was chosen from the first prompt. A run that was not made private may be
+        # answered by a hosted model, so later words get the check the prompt got.
+        if getattr(control.resolution, "private", False):
+            return
+        if seats.sensitive(self.cfg, text):
+            raise WorkbenchError(
+                409,
+                "private_text",
+                "this mentions something you marked private, and this run is not private; "
+                "start a private run for it",
+            )
+
+    @staticmethod
+    def _owner_text(text: Any, what: str) -> str:
+        if not isinstance(text, str) or not text.strip():
+            raise WorkbenchError(400, f"invalid_{what}", f"the {what} is empty")
+        if len(text) > MAX_OWNER_TEXT:
+            raise WorkbenchError(
+                413, f"invalid_{what}", f"the {what} is longer than {MAX_OWNER_TEXT} characters"
+            )
+        return text.strip()
+
+    def _take_steering(
+        self, control: _Control, messages: list[dict[str, Any]], *, closing: bool = False
+    ) -> bool:
+        """Move what the owner said into the conversation; close the door if there is nothing."""
+        with self._lock:
+            said, control.steering = control.steering, []
+            if closing and not said:
+                control.steering_closed = True
+        if not said:
+            return False
+        for text in said:
+            messages.append(
+                {"role": "user", "content": f"[the owner, while you work] {text}"}
+            )
+        with contextlib.suppress(OSError, session_mod.SessionError):
+            record = session_mod.load_session(
+                control.session_id, directory=paths.sessions_dir()
+            )
+            record["transcript"] = [
+                *(record.get("transcript") or []),
+                *({"role": "user", "content": text} for text in said),
+            ]
+            record["updated_at"] = _now()
+            session_mod.save_session(record, directory=paths.sessions_dir())
+            control.record = record
+        return True
 
     def sandbox_mode(self, mode: str) -> str:
         """The configured sandbox, read-only in plan mode, off when unusable."""
@@ -1308,6 +1420,11 @@ class AgentRuntime:
                 "`test_run`) before you say it works. Reserve `fs_write` / `fs_patch` for tiny "
                 "single-file fixes or wiring; do not write a large port by hand."
             )
+        if "mcp_call" in tool_names and (services := connectors_mod.prompt_lines()):
+            system.append(
+                "Services the owner connected. Use mcp_call with `tool` and `arguments`; the owner sees "
+                "and approves each call first: " + "; ".join(services)
+            )
         for name, text in instructions:
             system.append(f"Project instructions from {name} (follow them):\n{text}")
         repo = context_mod.repo_map(
@@ -1374,6 +1491,7 @@ class AgentRuntime:
                     )
                     return
                 control.steps += 1
+                self._take_steering(control, messages)
                 # system + resumed history + the current goal are the head.
                 messages = context_mod.fit(
                     messages,
@@ -1536,6 +1654,7 @@ class AgentRuntime:
                                         "name": call.get("name"),
                                         "arguments": json.dumps(call.get("arguments") or {}),
                                     },
+                                    **({"extra_content": call["extra_content"]} if call.get("extra_content") else {}),
                                 }
                                 for call_id, call in zip(ids, calls, strict=True)
                             ],
@@ -1589,6 +1708,12 @@ class AgentRuntime:
                                 "when every item is completed, or mark the ones you "
                                 "will not do as completed and say why.",
                             }
+                        )
+                        continue
+                    if self._take_steering(control, messages, closing=True):
+                        # The owner spoke while this answer was being written.
+                        messages.insert(
+                            len(messages) - 1, {"role": "assistant", "content": reply.text}
                         )
                         continue
                     self._finish(control, "succeeded", "completed", text=reply.text)
@@ -1752,6 +1877,7 @@ class AgentRuntime:
                                 "name": call.get("name"),
                                 "arguments": json.dumps(call.get("arguments") or {}),
                             },
+                            **({"extra_content": call["extra_content"]} if call.get("extra_content") else {}),
                         }
                         for call_id, call in zip(ids, reply.tool_calls, strict=True)
                     ],
@@ -1862,6 +1988,8 @@ class AgentRuntime:
             result = ToolResult(False, error=pre["message"])
             self._publish_tool(control, name, args, result, preview)
             return result
+        if name == "ask_owner":
+            return self._ask_owner(control, name, args, preview)
         if spec.kind != "read":
             outcome = self._request_approval(control, name, args, preview, ctx.sandbox)
             if outcome == "skipped":
@@ -1886,7 +2014,14 @@ class AgentRuntime:
                 return None
         if spec.kind != "read":
             self._mood(control, "working")
-        result = registry.call(name, args, ctx)
+        handoff = name in HANDOFF_TOOLS
+        if handoff:
+            self.bus.publish(control.run_id, "run.handoff", {"tool": name, "state": "started"})
+        try:
+            result = registry.call(name, args, ctx)
+        finally:
+            if handoff:
+                self.bus.publish(control.run_id, "run.handoff", {"tool": name, "state": "done"})
         self._tool_hook(control, "post_tool", name, args, result)
         self._publish_tool(control, name, args, result, preview)
         if control.budget_blocked:
@@ -1896,6 +2031,101 @@ class AgentRuntime:
             self._finish(control, "cancelled", "owner cancelled the run")
             return None
         return result
+
+    def _ask_owner(
+        self, control: _Control, name: str, args: dict[str, Any], preview: ToolPreview
+    ) -> ToolResult | None:
+        """Put one question to the owner and wait; silence never ends the run."""
+        question = str(args.get("question") or "").strip()[:1000]
+        raw = args.get("choices")
+        choices = [str(c).strip()[:200] for c in raw if str(c).strip()][:6] if isinstance(raw, list) else []
+
+        def done(result: ToolResult) -> ToolResult:
+            self._tool_hook(control, "post_tool", name, args, result)
+            self._publish_tool(control, name, args, result, preview)
+            return result
+
+        if not question:
+            return done(ToolResult(False, error="question is required"))
+        if control.questions >= MAX_QUESTIONS:
+            return done(
+                ToolResult(
+                    False,
+                    error="no more questions in this run: choose the safest option, say which "
+                    "you chose, and continue.",
+                )
+            )
+        control.questions += 1
+        approval_id = f"ap-{secrets.token_hex(8)}"
+        runtime_left = control.started + (control.runtime_s or self.runtime_s) - time.monotonic()
+        timeout = max(0.0, min(self.approval_timeout_s, runtime_left))
+        expires = (datetime.now(UTC) + timedelta(seconds=timeout)).isoformat()
+        arguments = {"question": question, "choices": choices}
+        with self.store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) VALUES (?, ?, 'question', ?, ?, 'pending', ?, ?)",
+                (
+                    approval_id,
+                    control.run_id,
+                    question,
+                    json.dumps({"tool": name, "arguments": arguments}),
+                    _now(),
+                    expires,
+                ),
+            )
+        with self._lock:
+            control.approval_id = approval_id
+            control.approval_decision = None
+            control.answer_text = ""
+            control.approval_event.clear()
+        self._set_status(control.run_id, "awaiting_approval")
+        self._mood(control, "listening")
+        self.bus.publish(
+            control.run_id,
+            "run.approval",
+            {
+                "approval_id": approval_id,
+                "tool": name,
+                "kind": "question",
+                "target": question,
+                "arguments": arguments,
+                "expires_at": expires,
+            },
+        )
+        deadline = time.monotonic() + timeout
+        while not control.approval_event.wait(0.1):
+            if control.budget_blocked or control.cancel.is_set() or time.monotonic() >= deadline:
+                break
+        with self._lock:
+            decision, said = control.approval_decision, control.answer_text
+            control.approval_decision = None
+            control.approval_id = ""
+        if control.budget_blocked:
+            self._set_approval(approval_id, "cancelled")
+            self._finish(control, "failed", control.budget_blocked)
+            return None
+        if control.cancel.is_set():
+            self._set_approval(approval_id, "cancelled")
+            self._finish(control, "cancelled", "owner cancelled the run")
+            return None
+        if decision is False:
+            self._finish(control, "failed", "approval_denied: owner stopped the run at a question")
+            return None
+        if decision is None:
+            self._set_approval(approval_id, "expired")
+            self.bus.publish(
+                control.run_id, "run.approval", {"approval_id": approval_id, "status": "expired"}
+            )
+        self._set_status(control.run_id, "running")
+        if decision == "answered":
+            return done(ToolResult(True, output=f"The owner answered: {said}"))
+        return done(
+            ToolResult(
+                False,
+                error="the owner did not answer. Choose the safest option, say which you chose, "
+                "and continue. Do not ask the same thing again.",
+            )
+        )
 
     def _request_approval(
         self,

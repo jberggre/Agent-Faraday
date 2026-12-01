@@ -1,0 +1,250 @@
+import { escapeAttr, escapeHtml } from "../ui.js";
+
+const PAGE_SIZE = 50;
+
+function array(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function sourceLabel(value) {
+  return String(value || "unknown");
+}
+
+function statesFor(row) {
+  return array(row.tool_states);
+}
+
+export function filterMarketRows(rows, { query = "", source = "all", tool = "all" } = {}) {
+  const needle = String(query || "").trim().toLowerCase();
+  return array(rows).filter((row) => {
+    if (source !== "all" && sourceLabel(row.source) !== source) return false;
+    if (needle && !`${row.name || ""} ${row.description || ""} ${row.source || ""}`.toLowerCase().includes(needle)) {
+      return false;
+    }
+    if (tool === "not-checked") {
+      return statesFor(row).some((item) => item.state === "unverified");
+    }
+    if (tool === "shared") {
+      return row.status === "shared" || statesFor(row).some((item) => item.state === "shared");
+    }
+    if (tool !== "all") {
+      return statesFor(row).some((item) => item.tool === tool && item.state === "shared");
+    }
+    return true;
+  });
+}
+
+function makeRows({ found, enabled, shared, problems }) {
+  const installed = new Map(array(enabled).map((row) => [String(row.name || ""), row]));
+  const bySkill = new Map();
+  for (const item of array(shared)) {
+    const name = String(item.skill || "");
+    if (!bySkill.has(name)) bySkill.set(name, []);
+    bySkill.get(name).push({ tool: String(item.tool || ""), state: String(item.state || "") });
+  }
+  const issueBySkill = new Map();
+  for (const item of array(problems)) {
+    const name = String(item.name || "");
+    if (!issueBySkill.has(name)) issueBySkill.set(name, []);
+    issueBySkill.get(name).push(item);
+  }
+  const rows = [];
+  for (const sourceRow of array(enabled)) {
+    rows.push({
+      ...sourceRow,
+      source: "faraday",
+      installed: true,
+      status: sourceRow.changed ? "changed" : sourceRow.enabled ? "on" : "off",
+      tool_states: bySkill.get(String(sourceRow.name || "")) || [],
+      problems: issueBySkill.get(String(sourceRow.name || "")) || [],
+    });
+  }
+  for (const sourceRow of array(found)) {
+    if (installed.has(String(sourceRow.name || ""))) continue;
+    rows.push({
+      ...sourceRow,
+      installed: false,
+      status: sourceRow.ok ? "found" : "problem",
+      tool_states: bySkill.get(String(sourceRow.name || "")) || [],
+      problems: issueBySkill.get(String(sourceRow.name || "")) || [],
+    });
+  }
+  return rows.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+}
+
+function friendlyFinding(warning) {
+  const value = String(warning || "");
+  if (value.includes("scripts present")) return "This skill folder contains scripts. Faraday does not run them.";
+  if (value.includes("invisible Unicode")) return "This file contains invisible characters that can change how text reads.";
+  if (value.includes("URL(s)")) return "This file contains web addresses.";
+  if (value.includes("ignore earlier instructions")) return "This text asks the model to ignore earlier instructions.";
+  if (value.includes("hide things from the user")) return "This text asks the model to hide information from you.";
+  if (value.includes("read credentials")) return "This text asks the model to read credentials.";
+  if (value.includes("send data somewhere")) return "This text asks the model to send data elsewhere.";
+  return value;
+}
+
+function badge(row) {
+  const state = row.changed ? "changed" : row.enabled ? "on" : row.installed ? "off" : row.ok ? "found" : "problem";
+  return `<span class="fa-market-badge fa-market-badge--${escapeAttr(state)}">${escapeHtml(state === "changed" ? "changed" : state === "on" ? "on" : state === "off" ? "off" : state)}</span>`;
+}
+
+function actionButton(action, row, label, { disabled = false, extra = "" } = {}) {
+  return `<button type="button" class="fa-app-secondary fa-market-action" data-market-action="${escapeAttr(action)}" data-market-name="${escapeAttr(row.name || "")}" data-market-source="${escapeAttr(row.source || "")}" data-market-path="${escapeAttr(row.path || "")}"${disabled ? " disabled" : ""}${extra}>${escapeHtml(label)}</button>`;
+}
+
+function toolActions(row, busy) {
+  const states = new Map(statesFor(row).map((item) => [item.tool, item.state]));
+  const skillBusy = String(busy || "").startsWith(`${row.name}:`);
+  return ["claude", "agents"].map((tool) => {
+    const state = states.get(tool) || "missing";
+    if (state === "shared") {
+      return actionButton("unshare", { ...row, tool }, "Stop sharing", {
+        disabled: skillBusy,
+        extra: ` data-market-tool="${escapeAttr(tool)}"`,
+      });
+    }
+    return actionButton("share", { ...row, tool }, `Share with ${tool}`, {
+      disabled: !row.enabled || row.changed || skillBusy,
+      extra: ` data-market-tool="${escapeAttr(tool)}"`,
+    });
+  }).join("");
+}
+
+function toolSummary(row) {
+  const states = statesFor(row);
+  const shared = states.filter((item) => item.state === "shared").map((item) => item.tool);
+  const unchecked = states.filter((item) => item.state === "unverified").map((item) => item.tool);
+  if (!states.length) return '<p class="fa-market-tools">No sharing status yet.</p>';
+  return `<p class="fa-market-tools">${shared.length
+    ? `Works with ${shared.map((tool) => escapeHtml(tool)).join(", ")}`
+    : "Not shared with a checked tool yet"}${unchecked.length
+      ? ` · Not checked: ${unchecked.map((tool) => escapeHtml(tool)).join(", ")}`
+      : ""}</p>`;
+}
+
+function previewHtml(preview, row, sendAlong, busy) {
+  if (!preview || preview.name !== row.name || (preview.path && preview.path !== row.path)) return "";
+  const warnings = array(preview.warnings);
+  const findings = warnings.length
+    ? `<ul class="fa-market-findings">${warnings.map((item) => `<li>${escapeHtml(friendlyFinding(item))}</li>`).join("")}</ul>`
+    : '<p class="fa-market-clear">No scan findings. A clean scan is not an approval.</p>';
+  const body = String(preview.body || "");
+  const changedNote = row.changed
+    ? `<p class="fa-market-changed">The files changed since they were approved. Review the current text below before approving.</p><p>Approved checksum: <code>${escapeHtml(row.approved_sha256 || "unavailable")}</code><br>Current checksum: <code>${escapeHtml(preview.digest || "unavailable")}</code></p>`
+    : "";
+  const next = row.changed
+    ? actionButton("approve", row, "Approve changes", {
+        disabled: Boolean(busy),
+        extra: ` data-market-digest="${escapeAttr(preview.digest || "")}"`,
+      })
+    : row.installed
+      ? row.enabled
+        ? ""
+        : actionButton("enable", row, "Turn on", {
+            disabled: Boolean(busy),
+            extra: ` data-market-digest="${escapeAttr(preview.digest || "")}"`,
+          })
+      : actionButton("enable", row, "Turn on", {
+          disabled: Boolean(busy),
+          extra: ` data-market-digest="${escapeAttr(preview.digest || "")}"`,
+        });
+  return `<section class="fa-market-review" aria-label="Skill review">
+    <h4>Read the skill text before turning it on</h4>
+    ${changedNote}${findings}
+    <pre class="fa-market-text">${escapeHtml(body)}</pre>
+    <label class="fa-market-send"><input type="checkbox" data-market-send-along="${escapeAttr(row.name || "")}"${sendAlong ? " checked" : ""}${row.changed ? " disabled" : ""}> Send this skill text along when a matching task goes to an allowed helper</label>
+    ${next ? `<div class="fa-market-actions">${next}</div>` : ""}
+  </section>`;
+}
+
+function rowHtml(row, { preview, sendAlong, busy }) {
+  const messages = [
+    ...array(row.problems).flatMap((problem) => [
+      problem.reason,
+      ...array(problem.warnings),
+    ]),
+    ...array(row.warnings),
+  ].filter(Boolean);
+  const issueText = messages.length
+    ? `<ul class="fa-market-findings">${messages.map((item) => `<li>${escapeHtml(friendlyFinding(item))}</li>`).join("")}</ul>`
+    : "";
+  const changedText = row.changed
+    ? '<p class="fa-market-changed">The files changed since it was approved. Scan the current text before approving it.</p>'
+    : "";
+  const scanned = preview?.name === row.name && (!preview.path || preview.path === row.path);
+  const scanLabel = row.changed ? "Scan changes" : "Scan";
+  const scan = actionButton("scan", row, scanLabel, {
+    disabled: busy === `${row.name}:scan`,
+  });
+  const skillBusy = String(busy || "").startsWith(`${row.name}:`);
+  const share = row.installed ? toolActions(row, busy) : "";
+  const turnOff = row.installed && row.approved
+    ? actionButton("disable", row, "Turn off", { disabled: skillBusy })
+    : "";
+  const usePreview = scanned ? previewHtml(preview, row, sendAlong, skillBusy ? row.name : "") : "";
+  return `<article class="fa-market-row">
+    <div class="fa-market-row-head"><div><h3>${escapeHtml(row.name || "Unnamed skill")}</h3><p>${escapeHtml(row.description || "No description provided.")}</p></div><div>${badge(row)} <span class="fa-market-source">${escapeHtml(sourceLabel(row.source))}</span></div></div>
+    ${changedText}${issueText}${toolSummary(row)}
+    <div class="fa-market-actions">${scan}${turnOff}${share}</div>
+    ${usePreview}
+  </article>`;
+}
+
+function catalogHtml(catalog) {
+  const entries = array(catalog?.entries);
+  if (!entries.length && !catalog?.reason) return "";
+  const reason = catalog?.reason ? `<p>${escapeHtml(catalog.reason)}</p>` : "";
+  return `<details class="fa-market-catalog"><summary>Catalog (${entries.length})</summary><ul>${entries.map((item) =>
+    `<li><strong>${escapeHtml(item.name || item.id || "Unnamed")}</strong> — ${escapeHtml(item.summary || item.error || "No summary.")}<small>Source: ${escapeHtml(item.source_url || "not listed")}</small><small>${escapeHtml(item.license || "License not listed")} · pinned revision ${escapeHtml(item.commit || "not listed")}</small></li>`
+  ).join("")}</ul>${reason}<p>Catalog entries are listings only; Faraday does not download them.</p></details>`;
+}
+
+export function renderMarket({
+  found = [],
+  enabled = [],
+  shared = [],
+  problems = [],
+  catalog = null,
+  loading = false,
+  error = "",
+  notice = "",
+  busy = "",
+  preview = null,
+  query = "",
+  source = "all",
+  tool = "all",
+  sendAlong = {},
+  limit = PAGE_SIZE,
+} = {}) {
+  const rows = makeRows({ found, enabled, shared, problems });
+  const filtered = filterMarketRows(rows, { query, source, tool });
+  const sources = [...new Set(rows.map((row) => sourceLabel(row.source)))].sort();
+  const tools = [...new Set(array(shared).map((row) => String(row.tool || "")).filter(Boolean))].sort();
+  const visibleLimit = Math.max(PAGE_SIZE, Number(limit) || PAGE_SIZE);
+  const visible = filtered.slice(0, visibleLimit);
+  const list = loading && !rows.length
+    ? '<p class="fa-app-dash-empty">Reading installed and found skills…</p>'
+    : visible.length
+      ? visible.map((row) => rowHtml(row, {
+          preview,
+          sendAlong: Object.hasOwn(sendAlong, row.name) ? sendAlong[row.name] : row.send_along === true,
+          busy,
+        })).join("")
+      : '<p class="fa-app-dash-empty">No skills match these filters.</p>';
+  const errorHtml = error ? `<p class="fa-market-message fa-market-error" role="alert">${escapeHtml(error)}</p>` : "";
+  const noticeHtml = notice ? `<p class="fa-market-message" role="status">${escapeHtml(notice)}</p>` : "";
+  return `<section class="fa-market" aria-label="Add-ons">
+    <header class="fa-market-head"><div><h2>Skills</h2><p>Review the text and scan findings before turning a skill on. Scanning is information, not a safety verdict.</p></div><button type="button" class="fa-app-secondary" data-market-refresh>Refresh</button></header>
+    ${errorHtml}${noticeHtml}
+    <div class="fa-market-filters">
+      <label>Search <input id="fa-market-search" type="search" value="${escapeAttr(query)}" placeholder="Name or description" autocomplete="off"></label>
+      <label>Source <select id="fa-market-source"><option value="all">All sources</option>${sources.map((item) => `<option value="${escapeAttr(item)}"${item === source ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></label>
+      <label>Works with <select id="fa-market-tool"><option value="all">Any tool</option>${tools.map((item) => `<option value="${escapeAttr(item)}"${item === tool ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}<option value="not-checked"${tool === "not-checked" ? " selected" : ""}>Not checked</option></select></label>
+      <span class="fa-market-count">${filtered.length} of ${rows.length} skills${filtered.length > visible.length ? ` · showing ${visible.length}` : ""}</span>
+    </div>
+    <div class="fa-market-list">${list}</div>
+    ${filtered.length > visible.length ? '<button type="button" class="fa-app-secondary" data-market-more>Show more skills</button>' : ""}
+    ${catalogHtml(catalog)}
+  </section>`;
+}

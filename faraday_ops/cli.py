@@ -35,13 +35,16 @@ import contextlib
 import io
 import json
 import os
+import re
 import platform
+import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .app_launcher import APP_PATH, open_app
@@ -58,6 +61,15 @@ from . import desktop as desktop_mod
 from . import desktop_probe as desktop_probe_mod
 from .eye import run as eye_run
 from . import goals as goals_mod
+from . import google_read as google_read_mod
+from .improve import scan as improve_scan_mod
+from .improve.store import (
+    ApprovalError as ImproveApprovalError,
+    OpportunityStore,
+    StoreError as ImproveStoreError,
+    TransitionError as ImproveTransitionError,
+)
+from .outbox import Outbox, OutboxError, transports as outbox_transports
 from . import init_wizard
 from . import knowledge as knowledge_mod
 from . import needs_owner as needs_owner_mod
@@ -132,7 +144,7 @@ def cmd_bootcheck(cfg: dict, args: argparse.Namespace) -> int:
     from . import bootcheck
 
     report = bootcheck.run(cfg, wait_s=args.wait_s, restart=not args.no_restart)
-    if args.json:
+    if getattr(args, "json", False):
         print(json.dumps(report, indent=2))
     else:
         for unit in report["units"]:
@@ -867,6 +879,8 @@ def cmd_connect(cfg: dict, args: argparse.Namespace) -> int:
     for name in names or list(known):
         target = known[name]
         path = target.path(home, repo)
+        if args.check and not names and not export_mod.in_use(target, path):
+            continue
         row: dict = {"target": name, "path": str(path)}
         try:
             if writing:
@@ -1200,9 +1214,12 @@ _COMMAND_ORDER = [
     "mission",
     "daemon",
     "goals",
+    "improve",
+    "google",
     "cadence",
     "node",
     "connectors",
+    "market",
     "skills",
     "sprint",
     "watch",
@@ -1219,6 +1236,7 @@ _COMMAND_ORDER = [
     "init",
     "plugins",
     "ext",
+    "acp",
     "run",
     "repl",
     "units",
@@ -1439,13 +1457,13 @@ def build_parser() -> argparse.ArgumentParser:
     memory.add_argument("--limit", type=int, default=10)
 
     connect = sub.add_parser(
-        "connect", help="project shared MCP servers into claude, copilot and opencode configs"
+        "connect", help="project shared MCP servers into the other AI tools' configs"
     )
     connect.add_argument(
         "--export",
         metavar="TARGET[,TARGET]",
         action="append",
-        help="write faraday-* entries into claude, copilot or opencode",
+        help="write faraday-* entries into claude, copilot, opencode, gemini, qwen or antigravity",
     )
     connect.add_argument(
         "--check", action="store_true", help="exit 1 on stale or missing; write nothing"
@@ -1468,6 +1486,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PROVIDER",
         help="interview one or more providers (default: all installed)",
+    )
+    learn.add_argument(
+        "--runs", action="store_true",
+        help="propose facts from your own Faraday run history (counts only; you approve each)",
     )
     learn.add_argument(
         "--forget", default=None, metavar="PROVIDER",
@@ -1595,8 +1617,9 @@ def build_parser() -> argparse.ArgumentParser:
         "action",
         nargs="?",
         default="status",
-        choices=["status", "on", "off", "logs"],
+        choices=["status", "on", "off", "logs", "report"],
     )
+    night.add_argument("--write", action="store_true", help="report: write MORNING.md in the data dir")
     night.add_argument("--follow", action="store_true", help="stream the journal")
     night.add_argument("--lines", type=int, default=80, help="journal lines to show")
 
@@ -1637,6 +1660,92 @@ def build_parser() -> argparse.ArgumentParser:
     goals.add_argument("--scaffold", action="store_true", help="write the example if nothing is there")
     goals.add_argument("--backup", action="store_true", help="copy it into the data dir")
 
+    improve = sub.add_parser("improve", help="scan and review measured improvement opportunities")
+    improve.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["scan", "list", "show", "decline", "never", "stats"],
+    )
+    improve.add_argument("id", nargs="?", default=None, metavar="ID")
+    improve.add_argument("--json", action="store_true", help="print the result as JSON")
+    improve.add_argument("--project", default=None, help="limit the scan or list to one project")
+    improve.add_argument("--dry-run", action="store_true", help="scan without saving opportunities")
+
+    outbox = sub.add_parser("outbox", help="review and send owner-approved mail drafts")
+    outbox_sub = outbox.add_subparsers(dest="outbox_action")
+    outbox.set_defaults(outbox_action="list")
+    outbox_list = outbox_sub.add_parser("list", help="list drafts")
+    outbox_list.add_argument("--json", action="store_true")
+    outbox_show = outbox_sub.add_parser("show", help="show every field of a draft")
+    outbox_show.add_argument("id")
+    outbox_show.add_argument("--json", action="store_true")
+    outbox_send = outbox_sub.add_parser("send", help="show and send a draft after typed approval")
+    outbox_send.add_argument("id")
+    outbox_permissions = outbox_sub.add_parser(
+        "permissions", help="show provider mail permissions for a connected account"
+    )
+    outbox_permissions.add_argument("account")
+    outbox_grant = outbox_sub.add_parser(
+        "grant", help="sign in to enable one provider mail permission"
+    )
+    outbox_grant.add_argument("account")
+    outbox_grant.add_argument("permission", choices=["read_one", "save_draft", "send"])
+    outbox_grant.add_argument("--from", dest="from_address", default="", help="the address this account sends from")
+    outbox_grant.add_argument("--client-id", default="", help="Microsoft: an app registration used only for mail")
+    outbox_revoke = outbox_sub.add_parser(
+        "revoke", help="turn off one provider mail permission"
+    )
+    outbox_revoke.add_argument("account")
+    outbox_revoke.add_argument("permission", choices=["read_one", "save_draft", "send"])
+    outbox_read = outbox_sub.add_parser(
+        "read-one", help="read one whole message after owner approval"
+    )
+    outbox_read.add_argument("account")
+    outbox_read.add_argument("message_id")
+    outbox_delete = outbox_sub.add_parser("delete", help="delete a draft")
+    outbox_delete.add_argument("id")
+    smtp = outbox_sub.add_parser("add-smtp", help="add an SMTP account using TLS")
+    smtp.add_argument("id")
+    smtp.add_argument("--host", required=True)
+    smtp.add_argument("--from", dest="from_address", required=True)
+    smtp.add_argument("--username", default="")
+    smtp.add_argument("--port", type=int, choices=[465, 587], default=465)
+    smtp.add_argument("--allow-local", action="store_true")
+    smtp.add_argument("--enable-send", action="store_true")
+    smtp.add_argument("--password-stdin", action="store_true")
+    remove_account = outbox_sub.add_parser("remove-account", help="remove an SMTP account")
+    remove_account.add_argument("id")
+
+    google = sub.add_parser("google", help="read your Google Calendar, Tasks and unread mail")
+    google.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=["status", "connect", "disconnect", "brief"],
+    )
+    google.add_argument("--client", default=None, metavar="FILE", help="installed-app client JSON")
+    google.add_argument("--json", action="store_true", help="print the result as JSON")
+
+    accounts_cmd = sub.add_parser("accounts", help="connect read-only calendar, task and mail accounts")
+    accounts_cmd.add_argument(
+        "action", nargs="?", default="list", choices=["list", "add", "remove", "brief", "presets"]
+    )
+    accounts_cmd.add_argument("target", nargs="?", metavar="PROVIDER_OR_ID")
+    accounts_cmd.add_argument("--label", default=None, help="owner's label, at most 60 characters")
+    accounts_cmd.add_argument("--client", default=None, metavar="FILE", help="Google installed-app client JSON")
+    accounts_cmd.add_argument("--client-id", default=None, help="Microsoft public client ID")
+    accounts_cmd.add_argument("--host", default=None, help="IMAP server host")
+    accounts_cmd.add_argument("--port", type=int, default=993, help="IMAP server port")
+    accounts_cmd.add_argument("--user", default=None, help="account user name")
+    accounts_cmd.add_argument("--password-stdin", action="store_true", help="read password from standard input")
+    accounts_cmd.add_argument("--preset", choices=["fastmail", "icloud", "yahoo", "zoho", "aol", "gmx", "proton-bridge"])
+    accounts_cmd.add_argument("--trust-fingerprint", default=None, help="confirmed SHA-256 fingerprint for local bridge")
+    accounts_cmd.add_argument("--url", action="store_true", help="read the private HTTPS address with a hidden prompt")
+    accounts_cmd.add_argument("--url-stdin", action="store_true", help="read the private HTTPS address from standard input")
+    accounts_cmd.add_argument("--allow-local", action="store_true", help="allow a private or loopback service address")
+    accounts_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
+
     cadence = sub.add_parser("cadence", help="the autonomous loop: cadence, break, facets")
     cadence.add_argument(
         "action", nargs="?", default="status", choices=["status", "pause", "resume", "focus", "plan"]
@@ -1676,9 +1785,52 @@ def build_parser() -> argparse.ArgumentParser:
     node.add_argument("--once", action="store_true", help="serve: poll one job and return")
     node.add_argument("--rotate", action="store_true", help="token: replace the current token")
 
-    connectors = sub.add_parser("connectors", help="one-click connectors: list, install")
-    connectors.add_argument("action", nargs="?", default="list", choices=["list", "install"])
-    connectors.add_argument("id", nargs="?", default="", help="connector id")
+    connectors = sub.add_parser(
+        "connectors", help="connect services: list, add, install, enable, disable, remove"
+    )
+    connectors.add_argument(
+        "action", nargs="?", default="list", choices=["list", "install", "add", "remove", "enable", "disable"]
+    )
+    connectors.add_argument("id", nargs="?", default="", help="connector id or new name")
+    connectors.add_argument("--command", dest="command_prog", help="program to run on this computer")
+    connectors.add_argument(
+        "--arg", dest="connector_args", action="append", default=[], help="one argument (repeatable)"
+    )
+    connectors.add_argument(
+        "--env", dest="connector_env", action="append", default=[], help="environment variable name (repeatable)"
+    )
+    connectors.add_argument("--summary", default="", help="short description")
+    connectors.add_argument(
+        "--url",
+        help="HTTPS streamable-MCP endpoint (supported by Faraday's MCP client)",
+    )
+
+    market = sub.add_parser(
+        "market",
+        help="skills across your tools: list, found, scan, install, share, status, catalog",
+    )
+    market.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=[
+            "list",
+            "found",
+            "scan",
+            "install",
+            "enable",
+            "approve",
+            "disable",
+            "remove",
+            "share",
+            "unshare",
+            "status",
+            "catalog",
+        ],
+    )
+    market.add_argument("target", nargs="?", default="", help="a path, or an installed skill name")
+    market.add_argument("--to", default="", help="share/unshare: comma-separated tools")
+    market.add_argument("--json", action="store_true", help="the result as JSON")
 
     skills = sub.add_parser("skills", help="procedural skills: list, show, search, import")
     skills.add_argument(
@@ -1890,6 +2042,30 @@ def build_parser() -> argparse.ArgumentParser:
     ext = sub.add_parser("ext", help="run a command a plugin provides")
     ext.add_argument("ext_command", help="the plugin command name")
     ext.add_argument("ext_args", nargs=argparse.REMAINDER)
+
+    acp = sub.add_parser(
+        "acp",
+        help=(
+            "Agent Client Protocol over stdio: an editor drives a run, or --ask sends "
+            "the prompt to that outside AI tool"
+        ),
+        description=(
+            "With no arguments this is the ACP server an editor drives. --ask sends "
+            "the prompt to that outside AI tool and prints the reply. Faraday refuses every "
+            "permission the tool asks for, but the tool is not sandboxed: what it does "
+            "without asking is up to its own settings."
+        ),
+    )
+    acp.add_argument(
+        "--ask",
+        metavar="AGENT",
+        default=None,
+        help="send PROMPT to this outside AI tool over ACP (gemini, antigravity, opencode, copilot, hermes)",
+    )
+    acp.add_argument("--cwd", default=".", help="directory the outside tool works in (default: here)")
+    acp.add_argument("--json", action="store_true", help="print the reply as JSON")
+    acp.add_argument("--timeout", type=float, default=300.0, help="seconds to wait for the reply")
+    acp.add_argument("prompt", nargs="?", default=None, help="the prompt to send with --ask")
 
     run = sub.add_parser(
         "run",
@@ -2195,6 +2371,21 @@ def cmd_nightshift(cfg: dict, args: argparse.Namespace) -> int:
     """The owner's switch and window into the no-commit planning pass."""
     from . import units as units_mod
 
+    if args.action == "report":
+        from . import needs_owner as needs_owner_mod
+        from . import nightshift_report as report_mod
+
+        owner, retry = report_mod.classify(needs_owner_mod.open_items(cfg))
+        text = report_mod.render(report_mod.finished_branches(config_mod.REPO_ROOT), owner, retry)
+        if args.write:
+            target = config_mod.data_dir(cfg) / "nightshift" / "MORNING.md"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            print(f"[faraday] morning handoff written to {target}")
+        else:
+            print(text, end="")
+        return 0
+
     try:
         specs = units_mod.load()
     except units_mod.UnitError as exc:
@@ -2392,6 +2583,607 @@ def cmd_goals(cfg: dict, args: argparse.Namespace) -> int:
         result = {"ok": loaded.ok, **loaded.as_dict()}
     print(json.dumps(result, indent=2, default=str))
     return 0 if result.get("ok") else 1
+
+
+def _google_start(value: str) -> date | None:
+    if not value:
+        return None
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone().date() if parsed.tzinfo else parsed.date()
+    except ValueError:
+        return None
+
+
+def _google_plain(result: dict[str, Any]) -> None:
+    moment = datetime.fromisoformat(result["at"])
+    today = moment.astimezone().date()
+    calendar = result["calendar"]
+    for label, same_day in (("Today", True), ("Later this week", False)):
+        print(label)
+        if not calendar["ok"]:
+            print(f"  could not be read: {calendar['error']}")
+            continue
+        matched = []
+        for item in calendar["items"]:
+            event_day = _google_start(item["start"])
+            if event_day is not None and (event_day == today) is same_day:
+                matched.append(item)
+        if not matched:
+            print("  Nothing scheduled.")
+        for item in matched:
+            when = item["start"]
+            location = f" — {item['location']}" if item["location"] else ""
+            print(f"  {when}  {item['title']}{location}")
+
+    print("Tasks")
+    tasks = result["tasks"]
+    if not tasks["ok"]:
+        print(f"  could not be read: {tasks['error']}")
+    elif not tasks["items"]:
+        print("  No tasks due.")
+    else:
+        for item in tasks["items"]:
+            overdue = " (overdue)" if item["overdue"] else ""
+            due = f" — {item['due']}" if item["due"] else ""
+            print(f"  {item['title']}{due}{overdue}")
+
+    print("Unread mail")
+    mail = result["mail"]
+    if not mail["ok"]:
+        print(f"  could not be read: {mail['error']}")
+    elif not mail["items"]:
+        print("  None.")
+    else:
+        for item in mail["items"]:
+            sender = item["from_name"] or item["from_address"]
+            print(f"  {sender} — {item['subject']} ({item['date']})")
+
+
+def cmd_google(cfg: dict, args: argparse.Namespace) -> int:
+    del cfg
+    try:
+        if args.action == "connect":
+            if not args.client:
+                print("[faraday] google connect requires --client FILE", file=sys.stderr)
+                return 2
+            result = google_read_mod.connect(args.client)
+        elif args.action == "disconnect":
+            result = google_read_mod.disconnect()
+        elif args.action == "brief":
+            result = google_read_mod.brief()
+        else:
+            result = google_read_mod.status()
+    except google_read_mod.GoogleError as exc:
+        print(f"[faraday] google: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, indent=2, default=str))
+    elif args.action == "brief":
+        _google_plain(result)
+    elif args.action == "status":
+        state = "connected" if result["connected"] else "not connected"
+        configured = "client file present" if result["client"] else "client file missing"
+        print(f"Google is {state}; {configured}.")
+    elif args.action == "connect":
+        print("Google sign-in complete.")
+    else:
+        print("Google access disconnected.")
+    return 0 if result.get("ok", True) else 1
+
+
+def _accounts_plain(result: dict[str, Any]) -> None:
+    for part, title in (("calendar", "Calendar"), ("tasks", "Tasks"), ("mail", "Unread mail")):
+        section = result[part]
+        print(title)
+        if not section["ok"]:
+            print(f"  could not be read: {section['error']}")
+            continue
+        if not section["items"]:
+            print("  Nothing to read.")
+            continue
+        for item in section["items"]:
+            account = f" ({item['account']})" if item.get("account") else ""
+            if part == "calendar":
+                location = f" — {item['location']}" if item.get("location") else ""
+                print(f"  {item['start']}  {item['title']}{location}{account}")
+            elif part == "tasks":
+                due = f" — {item['due']}" if item.get("due") else ""
+                overdue = " (overdue)" if item.get("overdue") else ""
+                print(f"  {item['title']}{due}{overdue}{account}")
+            else:
+                sender = item.get("from_name") or item.get("from_address", "")
+                print(f"  {sender} — {item['subject']} ({item['date']}){account}")
+
+
+def cmd_accounts(cfg: dict, args: argparse.Namespace) -> int:
+    del cfg
+    import getpass
+
+    from . import accounts
+    from .accounts import caldav, ics, imap, microsoft, oauth, store
+
+    action = args.action
+    target = args.target
+    args.provider = target if action == "add" else None
+    args.id = target if action == "remove" else None
+    if action not in {"add", "remove"} and target is not None:
+        print(f"[faraday] accounts {action} does not accept an ID.", file=sys.stderr)
+        return 2
+    if action == "add" and args.provider not in {"google", "microsoft", "imap", "ics", "caldav"}:
+        print("[faraday] accounts add requires a supported provider.", file=sys.stderr)
+        return 2
+    if action == "remove" and not args.id:
+        print("[faraday] accounts remove requires an ID.", file=sys.stderr)
+        return 2
+    if action == "add" and (
+        not isinstance(args.label, str) or not args.label.strip() or len(args.label) > 60
+    ):
+        print("[faraday] accounts add requires --label with 1 to 60 characters.", file=sys.stderr)
+        return 2
+    if action == "add" and args.provider == "google" and not args.client:
+        print("[faraday] Google account requires --client FILE.", file=sys.stderr)
+        return 2
+    if action == "add" and args.provider == "microsoft" and not args.client_id:
+        print("[faraday] Microsoft account requires --client-id.", file=sys.stderr)
+        return 2
+    if action == "add" and args.provider == "imap" and (
+        not args.user or (not args.preset and not args.host)
+    ):
+        print("[faraday] IMAP account requires --host or --preset, and --user.", file=sys.stderr)
+        return 2
+    if action == "add" and args.provider == "ics" and not (args.url or args.url_stdin):
+        print("[faraday] Calendar account requires --url.", file=sys.stderr)
+        return 2
+    if action == "add" and args.provider == "caldav" and (
+        not (args.url or args.url_stdin) or not args.user
+    ):
+        print("[faraday] CalDAV account requires --url and --user.", file=sys.stderr)
+        return 2
+    try:
+        if action == "list":
+            result: Any = {"ok": True, "accounts": store.list_accounts()}
+        elif action == "presets":
+            result = {
+                "ok": True,
+                "presets": {
+                    name: {"host": host, "port": port, "starttls": port != 993}
+                    for name, (host, port, _loopback) in imap.PRESETS.items()
+                },
+            }
+        elif action == "brief":
+            result = accounts.brief()
+        elif action == "remove":
+            item = store.get_account(args.id)
+            if item["provider"] == "google":
+                result = google_read_mod.disconnect_account(args.id)
+            else:
+                result = store.remove_account(args.id)
+            result["ok"] = True
+            if item["provider"] == "microsoft":
+                result["access_removal"] = microsoft.disconnect_message()
+        elif action == "add":
+            label = args.label
+            provider = args.provider
+            if len(store.list_accounts()) >= store.MAX_ACCOUNTS:
+                raise store.AccountError("At most 20 accounts may be connected.")
+            password = None
+            private_url = None
+            if provider in {"imap", "caldav"}:
+                try:
+                    password = (
+                        sys.stdin.readline().rstrip("\r\n")
+                        if args.password_stdin
+                        else getpass.getpass("Password: ")
+                    )
+                except (EOFError, OSError):
+                    print("[faraday] Password input was unavailable.", file=sys.stderr)
+                    return 2
+            if provider in {"ics", "caldav"}:
+                try:
+                    private_url = (
+                        sys.stdin.readline().rstrip("\r\n")
+                        if args.url_stdin
+                        else getpass.getpass("Private calendar address: ")
+                    )
+                except (EOFError, OSError):
+                    print("[faraday] Calendar address input was unavailable.", file=sys.stderr)
+                    return 2
+                if not private_url:
+                    print("[faraday] Calendar address was empty.", file=sys.stderr)
+                    return 2
+            reads = {
+                "google": ["calendar", "tasks", "mail"],
+                "microsoft": ["calendar", "tasks", "mail"],
+                "imap": ["mail"],
+                "ics": ["calendar"],
+                "caldav": ["calendar", "tasks"],
+            }[provider]
+            secret: dict[str, Any]
+            if provider == "google":
+                if not args.client:
+                    print("[faraday] Google account requires --client FILE.", file=sys.stderr)
+                    return 2
+                record = google_read_mod.connect_account(args.client, label)
+                result = {"ok": True, "account": record, "reads": record["reads"]}
+                secret = {}
+            elif provider == "microsoft":
+                if not args.client_id:
+                    print("[faraday] Microsoft account requires --client-id.", file=sys.stderr)
+                    return 2
+                secret = microsoft.authorize(args.client_id)
+                # The consented calendar read proves access before credentials are saved.
+                microsoft._get(secret, microsoft._url("/me/calendarView", {
+                    "startDateTime": datetime.now().astimezone().isoformat(),
+                    "endDateTime": (datetime.now().astimezone() + timedelta(days=7)).isoformat(),
+                    "$select": "subject,start,end,isAllDay,location,webLink",
+                    "$top": "1",
+                }), prefer_utc=True)
+            elif provider == "imap":
+                if args.preset:
+                    host, preset_port, bridge = imap.preset(args.preset)
+                    port = args.port if args.port != 993 else preset_port
+                else:
+                    host, port, bridge = args.host, args.port, False
+                if not host or not args.user or not password:
+                    print("[faraday] IMAP account requires --host, --user and a password.", file=sys.stderr)
+                    return 2
+                allow_local = args.allow_local or (bridge and bool(args.trust_fingerprint))
+                imap.read_mail(
+                    host, port, args.user, password,
+                    allow_local=allow_local, fingerprint=args.trust_fingerprint or "",
+                )
+                secret = {
+                    "host": host, "port": port, "user": args.user, "password": password,
+                    "allow_local": allow_local, "fingerprint": args.trust_fingerprint or "",
+                }
+            elif provider == "ics":
+                status, _, payload = oauth.request(private_url, allow_local=args.allow_local)
+                if status < 200 or status >= 300:
+                    raise oauth.NetworkError(f"Calendar service returned HTTP {status}.")
+                ics.parse_ics(payload, now=datetime.now().astimezone())
+                secret = {"url": private_url, "allow_local": args.allow_local}
+            else:
+                if not args.user or not password:
+                    print("[faraday] CalDAV account requires --user and a password.", file=sys.stderr)
+                    return 2
+                caldav.probe(private_url, args.user, password, allow_local=args.allow_local)
+                secret = {
+                    "url": private_url, "user": args.user, "password": password,
+                    "allow_local": args.allow_local,
+                }
+            if provider != "google":
+                record = store.create_account(provider, label, reads, secret)
+                result = {"ok": True, "account": record, "reads": reads}
+        else:
+            result = {"ok": False, "error": "Unsupported accounts command."}
+    except (store.AccountError, oauth.NetworkError, ics.IcsError, ValueError, google_read_mod.GoogleError) as exc:
+        safe = str(exc)
+        if args.json:
+            result = {"ok": False, "error": safe}
+        else:
+            print(f"[faraday] accounts: {safe}", file=sys.stderr)
+            return 1
+    if args.json:
+        print(json.dumps(result, indent=2, default=str))
+    elif action == "list":
+        for item in result["accounts"]:
+            print(f"{item['id']}  {item['provider']}  {item['label']}  {', '.join(item['reads'])}")
+        if not result["accounts"]:
+            print("No connected accounts.")
+    elif action == "presets":
+        for name, detail in result["presets"].items():
+            print(f"{name}: {detail['host']}:{detail['port']}")
+    elif action == "add":
+        item = result["account"]
+        print(f"Connected {item['label']}; reads {', '.join(result['reads'])}.")
+    elif action == "remove":
+        print(f"Removed {result['removed']}.")
+        if result.get("access_removal"):
+            print(result["access_removal"])
+    elif action == "brief":
+        _accounts_plain(result)
+    return 0 if result.get("ok", True) else 1
+
+
+def _improve_projects(cfg: dict, project: str | None) -> list[dict[str, Any]]:
+    from . import paths
+
+    configured_private = config_mod.get(cfg, "improve", "private_projects", default=[]) or []
+    if isinstance(configured_private, str):
+        configured_private = [configured_private]
+    private_paths = {
+        str(Path(str(value)).expanduser().resolve())
+        for value in configured_private
+    }
+
+    def entry(path: str | Path, weight: Any = 1.0) -> dict[str, Any]:
+        canonical = str(Path(path).expanduser().resolve())
+        return {
+            "path": canonical,
+            "private": canonical in private_paths,
+            "weight": weight,
+        }
+
+    if project:
+        return [entry(project)]
+    found: dict[str, dict[str, Any]] = {}
+    database = paths.workbench_db()
+    if database.is_file():
+        try:
+            connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=2)
+            try:
+                for row in connection.execute("SELECT path FROM projects ORDER BY path"):
+                    found[str(Path(row[0]).expanduser().resolve())] = entry(row[0])
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            # The scan itself reports an unreadable workbench source.
+            pass
+    own = entry(config_mod.REPO_ROOT, config_mod.get(cfg, "improve", "faraday_weight", default=1))
+    found.setdefault(own["path"], own)
+    return list(found.values())
+
+
+def cmd_outbox(cfg: dict, args: argparse.Namespace) -> int:
+    del cfg
+    store = Outbox()
+    action = getattr(args, "outbox_action", None) or "list"
+    if action in {"permissions", "grant", "revoke"}:
+        from . import outbox_grants
+
+        try:
+            if action == "permissions":
+                current = outbox_grants.permissions(args.account)
+                for permission, enabled in current.items():
+                    print(f"{permission}: {'on' if enabled else 'off'}")
+                return 0
+            if action == "grant":
+                if not sys.stdin.isatty():
+                    print("[faraday] permission grant requires a real terminal", file=sys.stderr)
+                    return 2
+                outbox_grants.enable(
+                    args.account, args.permission, from_address=args.from_address, client_id=args.client_id
+                )
+                print(f"{args.permission} enabled for account {args.account}.")
+                return 0
+            outbox_grants.disable(args.account, args.permission)
+            print(f"{args.permission} disabled for account {args.account}.")
+            return 0
+        except (ValueError, OSError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+    if action == "read-one":
+        if not sys.stdin.isatty():
+            print("[faraday] reading a message requires a real terminal", file=sys.stderr)
+            return 2
+        try:
+            confirmation = input('Type READ to view this message: ')
+        except EOFError:
+            print("[faraday] message read refused", file=sys.stderr)
+            return 2
+        if confirmation != "READ":
+            print("[faraday] message read refused", file=sys.stderr)
+            return 2
+        try:
+            transport = outbox_transports(store).get(args.account)
+            if transport is None or not callable(getattr(transport, "read_one", None)):
+                raise ValueError("no provider mail account is configured for this ID")
+            message = transport.read_one(args.message_id)
+        except (ValueError, OSError, OutboxError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        for field in ("From", "To", "Cc", "Subject", "Date", "Message-ID", "References"):
+            print(f"{field}: {message.get(field, '')}")
+        print(f"\n{message.get('body', '')}")
+        return 0
+    if action == "list":
+        rows = store.list(states=("draft", "sending", "sent", "failed", "unknown"))
+        if getattr(args, "json", False):
+            print(json.dumps([row.as_dict() for row in rows], indent=2))
+        else:
+            for row in rows:
+                print(f"{row.id}  {row.state}  {row.account}  {row.subject}")
+            if not rows:
+                print("No mail drafts.")
+        return 0
+    if action == "show":
+        draft = store.get(args.id)
+        if draft is None:
+            print(f"[faraday] no draft {args.id!r}", file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(draft.as_dict(), indent=2))
+        else:
+            print(f"ID: {draft.id}\nState: {draft.state}\nAccount: {draft.account}")
+            print(f"From: {Outbox.display_address(draft.from_address)}")
+            for label, field in (("To", "to"), ("Cc", "cc"), ("Bcc", "bcc")):
+                print(
+                    f"{label}: {', '.join(Outbox.display_address(address) for address in getattr(draft, field))}"
+                )
+            print(f"Subject: {draft.subject}")
+            print(f"In-Reply-To: {draft.in_reply_to}\nReferences: {draft.references}")
+            print(f"\n{draft.body}")
+        return 0
+    if action == "send":
+        draft = store.get(args.id)
+        if draft is None:
+            print(f"[faraday] no draft {args.id!r}", file=sys.stderr)
+            return 1
+        print(f"ID: {draft.id}\nAccount: {draft.account}")
+        print(f"From: {Outbox.display_address(draft.from_address)}")
+        for label, field in (("To", "to"), ("Cc", "cc"), ("Bcc", "bcc")):
+            print(
+                f"{label}: {', '.join(Outbox.display_address(address) for address in getattr(draft, field))}"
+            )
+        print(f"Subject: {draft.subject}")
+        print(f"In-Reply-To: {draft.in_reply_to}\nReferences: {draft.references}")
+        print(f"\n{draft.body}")
+        if not sys.stdin.isatty():
+            print("[faraday] send refused: a real terminal is required", file=sys.stderr)
+            return 2
+        try:
+            confirmation = input('Type SEND to send exactly this draft: ')
+        except EOFError:
+            print("[faraday] send refused", file=sys.stderr)
+            return 2
+        if confirmation != "SEND":
+            print("[faraday] send refused", file=sys.stderr)
+            return 2
+        try:
+            transport = outbox_transports(store).get(draft.account)
+            if transport is None:
+                raise ValueError("no mail transport is configured for this account")
+            sent = store.send(draft.id, store.digest(draft), transport)
+        except (ValueError, OSError, OutboxError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        print(f"State: {sent.state}")
+        if sent.state == "unknown":
+            print("Check the Sent folder; this message will not be retried.")
+        elif sent.detail:
+            print(sent.detail)
+        return 0 if sent.state == "sent" else 1
+    if action == "delete":
+        try:
+            print(store.delete(args.id).state)
+            return 0
+        except (ValueError, OutboxError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+    if action == "add-smtp":
+        from . import paths
+        from .outbox_smtp import SMTPTransport, owner_password
+
+        config = {
+            "host": args.host,
+            "port": args.port,
+            "from_address": args.from_address,
+            "username": args.username or args.from_address,
+            "allow_local": args.allow_local,
+        }
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", args.id) or args.id in {".", ".."}:
+            print("[faraday] account ID must use letters, numbers, dot, underscore or dash", file=sys.stderr)
+            return 2
+        try:
+            secret_path = paths.home() / "outbox" / args.id / "secret.json"
+            transport = SMTPTransport(
+                args.id, config, secret_path=secret_path, allow_local=args.allow_local
+            )
+            transport.set_password(
+                owner_password(password_stdin=args.password_stdin)
+            )
+            store.add_smtp_account(args.id, config, can_send=args.enable_send)
+        except (OSError, ValueError, OutboxError) as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        print(f"SMTP account {args.id} added; sending {'enabled' if args.enable_send else 'disabled'}.")
+        return 0
+    if action == "remove-account":
+        removed = store.remove_account(args.id)
+        if not removed:
+            print(f"[faraday] no mail account {args.id!r}", file=sys.stderr)
+            return 1
+        from . import paths
+
+        secret_path = paths.home() / "outbox" / args.id / "secret.json"
+        try:
+            secret_path.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"[faraday] account removed but password file could not be removed: {exc}", file=sys.stderr)
+            return 1
+        print(f"Removed SMTP account {args.id}.")
+        return 0
+    return 2
+
+
+def cmd_improve(cfg: dict, args: argparse.Namespace) -> int:
+    if args.action in {"show", "decline", "never"} and not args.id:
+        print(f"[faraday] improve {args.action} requires an ID", file=sys.stderr)
+        return 2
+    if args.action not in {"show", "decline", "never"} and args.id:
+        print(f"[faraday] improve {args.action} does not take an ID", file=sys.stderr)
+        return 2
+    try:
+        if args.action == "scan":
+            projects = _improve_projects(cfg, args.project)
+            report = improve_scan_mod.scan(cfg, projects)
+            if not args.dry_run:
+                store = OpportunityStore(config_mod.data_dir(cfg) / "improve.db")
+                stored = [
+                    store.add(
+                        item["project"],
+                        item["kind"],
+                        item["title"],
+                        cause=item["cause"],
+                        evidence=item["evidence"],
+                        score=item["score"],
+                        weight=item["weight"],
+                        local_only=item["local_only"],
+                    )
+                    for item in report["opportunities"]
+                ]
+                report["stored"] = len(stored)
+            else:
+                report["dry_run"] = True
+            result: Any = report
+        else:
+            store = OpportunityStore(config_mod.data_dir(cfg) / "improve.db")
+            project = str(Path(args.project).expanduser().resolve()) if args.project else None
+            if args.action == "list":
+                result = {"opportunities": store.list(project=project)}
+            elif args.action == "show":
+                row = store.get(args.id)
+                if row is None or (project is not None and row["project"] != project):
+                    print(f"[faraday] no opportunity {args.id!r}", file=sys.stderr)
+                    return 1
+                result = row
+            elif args.action in {"decline", "never"}:
+                row = store.get(args.id)
+                if row is None or (project is not None and row["project"] != project):
+                    print(f"[faraday] no opportunity {args.id!r}", file=sys.stderr)
+                    return 1
+                destination = "declined" if args.action == "decline" else "never"
+                result = store.advance(
+                    args.id,
+                    destination,
+                    "owner declined this opportunity"
+                    if destination == "declined"
+                    else "owner marked this opportunity never",
+                )
+            else:
+                result = store.stats()
+                if project is not None:
+                    result["projects"] = {
+                        key: value
+                        for key, value in result["projects"].items()
+                        if key == project
+                    }
+            if args.action == "list":
+                rows = result["opportunities"]
+                if args.json:
+                    print(json.dumps(result, indent=2, default=str))
+                else:
+                    for row in rows:
+                        print(
+                            f"{row['id']}  {row['state']}  {row['kind']}  "
+                            f"{row['project']}  {row['title']}"
+                        )
+                    if not rows:
+                        print("No improvement opportunities.")
+                return 0
+    except (ImproveStoreError, ImproveTransitionError, ImproveApprovalError, OSError, ValueError) as exc:
+        print(f"[faraday] improve: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        print(json.dumps(result, indent=2, default=str))
+    return 1 if args.action == "scan" and result.get("problems") else 0
 
 
 def _write_result(path: str, payload: dict) -> None:
@@ -3006,6 +3798,60 @@ def cmd_ext(cfg: dict, args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_acp(cfg: dict, args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from . import acp as acp_mod
+    from . import acp_client
+
+    agent = getattr(args, "ask", None)
+    if agent is not None:
+        if agent not in acp_client.AGENTS:
+            print(
+                f"[faraday] unknown agent {agent!r}; choose one of {', '.join(acp_client.AGENTS)}",
+                file=sys.stderr,
+            )
+            return 2
+        prompt = getattr(args, "prompt", None)
+        if not prompt:
+            print("[faraday] acp --ask needs a prompt", file=sys.stderr)
+            return 2
+        from . import seats
+
+        if seats.sensitive(cfg, prompt):
+            print(
+                "[faraday] acp: this mentions something you marked private; it was not sent",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            reply = acp_client.ask(
+                acp_client.AGENTS[agent],
+                prompt,
+                Path(args.cwd),
+                timeout_s=args.timeout,
+            )
+        except acp_client.AcpError as exc:
+            print(f"[faraday] {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(asdict(reply), ensure_ascii=False))
+        else:
+            print(reply.text)
+        return 0 if reply.stop_reason == "end_turn" else 1
+    if getattr(args, "prompt", None) is not None:
+        print("[faraday] a prompt needs --ask AGENT", file=sys.stderr)
+        return 2
+
+    # stdout belongs to the protocol: anything a library prints goes to stderr.
+    protocol = sys.stdout
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        protocol.reconfigure(encoding="utf-8")
+    with contextlib.redirect_stdout(sys.stderr):
+        return acp_mod.serve(cfg, stdin=sys.stdin, stdout=protocol)
+
+
 def cmd_run(cfg: dict, args: argparse.Namespace) -> int:
     from . import headless
     from . import repl as repl_mod
@@ -3480,11 +4326,133 @@ def cmd_node(cfg: dict, args: argparse.Namespace) -> int:
 def cmd_connectors(cfg: dict, args: argparse.Namespace) -> int:
     from . import connectors as connectors_mod
 
-    if args.action == "install":
-        result = connectors_mod.install(args.id)
-    else:
-        result = {"ok": True, "rows": connectors_mod.rows()}
+    try:
+        if args.action == "install":
+            result = connectors_mod.install(args.id)
+        elif args.action == "add":
+            result = connectors_mod.add(
+                args.id,
+                command=args.command_prog,
+                args=args.connector_args,
+                needs=args.connector_env,
+                summary=args.summary,
+                url=args.url,
+            )
+        elif args.action == "remove":
+            result = connectors_mod.remove(args.id)
+        elif args.action == "enable":
+            from .workbench.mcp import McpManager
+
+            manager = McpManager()
+            try:
+                result = connectors_mod.enable(args.id, manager)
+            finally:
+                manager.close()
+        elif args.action == "disable":
+            result = connectors_mod.disable(args.id)
+        else:
+            result = {
+                "ok": True,
+                "rows": connectors_mod.rows(),
+                "owner_file_error": connectors_mod.owner_file_error(),
+            }
+    except connectors_mod.ConnectorError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
+def _print_market(result: dict, action: str) -> None:
+    if action == "status":
+        print(f"{'SKILL':<24} {'TOOL':<12} STATE")
+        for row in result.get("rows", []):
+            print(f"{row['skill']:<24} {row['tool']:<12} {row['state']}")
+        return
+    if action in ("list", "found"):
+        skills = result.get("skills", [])
+        if not skills:
+            print("(none)")
+            return
+        for skill in skills:
+            if skill.get("changed"):
+                state = "changed"
+            elif skill.get("enabled"):
+                state = "enabled"
+            else:
+                state = "disabled"
+            print(
+                f"{skill.get('name', '?'):<24} {skill.get('source', ''):<8} "
+                f"{state:<9} {skill.get('path', '')}"
+            )
+        return
+    if action == "scan":
+        print(result.get("note", ""))
+        for warning in result.get("warnings", []):
+            print(warning)
+        return
+    if action == "catalog":
+        for entry in result.get("entries", []):
+            print(f"{entry.get('id', '?')}  {entry.get('license', '')}  {entry.get('commit', '')}")
+            print(f"  {entry.get('source_url', '')}")
+            print(f"  {entry.get('command', entry.get('error', ''))}")
+        return
+    print(json.dumps(result, indent=2, default=str))
+
+
+def cmd_market(cfg: dict, args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from . import market as market_mod
+
+    action = args.action
+    home = Path.home()
+    if action in ("scan", "install") and not args.target:
+        print(f"[faraday] market {action} needs a path", file=sys.stderr)
+        return 2
+    if action in ("enable", "approve", "disable", "remove", "share", "unshare") and not args.target:
+        print(f"[faraday] market {action} needs a skill name", file=sys.stderr)
+        return 2
+    if action in ("share", "unshare") and not args.to.strip():
+        print(f"[faraday] market {action} needs --to", file=sys.stderr)
+        return 2
+
+    if action == "list":
+        result = {"ok": True, "skills": market_mod.installed()}
+    elif action == "found":
+        result = {"ok": True, "skills": market_mod.discover(home)}
+    elif action == "scan":
+        result = {
+            "ok": True,
+            "path": str(Path(args.target).expanduser()),
+            "warnings": market_mod.scan(args.target),
+            "note": market_mod.SCAN_NOTE,
+        }
+    elif action == "install":
+        result = market_mod.install(args.target, home=home)
+    elif action == "enable":
+        result = market_mod.enable(args.target)
+    elif action == "approve":
+        result = market_mod.approve(args.target)
+    elif action == "disable":
+        result = market_mod.disable(args.target)
+    elif action == "remove":
+        result = market_mod.remove(args.target)
+    elif action == "share":
+        result = market_mod.share(args.target, args.to)
+    elif action == "unshare":
+        result = market_mod.unshare(args.target, args.to)
+    elif action == "status":
+        result = {"ok": True, "rows": market_mod.status()}
+    else:
+        result = market_mod.catalog()
+
+    if args.json:
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        _print_market(result, action)
+    if result.get("status") == 404:
+        return 2
     return 0 if result.get("ok") else 1
 
 
@@ -3518,10 +4486,12 @@ _COMMANDS = {
     "app": cmd_app,
     "cadence": cmd_cadence,
     "connectors": cmd_connectors,
+    "market": cmd_market,
     "node": cmd_node,
     "skills": cmd_skills,
     "control": cmd_control,
     "repl": cmd_repl,
+    "acp": cmd_acp,
     "run": cmd_run,
     "plugins": cmd_plugins,
     "doctor": cmd_doctor,
@@ -3561,6 +4531,10 @@ _COMMANDS = {
     "autonomy": cmd_autonomy,
     "daemon": cmd_daemon,
     "goals": cmd_goals,
+    "improve": cmd_improve,
+    "outbox": cmd_outbox,
+    "google": cmd_google,
+    "accounts": cmd_accounts,
     "sprint": cmd_sprint,
     "watch": cmd_watch,
     "watchman": cmd_watchman,

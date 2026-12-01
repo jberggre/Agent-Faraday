@@ -39,6 +39,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .. import paths
+from .uploads import body_limit
 from ..app_launcher import APP_PATH
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "web" / "workbench"
@@ -207,7 +208,7 @@ class _Handler(BaseHTTPRequestHandler):
         if length < 0:
             self.close_connection = True
             return self._refuse(400, "bad Content-Length")
-        if length > MAX_BODY:
+        if length > body_limit(upstream, MAX_BODY):
             return self._refuse(413, "request body too large")
         if length:
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -313,6 +314,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if route == APP_PREFIX + "/app.html":
                 return self._static("app.html")
+            if route == APP_PREFIX + "/live.html":
+                return self._static("live.html")
             if route == "/favicon.ico":
                 return self._static("media/faraday-mark-32.png")
             if route == APP_PREFIX + "/" + APP_PATH:

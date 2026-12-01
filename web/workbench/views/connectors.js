@@ -1,4 +1,100 @@
 import { escapeAttr, escapeHtml, fmtTime, icon, sectionCard } from "../ui.js";
+import { WorkbenchApi } from "../api.js";
+
+const connectorApi = new WorkbenchApi();
+
+function reportConnectorFeedback(node, message, bad = false) {
+  if (!node) return;
+  node.textContent = message;
+  node.className = message
+    ? `fw-inline-alert fw-inline-alert--${bad ? "bad" : "ok"}`
+    : "";
+}
+
+if (globalThis.document?.addEventListener) {
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (form?.id !== "fw-connector-add-form") return;
+    event.preventDefault();
+    const feedback = document.querySelector("#fw-connectors-feedback");
+    const button = form.querySelector('button[type="submit"]');
+    const values = new FormData(form);
+    const command = String(values.get("command") || "").trim();
+    const url = String(values.get("url") || "").trim();
+    const body = {
+      name: String(values.get("name") || ""),
+      summary: String(values.get("summary") || ""),
+      needs: String(values.get("needs") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+      ...(url
+        ? { url }
+        : {
+            command,
+            args: String(values.get("args") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+          }),
+    };
+    reportConnectorFeedback(feedback, "");
+    if (button) button.disabled = true;
+    try {
+      await connectorApi.post("/connectors/add", body);
+      reportConnectorFeedback(
+        feedback,
+        "Added. Install it to write its local pack; enabling remains separate."
+      );
+      form.reset();
+      document.querySelector('[data-action="refresh"]')?.click();
+    } catch (error) {
+      reportConnectorFeedback(
+        feedback,
+        error?.message || "The connector could not be added.",
+        true
+      );
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+
+  document.addEventListener("click", async (event) => {
+    const button = event.target?.closest?.("[data-owner-connector]");
+    const toggle = event.target?.closest?.("[data-connector-switch]");
+    if (toggle) {
+      const on = toggle.dataset.connectorSwitch === "enable";
+      const id = toggle.dataset.connectorId || "";
+      if (on && !globalThis.confirm?.(`Turn on "${id}"? This starts its program on this computer, or contacts its address.`)) return;
+      const feedback = document.querySelector("#fw-connectors-feedback");
+      toggle.disabled = true;
+      reportConnectorFeedback(feedback, on ? "Starting it to see what it can do." : "");
+      try {
+        const reply = await connectorApi.post(`/connectors/${on ? "enable" : "disable"}`, { id }, { timeoutMs: 60000 });
+        reportConnectorFeedback(feedback, on ? `On. It offers ${reply?.tools?.length || 0} tools; each use still asks you.` : "Off.");
+        document.querySelector('[data-action="refresh"]')?.click();
+      } catch (error) {
+        reportConnectorFeedback(feedback, error?.message || "That did not work.", true);
+      } finally {
+        toggle.disabled = false;
+      }
+      return;
+    }
+    if (!button) return;
+    const id = button.dataset.ownerConnector || "";
+    if (!id || !globalThis.confirm?.(`Remove your connector "${id}"?`)) return;
+    const feedback = document.querySelector("#fw-connectors-feedback");
+    button.disabled = true;
+    reportConnectorFeedback(feedback, "");
+    try {
+      await connectorApi.post("/connectors/remove", { id });
+      reportConnectorFeedback(feedback, `Removed ${id}.`);
+      document.querySelector('[data-action="refresh"]')?.click();
+    } catch (error) {
+      reportConnectorFeedback(
+        feedback,
+        error?.message || "The connector could not be removed.",
+        true
+      );
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 
 function rowsOf(value) {
   return Array.isArray(value?.rows) ? value.rows : [];
@@ -68,7 +164,11 @@ function actionCell(row, busy) {
   const label = row.installed ? "Reinstall" : "Install";
   return `<span class="fw-inline-actions"><button type="button" class="fw-btn fw-btn--small fw-btn--primary" data-action="connector-install" data-connector="${id}"${disabled}>${icon(
     "plug-circle-plus"
-  )} ${label}</button>${row.installed ? '<span class="fw-muted">installed</span>' : ""}</span>`;
+  )} ${label}</button>${row.installed ? `<span class="fw-muted">${row.enabled ? "on" : "installed, off"}</span><button type="button" class="fw-btn fw-btn--small" data-connector-switch="${row.enabled ? "disable" : "enable"}" data-connector-id="${id}">${row.enabled ? "Turn off" : "Turn on"}</button>` : ""}${
+    row.owner
+      ? `<span class="fw-badge fw-badge--muted">yours</span><button type="button" class="fw-btn fw-btn--small" data-owner-connector="${id}">Remove</button>`
+      : ""
+  }</span>`;
 }
 
 function catalogTable(rows, busy) {
@@ -81,7 +181,7 @@ function catalogTable(rows, busy) {
     </tr></thead><tbody>${rows
       .map(
         (row) => `<tr>
-          <td><strong>${escapeHtml(row.name || row.id)}</strong><br><span class="fw-muted">${escapeHtml(
+          <td><strong>${escapeHtml(row.name || row.id)}</strong>${row.owner ? ' <span class="fw-badge fw-badge--muted">yours</span>' : ""}<br><span class="fw-muted">${escapeHtml(
             row.summary || ""
           )}</span><br><code>${escapeHtml(row.id || "")}</code></td>
           <td>${escapeHtml(row.kind || "—")}</td>
@@ -145,8 +245,23 @@ export function renderConnectors({
     }${notice ? `<div class="fw-inline-alert fw-inline-alert--ok" role="status"><strong>Done.</strong> <span>${escapeHtml(notice)}</span></div>` : ""}
       ${sectionCard(
         "Catalog",
-        `${catalogTable(rows, busy)}<p class="fw-muted">One click writes a local plugin pack to <code>~/.faraday/plugins/&lt;id&gt;</code>. Installing never enables it and never reads a credential.</p>`,
+        `${catalog?.owner_file_error ? `<div class="fw-inline-alert fw-inline-alert--bad" role="alert">${escapeHtml(catalog.owner_file_error)}</div>` : ""}${catalogTable(rows, busy)}<p class="fw-muted">One click writes a local plugin pack to <code>~/.faraday/plugins/&lt;id&gt;</code>. Installing never enables it and never reads a credential.</p>`,
         { meta: catalog?.at ? `read ${fmtTime(catalog.at)}` : "" }
+      )}
+      <div id="fw-connectors-feedback" role="status" aria-live="polite"></div>
+      ${sectionCard(
+        "Add your own",
+        `<p class="fw-muted">This runs a program on this computer. It stays off until you install its pack and enable it separately.</p>
+        <form id="fw-connector-add-form" class="fw-form">
+          <label>Name <input name="name" maxlength="80" required></label>
+          <label>Command <input name="command" maxlength="512" placeholder="Program to run"></label>
+          <label>Arguments <textarea name="args" rows="3" placeholder="One argument per line"></textarea></label>
+          <label>Environment variable names <textarea name="needs" rows="2" placeholder="One name per line; enter values in the existing secret entry"></textarea></label>
+          <label>Summary <input name="summary" maxlength="500"></label>
+          <label>HTTPS MCP URL <input name="url" type="url" maxlength="2048" placeholder="Optional; use instead of command"></label>
+          <button type="submit" class="fw-btn fw-btn--primary">Add connector</button>
+        </form>`,
+        { meta: "owner-only" }
       )}
       ${resultCard(result)}`;
   }

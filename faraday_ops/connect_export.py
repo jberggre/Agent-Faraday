@@ -128,6 +128,23 @@ def _claude_like(ref: str, *, copilot: bool) -> Entry:
     return build
 
 
+def _url_keyed(url_key: str, *, typed: bool = False) -> Entry:
+    """Tools that share the stdio shape and differ only in how a remote URL is named."""
+    build_local = _claude_like("${%s}", copilot=False)
+
+    def build(s: ShareServer) -> dict[str, Any]:
+        if not s.url:
+            return build_local(s)
+        entry: dict[str, Any] = {url_key: s.url}
+        if typed:
+            entry["type"] = "http"
+        if s.bearer_env:
+            entry["headers"] = {"Authorization": f"Bearer ${{{s.bearer_env}}}"}
+        return entry
+
+    return build
+
+
 def _opencode_entry(s: ShareServer) -> dict[str, Any]:
     if s.url:
         entry: dict[str, Any] = {"type": "remote", "url": s.url}
@@ -147,6 +164,9 @@ class Target:
     key: str
     _path: Callable[[Path, Path], Path]
     _entry: Entry
+    # Checked only once the owner has connected it: a tool that is merely
+    # installed has a config file too, and that is not drift.
+    opt_in: bool = False
 
     def path(self, home: Path, repo: Path) -> Path:
         return self._path(home, repo)
@@ -182,6 +202,29 @@ TARGETS: dict[str, Target] = {
         _claude_like("${%s}", copilot=True),
     ),
     "opencode": Target("opencode", "mcp", _opencode_path, _opencode_entry),
+    # Measured 2026-11-30 with each tool's own `mcp add` in a scratch HOME. Antigravity's
+    # remote key is from its documentation; the stdio shape and path were measured.
+    "gemini": Target(
+        "gemini",
+        "mcpServers",
+        lambda home, repo: home / ".gemini" / "settings.json",
+        _url_keyed("url", typed=True),
+        opt_in=True,
+    ),
+    "qwen": Target(
+        "qwen",
+        "mcpServers",
+        lambda home, repo: home / ".qwen" / "settings.json",
+        _url_keyed("httpUrl"),
+        opt_in=True,
+    ),
+    "antigravity": Target(
+        "antigravity",
+        "mcpServers",
+        lambda home, repo: home / ".gemini" / "config" / "mcp_config.json",
+        _url_keyed("serverUrl"),
+        opt_in=True,
+    ),
 }
 
 
@@ -300,3 +343,14 @@ def check(target: Target, path: Path, servers: list[ShareServer]) -> str:
     if existing is None:
         return "missing"
     return "missing" if added else "stale"
+
+
+def in_use(target: Target, path: Path) -> bool:
+    """Should an unnamed check look at this tool? Reads only."""
+    if not target.opt_in:
+        return True
+    try:
+        existing, _ = _read(Path(path), target.name)
+        return bool(existing) and bool(target.read_managed(existing))
+    except ExportError:
+        return True

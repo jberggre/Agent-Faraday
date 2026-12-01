@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#070b16">
+  <title>Faraday live</title>
+  <link rel="stylesheet" href="/faraday/assets/live.css">
+</head>
+<body>
+  <main class="live-app">
+    <header class="live-header">
+      <a class="live-back" href="/faraday/app.html">Back to the App</a>
+      <h1>Faraday live</h1>
+      <details class="live-options" id="live-options">
+        <summary>Options</summary>
+        <div class="live-options-panel">
+          <label for="live-persona">Face</label>
+          <select id="live-persona">
+            <option value="nebula">Helix</option>
+            <option value="buddy">Buddy</option>
+            <option value="vesper">Vesper</option>
+          </select>
+          <label for="live-palette">Colours</label>
+          <select id="live-palette">
+            <option value="classic">Classic</option>
+            <option value="supernova">Supernova</option>
+            <option value="deep-space">Deep Space</option>
+            <option value="aurora">Aurora</option>
+            <option value="custom">My own</option>
+          </select>
+          <div id="live-colours" class="live-actions" hidden>
+            <label>Body <input type="color" id="live-colour-primary"></label>
+            <label>Ring <input type="color" id="live-colour-secondary"></label>
+            <label>Eyes <input type="color" id="live-colour-core"></label>
+          </div>
+          <div id="live-voice-choice" hidden>
+            <label for="live-voice">Voice</label>
+            <select id="live-voice">
+              <option value="local">This computer</option>
+              <option value="google">Gemini (what is spoken is sent to Google)</option>
+            </select>
+          </div>
+          <div class="live-actions">
+            <button type="button" id="live-speak" aria-pressed="false">Turn speech on</button>
+            <button type="button" id="live-camera">Take a camera picture</button>
+            <button type="button" id="live-screen">Take a screen picture</button>
+          </div>
+        </div>
+      </details>
+      <p class="live-caption" id="live-caption" aria-live="polite" aria-atomic="true">Choose a project to begin.</p>
+    </header>
+    <section class="live-face-wrap" aria-label="Faraday's face">
+      <canvas id="live-face" aria-hidden="true"></canvas>
+      <span class="live-device-indicator" id="live-device-indicator" hidden>Camera or screen open</span>
+    </section>
+    <section class="live-work" aria-label="Faraday's work">
+      <label for="live-project">Project</label>
+      <select id="live-project" aria-label="Choose a project">
+        <option value="">Loading projects</option>
+      </select>
+      <form id="live-prompt-form">
+        <div class="live-actions" aria-label="Ideas to start from">
+          <button type="button" id="live-day" hidden>Brief my day</button>
+          <button type="button" data-live-idea="Tell me briefly where this project stands and what changed last.">Where are we?</button>
+          <button type="button" data-live-idea="What in this project is waiting for me?">What needs me?</button>
+          <button type="button" data-live-idea="What is the most useful next step in this project, and why?">What next?</button>
+        </div>
+        <label for="live-prompt">Message Faraday</label>
+        <textarea id="live-prompt" rows="3" maxlength="16000" placeholder="What would you like Faraday to do?"></textarea>
+        <div class="live-actions">
+          <button type="submit" id="live-send">Start run</button>
+          <button type="button" id="live-stop" disabled>Stop</button>
+          <button type="button" id="live-talk" aria-describedby="live-device-note">Hold to talk</button>
+        </div>
+      </form>
+      <p id="live-device-note" class="live-note" aria-live="polite">Speech and picture capture are off.</p>
+      <section id="live-confirmation" class="live-confirmation" aria-label="Picture confirmation" hidden>
+        <img id="live-picture" alt="Picture ready to attach">
+        <div class="live-actions">
+          <button type="button" id="live-attach-picture">Attach this picture</button>
+          <button type="button" id="live-discard-picture">Discard picture</button>
+        </div>
+      </section>
+      <section id="live-day-card" class="live-card" aria-label="Your day" hidden></section>
+      <section id="live-outbox-card" class="live-card" aria-label="Mail drafts" hidden></section>
+      <section id="live-reply" class="live-reply" aria-label="Faraday's reply"></section>
+      <section id="live-approvals" class="live-approvals" aria-label="Approvals and questions"></section>
+    </section>
+  </main>
+  <script type="module" src="/faraday/assets/live/live.js"></script>
+</body>
+</html>

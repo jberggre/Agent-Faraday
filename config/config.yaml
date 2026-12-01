@@ -1018,8 +1018,11 @@ seats:
     # Measured 2026-11-29 against live OpenRouter `:free` endpoint: both emitted native function tool_calls at $0.00 cost.
     free-cloud-nemotron: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "nvidia/nemotron-3-ultra-550b-a55b:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
     free-cloud-gemma4: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "google/gemma-4-31b-it:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
+    # Measured 2026-11-30 through this adapter: parallel tool calls then a correct answer, and 4 of 4 hand-overs
+    # from another model. Google says free-tier prompts may be used to improve its products.
+    google-flash-lite: {provider: openai, base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.5-flash-lite", api_key_env: "GEMINI_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
     # Opt-in: these send prompts and files to a hosted free tier that may keep them. To use one, add
-    # "chat:free-cloud-nemotron" or "chat:free-cloud-gemma4" to a seat's chat list below.
+    # "chat:free-cloud-nemotron", "chat:free-cloud-gemma4" or "chat:google-flash-lite" to a seat's chat list below.
     # Additional free OpenAI-compatible tiers (activate by setting the key in ~/.config/faraday/secrets.env and probing tools_measured):
     # nvidia-nim: {provider: openai, base_url: "https://integrate.api.nvidia.com/v1", model: "deepseek-ai/deepseek-v4", api_key_env: "NVIDIA_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
     # cerebras: {provider: openai, base_url: "https://api.cerebras.ai/v1", model: "qwen-3-32b", api_key_env: "CEREBRAS_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 32768, tools_measured: false, private_ok: false}
@@ -1034,6 +1037,11 @@ seats:
     deep: [architect, builder, dispatcher]
     fast: [dispatcher]
     private: [dispatcher, builder]
+
+# Faraday speaks with a voice made on this computer. `google: true` also offers Gemini's voices on
+# the live screen (GEMINI_API_KEY). What is spoken is then sent to Google; private work never is.
+voice:
+  google: false
 
 workbench:
   # Folder for "New project" on a fresh install: created on first use, prepended

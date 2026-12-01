@@ -26,11 +26,25 @@ function approvalArguments(value) {
   return `<pre class="fw-code fw-approval-arguments">${escapeHtml(text)}</pre>`;
 }
 
+function renderQuestion(approval, id, runId, pending, status) {
+  const ids = `data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}"`;
+  const choices = Array.isArray(approval?.arguments?.choices) ? approval.arguments.choices : [];
+  const buttons = choices
+    .map((choice) => `<button type="button" class="fw-btn" data-action="answer" data-answer="${escapeHtml(String(choice))}" ${ids}>${escapeHtml(String(choice))}</button>`)
+    .join("");
+  return `<section class="fw-approval${pending ? "" : " is-decided"}" data-approval="${escapeHtml(id)}" data-status="${escapeHtml(status)}">
+    <header><div><strong>Question</strong></div>${statusBadge(status)}</header>
+    <p class="fw-approval-target">${escapeHtml(approval?.target || "")}</p>
+    ${pending ? `<div class="fw-approval-actions">${buttons}<button type="button" class="fw-btn" data-action="answer" ${ids}>Type an answer</button><button type="button" class="fw-btn" data-action="answer-skip" ${ids}>Let Faraday decide</button></div>` : ""}
+  </section>`;
+}
+
 export function renderApproval(approval, runId = "") {
   const id = approval?.id || "";
   if (!id) return "";
   const status = approval?.status || "pending";
   const pending = status === "pending";
+  if (approval?.kind === "question") return renderQuestion(approval, id, runId, pending, status);
   const tool = approval?.tool || approval?.kind || "tool";
   const badges = approvalBadges(approval);
   return `<section class="fw-approval${pending ? "" : " is-decided"}" data-approval="${escapeHtml(id)}" data-status="${escapeHtml(status)}">

@@ -133,7 +133,7 @@ def check_connect_export(cfg: dict[str, Any]) -> tuple[bool, str]:
     existing = False
     for name, target in connect_export.TARGETS.items():
         path = target.path(home, repo)
-        if not path.is_file():
+        if not path.is_file() or not connect_export.in_use(target, path):
             continue
         existing = True
         state = connect_export.check(target, path, servers)

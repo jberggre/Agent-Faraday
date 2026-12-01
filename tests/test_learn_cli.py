@@ -463,3 +463,37 @@ def test_a_read_only_home_skips_the_offer_silently(monkeypatch, tmp_path: Path):
     monkeypatch.setattr("faraday_ops.learn.mark_offered", raise_os)
     code, stdout = _doctor(monkeypatch, tmp_path, stderr=_Tty())
     assert code == (0 if json.loads(stdout)["ok"] else 1)
+
+
+def test_runs_flag_saves_only_approved_facts_and_forget_removes_them(tmp_path, monkeypatch):
+    import sqlite3
+
+    from faraday_ops import learn as learn_mod
+    from faraday_ops import learn_runs, paths
+
+    db = tmp_path / "workbench.db"
+    con = sqlite3.connect(db)
+    con.executescript(
+        "CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT, prompt TEXT, status TEXT,"
+        " reason TEXT, created_at TEXT);"
+        "CREATE TABLE approvals (id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, status TEXT);"
+    )
+    for i in range(6):
+        con.execute("INSERT INTO runs VALUES (?,?,?,?,?,?)",
+                    (f"r{i}", "s", "fix the bug in app.py", "succeeded", "", f"2026-11-30T00:0{i}"))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(paths, "workbench_db", lambda: db)
+
+    home = tmp_path / "home"
+    home.mkdir()
+    out: list = []
+    args = argparse.Namespace(list=False, run=None, forget=None, runs=True)
+    with Knowledge(tmp_path / "kb.db") as kb:
+        assert learn_mod.run_learn({"offload": {"providers": []}}, args, ask=lambda _p="": "all",
+                                   out=out.append, home=home, kb=kb) == 0
+        assert [f.sources for f in __import__("faraday_ops.learn_store", fromlist=["load"]).load(home)] == [(learn_runs.SOURCE,)]
+        forget = argparse.Namespace(list=False, run=None, forget=learn_runs.SOURCE, runs=False)
+        assert learn_mod.run_learn({"offload": {"providers": []}}, forget, out=out.append,
+                                   home=home, kb=kb) == 0
+        assert __import__("faraday_ops.learn_store", fromlist=["load"]).load(home) == []

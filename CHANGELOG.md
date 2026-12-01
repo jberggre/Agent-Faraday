@@ -5,6 +5,34 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A live screen (`/faraday/live.html`): an animated ASCII face with three characters and colour palettes
+  that follows run events, local speech in and out, optional Gemini voices (`voice.google`, off by default,
+  refused for private runs) and pictures you confirm before they are attached.
+- Context for a conversation: attach files, mention project files, add notes and links. Files named like
+  secrets are refused and PDFs are read in a sandbox.
+- Notes to a running build and questions it can ask you (`ask_owner`), in the App, the console and over HTTP.
+- `faraday acp` (server) and `faraday acp --ask` (client), `faraday market` for skills, owner slash commands,
+  connector sharing with more assistants, and a search over earlier conversations in the same project.
+- `faraday accounts`: calendar, tasks and unread mail headers from Google, Microsoft, IMAP, calendar links and
+  CalDAV, read-only, and "Brief my day" on the live screen.
+- An outbox: `mail_draft` lets a run write mail that only the owner can send (`faraday outbox`, SMTP over TLS).
+- Connectors of your own (`faraday connectors add`), and `enable`, which makes a connector work: installing one
+  used to write a file that nothing read.
+- A sandboxed trial of a change, measured before and after (`improve/trial.py`); nothing calls it yet.
+- `faraday improve`: a queue of repeated failures found in your own run history.
+- `google-flash-lite`, an opt-in chat provider; Gemini's thought signatures are returned so a run continues
+  past its first tool call.
+- `faraday learn --runs` proposes facts about how you prompt from Faraday's own run history: how short
+  your prompts are, how often a follow-up corrected the last result, and which approval kinds you denied.
+  Local and deterministic, counts only (no prompt text is stored), and you approve each fact;
+  `faraday learn --forget faraday-runs` removes them. Reading other assistants' chat histories is
+  **not built**.
+- `faraday nightshift report` prints the morning handoff: local branches with finished work waiting for
+  your approval (read-only, nothing is applied to main) and the open blockers split into ones that need
+  you and ones Faraday can retry. The nightshift service does not write it automatically yet.
+
 ### Fixed
 - A write tool call with no `path`, or one aimed at a directory, now says so and points at `fs_patch`, instead of failing with a raw `IsADirectoryError` that a local model repeated unchanged.
 - A finished answer that says it wrote a file which is not in the workspace now carries a check note naming the file.

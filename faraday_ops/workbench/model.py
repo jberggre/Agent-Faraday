@@ -80,6 +80,14 @@ def _transport_error(exc: BaseException, what: str) -> ModelError:
         except (OSError, ValueError):
             detail = ""
         message = f"{what} returned HTTP {exc.code}: {detail or exc.reason}"
+        plain = {
+            401: f"{what} refused the key (HTTP 401)",
+            403: f"{what} refused the key (HTTP 403)",
+            429: f"{what} has reached its limit for now (HTTP 429)",
+        }
+        if exc.code in plain:
+            # The service's own words follow, shortened: they can be a page of JSON.
+            message = f"{plain[exc.code]}: {' '.join(detail.split())[:200] or exc.reason}"
         # The status line arrives before any text streams, so a quota (429) or a gateway
         # error (502-504) is safe to hand to the next model; any other client error is about
         # the request itself and must not be replayed elsewhere.
@@ -180,7 +188,8 @@ def _ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     arguments = {}
             if not isinstance(arguments, dict):
                 arguments = {}
-            converted.append({**call, "function": {**function, "arguments": arguments}})
+            bare = {k: v for k, v in call.items() if k != "extra_content"}
+            converted.append({**bare, "function": {**function, "arguments": arguments}})
         normalized.append({**message, "tool_calls": converted})
     return normalized
 
@@ -206,7 +215,11 @@ def _tool_calls(raw: Any) -> list[dict[str, Any]]:
                 arguments = {}
         if not isinstance(arguments, dict):
             arguments = {}
-        calls.append({"name": name, "arguments": arguments})
+        call: dict[str, Any] = {"name": name, "arguments": arguments}
+        # Opaque to Faraday. Gemini refuses the next step unless it comes back.
+        if isinstance(entry.get("extra_content"), dict):
+            call["extra_content"] = entry["extra_content"]
+        calls.append(call)
     return calls
 
 
@@ -360,7 +373,32 @@ class OllamaModel:
         return ModelReply(strip_reasoning("".join(text)), calls, usage, truncated)
 
 
-def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+GOOGLE_HOST = "generativelanguage.googleapis.com"
+# Google's documented stand-in for a call that another model made.
+NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
+
+def _is_google(base_url: str) -> bool:
+    return urllib.parse.urlsplit(str(base_url)).hostname == GOOGLE_HOST
+
+
+def _signed(calls: list[Any], google: bool) -> list[Any]:
+    """Tool calls with Gemini's signature for Gemini, and without it for anyone else."""
+    out: list[Any] = []
+    for index, call in enumerate(calls):
+        if not isinstance(call, dict):
+            out.append(call)
+            continue
+        item = {k: v for k, v in call.items() if k != "extra_content"}
+        if google and call.get("extra_content"):
+            item["extra_content"] = call["extra_content"]
+        elif google and index == 0:
+            item["extra_content"] = NO_SIGNATURE
+        out.append(item)
+    return out
+
+
+def _openai_messages(messages: list[dict[str, Any]], *, google: bool = False) -> list[dict[str, Any]]:
     """The runtime's canonical shape is already OpenAI's; keep only its keys."""
     allowed = {"role", "content", "tool_calls", "tool_call_id", "name"}
     out: list[dict[str, Any]] = []
@@ -370,6 +408,8 @@ def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             item["content"] = ""
         if item.get("role") == "assistant" and isinstance(item.get("content"), str):
             item["content"] = strip_reasoning(str(item["content"]))
+        if isinstance(item.get("tool_calls"), list):
+            item["tool_calls"] = _signed(item["tool_calls"], google)
         if message.get("images"):
             item["content"] = [{"type": "text", "text": str(item["content"])}] + [
                 {"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['b64']}"}}
@@ -454,7 +494,7 @@ class OpenAICompatModel:
             "stream": True,
             "stream_options": {"include_usage": True},
             "temperature": self.temperature,
-            "messages": _openai_messages(messages),
+            "messages": _openai_messages(messages, google=_is_google(self.base_url)),
         }
         if tools:
             payload["tools"] = tools
@@ -535,18 +575,30 @@ def _assemble_tool_calls(fragments: list[dict[str, Any]]) -> list[dict[str, Any]
     OpenAI, but some servers repeat it in every delta, so it is assigned, never
     appended.
     """
-    partial: dict[int, dict[str, str]] = {}
+    partial: dict[int, dict[str, Any]] = {}
     for fragment in fragments:
-        index = int(fragment.get("index") or 0)
-        slot = partial.setdefault(index, {"name": "", "arguments": ""})
         function = fragment.get("function") or {}
+        index = fragment.get("index")
+        if index is None:
+            # Some servers send whole calls without an index: a new id is a new call.
+            same = [n for n, slot in partial.items() if fragment.get("id") and slot["id"] == fragment["id"]]
+            fresh = bool(function.get("name")) or not partial
+            index = same[0] if same else (max(partial, default=-1) + 1 if fresh else max(partial))
+        slot = partial.setdefault(int(index), {"id": "", "name": "", "arguments": ""})
+        if fragment.get("id"):
+            slot["id"] = fragment["id"]
         if function.get("name"):
             slot["name"] = str(function["name"])
         if function.get("arguments"):
             slot["arguments"] += str(function["arguments"])
+        if isinstance(fragment.get("extra_content"), dict):
+            slot["extra_content"] = fragment["extra_content"]
     return _tool_calls(
         [
-            {"function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"}}
+            {
+                "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+                "extra_content": slot.get("extra_content"),
+            }
             for _, slot in sorted(partial.items())
         ]
     )

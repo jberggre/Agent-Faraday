@@ -520,7 +520,8 @@ def test_discovery_scans_an_existing_projects_home_without_creating_it(
 
     assert [item["name"] for item in result["found"]] == ["already-there"]
     assert result["scanned"] == [str(home.resolve())]
-    assert workspaces.roots == []
+    # An existing projects folder is usable, or its projects would stop opening after a restart.
+    assert workspaces.roots == [home.resolve()]
 
 
 def test_projects_home_precedes_existing_roots_and_keeps_them_in_order(

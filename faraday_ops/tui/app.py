@@ -348,6 +348,18 @@ class ConsoleGateway:
             )
         return self._ensure_service().approve(run_id, approval_id, bool(approved))
 
+    def answer(self, run_id: str, approval_id: str, text: str) -> dict[str, Any]:
+        if self.client is not None:
+            return self._client_post(
+                f"/v1/workbench/runs/{run_id}/approvals/{approval_id}", {"answer": text}
+            )
+        return self._ensure_service().answer(run_id, approval_id, text)
+
+    def steer(self, run_id: str, text: str) -> dict[str, Any]:
+        if self.client is not None:
+            return self._client_post(f"/v1/workbench/runs/{run_id}/steer", {"text": text})
+        return self._ensure_service().steer(run_id, text)
+
 
 # The gateway reads each page's `refresh_data` makes, fetched on a worker
 # thread first. A page not listed here falls back to `fetch(view_id)`.
@@ -540,6 +552,7 @@ class FaradayConsole(App[None]):
         self._approval: tuple[threading.Event, dict[str, Any]] | None = None
         self._modal_kind: str | None = None
         self._pending_run_approvals: list[tuple[str, dict[str, Any]]] = []
+        self._pending_question: tuple[str, str] | None = None
         self._worker: Any = None
         self._started_at = ""
         self._active_run_id = ""
@@ -1211,6 +1224,8 @@ class FaradayConsole(App[None]):
             self._manual_mood(line)
             return
         if self._busy:
+            if self._talk_to_run(line):
+                return
             self._write(Text("FARADAY is already working on the previous line.", style=theme.WARNING))
             return
         if self.active_view != "chat":
@@ -1395,6 +1410,8 @@ class FaradayConsole(App[None]):
             )
         elif kind == "run.approval" and data.get("approval_id") and not data.get("status"):
             self._show_run_approval(str(event.get("run_id") or self._active_run_id), data)
+        elif kind == "run.approval":
+            self._settle_question(data)
         elif kind == "run.failed":
             with contextlib.suppress(Exception):
                 self.query_one(StatusLine).set_message(str(data.get("reason") or "run failed"), kind="error")
@@ -1402,6 +1419,14 @@ class FaradayConsole(App[None]):
     def _show_run_approval(self, run_id: str, data: dict[str, Any]) -> None:
         approval_id = str(data.get("approval_id") or "")
         if not approval_id:
+            return
+        if data.get("kind") == "question":
+            self._pending_question = (run_id, approval_id)
+            choices = (data.get("arguments") or {}).get("choices") or []
+            options = f"\n  {' / '.join(str(c) for c in choices)}" if choices else ""
+            self._write(
+                Text(f"FARADAY asks: {data.get('target') or ''}{options}\n  Type your answer.", style=theme.WARNING)
+            )
             return
         if self._modal_kind:
             if all(str(item.get("approval_id") or "") != approval_id for _, item in self._pending_run_approvals):
@@ -1435,6 +1460,37 @@ class FaradayConsole(App[None]):
             exit_on_error=False,
         )
         self._drain_pending_run_approvals()
+
+    def _settle_question(self, data: dict[str, Any]) -> None:
+        # Answered in the App, expired, or cancelled: the next line is a note again.
+        if self._pending_question and data.get("approval_id") == self._pending_question[1]:
+            self._pending_question = None
+
+    def _talk_to_run(self, line: str) -> bool:
+        """A line typed while a run works: the answer to its question, or a note."""
+        run_id = self._active_run_id
+        if not run_id or line.startswith("/"):
+            return False
+        question, self._pending_question = self._pending_question, None
+        if question and question[0] == run_id:
+            self._write(Text(f"YOU  (answer) {line}", style=theme.BRIGHT))
+            self._start_talk(lambda: self.gateway.answer(run_id, question[1], line))
+        else:
+            self._write(Text(f"YOU  (note) {line}", style=theme.BRIGHT))
+            self._start_talk(lambda: self.gateway.steer(run_id, line))
+        return True
+
+    def _start_talk(self, send: Any) -> None:
+        def post() -> None:
+            try:
+                send()
+            except Exception as exc:  # noqa: BLE001 - a refusal is visible, not a crash
+                with contextlib.suppress(Exception):
+                    self.call_from_thread(
+                        self.query_one(StatusLine).set_message, f"not sent: {exc}", "error"
+                    )
+
+        self.run_worker(post, name="run-talk", group="run-talk", thread=True, exit_on_error=False)
 
     def _post_run_approval(self, run_id: str, approval_id: str, approved: bool) -> None:
         try:

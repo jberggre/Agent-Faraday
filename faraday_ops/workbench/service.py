@@ -6,7 +6,6 @@ import contextlib
 import base64
 import binascii
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -25,6 +24,7 @@ from .. import offload
 from .. import quota_pools
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
+from . import context_items as context_items_mod
 from . import preview as preview_mod
 from .automations import AutomationService
 from .conversations import ConversationError, ConversationIndex
@@ -404,6 +404,12 @@ class WorkbenchService:
     def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
         return self.runtime.approve(run_id, approval_id, approved, remember=True)
 
+    def answer(self, run_id: str, approval_id: str, text: Any) -> dict[str, Any]:
+        return self.runtime.answer(run_id, approval_id, text)
+
+    def steer(self, run_id: str, text: Any) -> dict[str, Any]:
+        return self.runtime.steer(run_id, text)
+
     def automations(self) -> dict[str, Any]:
         return self.automation_service.list()
 
@@ -538,6 +544,34 @@ class WorkbenchService:
             target = (attachment_dir / candidate).resolve(strict=False)
         target.write_bytes(decoded)
         return {"ok": True, "path": f".faraday_attachments/{candidate}"}
+
+    def attach_file(
+        self, project: str, name: str, data_base64: str
+    ) -> dict[str, Any]:
+        if self.workspace_service is None:
+            raise WorkbenchError(400, "bad_project", "no workspace roots are configured")
+        try:
+            root = self.workspace_service.resolve(project)
+        except WorkspaceError as exc:
+            raise WorkbenchError(400, "bad_project", str(exc)) from exc
+        try:
+            return context_items_mod.attach_file(root, name, data_base64)
+        except context_items_mod.ContextItemError as exc:
+            raise WorkbenchError(400, "invalid_context_file", str(exc)) from exc
+
+    def project_files(
+        self, project: str, q: str = "", limit: int | str = 50
+    ) -> dict[str, Any]:
+        if self.workspace_service is None:
+            raise WorkbenchError(400, "bad_project", "no workspace roots are configured")
+        try:
+            root = self.workspace_service.resolve(project)
+        except WorkspaceError as exc:
+            raise WorkbenchError(400, "bad_project", str(exc)) from exc
+        try:
+            return context_items_mod.list_project_files(root, q, limit)
+        except context_items_mod.ContextItemError as exc:
+            raise WorkbenchError(400, "invalid_file_search", str(exc)) from exc
 
     def _project_path(self, body: dict[str, Any]) -> str:
         if not isinstance(body, dict):
@@ -755,12 +789,14 @@ class WorkbenchService:
 
     def save_connector_secret(self, env_name: str, value: str) -> dict[str, Any]:
         name = str(env_name or "").strip()
-        if re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", name) is None:
+        try:
+            connectors_mod.validate_env_name(name)
+        except ValueError as exc:
             raise WorkbenchError(
                 400,
                 "invalid_env_name",
                 "env_name must be a safe uppercase identifier",
-            )
+            ) from exc
 
         allowed = {
             "GITHUB_TOKEN",

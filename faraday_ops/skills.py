@@ -149,9 +149,27 @@ def load_skill(path: Path, *, source: str = "") -> Skill:
     )
 
 
+def _run_visible(market_mod: Any, root: Path, path: Path) -> bool:
+    """An installed skill is its SKILL.md, only while enabled and unchanged; its other files are not skills."""
+    try:
+        top = root / path.relative_to(root).parts[0]
+    except (ValueError, IndexError):
+        return True
+    if not (top / market_mod.MANIFEST).is_file():
+        return True
+    return path == top / "SKILL.md" and market_mod.is_visible(top)
+
+
 def list_skills(cfg: dict[str, Any] | None = None) -> list[Skill]:
     rows: list[Skill] = []
     seen: dict[str, Skill] = {}
+    # A skill installed through `faraday market` is a run-visible skill only
+    # while it is both enabled and unchanged; a disabled or edited install stays
+    # on disk but must not reach a run.
+    try:
+        from . import market as market_mod
+    except ImportError:  # pragma: no cover - market is part of this build
+        market_mod = None
     for label, root in roots(cfg):
         if not root.is_dir():
             continue
@@ -164,6 +182,8 @@ def list_skills(cfg: dict[str, Any] | None = None) -> list[Skill]:
             try:
                 skill = load_skill(path, source=label)
             except OSError:
+                continue
+            if market_mod is not None and not _run_visible(market_mod, root, path):
                 continue
             if skill.name in seen:
                 skill.warnings.append(f"shadowed by {seen[skill.name].path}")

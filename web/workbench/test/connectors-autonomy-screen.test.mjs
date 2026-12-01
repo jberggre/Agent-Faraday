@@ -114,6 +114,53 @@ test("connectors list install state, one-click install and the env names", () =>
   assert.match(html, /0\/1 packs installed · 1 built in · 0 need setup/);
 });
 
+test("custom connector fields are escaped and owner actions are shown", () => {
+  const hostile = {
+    at: "2026-11-25T00:00:00+00:00",
+    rows: [
+      {
+        id: '"<img src=x onerror=run()>',
+        name: '<svg onload="run()">',
+        kind: '<script>run()</script>',
+        summary: '<iframe src="x"></iframe>',
+        installed: false,
+        missing_env: ['<input onfocus="run()">'],
+        needs: ['<label onmouseover="run()">'],
+        state: '<script>run()</script>',
+        can_install: true,
+        owner: true,
+      },
+      {
+        id: "another-notes",
+        name: "Another",
+        kind: "mcp",
+        summary: "",
+        installed: true,
+        missing_env: ['<input onfocus="run()">'],
+        needs: ['<label onmouseover="run()">'],
+        state: "needs_setup",
+        can_install: true,
+        owner: true,
+      },
+    ],
+    owner_file_error: '<img src=x onerror=run()>',
+  };
+  const html = renderConnectors({ catalog: hostile });
+
+  assert.match(html, /Add your own/);
+  assert.match(html, /runs a program on this computer/i);
+  assert.match(html, /stays off until you install its pack/i);
+  assert.match(html, /yours/);
+  assert.match(html, /data-owner-connector="&quot;&lt;img/);
+  assert.match(html, /&lt;svg onload=&quot;run\(\)&quot;&gt;/);
+  assert.match(html, /&lt;script&gt;run\(\)&lt;\/script&gt;/);
+  assert.match(html, /&lt;iframe src=&quot;x&quot;&gt;&lt;\/iframe&gt;/);
+  assert.match(html, /&lt;input onfocus=&quot;run\(\)&quot;&gt;/);
+  assert.match(html, /&lt;label onmouseover=&quot;run\(\)&quot;&gt;/);
+  assert.doesNotMatch(html, /<script>run\(\)<\/script>/);
+  assert.doesNotMatch(html, /<img src=x onerror=run\(\)>/);
+});
+
 test("a missing GitHub token has a write-only save form", () => {
   const github = {
     ...catalog,

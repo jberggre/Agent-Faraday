@@ -28,7 +28,14 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .. import budget as budget_mod, paths
+from ..outbox import (
+    DigestMismatch,
+    Outbox,
+    ascii_address,
+    transports as outbox_transports,
+)
 from ..workbench.service import WorkbenchError, WorkbenchService
+from ..workbench.uploads import body_limit
 from . import actions as actions_mod
 from . import api, view
 from . import chat as chat_mod
@@ -47,6 +54,7 @@ READ_ROUTES = {
     "/v1/skills",
     "/v1/agents",
     "/v1/knowledge",
+    "/v1/market",
     "/v1/sessions",
     "/v1/connectors",
     "/v1/autonomy",
@@ -56,9 +64,16 @@ READ_ROUTES = {
     "/v1/workbench/automations",
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
+    "/v1/workbench/projects/files",
     "/v1/workbench/projects/discover",
     "/v1/workbench/diff",
     "/v1/workbench/setup",
+    "/v1/voice/status",
+    "/v1/google/status",
+    "/v1/google/brief",
+    "/v1/accounts/status",
+    "/v1/accounts/brief",
+    "/v1/accounts/list",
     "/v1/workbench/quotas",
     "/v1/workbench/preview",
     "/v1/workbench/agents",
@@ -70,21 +85,35 @@ READ_ROUTES = {
     "/v1/workbench/customization/roster",
     "/v1/workbench/customization/skills",
     "/v1/workbench/customization/revisions",
+    "/v1/outbox",
 }
 WRITE_ROUTES = {
     "/v1/connectors/install",
+    "/v1/connectors/add",
+    "/v1/connectors/remove",
+    "/v1/connectors/enable",
+    "/v1/connectors/disable",
+    "/v1/market/scan",
+    "/v1/market/enable",
+    "/v1/market/approve",
+    "/v1/market/disable",
+    "/v1/market/share",
+    "/v1/market/unshare",
     "/v1/workbench/connectors/secret",
     "/v1/autonomy",
     "/v1/gpu/extend",
     "/v1/chat",
     "/v1/chat/stream",
     "/v1/chat/approve",
+    "/v1/voice/transcribe",
+    "/v1/voice/speak",
     "/v1/workbench/preferences",
     "/v1/workbench/projects",
     "/v1/workbench/projects/add-found",
     "/v1/workbench/projects/create",
     "/v1/workbench/projects/remove",
     "/v1/workbench/projects/attach",
+    "/v1/workbench/projects/attach-file",
     "/v1/workbench/projects/touch",
     "/v1/workbench/projects/pin",
     "/v1/workbench/runs",
@@ -108,6 +137,10 @@ WRITE_ROUTES = {
     "/v1/workbench/customization/revert",
     "/v1/actions/preview",
     "/v1/actions/execute",
+    "/v1/outbox/edit",
+    "/v1/outbox/send",
+    "/v1/outbox/delete",
+    "/v1/outbox/reopen",
 }
 
 
@@ -175,6 +208,7 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         self.cfg = cfg
         self.token = token
         self.workbench = workbench or WorkbenchService(cfg)
+        self._outbox: Outbox | None = None
         self.snapshot_fn = snapshot_fn or view.snapshot
         self.interval = max(0.5, float(interval))
         self.chat = chat_mod.ChatManager(cfg)
@@ -197,6 +231,12 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         self.timeout = 0.5
         if start_publisher:
             self.start_publisher()
+
+    @property
+    def outbox(self) -> Outbox:
+        if self._outbox is None:
+            self._outbox = Outbox()
+        return self._outbox
 
     def server_bind(self) -> None:
         path = Path(self.server_address)
@@ -358,6 +398,35 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._json(405, {"ok": False, "error": "this route only accepts POST"})
             return
         query = parse_qs(parsed.query)
+        if path == "/v1/outbox":
+            try:
+                drafts = self.server.outbox.list(
+                    states=("draft", "sending", "failed", "unknown")
+                )
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        "drafts": [
+                            {
+                                **draft.as_dict(),
+                                "delivered": {
+                                    address: ascii_address(address)
+                                    for address in (*draft.to, *draft.cc, *draft.bcc)
+                                },
+                                "digest": Outbox.digest(draft),
+                                "new_recipients": list(
+                                    self.server.outbox.new_recipients(draft)
+                                ),
+                            }
+                            for draft in drafts
+                        ],
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - return a visible storage failure
+                LOGGER.warning("outbox read failed: %s", exc)
+                self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            return
         if path == "/v1/health":
             self._json(
                 200,
@@ -412,6 +481,9 @@ class ControlHandler(BaseHTTPRequestHandler):
         if path == "/v1/connectors":
             self._json(200, api.connectors())
             return
+        if path == "/v1/market":
+            self._json(200, api.market_payload())
+            return
         if path == "/v1/autonomy":
             self._json(200, api.autonomy_payload(self.server.cfg))
             return
@@ -434,6 +506,38 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/workbench/bootstrap":
             self._workbench_call(self.server.workbench.bootstrap)
+            return
+        if path in ("/v1/accounts/status", "/v1/accounts/brief", "/v1/accounts/list"):
+            from .. import accounts
+
+            try:
+                if path.endswith("brief"):
+                    self._json(200, accounts.brief())
+                else:
+                    found, problems = accounts.store.scan()
+                    self._json(
+                        200,
+                        {"connected": bool(found or problems), "accounts": len(found)}
+                        if path.endswith("status")
+                        else {"accounts": found, "problems": problems},
+                    )
+            except accounts.store.AccountError as exc:
+                self._json(502, {"ok": False, "error": {"code": "accounts", "message": str(exc)}})
+            return
+        if path in ("/v1/google/status", "/v1/google/brief"):
+            from .. import google_read
+
+            try:
+                self._json(200, google_read.brief() if path.endswith("brief") else google_read.status())
+            except google_read.GoogleError as exc:
+                self._json(502, {"ok": False, "error": {"code": "google", "message": str(exc)}})
+            return
+        if path == "/v1/voice/status":
+            from .. import voice, voice_google
+
+            cfg = self.server.cfg
+            google = voice_google.ready(cfg, key=voice_google.api_key(cfg))
+            self._json(200, {**voice.status(), "google_ready": google})
             return
         if path == "/v1/workbench/setup":
             self._workbench_call(self.server.workbench.setup)
@@ -511,6 +615,27 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/workbench/projects":
             self._workbench_call(self.server.workbench.projects)
+            return
+        if path == "/v1/workbench/projects/files":
+            project = (query.get("project") or [""])[0]
+            query_text = (query.get("q") or [""])[0]
+            try:
+                limit = int((query.get("limit") or ["50"])[0])
+            except ValueError:
+                self._json(
+                    400,
+                    {
+                        "ok": False,
+                        "error": {
+                            "code": "invalid_file_search",
+                            "message": "limit must be an integer",
+                        },
+                    },
+                )
+                return
+            self._workbench_call(
+                lambda: self.server.workbench.project_files(project, query_text, limit)
+            )
             return
         if path == "/v1/workbench/projects/discover":
             self._workbench_call(self.server.workbench.discover_projects)
@@ -679,6 +804,10 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._drain_body()
             self._json(404, {"ok": False, "error": f"unknown route {path}"})
             return
+        if path.startswith("/v1/market/") and self.command != "POST":
+            self._drain_body()
+            self._json(405, {"ok": False, "error": "this route only accepts POST"})
+            return
         if not self.server.allow_post():
             self._drain_body()
             self._json(
@@ -687,10 +816,70 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         try:
             body = self._read_json()
+            if path in {
+                "/v1/outbox/edit",
+                "/v1/outbox/send",
+                "/v1/outbox/delete",
+                "/v1/outbox/reopen",
+            }:
+                draft_id = str(body.get("id") or "")
+                if path == "/v1/outbox/edit":
+                    changes = body.get("changes")
+                    if not isinstance(changes, dict):
+                        changes = {
+                            key: value
+                            for key, value in body.items()
+                            if key not in {"id", "digest"}
+                        }
+                    draft = self.server.outbox.edit(
+                        draft_id,
+                        changes,
+                        expected_digest=str(body.get("digest") or ""),
+                    )
+                elif path == "/v1/outbox/send":
+                    draft = self.server.outbox.get(draft_id)
+                    if draft is None:
+                        raise ValueError("unknown draft")
+                    digest = str(body.get("digest") or "")
+                    if not Outbox.digest_matches(draft, digest):
+                        raise DigestMismatch(
+                            "draft digest does not match the displayed draft"
+                        )
+                    transport = outbox_transports(self.server.outbox).get(draft.account)
+                    if transport is None:
+                        raise ValueError("no mail transport is configured for this account")
+                    draft = self.server.outbox.send(draft_id, digest, transport)
+                elif path == "/v1/outbox/delete":
+                    draft = self.server.outbox.delete(draft_id)
+                else:
+                    draft = self.server.outbox.reopen(draft_id)
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        "draft": draft.as_dict(),
+                        "digest": Outbox.digest(draft),
+                    },
+                )
+                return
             # These two answer and return: the workbench chain below has its own
             # fall-through, which would otherwise overwrite their payload.
             if path == "/v1/connectors/install":
                 self._json(200, api.connector_install(body))
+                return
+            if path == "/v1/connectors/add":
+                self._json(200, api.connector_add(body))
+                return
+            if path == "/v1/connectors/remove":
+                self._json(200, api.connector_remove(body))
+                return
+            if path in ("/v1/connectors/enable", "/v1/connectors/disable"):
+                on = path.endswith("/enable")
+                self._json(200, api.connector_switch(body, on, self.server.workbench.mcp))
+                return
+            if path.startswith("/v1/market/"):
+                action = path.removeprefix("/v1/market/")
+                self._json(200, api.market_action(action, body))
                 return
             if path == "/v1/autonomy":
                 self._json(200, api.autonomy_action(self.server.cfg, body))
@@ -718,6 +907,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.remove_project(body)
             elif path == "/v1/workbench/projects/attach":
                 payload = self.server.workbench.attach_image(
+                    body.get("project") if isinstance(body, dict) else "",
+                    body.get("name") if isinstance(body, dict) else "",
+                    body.get("data_base64") if isinstance(body, dict) else "",
+                )
+            elif path == "/v1/workbench/projects/attach-file":
+                payload = self.server.workbench.attach_file(
                     body.get("project") if isinstance(body, dict) else "",
                     body.get("name") if isinstance(body, dict) else "",
                     body.get("data_base64") if isinstance(body, dict) else "",
@@ -814,12 +1009,36 @@ class ControlHandler(BaseHTTPRequestHandler):
                     payload = self.server.workbench.cancel(pieces[0])
                 elif len(pieces) == 2 and pieces[1] == "rollback":
                     payload = self.server.workbench.rollback(pieces[0], force=body.get("force") is True)
+                elif len(pieces) == 2 and pieces[1] == "steer":
+                    payload = self.server.workbench.steer(pieces[0], body.get("text"))
                 elif len(pieces) == 3 and pieces[1] == "approvals":
-                    payload = self.server.workbench.approve(
-                        pieces[0], pieces[2], body.get("approved")
-                    )
+                    if "answer" in body:
+                        payload = self.server.workbench.answer(
+                            pieces[0], pieces[2], body.get("answer")
+                        )
+                    else:
+                        payload = self.server.workbench.approve(
+                            pieces[0], pieces[2], body.get("approved")
+                        )
                 else:
                     raise WorkbenchError(404, "not_found", f"unknown route {path}")
+            elif path in ("/v1/voice/transcribe", "/v1/voice/speak"):
+                from .. import voice, voice_google
+
+                try:
+                    if path == "/v1/voice/transcribe":
+                        payload = voice.transcribe(body.get("audio_base64"))
+                    elif body.get("engine") == "google":
+                        key = voice_google.api_key(self.server.cfg)
+                        voice_google.check(
+                            self.server.cfg, self.server.workbench.store, body.get("run_id"), body.get("text"), key=key
+                        )
+                        payload = voice_google.speak(body.get("text"), body.get("persona"), key=key)
+                    else:
+                        payload = voice.speak(body.get("text"))
+                except voice.VoiceError as exc:
+                    missing = "not installed" in str(exc) or "sandbox" in str(exc)
+                    raise WorkbenchError(503 if missing else 400, "voice", str(exc)) from exc
             elif path == "/v1/chat":
                 payload = self.server.chat.handle(body)
             elif path == "/v1/chat/approve":
@@ -836,6 +1055,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 exc.status,
                 {"ok": False, "error": {"code": exc.code, "message": exc.message}},
             )
+            return
+        except DigestMismatch as exc:
+            self._json(409, {"ok": False, "error": str(exc)})
             return
         except (chat_mod.ChatError, actions_mod.ActionError) as exc:
             self._json(exc.status, {"ok": False, "error": str(exc)})
@@ -864,7 +1086,7 @@ class ControlHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _workbench_mutation(path: str) -> bool:
         if path.startswith("/v1/workbench/runs/"):
-            return path.endswith(("/cancel", "/rollback")) or "/approvals/" in path
+            return path.endswith(("/cancel", "/rollback", "/steer")) or "/approvals/" in path
         if path.startswith("/v1/workbench/conversations/"):
             return path.endswith(("/rename", "/trash"))
         if path.startswith("/v1/workbench/automations/"):
@@ -1028,6 +1250,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             limit = max(1024, int(control.get("max_body_bytes", 1_048_576)))
         except (TypeError, ValueError):
             limit = 1_048_576
+        limit = body_limit(self.path, limit)
         if length > limit:
             raise BodyError(413, f"request body is larger than {limit} bytes")
         body = self.rfile.read(length)

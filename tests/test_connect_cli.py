@@ -43,6 +43,9 @@ def test_no_flags_lists_servers_and_states(capsys):
         "claude": "missing",
         "copilot": "missing",
         "opencode": "missing",
+        "gemini": "missing",
+        "qwen": "missing",
+        "antigravity": "missing",
         "codex": "unverified",
     }
 

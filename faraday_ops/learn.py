@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import offload, paths
+from . import learn_runs, offload, paths
 from . import knowledge as knowledge_mod
 from .knowledge import Knowledge
 from .learn_clean import clean_reply
@@ -43,7 +43,7 @@ def run_learn(
         except (EOFError, KeyboardInterrupt):  # no terminal, or the user walked away: that is a no
             return ""
 
-    if kb is None and (args.run is not None or args.forget or not getattr(args, "list", False)):
+    if kb is None and (args.run is not None or args.forget or getattr(args, "runs", False) or not getattr(args, "list", False)):
         # Opened only when something will read or write it, and closed afterwards.
         with Knowledge(knowledge_mod.database_path()) as opened:
             return run_learn(cfg, args, ask=ask, out=out, home=home, kb=opened, runner=runner)
@@ -58,12 +58,34 @@ def run_learn(
     # --forget -------------------------------------------------------------
     if args.forget:
         provider = args.forget
-        known = offload.providers(cfg)
-        if provider not in known:
+        if provider != learn_runs.SOURCE and provider not in offload.providers(cfg):
             out(f"[faraday] unknown provider {provider!r}")
             return 1
         result = _forget(provider, home=home, kb=kb)
         out(f"Forget {provider}: removed={result['removed']}, relabelled={result['relabelled']}")
+        return 0
+
+    # --runs ---------------------------------------------------------------
+    if getattr(args, "runs", False):
+        facts = learn_runs.propose(paths.workbench_db())
+        if not facts:
+            out("[faraday] not enough run history to see a pattern yet - nothing proposed")
+            return 0
+        out("From your own Faraday runs (counts only, nothing leaves this machine):")
+        for i, fact in enumerate(facts, 1):
+            out(f"  {i}. [{fact.category}] {fact.text}")
+        out("Which to keep? (all/none/1,2,3 or press Enter for none)")
+        choice = answer()
+        if choice == "all":
+            picked = list(range(1, len(facts) + 1))
+        else:
+            picked = [int(p) for p in choice.split(",") if p.strip().isdigit()]
+        selected = [facts[i - 1] for i in picked if 0 < i <= len(facts)]
+        if not selected:
+            out("[faraday] no facts selected - nothing saved")
+            return 0
+        saved = _save(selected, home=home, kb=kb)
+        out(f"Saved {saved['in_user_md']} fact(s) to USER.md ({saved['overflow']} overflow)")
         return 0
 
     # --run ----------------------------------------------------------------

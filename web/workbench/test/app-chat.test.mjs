@@ -281,7 +281,7 @@ test("the routed badge says Private, this computer", () => {
   const html = panel({
     turns: [turn({ status: "done", text: "Finished", routed: { private: true } })],
   });
-  assert.match(html, /🔒<\/span> Private, this computer/);
+  assert.match(html, /<svg[^>]*>.*<\/svg> Private, this computer/);
 });
 
 test("the routed badge names the model and seat and reports a fallback", () => {

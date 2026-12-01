@@ -1,0 +1,282 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #070b16;
+  color: #f2f5ff;
+  font-size: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 50% 32%, #182849 0, #0b1222 44%, #070b16 82%);
+}
+
+button,
+select,
+textarea,
+input {
+  color: #f2f5ff;
+  font: inherit;
+}
+
+button,
+select,
+input {
+  min-height: 44px;
+  border: 1px solid #9db8e8;
+  border-radius: 0.55rem;
+  background: #172541;
+  padding: 0.55rem 0.85rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+button:hover:not(:disabled),
+select:hover {
+  background: #24395f;
+}
+
+:focus-visible {
+  outline: 3px solid #ffe08a;
+  outline-offset: 3px;
+}
+
+.live-app {
+  width: min(100%, 1160px);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: clamp(0.8rem, 3vw, 2rem);
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 1rem;
+}
+
+.live-header {
+  display: grid;
+  position: relative;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: 0.3rem 1rem;
+}
+
+.live-header h1 {
+  margin: 0;
+  font-size: clamp(1.35rem, 4vw, 2rem);
+}
+
+.live-back {
+  color: #d3e2ff;
+  font-size: 0.9rem;
+}
+
+.live-caption {
+  grid-column: 1 / -1;
+  min-height: 1.5em;
+  margin: 0.2rem 0 0;
+  color: #f2f5ff;
+}
+
+.live-face-wrap {
+  position: relative;
+  height: clamp(230px, 46vh, 560px);
+  overflow: hidden;
+  border: 1px solid #526b98;
+  border-radius: 1rem;
+  background: #05070c;
+}
+
+/* Out of the flow, so the drawing never sets the size of the box that holds it. */
+#live-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.live-options > summary {
+  list-style: none;
+  cursor: pointer;
+  border: 1px solid #9db8e8;
+  border-radius: 0.55rem;
+  padding: 0.45rem 0.85rem;
+  background: #14213b;
+}
+
+.live-options > summary::-webkit-details-marker {
+  display: none;
+}
+
+.live-options-panel {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  right: 0;
+  display: grid;
+  gap: 0.65rem;
+  width: min(22rem, 100%);
+  max-height: 75vh;
+  overflow: auto;
+  border: 1px solid #526b98;
+  border-radius: 0.8rem;
+  padding: 1rem;
+  background: #0f1a30;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+}
+
+.live-device-indicator {
+  position: absolute;
+  right: 0.8rem;
+  bottom: 0.8rem;
+  border: 1px solid #ffd78a;
+  border-radius: 999px;
+  padding: 0.35rem 0.65rem;
+  background: #34240d;
+  color: #fff1ca;
+  font-size: 0.8rem;
+}
+
+.live-work {
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  padding-bottom: 1rem;
+}
+
+.live-work label,
+.live-options label {
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.live-work select,
+.live-options select,
+.live-work textarea {
+  width: 100%;
+}
+
+.live-work input {
+  min-width: 10rem;
+  background: #0c1527;
+}
+
+.live-work textarea {
+  resize: vertical;
+  min-height: 5rem;
+  border: 1px solid #9db8e8;
+  border-radius: 0.55rem;
+  padding: 0.7rem;
+  background: #0c1527;
+}
+
+.live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+#live-send,
+#live-attach-picture {
+  border-color: #b7d0ff;
+  background: #25457a;
+}
+
+.live-note,
+.live-reply,
+.live-approvals {
+  margin: 0;
+  color: #e6edff;
+}
+
+.live-reply,
+.live-approvals {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.live-reply:empty,
+.live-approvals:empty {
+  display: none;
+}
+
+.live-card {
+  margin-top: 0.7rem;
+  border: 1px solid #7890b9;
+  border-radius: 0.7rem;
+  padding: 0.8rem;
+  background: #101b30;
+}
+
+.live-card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.live-card p {
+  margin: 0.45rem 0;
+}
+
+.live-diff {
+  max-height: 18rem;
+  overflow: auto;
+  border: 1px solid #586d91;
+  border-radius: 0.45rem;
+  padding: 0.65rem;
+  background: #080e19;
+  color: #f0f3ff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 0.85rem/1.5 ui-monospace, monospace;
+}
+
+.live-confirmation img {
+  display: block;
+  max-width: min(100%, 40rem);
+  max-height: 22rem;
+  margin: 0.4rem 0 0.75rem;
+  border: 1px solid #7890b9;
+  border-radius: 0.6rem;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (min-width: 900px) {
+  .live-app {
+    grid-template-columns: 1.2fr 0.8fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .live-header {
+    grid-column: 1 / -1;
+  }
+
+  .live-face-wrap {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    height: clamp(320px, calc(100vh - 8.5rem), 900px);
+  }
+}
+
+.live-warning { margin: 4px 0; font-weight: 600; color: #ffd08a; }
+
+.outbox-field { display: grid; gap: 0.2rem; margin: 0.4rem 0; }
+
+.outbox-field input,
+.outbox-field textarea { width: 100%; }
+
+.outbox-recipient-marks { white-space: pre-line; }

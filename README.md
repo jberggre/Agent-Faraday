@@ -44,8 +44,9 @@ you run an `ollama pull` command yourself.
   that takes. Catalog entries are labelled `measured` (run on a named card) or
   `claimed` (from a model card, not run by us); verify any claim with `faraday probe`.
 - **Providers.** Ollama locally; an OpenAI-compatible endpoint and an Anthropic adapter
-  with prompt caching and a monthly spend cap you set — both are unit-tested against
-  fakes and **not run** against a live endpoint here. Hosted fallbacks are off until you
+  with prompt caching and a monthly spend cap you set. The OpenAI-compatible adapter was run live
+  once, against Gemini's free tier (parallel tool calls and an answer); the Anthropic adapter and
+  the spend cap are unit-tested against fakes and **not run** against a live endpoint here. Hosted fallbacks are off until you
   enable them and set a cap. An offload router hands a stuck task to a command-line
   agent you have signed in to.
 - **Tools.** File read, search, patch and multi-edit with a read-before-write rule,
@@ -77,6 +78,31 @@ you run an `ollama pull` command yourself.
   gateway error moves on to the next model; think blocks are stripped when a thread changes
   provider. Unit-tested only: **not run** against real hosted models or paid APIs, and a model's
   tool calling must be measured (`faraday probe`) before a seat offers it for Build turns.
+- **A face and a voice.** `/faraday/live.html` in the App shows an animated ASCII face that follows
+  real run events: thinking, waiting for you, handing work over, done, in trouble. Speech and
+  recognition run on your computer in a sandbox with no network, once you install them yourself
+  (they are not part of this package); without them you get captions. `voice.google: true` offers
+  Gemini's voices, which sends what is spoken to Google, and only for runs recorded as not private.
+  Clicked through in one browser on Linux; microphone and camera input are **not run**.
+- **Talk while it works.** Send a note to a running build, and answer its questions with a button.
+  Add files, project files, notes and links to a conversation.
+- **Other AI tools.** `faraday connect` shares your connectors with the assistants you have;
+  `faraday acp` serves runs to an editor over the Agent Client Protocol and `faraday acp --ask`
+  sends one prompt to another tool and refuses every permission it asks for. `faraday market` finds,
+  scans and enables skills already on your computer, and can share them with a tool whose format is
+  known. Your own slash commands are Markdown files in `commands/`.
+- **Your day, read-only.** `faraday accounts` reads calendars, tasks and unread senders from Google,
+  Microsoft, any mail server, a private calendar address or CalDAV, several at once, with no model.
+  Tested against stand-in servers; **not run** against a real account.
+- **Mail you send yourself.** A run can write a draft; only you can send it, by pressing Send on exactly
+  what is shown. SMTP over TLS. Tested with a real TLS conversation against a local mail server; **not
+  run** against a real mail account.
+- **Any other service.** `faraday connectors add` declares a connector; `enable` starts it and offers
+  its tools to runs that are not private, each call shown and approved first. Its program runs on your
+  computer outside the sandbox: add only ones you trust. Exercised with a real local MCP program;
+  **not run** against an outside service.
+- **What to improve.** `faraday improve scan` groups repeated failures from your own run history.
+  Researching, testing and applying a fix from that list is `[planned]`.
 - **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
   to import or set up is reported and never takes the console, daemon or workbench down.
 - **Two front ends and a headless one.** A Textual console, a browser workbench with

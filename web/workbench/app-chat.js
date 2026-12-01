@@ -1,4 +1,4 @@
-import { escapeAttr, escapeHtml } from "./ui.js";
+import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { renderMarkdown } from "./components/markdown.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
 
@@ -209,7 +209,16 @@ export function applyRunEvent(turns, event) {
     if (runId && !change.run_id) change.run_id = runId;
     next[index].approvals = mergeApproval(next[index].approvals, change);
     if (status === "pending") next[index].status = "awaiting_approval";
-    else if (status === "approved") next[index].status = "running";
+    else if (status === "approved" || isQuestion(next[index].approvals, id)) next[index].status = "running";
+    return next;
+  }
+
+  if (kind === "run.steer") {
+    const next = cloneTurns(current);
+    const index = targetIndex(next, runId);
+    const text = String(data.text || "").trim();
+    if (index < 0 || !text) return current;
+    next[index].notes = [...(Array.isArray(next[index].notes) ? next[index].notes : []), text];
     return next;
   }
 
@@ -225,6 +234,21 @@ export function applyRunEvent(turns, event) {
   }
 
   return current;
+}
+
+function isQuestion(approvals, id) {
+  return (Array.isArray(approvals) ? approvals : []).some((item) => item?.id === id && item?.kind === "question");
+}
+
+/** The question a running turn is waiting on, if any. */
+export function pendingQuestion(turns = []) {
+  for (const turn of [...(Array.isArray(turns) ? turns : [])].reverse()) {
+    if (!isActiveRunStatus(turn?.status)) continue;
+    const found = (Array.isArray(turn?.approvals) ? turn.approvals : [])
+      .find((item) => item?.kind === "question" && String(item?.status || "pending") === "pending");
+    if (found) return { ...found, run_id: String(found.run_id || turn.runId || turn.id || "") };
+  }
+  return null;
 }
 
 function stepLabel(step) {
@@ -276,10 +300,28 @@ function decidedText(status) {
   return status;
 }
 
+function renderQuestionCard(value, id, runId) {
+  const status = String(value.status || "pending");
+  const pending = status === "pending";
+  const choices = Array.isArray(asObject(value.arguments).choices) ? value.arguments.choices : [];
+  const ids = `data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}"`;
+  const buttons = choices.slice(0, 6).map((choice) =>
+    `<button type="button" class="fa-app-secondary" data-action="build-answer" data-answer="${escapeAttr(String(choice))}" ${ids}>${escapeHtml(String(choice))}</button>`
+  ).join("");
+  const settled = status === "answered" && value.answer ? `You answered: ${String(value.answer)}` : "Not answered";
+  return `<section class="fa-app-approval${pending ? "" : " is-decided"}" ${ids} data-status="${escapeAttr(status)}">
+    <p class="fa-app-approval-question">${escapeHtml(String(value.target || "Faraday has a question"))}</p>
+    ${pending
+      ? `<div class="fa-app-approval-actions">${buttons}<button type="button" class="fa-app-secondary" data-action="build-skip" ${ids}>Let Faraday decide</button></div>`
+      : `<p class="fa-app-approval-status">${escapeHtml(settled)}</p>`}
+  </section>`;
+}
+
 function renderApprovalCard(approval) {
   const value = asObject(approval);
   const id = String(value.id || value.approval_id || "");
   const runId = String(value.run_id || value.runId || "");
+  if (String(value.kind || "") === "question") return renderQuestionCard(value, id, runId);
   const target = String(value.target || "");
   const status = String(value.status || "pending");
   const pending = status === "pending";
@@ -314,7 +356,7 @@ function renderTurn(turn) {
   const hasRouted = value.routed && typeof value.routed === "object" && !Array.isArray(value.routed);
   let routedLine = "";
   if (hasRouted && routed.private === true) {
-    routedLine = '<p class="fa-app-turn-routed"><span aria-hidden="true">🔒</span> Private, this computer</p>';
+    routedLine = `<p class="fa-app-turn-routed">${icon("lock")} Private, this computer</p>`;
   } else if (hasRouted) {
     const model = String(routed.model || "").trim();
     const seat = String(routed.seat || "").trim();
@@ -339,6 +381,8 @@ function renderTurn(turn) {
     ? `<p class="fa-app-turn-error">${escapeHtml(reasonText)}</p>`
     : "";
   const approvals = (Array.isArray(value.approvals) ? value.approvals : []).map(renderApprovalCard).join("");
+  const notes = (Array.isArray(value.notes) ? value.notes : [])
+    .map((text) => `<p class="fa-app-turn-said">You added: ${escapeHtml(String(text))}</p>`).join("");
   const minutes = Number(asObject(value.extend).minutes);
   const extend = status === "failed" && Number.isFinite(minutes) && minutes > 0
     ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-extend" data-run-id="${escapeAttr(value.runId || value.id || "")}">Add ${escapeHtml(String(Math.round(minutes)))} minutes and try again</button></div>`
@@ -349,7 +393,7 @@ function renderTurn(turn) {
     : "";
   return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}" data-run-id="${escapeAttr(value.runId || value.id || "")}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
-    ${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}
+    ${notes}${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}
   </article>`;
 }
 
@@ -358,10 +402,20 @@ export function renderBuildPanel({
   turns = [],
   draft = "",
   busy = false,
+  listening = false,
   error = "",
   approvals = [],
   routeChoice = "auto",
   attachedImages = [],
+  contextItems = [],
+  contextMenuOpen = false,
+  contextEntryMode = "",
+  contextEntryValue = "",
+  contextPickerOpen = false,
+  contextPickerFiles = [],
+  contextPickerQuery = "",
+  contextPickerSelected = 0,
+  contextMention = false,
 } = {}) {
   const name = String(project?.name || project?.path || "this project");
   const selectedRoute = project?.private === true
@@ -373,6 +427,13 @@ export function renderBuildPanel({
     `<option value="${value}" title="${escapeAttr(title)}"${selectedRoute === value ? " selected" : ""}>${label}</option>`
   ).join("");
   const rows = Array.isArray(turns) ? turns : [];
+  // A run that has started takes notes and answers; one that is starting takes nothing yet.
+  const locked = busy && !listening;
+  const question = busy && listening ? pendingQuestion(rows) : null;
+  const placeholder = question
+    ? "Answer in your own words"
+    : listening && busy ? "Add a note while Faraday works" : "Tell Faraday what to build";
+  const sendLabel = question ? "Answer" : listening && busy ? "Send note" : "Send";
   const conversation = rows.length
     ? rows.map(renderTurn).join("")
     : '<p class="fa-app-turn-empty">Tell Faraday what you would like to build.</p>';
@@ -382,6 +443,47 @@ export function renderBuildPanel({
       <button type="button" data-action="remove-attachment" data-path="${escapeAttr(String(item?.path || ""))}" aria-label="Remove attached image">×</button>
     </span>`
   ).join("");
+  const contextChips = (Array.isArray(contextItems) ? contextItems : []).map((item, index) => {
+    const type = String(item?.type || "context");
+    const value = type === "file" || type === "project"
+      ? String(item?.path || "")
+      : type === "link" ? String(item?.url || "") : String(item?.text || "");
+    const label = type === "file" || type === "project"
+      ? String(item?.path || "").split("/").pop() || String(item?.path || "")
+      : value;
+    return `<span class="fa-app-attachment-chip fa-app-context-chip">
+      <span>${escapeHtml(label)}</span>
+      <button type="button" data-action="remove-context-item" data-index="${index}" aria-label="Remove context item">×</button>
+    </span>`;
+  }).join("");
+  const contextMenu = contextMenuOpen
+    ? `<div class="fa-app-context-menu" role="menu" aria-label="Add context">
+        <button type="button" data-action="context-upload" role="menuitem">Upload a file</button>
+        <button type="button" data-action="context-pick" role="menuitem">Pick a project file</button>
+        <button type="button" data-action="context-link" role="menuitem">Paste a link</button>
+        <button type="button" data-action="context-note" role="menuitem">Write a note</button>
+      </div>`
+    : "";
+  const contextEntry = contextEntryMode === "link" || contextEntryMode === "note"
+    ? `<div class="fa-app-context-entry">
+        ${contextEntryMode === "link"
+          ? `<label for="context-entry-value">Paste a link</label><input id="context-entry-value" type="url" value="${escapeAttr(contextEntryValue)}" placeholder="https://example.com">`
+          : `<label for="context-entry-value">Write a note</label><textarea id="context-entry-value" rows="3" maxlength="4000">${escapeHtml(contextEntryValue)}</textarea>`}
+        <button type="button" class="fa-app-secondary" data-action="context-entry-add">Add</button>
+        <button type="button" class="fa-app-secondary" data-action="context-entry-cancel">Cancel</button>
+      </div>`
+    : "";
+  const contextPicker = contextPickerOpen || contextMention
+    ? `<div class="fa-app-context-picker" role="listbox" aria-label="Project files">
+        ${contextPickerOpen ? `<label class="fw-sr-only" for="context-file-search">Search project files</label><input id="context-file-search" type="search" value="${escapeAttr(contextPickerQuery)}" placeholder="Search project files">` : ""}
+        ${Array.isArray(contextPickerFiles) && contextPickerFiles.length
+          ? contextPickerFiles.map((path, index) =>
+              `<button type="button" role="option" aria-selected="${index === contextPickerSelected}" class="fa-app-context-file${index === contextPickerSelected ? " is-active" : ""}" data-action="context-file-pick" data-path="${escapeAttr(path)}">${escapeHtml(path)}</button>`
+            ).join("")
+          : '<p class="fa-app-context-empty">No matching project files.</p>'}
+        ${contextPickerOpen ? '<button type="button" data-action="context-entry-cancel">Close</button>' : ""}
+      </div>`
+    : "";
   const seen = new Set();
   for (const item of rows) {
     for (const value of Array.isArray(asObject(item).approvals) ? asObject(item).approvals : []) {
@@ -399,14 +501,22 @@ export function renderBuildPanel({
     ${errorHtml}
     <form class="fa-app-composer" data-action="build-send">
       <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
-      <textarea id="build-prompt" name="prompt" rows="3" maxlength="16000" placeholder="Tell Faraday what to build…"${busy ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
+      <textarea id="build-prompt" name="prompt" rows="3" maxlength="16000" placeholder="${placeholder}"${locked ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
       ${attachmentChips ? `<div class="fa-app-attachment-chips">${attachmentChips}</div>` : ""}
+      ${contextChips ? `<div class="fa-app-attachment-chips">${contextChips}</div>` : ""}
+      <div class="fa-app-context">
+        <button type="button" class="fa-app-secondary fa-app-context-button" data-action="add-context"${busy ? " disabled" : ""}>Add context</button>
+        ${contextMenu}
+        <input type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.sh,.sql,.log,.pdf" data-action="context-file" hidden>
+        ${contextEntry}
+        ${contextPicker}
+      </div>
       <div class="fa-app-composer-row">
         <label class="fw-sr-only" for="build-route">How Faraday should answer</label>
         <select id="build-route" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>
         <button type="button" class="fa-app-secondary fa-app-attach-button" data-action="attach-image"${busy ? " disabled" : ""}>Attach image</button>
         <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
-        <button type="submit" class="fa-app-primary" data-action="build-send"${busy ? " disabled" : ""}>Send</button>
+        <button type="submit" class="fa-app-primary" data-action="build-send"${locked ? " disabled" : ""}>${sendLabel}</button>
         ${busy ? '<button type="button" class="fa-app-secondary" data-action="build-stop">Stop</button>' : ""}
       </div>
       <p class="fa-app-composer-note">Enter sends · Shift+Enter adds a line.</p>
@@ -421,14 +531,65 @@ export function friendlyRunError(error) {
   if (lowered.includes("already owns this workspace")) {
     return "Faraday is still working on this project. Wait for it to finish, or press Stop.";
   }
+
   if (lowered.includes("gpu") && (lowered.includes("allowance") || lowered.includes("budget"))) {
     return "Today's computer time is used up. You can add more time from the Dashboard.";
+  }
+  if (lowered.includes("no model is configured")) {
+    return "Faraday has no AI model to use yet. Start Ollama and install a model, or connect a hosted one, then try again.";
+  }
+  if (lowered.includes("outside the configured roots")) {
+    return "Faraday is not allowed to open this folder. Add it under Projects first.";
   }
   if (lowered.includes("bubblewrap")) return text;
   if (lowered.includes("too hot") || lowered.includes("thermal")) {
     return "The computer is running hot, so Faraday paused. Try again in a few minutes.";
   }
   return text ? `Something went wrong: ${text}` : "Something went wrong. Please try again.";
+}
+
+export function contextPromptLines(items = []) {
+  return (Array.isArray(items) ? items : []).flatMap((item) => {
+    if (item?.type === "file" && item.path) {
+      return [`[Attached file: ${String(item.path)} — read it with fs_read]`];
+    }
+    if (item?.type === "project" && item.path) {
+      return [`[Project file: ${String(item.path)}]`];
+    }
+    if (item?.type === "link" && item.url) {
+      return [`[Link: ${String(item.url)} — fetch it with web_fetch]`];
+    }
+    if (item?.type === "note" && item.text) {
+      return [`[Note: ${String(item.text)}]`];
+    }
+    return [];
+  });
+}
+
+/** The @mention the caret is in. An @ inside a word, as in an email address, is not one. */
+export function mentionAt(before) {
+  const found = String(before).match(/(?:^|\s)@([^\s@]*)$/);
+  return found ? { start: String(before).length - found[1].length - 1, query: found[1] } : null;
+}
+
+export function projectFilePickerKey(key, selectedIndex, count) {
+  if (key === "Escape") {
+    return { handled: true, action: "close", selectedIndex };
+  }
+  if (key === "Enter") {
+    return count > 0
+      ? { handled: true, action: "select", selectedIndex: Math.max(0, Math.min(selectedIndex, count - 1)) }
+      : { handled: false, action: "none", selectedIndex };
+  }
+  if ((key === "ArrowDown" || key === "ArrowUp") && count > 0) {
+    const delta = key === "ArrowDown" ? 1 : -1;
+    return {
+      handled: true,
+      action: "move",
+      selectedIndex: (Math.max(0, selectedIndex) + delta + count) % count,
+    };
+  }
+  return { handled: false, action: "none", selectedIndex };
 }
 
 function runTimestamp(value) {
