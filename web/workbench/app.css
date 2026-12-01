@@ -296,7 +296,7 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
 .fa-app-addon-summary { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--fw-text); }
 .fa-app-addon-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--fw-muted); font-size: 0.75rem; }
 .fa-app-addon-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.fa-app-addon-btn { min-height: 36px; padding: 8px 14px; border-radius: 10px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.fa-app-addon-btn { min-height: 36px; max-width: 100%; padding: 8px 14px; border-radius: 10px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
 .fa-app-addon-btn--primary { border: 0; background: var(--fw-accent); color: var(--fw-bg); }
 .fa-app-addon-btn--primary:hover { background: var(--fw-accent-light); }
 .fa-app-addon-btn--secondary { border: 1px solid var(--fw-line); background: transparent; color: var(--fw-text); }
@@ -307,6 +307,18 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
 .fa-app-addon-panel-label { margin: 0; font-size: 0.75rem; font-weight: 600; color: var(--fw-muted); }
 .fa-app-addon-list { margin: 0; padding-left: 18px; font-size: 0.8125rem; color: var(--fw-text); }
 .fa-app-addon-sandbox, .fa-app-addon-fact { margin: 0; font-size: 0.8125rem; color: var(--fw-muted); overflow-wrap: anywhere; }
+.fa-app-addon-works-in { display: grid; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--fw-line); }
+.fa-app-addon-tool-list { display: grid; gap: 6px; min-width: 0; }
+.fa-app-addon-tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.fa-app-addon-tool-check { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: var(--fw-accent); cursor: pointer; }
+.fa-app-addon-tool-name { min-width: 0; font-weight: 600; color: var(--fw-text); }
+.fa-app-addon-tool-level { padding: 1px 7px; border-radius: 999px; background: var(--fw-panel); box-shadow: 0 0 0 1px var(--fw-line); font-size: 0.75rem; color: var(--fw-muted); }
+.fa-app-addon-tool-level--works, .fa-app-addon-tool-level--shared { color: var(--fw-ok); }
+.fa-app-addon-tool-level--partly { color: var(--fw-warn); }
+.fa-app-addon-tool-why { min-width: 0; color: var(--fw-muted); overflow-wrap: anywhere; }
+.fa-app-addon-tool-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.fa-app-addon-share-result, .fa-app-addon-still-shared-text { margin: 0; font-size: 0.8125rem; color: var(--fw-text); overflow-wrap: anywhere; }
+.fa-app-addon-still-shared { display: grid; gap: 6px; justify-items: start; min-width: 0; padding-top: 6px; border-top: 1px solid var(--fw-line); }
 .fa-app-addon-key-field { display: grid; gap: 6px; min-width: 0; }
 .fa-app-addon-key-label { font-size: 0.8125rem; color: var(--fw-text); }
 .fa-app-addon-key-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }

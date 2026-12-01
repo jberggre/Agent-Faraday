@@ -227,10 +227,53 @@ def found_skills() -> int:
     return count
 
 
+def _tool_display_names(tool_ids: list[str], tools_map: dict[str, Any]) -> list[str]:
+    return [tools_map[tid].name if tid in tools_map else str(tid) for tid in tool_ids]
+
+
+def _check_addon_tools(tools: Any) -> list[str]:
+    from .. import everywhere as everywhere_mod
+
+    if not isinstance(tools, list) or not tools:
+        raise ValueError("tools must be a non-empty list of known tool ids")
+    out: list[str] = []
+    for item in tools:
+        if not isinstance(item, str) or item not in everywhere_mod.TOOLS:
+            raise ValueError(f"unknown tool {item!r}")
+        out.append(item)
+    return out
+
+
+def addons_support(item_id: str) -> dict[str, Any]:
+    from .. import everywhere as everywhere_mod
+
+    return {"ok": True, "id": item_id, "tools": everywhere_mod.support(item_id)}
+
+
+def addons_share(body: dict[str, Any]) -> dict[str, Any]:
+    from .. import everywhere as everywhere_mod
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    tools = _check_addon_tools(body.get("tools"))
+    return everywhere_mod.share(body.get("id"), tools)
+
+
+def addons_unshare(body: dict[str, Any]) -> dict[str, Any]:
+    from .. import everywhere as everywhere_mod
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    raw_tools = body.get("tools")
+    tools = _check_addon_tools(raw_tools) if raw_tools is not None else None
+    return everywhere_mod.unshare(body.get("id"), tools)
+
+
 def addons_payload(workbench: Any) -> dict[str, Any]:
     from .. import accounts as accounts_mod
     from .. import addons as addons_mod
     from .. import connectors as connectors_mod
+    from .. import everywhere as everywhere_mod
     from .. import market as market_mod
 
     def connector_source() -> dict[str, Any]:
@@ -252,13 +295,38 @@ def addons_payload(workbench: Any) -> dict[str, Any]:
     def account_source() -> Any:
         return accounts_mod.store.scan()
 
-    return addons_mod.listing(
+    shared_raw: dict[str, list[str]] = {}
+
+    def shared_source() -> dict[str, list[str]]:
+        nonlocal shared_raw
+        shared_raw = everywhere_mod.shared()
+        return {
+            item_id: _tool_display_names(tool_ids, everywhere_mod.TOOLS)
+            for item_id, tool_ids in shared_raw.items()
+        }
+
+    payload = addons_mod.listing(
         connectors=connector_source,
         skills=skill_source,
         found_skills=found_skills,
         plugins=plugin_source,
         accounts=account_source,
+        shared=shared_source,
     )
+    present_ids = {item["id"] for item in payload["items"]}
+    unread = {problem["source"] for problem in payload["problems"]}  # not read is not the same as gone
+    if "your own connectors" in unread:
+        unread.add("connectors")
+    payload["left_behind"] = [
+        {
+            "id": item_id,
+            "name": item_id.split(":", 1)[1] if ":" in item_id else item_id,
+            "tools": _tool_display_names(tool_ids, everywhere_mod.TOOLS),
+        }
+        for item_id, tool_ids in shared_raw.items()
+        if item_id not in present_ids and f"{item_id.split(':', 1)[0]}s" not in unread
+    ]
+    return payload
 
 
 def _market_candidate(body: dict[str, Any]) -> dict[str, Any]:

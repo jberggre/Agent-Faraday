@@ -606,3 +606,21 @@ def test_a_decoded_name_cannot_pose_as_the_address(api, home):
     (item,) = google_read.brief(datetime(2026, 11, 30, 12, tzinfo=UTC))["mail"]["items"]
     assert item["from_address"] == "real@example.com"
     assert item["from_name"].startswith("Bank")
+
+
+def test_a_sign_in_that_arrived_is_not_called_a_timeout_while_its_reply_is_sent(api, home, tmp_path, monkeypatch):
+    """The listener's thread may still be answering the browser when the result is already here."""
+    import time
+
+    write_client(tmp_path / "client.json")
+    install_token_response(api)
+    module = google_read.connect.__globals__["_Loopback"]
+    real = module.wait
+
+    def slow(self):
+        real(self)
+        time.sleep(0.6)
+
+    monkeypatch.setattr(module, "wait", slow)
+    google_read.connect(tmp_path / "client.json", opener=lambda url: authorize_callback(url))
+    assert (home / "google" / "token.json").exists()

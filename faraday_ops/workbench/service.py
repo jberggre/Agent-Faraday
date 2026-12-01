@@ -22,6 +22,7 @@ from .. import connectors as connectors_mod
 from .. import init_wizard
 from .. import offload
 from .. import quota_pools
+from .. import usage_widget as usage_widget_mod
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
 from . import context_items as context_items_mod
@@ -299,6 +300,7 @@ class WorkbenchService:
             "pools": pools,
             "pools_error": pool_error,
             "spend": spend,
+            "allowance": usage_widget_mod.read(self.cfg),
         }
 
     def conversations(self, query: str = "", limit: int = 30) -> dict[str, Any]:

@@ -119,6 +119,18 @@ export function renderPreview(preview, hasProject) {
     <iframe class="fa-app-preview" title="Preview of ${escapeAttr(preview.entry)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(preview.html)}"></iframe>${skipped}`;
 }
 
+/** What the owner's own allowance widget said; nothing when it is off. */
+function allowanceParts(quotas) {
+  const rows = quotas?.allowance?.ok && Array.isArray(quotas.allowance.rows) ? quotas.allowance.rows : [];
+  return rows.map((row) => {
+    const name = String(row?.name || row?.id || "");
+    if (row?.problem) return `${name}: ${String(row.problem)}`;
+    if (typeof row?.used_percent !== "number") return row?.unlimited ? `${name}: no limit` : `${name}: not known`;
+    const when = row.resets_at ? `, resets ${String(row.resets_at).slice(0, 10)}` : "";
+    return `${name}: ${Math.round(row.used_percent)}% used${row.window ? ` (${String(row.window)})` : ""}${when}${row.old ? ", older reading" : ""}`;
+  });
+}
+
 function renderQuotaChip(quotas) {
   const parts = quotaParts(quotas);
   if (!parts.length) return "";
@@ -209,7 +221,7 @@ function renderDashboard(data, section, quotas, status) {
     const approvals = Number(counts.open_approvals);
     panel = `<div class="fa-app-dash-grid">
       ${dashCard("System & services", dashList(services, "Nothing reported yet."))}
-      ${dashCard("Quotas & spend", dashList(quotaParts(quotas).map(escapeHtml), "No measured quotas yet."))}
+      ${dashCard("Quotas & spend", dashList([...quotaParts(quotas), ...allowanceParts(quotas)].map(escapeHtml), "No measured quotas yet."))}
       ${dashCard("Needs you", Number.isFinite(approvals) && approvals > 0
         ? `<p><strong>${approvals}</strong> ${approvals === 1 ? "approval is" : "approvals are"} waiting.</p>`
         : '<p class="fa-app-dash-empty">Nothing is waiting for you.</p>')}

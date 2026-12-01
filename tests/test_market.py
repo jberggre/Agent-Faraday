@@ -432,7 +432,7 @@ def test_status_reports_shared_missing_changed_and_unverified(sandbox):
     assert rows["claude"] == "missing"
     assert rows["agents"] == "missing"
     assert rows["gemini"] == "unverified"
-    assert rows["hermes"] == "unverified"
+    assert rows["hermes"] == "missing"
 
     market.share("demo", "claude")
     rows = {row["tool"]: row["state"] for row in market.status()}
@@ -443,9 +443,10 @@ def test_status_reports_shared_missing_changed_and_unverified(sandbox):
     rows = {row["tool"]: row["state"] for row in market.status()}
     assert rows["claude"] == "changed"
 
-    assert market.share("demo", "claude")["ok"] is True
+    again = market.share("demo", "claude")  # edited by the owner since: theirs to keep
+    assert again["ok"] is False and "changed" in str(again["results"])
     rows = {row["tool"]: row["state"] for row in market.status()}
-    assert rows["claude"] == "shared"
+    assert rows["claude"] == "changed"
 
 
 def test_unshare_removes_only_marker_folders(sandbox):

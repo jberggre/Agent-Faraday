@@ -55,6 +55,47 @@ function formatSource(source) {
   return words ? words[0].toUpperCase() + words.slice(1) : "Add-ons";
 }
 
+function joinNames(names) {
+  if (!names.length) return "";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+function formatShareResults(results, supportTools) {
+  const namesById = new Map(
+    (Array.isArray(supportTools) ? supportTools : []).map((row) => [
+      String(row?.tool || ""),
+      String(row?.name || row?.tool || ""),
+    ]),
+  );
+  const nameOf = (toolId) => namesById.get(String(toolId || "")) || String(toolId || "");
+  const shared = [];
+  const failed = [];
+  const notTried = [];
+  for (const row of results) {
+    if (!row || typeof row !== "object") continue;
+    const name = nameOf(row.tool);
+    if (row.state === "shared" || row.state === "unchanged") {
+      shared.push(name);
+    } else if (row.state === "not tried") {
+      notTried.push(name);
+    } else {
+      const reason = String(row.reason || "could not be shared").replace(/\.$/, "");
+      failed.push(`${name}: ${reason}.`);
+    }
+  }
+  const parts = [];
+  if (shared.length) parts.push(`Shared with ${joinNames(shared)}.`);
+  parts.push(...failed);
+  if (notTried.length) parts.push(`Not tried: ${joinNames(notTried)}.`);
+  return parts.join(" ");
+}
+
+function canShareWithTools(item) {
+  return (item?.kind === "connector" || item?.kind === "skill") && item?.state === "on";
+}
+
 export function matches(item, words) {
   const tokens = String(words ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!tokens.length) return true;
@@ -83,9 +124,14 @@ export class AddonsView {
     this.gone = [];
     this.changed = [];
     this.problems = [];
+    this.leftBehind = [];
     this.loadError = "";
     this.query = "";
     this.openIds = new Set();
+    this.supportById = new Map();
+    this.tickedToolsById = new Map();
+    this.shareMessages = new Map();
+    this.turnedOffShared = new Map();
     this.entries = [];
     this.actionButtons = [];
     this.loadedAt = -Infinity;
@@ -158,14 +204,13 @@ export class AddonsView {
     try {
       const payload = await this.api.get("/addons");
       if (seq !== this.loadSeq) return;
-      // Drawing it would wipe what is being typed; the next quiet moment loads again.
-      if (this.hasTypedKey()) return void (this.loadedAt = -Infinity);
       if (payload?.ok === false) throw new Error(payload.reason || "Could not read add-ons.");
       this.items = Array.isArray(payload?.items) ? [...payload.items] : [];
       this.foundSkills = Number(payload?.found_skills) || 0;
       this.gone = Array.isArray(payload?.gone) ? [...payload.gone] : [];
       this.changed = Array.isArray(payload?.changed) ? [...payload.changed] : [];
       this.problems = Array.isArray(payload?.problems) ? [...payload.problems] : [];
+      this.leftBehind = Array.isArray(payload?.left_behind) ? [...payload.left_behind] : [];
       this.loadError = "";
     } catch (error) {
       if (seq !== this.loadSeq) return;
@@ -178,9 +223,11 @@ export class AddonsView {
     const focused = this.document.activeElement?.id || "";
     if (this.loadingFirst) this.setStatus("");
     this.loadingFirst = false;
+    // A card where a key is being typed is kept as it is; the others are drawn again.
+    const typing = new Map(this.entries.filter((entry) => entry.passwordInputs.some((input) => input.value)).map((entry) => [entry.item?.id, entry]));
+    if (!typing.size) this.actionButtons = [];
     this.renderNotices();
     this.entries = [];
-    this.actionButtons = [];
 
     if (this.loadError && !this.items.length) {
       this.groupsEl.replaceChildren();
@@ -190,7 +237,7 @@ export class AddonsView {
     }
 
     for (const item of this.items) {
-      this.entries.push(this.createCardEntry(item));
+      this.entries.push(typing.get(item?.id) || this.createCardEntry(item));
     }
     this.filter();
     if (focused.startsWith("addon-")) this.document.getElementById?.(focused)?.focus();
@@ -230,6 +277,23 @@ export class AddonsView {
       const box = this.node("div", "fa-app-addon-notice fa-app-addon-notice--warn");
       box.append(this.node("p", "fa-app-addon-notice-text", `${formatSource(problem?.source)} could not be read.`));
       if (problem?.reason) box.append(this.detailsBlock({ errorText: String(problem.reason) }));
+      children.push(box);
+    }
+
+    for (const leftover of this.leftBehind) {
+      const id = String(leftover?.id || "");
+      const name = String(leftover?.name || id);
+      const tools = Array.isArray(leftover?.tools) ? leftover.tools.filter(Boolean).map(String) : [];
+      const where = tools.length ? joinNames(tools) : "other tools";
+      const box = this.node("div", "fa-app-addon-notice fa-app-addon-notice--warn");
+      box.append(this.node("p", "fa-app-addon-notice-text", `${name} is still in ${where}.`));
+      const removeBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
+      removeBtn.type = "button";
+      removeBtn.setAttribute("aria-label", `Remove ${name} from other tools`);
+      removeBtn.disabled = this.busy;
+      this.actionButtons.push(removeBtn);
+      removeBtn.addEventListener("click", () => void this.handleUnshare(id, name, tools));
+      box.append(removeBtn);
       children.push(box);
     }
 
@@ -307,7 +371,7 @@ export class AddonsView {
 
   createCardEntry(item) {
     const card = this.node("article", "fa-app-addon-card");
-    const entry = { item, card, passwordInputs: [], detailsEl: null, errorLine: null };
+    const entry = { item, card, passwordInputs: [], detailsEl: null, errorLine: null, supportEl: null, supportButtons: [] };
 
     const stateKey = STATE_INFO[item?.state] ? item.state : "off";
     const stateMeta = STATE_INFO[stateKey];
@@ -357,6 +421,9 @@ export class AddonsView {
         this.populateOpenPanel(openPanel, entry);
       } else {
         entry.passwordInputs = [];
+        entry.supportEl = null;
+        this.dropButtons(entry.supportButtons);
+        entry.supportButtons = [];
         openPanel.replaceChildren();
       }
       openPanel.hidden = !isOpen;
@@ -369,6 +436,24 @@ export class AddonsView {
     });
     actions.append(btn);
     card.append(actions, openPanel);
+
+    const sharedWith = Array.isArray(item?.shared_with) ? item.shared_with.filter(Boolean).map(String) : [];
+    const stillSharedNames = item?.state !== "on" && sharedWith.length
+      ? sharedWith
+      : this.turnedOffShared.get(itemId) || [];
+    if (stillSharedNames.length) {
+      const stillBox = this.node("div", "fa-app-addon-still-shared");
+      const verb = stillSharedNames.length === 1 ? "has" : "have";
+      stillBox.append(this.node("p", "fa-app-addon-still-shared-text", `${joinNames(stillSharedNames)} still ${verb} it.`));
+      const rmBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
+      rmBtn.type = "button";
+      rmBtn.setAttribute("aria-label", `Remove ${name} from other tools`);
+      rmBtn.disabled = this.busy;
+      this.actionButtons.push(rmBtn);
+      rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, name, stillSharedNames, entry));
+      stillBox.append(rmBtn);
+      card.append(stillBox);
+    }
 
     const command = String(item?.details?.command || "").trim();
     const needs = Array.isArray(item?.needs) ? item.needs.filter(Boolean).map(String) : [];
@@ -469,7 +554,248 @@ export class AddonsView {
       children.push(offBtn);
     }
 
+    if (canShareWithTools(item)) {
+      const supportEl = this.node("div", "fa-app-addon-works-in");
+      entry.supportEl = supportEl;
+      this.renderSupportSection(supportEl, entry);
+      children.push(supportEl);
+    } else {
+      entry.supportEl = null;
+      this.dropButtons(entry.supportButtons);
+      entry.supportButtons = [];
+    }
+
     panel.replaceChildren(...children);
+  }
+
+  dropButtons(buttons) {
+    if (!buttons?.length) return;
+    const doomed = new Set(buttons);
+    this.actionButtons = this.actionButtons.filter((btn) => !doomed.has(btn));
+  }
+
+  renderSupportSection(container, entry) {
+    this.dropButtons(entry.supportButtons);
+    entry.supportButtons = [];
+    const item = entry.item;
+    const itemId = String(item?.id || "");
+    const itemName = String(item?.name || connectorId(item) || itemId);
+    const children = [this.node("p", "fa-app-addon-panel-label", "Works in")];
+    const cached = this.supportById.get(itemId);
+
+    if (!cached) {
+      this.supportById.set(itemId, { loading: true, tools: [], error: "" });
+      children.push(this.node("p", "fa-app-addon-fact", "Checking tools\u2026"));
+      container.replaceChildren(...children);
+      void this.loadSupport(itemId, entry);
+      return;
+    }
+
+    if (cached.loading) {
+      children.push(this.node("p", "fa-app-addon-fact", "Checking tools\u2026"));
+    } else if (cached.error) {
+      children.push(this.node("p", "fa-app-addon-detail-error", cached.error));
+      const sharedNames = Array.isArray(item?.shared_with) ? item.shared_with.filter(Boolean).map(String) : [];
+      if (sharedNames.length) {
+        const rmBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
+        rmBtn.type = "button";
+        rmBtn.setAttribute("aria-label", `Remove ${itemName} from other tools`);
+        rmBtn.disabled = this.busy;
+        entry.supportButtons.push(rmBtn);
+        this.actionButtons.push(rmBtn);
+        rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, itemName, sharedNames, entry));
+        children.push(rmBtn);
+      }
+    } else {
+      const installedTools = cached.tools.filter((row) => row && row.installed);
+      if (!installedTools.length) {
+        children.push(this.node("p", "fa-app-addon-fact", "No other supported tools found on this computer."));
+      } else {
+        const list = this.node("div", "fa-app-addon-tool-list");
+        let ticked = this.tickedToolsById.get(itemId);
+        if (!ticked) {
+          ticked = new Set();
+          this.tickedToolsById.set(itemId, ticked);
+        }
+        const safeId = itemId.replace(/[^a-zA-Z0-9_-]/g, "-");
+        for (const row of installedTools) {
+          const toolId = String(row.tool || "");
+          const toolName = String(row.name || toolId);
+          const isShared = Boolean(row.shared);
+          const canShare = (row.level === "Works" || row.level === "Partly") && !isShared;
+          const rowEl = this.node("div", "fa-app-addon-tool-row");
+
+          if (canShare) {
+            const box = this.node("input", "fa-app-addon-tool-check");
+            box.type = "checkbox";
+            box.id = `addon-share-${safeId}-${toolId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+            box.setAttribute("aria-label", `Share ${itemName} with ${toolName}`);
+            box.checked = ticked.has(toolId);
+            box.addEventListener("change", () => {
+              if (box.checked) ticked.add(toolId);
+              else ticked.delete(toolId);
+            });
+            rowEl.append(box);
+          }
+
+          rowEl.append(this.node("span", "fa-app-addon-tool-name", toolName));
+          const levelText = isShared ? "Has it" : String(row.level || "");
+          const levelMod = isShared
+            ? "shared"
+            : row.level === "Works"
+              ? "works"
+              : row.level === "Partly"
+                ? "partly"
+                : "none";
+          rowEl.append(this.node("span", `fa-app-addon-tool-level fa-app-addon-tool-level--${levelMod}`, levelText));
+          if (row.why) rowEl.append(this.node("span", "fa-app-addon-tool-why", String(row.why)));
+          list.append(rowEl);
+        }
+        children.push(list);
+      }
+
+      const shareable = installedTools.some((r) => !r.shared && (r.level === "Works" || r.level === "Partly"));
+      const sharedFromRows = installedTools.filter((r) => r.shared).map((r) => String(r.name || r.tool));
+      const sharedFromItem = Array.isArray(item?.shared_with) ? item.shared_with.filter(Boolean).map(String) : [];
+      const sharedNames = sharedFromRows.length ? sharedFromRows : sharedFromItem;
+      if (shareable || sharedNames.length) {
+        const btnRow = this.node("div", "fa-app-addon-tool-actions");
+        if (shareable) {
+          const shareBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--primary", "Share with ticked tools");
+          shareBtn.type = "button";
+          shareBtn.setAttribute("aria-label", `Share ${itemName} with ticked tools`);
+          shareBtn.disabled = this.busy;
+          entry.supportButtons.push(shareBtn);
+          this.actionButtons.push(shareBtn);
+          shareBtn.addEventListener("click", () => void this.handleShare(entry));
+          btnRow.append(shareBtn);
+        }
+        if (sharedNames.length) {
+          const rmBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
+          rmBtn.type = "button";
+          rmBtn.setAttribute("aria-label", `Remove ${itemName} from other tools`);
+          rmBtn.disabled = this.busy;
+          entry.supportButtons.push(rmBtn);
+          this.actionButtons.push(rmBtn);
+          rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, itemName, sharedNames, entry));
+          btnRow.append(rmBtn);
+        }
+        children.push(btnRow);
+      }
+    }
+
+    const msg = this.shareMessages.get(itemId);
+    if (msg) {
+      const msgEl = this.node("p", "fa-app-addon-share-result", msg);
+      msgEl.setAttribute("role", "status");
+      children.push(msgEl);
+    }
+
+    container.replaceChildren(...children);
+  }
+
+  async loadSupport(itemId, entry) {
+    try {
+      const payload = await this.api.get("/addons/support", { id: itemId });
+      const tools = Array.isArray(payload?.tools) ? payload.tools : [];
+      this.supportById.set(itemId, { loading: false, tools, error: "" });
+    } catch (error) {
+      this.supportById.set(itemId, {
+        loading: false,
+        tools: [],
+        error: error?.message || "Could not check other tools.",
+      });
+    }
+    if (!this.openIds.has(itemId)) return;
+    const current = this.entries.find((e) => String(e.item?.id || "") === itemId) || entry;
+    if (current?.supportEl) this.renderSupportSection(current.supportEl, current);
+  }
+
+  async handleShare(entry) {
+    if (this.busy) return;
+    const item = entry.item;
+    const itemId = String(item?.id || "");
+    const itemName = String(item?.name || connectorId(item) || itemId);
+    const supportTools = this.supportById.get(itemId)?.tools || [];
+    const ticked = this.tickedToolsById.get(itemId);
+    if (!ticked || ticked.size === 0) return this.setStatus("Tick a tool first.");
+
+    const selected = supportTools.filter(
+      (row) => row && row.installed && (row.level === "Works" || row.level === "Partly") && !row.shared && ticked.has(row.tool),
+    );
+    if (!selected.length) return this.setStatus("Tick a tool first.");
+
+    const pathLines = selected.map((row) => (row.where ? `${row.name}: ${row.where}` : String(row.name || row.tool)));
+    if (!this.confirm(`Share ${itemName} with:\n${pathLines.join("\n")}`)) return;
+
+    this.setBusy(true);
+    try {
+      const reply = await this.api.post("/addons/share", {
+        id: itemId,
+        tools: selected.map((row) => row.tool),
+      });
+      const results = Array.isArray(reply?.results) ? reply.results : [];
+      if (reply?.ok === false && !results.length) {
+        throw new Error(reply.reason || "Could not share.");
+      }
+      const text = formatShareResults(results, supportTools);
+      this.shareMessages.set(itemId, text);
+      this.setStatus(text || `Shared ${itemName}.`);
+      for (const r of results) {
+        if (r && (r.state === "shared" || r.state === "unchanged")) ticked.delete(r.tool);
+      }
+      if (ticked.size === 0) this.tickedToolsById.delete(itemId);
+      this.supportById.delete(itemId);
+      this.setCardError(entry, "");
+      this.setBusy(false);
+      await this.load();
+    } catch (error) {
+      const reason = error?.message || "Could not share.";
+      this.shareMessages.set(itemId, reason);
+      this.setCardError(entry, reason);
+      this.setStatus(`${itemName} could not be shared.`);
+      this.setBusy(false);
+      if (entry?.supportEl) this.renderSupportSection(entry.supportEl, entry);
+    }
+  }
+
+  async handleUnshare(itemId, itemName, sharedNames, entry = null) {
+    if (this.busy) return;
+    const where = sharedNames.length ? joinNames(sharedNames) : "other tools";
+    if (!this.confirm(`Remove ${itemName} from ${where}?`)) return;
+    this.setBusy(true);
+    try {
+      const reply = await this.api.post("/addons/unshare", { id: itemId });
+      const results = Array.isArray(reply?.results) ? reply.results : [];
+      if (reply?.ok === false && !results.length) {
+        throw new Error(reply.reason || "Could not remove from other tools.");
+      }
+      const supportTools = this.supportById.get(itemId)?.tools || [];
+      const namesById = new Map(supportTools.map((r) => [String(r?.tool || ""), String(r?.name || r?.tool || "")]));
+      const failed = results.filter((r) => r && r.state !== "removed" && r.state !== "missing");
+      if (failed.length) {
+        const msg = failed
+          .map((r) => `${namesById.get(String(r.tool || "")) || r.tool}: ${String(r.reason || "could not be removed").replace(/\.$/, "")}.`)
+          .join(" ");
+        this.shareMessages.set(itemId, msg);
+        this.setStatus(`${itemName}: ${msg}`);
+      } else {
+        this.turnedOffShared.delete(itemId);
+        this.shareMessages.set(itemId, `Removed from ${where}.`);
+        this.setStatus(`Removed ${itemName} from ${where}.`);
+      }
+      this.supportById.delete(itemId);
+      this.tickedToolsById.delete(itemId);
+      if (entry) this.setCardError(entry, "");
+      this.setBusy(false);
+      await this.load();
+    } catch (error) {
+      const reason = error?.message || "Could not remove from other tools.";
+      if (entry) this.setCardError(entry, reason);
+      this.setStatus(`${itemName} could not be removed from other tools.`);
+      this.setBusy(false);
+      if (entry?.supportEl) this.renderSupportSection(entry.supportEl, entry);
+    }
   }
 
   async handleTurnOn(entry) {
@@ -493,6 +819,10 @@ export class AddonsView {
 
       const count = Array.isArray(enabled?.tools) ? enabled.tools.length : 0;
       const toolWords = count === 1 ? "1 tool" : `${count} tools`;
+      const itemId = String(item?.id || "");
+      this.supportById.delete(itemId);
+      this.turnedOffShared.delete(itemId);
+      this.shareMessages.delete(itemId);
       this.setCardError(entry, "");
       this.setStatus(`${name} is on. It offers ${toolWords}.`);
       this.setBusy(false);
@@ -519,8 +849,7 @@ export class AddonsView {
       this.setCardError(entry, "");
       this.setStatus(`Saved key for ${name}.`);
       this.setBusy(false);
-      if (this.hasTypedKey()) this.loadedAt = -Infinity;
-      else await this.load();
+      await this.load();
     } catch (error) {
       if (!input.value) input.value = value;
       this.setCardError(entry, error?.message || "Could not save key.");
@@ -531,13 +860,25 @@ export class AddonsView {
 
   async handleTurnOff(entry) {
     if (this.busy) return;
-    const id = connectorId(entry.item);
-    const name = String(entry.item?.name || id);
+    const item = entry.item;
+    const itemId = String(item?.id || "");
+    const id = connectorId(item);
+    const name = String(item?.name || id);
+    const supportTools = this.supportById.get(itemId)?.tools || [];
+    const sharedFromSupport = supportTools.filter((r) => r?.shared).map((r) => String(r.name || r.tool));
+    const sharedWith = Array.isArray(item?.shared_with) && item.shared_with.length
+      ? item.shared_with.filter(Boolean).map(String)
+      : sharedFromSupport;
     this.setBusy(true);
     try {
       const reply = await this.api.post("/connectors/disable", { id });
       if (reply?.ok === false) throw new Error(reply.reason || "Could not turn off.");
       this.setCardError(entry, "");
+      this.supportById.delete(itemId);
+      this.tickedToolsById.delete(itemId);
+      this.shareMessages.delete(itemId);
+      if (sharedWith.length) this.turnedOffShared.set(itemId, sharedWith);
+      else this.turnedOffShared.delete(itemId);
       this.setStatus(`${name} is off.`);
       this.setBusy(false);
       await this.load();

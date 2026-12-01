@@ -551,7 +551,7 @@ def connect(
             if browser_failed.is_set():
                 raise GoogleError("The Google sign-in page could not be opened.")
             waiter.join(min(remaining, 0.1))
-        if waiter.is_alive() or listener.result is None:
+        if listener.result is None:  # its thread may still be answering the browser: that is not a timeout
             raise GoogleError("Google sign-in timed out.")
         callback = listener.result
         if listener.path != listener.expected_path:
@@ -652,7 +652,7 @@ def connect_account(
             if browser_failed.is_set():
                 raise GoogleError("The Google sign-in page could not be opened.")
             waiter.join(min(remaining, 0.1))
-        if waiter.is_alive() or listener.result is None:
+        if listener.result is None:  # its thread may still be answering the browser: that is not a timeout
             raise GoogleError("Google sign-in timed out.")
         if listener.path != listener.expected_path:
             raise GoogleError("Google sign-in callback path was not accepted.")

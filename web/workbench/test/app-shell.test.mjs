@@ -336,3 +336,18 @@ test("the quota strip shows only figures that were measured", () => {
   assert.match(renderShell({ route: { tab: "build", project: "" }, quotas }), /fa-app-quotas/);
   assert.doesNotMatch(renderShell({ route: { tab: "build", project: "" } }), /fa-app-quotas/);
 });
+
+test("allowances are on the Dashboard, not in the short line at the top, and as text", () => {
+  const quotas = { ok: true, gpu: { remaining_minutes: 90 }, allowance: { ok: true, rows: [
+    { name: "Copilot <b>", used_percent: 100, window: "Premium", resets_at: "2027-01-01T00:00:00+00:00", old: false, problem: "", unlimited: false },
+    { name: "Claude", used_percent: null, window: "", resets_at: "", old: false, problem: "sign in again", unlimited: false },
+    { name: "Cursor", used_percent: null, window: "", resets_at: "", old: false, problem: "", unlimited: true },
+  ] } };
+  const html = renderShell({ route: { tab: "dashboard", project: "" }, dashboardData: { bootstrap: {} }, quotas });
+  assert.match(html, /Copilot &lt;b&gt;: 100% used \(Premium\), resets 2027-01-01/);
+  assert.match(html, /Claude: sign in again/);
+  assert.match(html, /Cursor: no limit/);
+  assert.doesNotMatch(html.match(/<span class="fa-app-quotas"[\s\S]*?<\/span>/)[0], /Copilot/);
+  const off = renderShell({ route: { tab: "dashboard", project: "" }, dashboardData: { bootstrap: {} }, quotas: { ...quotas, allowance: { ok: false, reason: "off", rows: [] } } });
+  assert.doesNotMatch(off, /Copilot/);
+});

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from pathlib import Path
+
 import pytest
 
 from faraday_ops import rails
@@ -263,3 +265,17 @@ def test_porcelain_and_numstat_parsing():
     assert statuses["a.py"] == " M"
     assert "D" in statuses["b.py"]
     assert statuses["new.py"] == "R "
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["faraday_ops/session.py", "faraday_ops/workbench/sandbox.py", "faraday_ops/workbench/trust.py",
+     "faraday_ops/workbench/consent.py", "faraday_ops/workbench/gitsafe.py", "faraday_ops/workbench/runtime.py",
+     "faraday_ops/workbench/tools.py", "faraday_ops/workbench/host.py", "faraday_ops/control/server.py",
+     "faraday_ops/childenv.py", "faraday_ops/outbox.py", "faraday_ops/outbox_grants.py", "faraday_ops/connectors.py",
+     "faraday_ops/improve/trial.py", "faraday_ops/improve/checks.py", "faraday_ops/improve/apply.py",
+     "faraday_ops/improve/store.py", "faraday_ops/workbench/screen_tools.py"],
+)
+def test_nothing_that_holds_faraday_back_can_be_edited_by_faraday(path):
+    assert (Path(rails.__file__).resolve().parents[1] / path).is_file(), "the file moved: freeze its new place"
+    assert rails.frozen_path(path) and rails.frozen_path("./" + path)

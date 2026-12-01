@@ -66,7 +66,7 @@ TOOL_ROOTS: dict[str, Path] = {
     "qwen": Path(".qwen") / "skills",
     "hermes": Path(".hermes") / "skills",
 }
-SUPPORTED_TARGETS = ("claude", "agents")
+SUPPORTED_TARGETS = ("claude", "agents", "hermes")
 
 _INVISIBLE = re.compile(
     "[\u200b-\u200f"  # zero-width space/joiners and direction marks
@@ -802,11 +802,60 @@ def _rewrite_name_line(skill_md: Path, new_name: str) -> None:
     skill_md.write_text(replaced + tail, encoding="utf-8")
 
 
+def _symlink_on_path(home: Path, destination: Path) -> Path | None:
+    """Return the first symlink between `home` (exclusive) and `destination` (inclusive)."""
+    current = home
+    for part in destination.relative_to(home).parts:
+        current = current / part
+        if current.is_symlink():
+            return current
+    return None
+
+
+def _check_managed(destination: Path, *, not_managed_reason: str) -> str | None:
+    """Verify `destination` is an unmodified Faraday-managed skill folder."""
+    if destination.is_symlink():
+        return f"{destination} is a link"
+    if not destination.is_dir():
+        return not_managed_reason
+    marker = _read_marker(destination)
+    expected_name = destination.name.removeprefix("faraday-")
+    if (
+        marker is None
+        or marker.get("managed_by") != "faraday"
+        or marker.get("skill") != expected_name
+    ):
+        return not_managed_reason
+    expected_sha = marker.get("sha256")
+    if not isinstance(expected_sha, str) or not expected_sha:
+        return "changed since it was shared"
+    try:
+        current_sha = _hash_tree(destination, exclude=frozenset({MANIFEST, MARKER}))
+    except OSError as exc:
+        return str(exc)
+    if current_sha != expected_sha:
+        return "changed since it was shared"
+    return None
+
+
+def _verify_destination(
+    home: Path, destination: Path, *, not_managed_reason: str
+) -> str | None:
+    """Refuse symlinks on the path and verify any existing folder is unchanged."""
+    link = _symlink_on_path(home, destination)
+    if link is not None:
+        return f"{link} is a link"
+    if destination.exists() or destination.is_symlink():
+        return _check_managed(destination, not_managed_reason=not_managed_reason)
+    return None
+
+
 def share(name: str, targets: str | list[str] | tuple[str, ...]) -> dict[str, Any]:
     """Copy an enabled, unchanged skill as ``faraday-<name>`` into supported tools.
 
-    Only a folder carrying Faraday's marker is updated. Any other existing
-    folder is refused and left untouched. An unverified tool is never written.
+    Only an unmodified folder carrying Faraday's marker is updated. Any other
+    existing or edited folder is refused and left untouched. An unverified tool
+    is never written.
     """
     try:
         source, _manifest = _visible(name)
@@ -827,21 +876,12 @@ def share(name: str, targets: str | list[str] | tuple[str, ...]) -> dict[str, An
     results: list[dict[str, Any]] = []
     for tool in requested:
         root = _target_root(home, tool)
-        if any(part.is_symlink() for part in (root, root.parent)):
-            results.append({"tool": tool, "state": "refused", "reason": f"{root} is a link"})
-            continue
         destination = root / f"faraday-{name}"
-        marker = _read_marker(destination)
-        if (destination.exists() or destination.is_symlink()) and (
-            marker is None or marker.get("managed_by") != "faraday" or marker.get("skill") != name
-        ):
-            results.append(
-                {
-                    "tool": tool,
-                    "state": "refused",
-                    "reason": "folder exists and is not Faraday-managed",
-                }
-            )
+        refusal = _verify_destination(
+            home, destination, not_managed_reason="folder exists and is not Faraday-managed"
+        )
+        if refusal is not None:
+            results.append({"tool": tool, "state": "refused", "reason": refusal})
             continue
         try:
             root.mkdir(parents=True, exist_ok=True)
@@ -863,6 +903,11 @@ def share(name: str, targets: str | list[str] | tuple[str, ...]) -> dict[str, An
                     "shared_at": _now(),
                 },
             )
+            refusal = _verify_destination(
+                home, destination, not_managed_reason="folder exists and is not Faraday-managed"
+            )
+            if refusal is not None:
+                raise MarketError(refusal)
             if destination.exists() or destination.is_symlink():
                 _trash(destination, prefix=f"faraday-{name}-share")
             os.rename(temporary, destination)
@@ -880,7 +925,7 @@ def share(name: str, targets: str | list[str] | tuple[str, ...]) -> dict[str, An
 
 
 def unshare(name: str, targets: str | list[str] | tuple[str, ...]) -> dict[str, Any]:
-    """Remove only Faraday-managed shares. Any other folder is left alone."""
+    """Remove only unmodified Faraday-managed shares. Any other folder is left alone."""
     requested = _split_targets(targets)
     if not requested:
         return {"ok": False, "reason": "no targets given", "status": 2}
@@ -896,23 +941,28 @@ def unshare(name: str, targets: str | list[str] | tuple[str, ...]) -> dict[str, 
     results: list[dict[str, Any]] = []
     for tool in requested:
         destination = _target_root(home, tool) / f"faraday-{name}"
+        refusal = _verify_destination(
+            home, destination, not_managed_reason="folder is not Faraday-managed"
+        )
+        if refusal is not None:
+            results.append({"tool": tool, "state": "refused", "reason": refusal})
+            continue
         if not (destination.exists() or destination.is_symlink()):
             results.append({"tool": tool, "state": "missing"})
             continue
-        marker = _read_marker(destination)
-        if marker is None or marker.get("managed_by") != "faraday" or marker.get("skill") != name:
-            results.append(
-                {
-                    "tool": tool,
-                    "state": "refused",
-                    "reason": "folder is not Faraday-managed",
-                }
-            )
-            continue
         try:
+            refusal = _verify_destination(
+                home, destination, not_managed_reason="folder is not Faraday-managed"
+            )
+            if refusal is not None:
+                raise MarketError(refusal)
+            if not (destination.exists() or destination.is_symlink()):
+                results.append({"tool": tool, "state": "missing"})
+                continue
             trashed = _trash(destination, prefix=f"faraday-{name}")
-        except OSError as exc:
-            results.append({"tool": tool, "state": "refused", "reason": str(exc)})
+        except (MarketError, OSError) as exc:
+            reason = exc.reason if isinstance(exc, MarketError) else str(exc)
+            results.append({"tool": tool, "state": "refused", "reason": reason})
             continue
         results.append({"tool": tool, "state": "removed", "trashed": str(trashed)})
     return {

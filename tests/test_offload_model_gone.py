@@ -49,3 +49,11 @@ def test_a_reply_about_an_unknown_model_is_still_a_reply(tmp_path, monkeypatch):
 def test_the_prompt_is_never_read_as_the_error(tmp_path, monkeypatch):
     script = "import sys; print(sys.argv[1]); sys.exit(1)"
     assert _run(tmp_path, monkeypatch, script, prompt="unknown model 'x-1'")[0]["reason"] == "fake exited 1"
+
+
+def test_a_monthly_quota_is_left_alone_for_half_a_day():
+    from faraday_ops import offload
+
+    said = "You have exceeded your monthly quota (Request ID: bb98b9d9)"
+    assert offload.looks_rate_limited({"ok": False, "stderr": said})
+    assert offload.quota_retry_after_s(said) == 43200

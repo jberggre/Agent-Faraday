@@ -72,6 +72,7 @@ from uuid import uuid4
 from . import active_agents
 from . import config as config_mod
 from . import quota_pools
+from . import usage_widget as usage_widget_mod
 from . import watchlog
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -741,6 +742,8 @@ def save_state(
 
 def quota_retry_after_s(text: str) -> float | None:
     """How long the provider itself asked us to wait, read from its own error."""
+    if re.search(r"(?i)\bmonthly (?:quota|limit)\b", text or ""):
+        return 43_200.0  # it will not be back in minutes: look again in half a day
     body = text or ""
     milliseconds = RETRY_MS_RE.search(body)
     if milliseconds:
@@ -904,8 +907,13 @@ def apply_policy(
         settings = policy_settings(cfg)
     except OffloadError:
         return ordered, {}
+    try:
+        used_up = usage_widget_mod.spent(cfg, now=now)
+    except Exception:  # noqa: BLE001 - the owner's widget never decides whether anything can be asked
+        used_up = {}
     health = provider_health(cfg, log_dir=log_dir, now=now)
     healthy: list[str] = []
+    spent: list[str] = []
     demoted: list[str] = []
     cooled: list[str] = []
     needs_login: list[str] = []
@@ -923,13 +931,16 @@ def apply_policy(
         elif entry.get("failures", 0) >= settings["demote_after_failures"]:
             demoted.append(name)
             reasons[name] = f"{entry['failures']} consecutive failures"
+        elif said := used_up.get(name) or used_up.get(name.split("-", 1)[0]):
+            spent.append(name)
+            reasons[name] = said
         else:
             healthy.append(name)
-    if not healthy:
+    if not healthy and not spent:
         non_login = [name for name in ordered if name not in needs_login]
         login_reasons = {name: reasons[name] for name in needs_login}
         return non_login + needs_login, login_reasons
-    return healthy + demoted + cooled + needs_login, reasons
+    return healthy + demoted + cooled + spent + needs_login, reasons
 
 
 def _normalise_reply(text: str) -> str:

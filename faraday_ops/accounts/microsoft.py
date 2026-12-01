@@ -118,7 +118,7 @@ def authorize(client_id: str, *, opener: Any = None, timeout: float = 180.0) -> 
             if browser_failed.is_set():
                 raise oauth.NetworkError("The Microsoft sign-in page could not be opened.")
             waiter.join(min(remaining, 0.1))
-        if waiter.is_alive() or callback.path != "/":
+        if not callback.query or callback.path != "/":
             raise oauth.NetworkError("Microsoft sign-in timed out.")
         if not hmac.compare_digest(callback.query.get("state", [""])[0], state):
             raise oauth.NetworkError("Microsoft authorization state did not match.")

@@ -29,6 +29,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .. import budget as budget_mod, config as config_mod, paths
+from ..everywhere import EverywhereError
 from ..improve import apply as improve_apply
 from ..improve import lessons as improve_lessons
 from ..improve.store import OpportunityStore as ImproveStore
@@ -61,6 +62,7 @@ READ_ROUTES = {
     "/v1/knowledge",
     "/v1/market",
     "/v1/addons",
+    "/v1/addons/support",
     "/v1/sessions",
     "/v1/connectors",
     "/v1/autonomy",
@@ -108,6 +110,8 @@ WRITE_ROUTES = {
     "/v1/market/disable",
     "/v1/market/share",
     "/v1/market/unshare",
+    "/v1/addons/share",
+    "/v1/addons/unshare",
     "/v1/workbench/connectors/secret",
     "/v1/autonomy",
     "/v1/gpu/extend",
@@ -163,6 +167,15 @@ class BodyError(RuntimeError):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
+
+
+def _everywhere_status(exc: EverywhereError) -> int:
+    message = str(exc).lower()
+    if "journal" in message:
+        return 409
+    if "unknown add-on" in message or "is gone" in message:
+        return 404
+    return 400
 
 
 class TokenError(RuntimeError):
@@ -517,6 +530,13 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/addons":
             self._json(200, api.addons_payload(self.server.workbench))
+            return
+        if path == "/v1/addons/support":
+            item_id = (query.get("id") or [""])[0]
+            try:
+                self._json(200, api.addons_support(item_id))
+            except EverywhereError as exc:
+                self._json(_everywhere_status(exc), {"ok": False, "error": str(exc)})
             return
         if path == "/v1/autonomy":
             self._json(200, api.autonomy_payload(self.server.cfg))
@@ -961,6 +981,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                 action = path.removeprefix("/v1/market/")
                 self._json(200, api.market_action(action, body))
                 return
+            if path == "/v1/addons/share":
+                self._json(200, api.addons_share(body))
+                return
+            if path == "/v1/addons/unshare":
+                self._json(200, api.addons_unshare(body))
+                return
             if path == "/v1/autonomy":
                 self._json(200, api.autonomy_action(self.server.cfg, body))
                 return
@@ -1153,6 +1179,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        except EverywhereError as exc:
+            self._json(
+                _everywhere_status(exc),
+                {"ok": False, "error": {"code": "sharing", "message": str(exc)}},
+            )
+            return
         except ValueError as exc:
             # A bad autonomy action or facet is the request's fault, not a crash.
             self._json(
@@ -1321,6 +1353,12 @@ class ControlHandler(BaseHTTPRequestHandler):
             raise BodyError(411, "Content-Length is required")
         try:
             length = int(raw_length)
+        except EverywhereError as exc:
+            self._json(
+                _everywhere_status(exc),
+                {"ok": False, "error": {"code": "sharing", "message": str(exc)}},
+            )
+            return
         except ValueError as exc:
             raise BodyError(400, "invalid Content-Length") from exc
         if length < 0:

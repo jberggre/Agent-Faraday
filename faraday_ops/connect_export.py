@@ -7,9 +7,8 @@ environment-variable *names* travel: every target references a variable by name
 
 Ownership: an entry is Faraday's only if its key starts with `faraday-`. Entries
 with any other key are never read as managed, never modified and never deleted.
-The prefix is used, not an in-entry marker key, because only the names were
-verified in `docs/superpowers/reports/2026-11-30-mcp-target-formats.md`; whether
-each tool tolerates an unknown key inside an entry was not measured.
+Add-on entries use `faraday-addon-` and are managed by `everywhere`, never by the
+plain export plan/apply/check.
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ from . import config as config_mod
 from .workbench.mcp import McpError, McpManager
 
 PREFIX = "faraday-"
+ADDON_PREFIX = "faraday-addon-"
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -176,7 +176,7 @@ class Target:
 
     def read_managed(self, existing: str) -> set[str]:
         section = _section(self, _parse(existing, self.name))
-        return {k for k in section if k.startswith(PREFIX)}
+        return {k for k in section if k.startswith(PREFIX) and not k.startswith(ADDON_PREFIX)}
 
     def render(self, existing: str, servers: list[ShareServer]) -> str:
         return _plan(self, existing, servers)[0]
@@ -266,7 +266,7 @@ def _plan(
             skipped.append({"id": s.id, "reason": "no command or url"})
         else:
             desired[PREFIX + s.id] = target.entry(s)
-    managed = {k for k in section if k.startswith(PREFIX)}
+    managed = {k for k in section if k.startswith(PREFIX) and not k.startswith(ADDON_PREFIX)}
     removed = sorted(managed - desired.keys())
     added = [k for k in desired if k not in section]
     new_section = {k: v for k, v in section.items() if k not in removed}
@@ -302,6 +302,26 @@ def _read(path: Path, label: str) -> tuple[str | None, int | None]:
         raise ExportError(f"{label}: cannot read {path}: {exc}") from exc
 
 
+def _put(path: Path, text: str, mode: int | None, expected_text: str | None) -> None:
+    """Write through a temp file, re-checking the target just before replacing."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, mode if mode is not None else 0o600)
+        existing, _m = _read(path, path.name)
+        if existing != expected_text:
+            raise ExportError(f"{path}: changed between reading and writing")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def apply(target: Target, path: Path, servers: list[ShareServer]) -> dict[str, Any]:
     path = Path(path)
     existing, mode = _read(path, target.name)
@@ -317,19 +337,7 @@ def apply(target: Target, path: Path, servers: list[ShareServer]) -> dict[str, A
         return result
     if existing is None and not text.strip():
         return result  # nothing to project; do not create an empty file
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.chmod(tmp, mode if mode is not None else 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    _put(path, text, mode, existing)
     result["state"] = "created" if existing is None else "updated"
     return result
 
@@ -354,3 +362,71 @@ def in_use(target: Target, path: Path) -> bool:
         return bool(existing) and bool(target.read_managed(existing))
     except ExportError:
         return True
+
+
+def change(
+    target: Target,
+    path: Path,
+    *,
+    put: dict[str, dict[str, Any]],
+    drop: dict[str, dict[str, Any]],
+    ours: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Change only named keys, refusing conflicts and mid-write edits."""
+    path = Path(path)
+    result: dict[str, Any] = {
+        "path": str(path), "state": "unchanged", "reason": "", "before": None,
+    }
+    try:
+        existing, mode = _read(path, target.name)
+    except (ExportError, OSError) as exc:
+        return {**result, "state": "refused", "reason": str(exc)}
+    result["before"] = existing
+    if existing is None and not path.parent.exists():
+        return {
+            **result,
+            "state": "refused",
+            "reason": f"{target.name}: folder of {path} does not exist",
+        }
+    try:
+        data = _parse(existing or "", target.name)
+        section = _section(target, data)
+    except ExportError as exc:
+        return {**result, "state": "refused", "reason": str(exc)}
+
+    expected = ours or {}
+    for key, entry in put.items():
+        current = section.get(key)
+        allowed = expected.get(key)
+        if current is not None and current != entry and (allowed is None or current != allowed):
+            return {
+                **result,
+                "state": "refused",
+                "reason": f"{target.name}: {key} exists with another value",
+            }
+    for key, entry in drop.items():
+        current = section.get(key)
+        if current is not None and current != entry:
+            return {
+                **result,
+                "state": "refused",
+                "reason": f"{target.name}: {key} changed; refusing to remove it",
+            }
+
+    new_section = {k: v for k, v in section.items() if k not in drop}
+    for key, entry in put.items():
+        new_section[key] = entry
+    if new_section == section:
+        return result
+    new_data = dict(data)
+    if new_section or target.key in data:
+        new_data[target.key] = new_section
+    text = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"
+    if existing is not None and text == existing:
+        return result
+    try:
+        _put(path, text, mode, existing)
+    except (ExportError, OSError) as exc:
+        return {**result, "state": "failed", "reason": str(exc)}
+    result["state"] = "created" if existing is None else "updated"
+    return result

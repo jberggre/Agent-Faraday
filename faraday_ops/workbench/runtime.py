@@ -163,6 +163,7 @@ class RunRequest:
         )
 
 
+_SERVICE_RULES = frozenset({"deny:systemctl", "deny:/etc/systemd/"})
 LOOP_WARN = 3  # consecutive failures of one tool before the model is told to stop
 LOOP_STOP = 8  # ...and before the run is ended with a report
 REPEAT_MIN_OUTCOME = 40  # a shorter result is too thin to call a repeat
@@ -170,6 +171,12 @@ MAX_QUESTIONS = 5  # questions one run may put to the owner
 MAX_STEERS = 20
 MAX_OWNER_TEXT = 4000
 _ALERT_REASONS = ("budget", "gpu", "thermal", "policy_refused")
+
+
+def _only_a_service(decision: Any, command: str) -> bool:
+    """Refused for naming a system service, and for nothing else on the line."""
+    parts = (session_mod.denied_reason(part) for part in session_mod._segments(command))
+    return decision.rule in _SERVICE_RULES and all(part is None or part.rule in _SERVICE_RULES for part in parts)
 
 
 def _final_mood(event: str, reason: str) -> str:
@@ -328,6 +335,7 @@ class _Control:
     runtime_s: float = 0.0
     usage: dict[str, int] = field(default_factory=lambda: {"prompt": 0, "completion": 0})
     plan_refusals: int = 0
+    service_refused: bool = False
     # What the run did and last said, kept so a failure can explain itself in plain words.
     activity: list[tuple[str, str, bool]] = field(default_factory=list)
     last_text: str = ""
@@ -2088,6 +2096,15 @@ class AgentRuntime:
                     False,
                     error=f"{decision.reason}. This run is read-only: do not retry, answer "
                     "from what you can read and say what would need a normal run.",
+                )
+            # Asking about a system service is an easy mistake with a good answer: refused, said, and
+            # the run goes on. Once; anything else that is refused, or a second time, ends it.
+            if not control.service_refused and _only_a_service(decision, preview.target):
+                control.service_refused = True
+                return ToolResult(
+                    False,
+                    error=f"{decision.reason}. It was not run. Do not retry it: answer without it, and give the "
+                    "owner any command they should run themselves.",
                 )
             self._finish(control, "failed", f"policy_refused: {decision.reason}")
             return None

@@ -140,6 +140,7 @@ def listing(
     found_skills: Any,
     plugins: Any,
     accounts: Any,
+    shared: Any = None,
 ) -> dict[str, Any]:
     """Join the five read-only sources into one sorted list."""
     problems: list[dict[str, str]] = []
@@ -176,6 +177,15 @@ def listing(
             _add(items, seen, source, row)
     order = {group: index for index, group in enumerate(GROUPS)}
     items.sort(key=lambda item: (order[item["group"]], item["name"].lower(), item["id"]))
+    if shared is not None:
+        shared_map, problem = _safe("sharing", shared, {})
+        if problem:
+            problems.append(problem)
+        if not isinstance(shared_map, dict):
+            shared_map = {}
+        for item in items:
+            names = shared_map.get(item["id"])
+            item["shared_with"] = list(names) if isinstance(names, (list, tuple)) else []
     return {
         "ok": True,
         "items": items,

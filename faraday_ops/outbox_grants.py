@@ -339,7 +339,7 @@ def _authorize_google(
                 raise GrantError("Google sign-in did not complete.")
             waiter.join(min(remaining, 0.1))
         callback = listener.result
-        if waiter.is_alive() or callback is None or listener.path != listener.expected_path:
+        if callback is None or listener.path != listener.expected_path:
             raise GrantError("Google sign-in did not complete.")
         if callback.get("error") or not hmac.compare_digest(callback.get("state", [""])[0], state):
             raise GrantError("Google authorization was not accepted.")
@@ -438,7 +438,7 @@ def _authorize_microsoft(
             if remaining <= 0 or browser_failed.is_set():
                 raise GrantError("Microsoft sign-in did not complete.")
             waiter.join(min(remaining, 0.1))
-        if waiter.is_alive() or callback.path != "/":
+        if not callback.query or callback.path != "/":
             raise GrantError("Microsoft sign-in did not complete.")
         code = callback.query.get("code", [""])[0]
         if callback.query.get("error") or not code or not hmac.compare_digest(
