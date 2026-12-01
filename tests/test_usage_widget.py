@@ -248,3 +248,18 @@ def test_a_limit_that_has_reset_by_now_spends_nobody(widget):
     provider = {**PAYLOAD["providers"][0], "windows": [{"label": "Hour", "percent": 100, "resets_at": "2026-12-01T10:03:00+00:00"}]}
     reply[0] = (200, json.dumps({**PAYLOAD, "providers": [provider]}).encode())
     assert usage_widget.spent(cfg(url), now=WHEN) == {}
+
+
+def test_the_helper_check_says_what_is_left_and_what_is_old(widget, monkeypatch, tmp_path):
+    from faraday_ops import offload
+
+    url, _seen, reply, _extra = widget
+    monkeypatch.setattr(offload, "providers", lambda _cfg: {})
+    found = offload.doctor({**cfg(url), "data_dir": str(tmp_path)})["allowance"]
+    assert "GitHub Copilot: 100% used (Premium requests)" in found[0]
+    assert any(line.startswith("Antigravity: 64.5% used (Week), an old reading") for line in found)
+    assert any("sign in again" in line for line in found)
+    usage_widget.reset()
+    reply[0] = (500, b"")
+    assert offload.doctor({**cfg(url), "data_dir": str(tmp_path)})["allowance"] == ["usage widget: the widget is not answering"]
+    assert offload.doctor({"data_dir": str(tmp_path)})["allowance"] == []

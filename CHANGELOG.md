@@ -13,6 +13,8 @@ All notable changes are listed here. The format follows
 - Word, Excel, PDF, notebook and SQLite files are read as text, and unresolved merge conflicts are pointed out.
 - A run's report names details on a page that nobody gave it, such as prices and phone numbers.
 - Connections can be shared with Hermes Agent.
+- Add-ons are set up one step at a time, with a folder picker, a real test and a plain reason when it fails.
+- Search in Claude's, Copilot's and Gemini's add-on directories, and add the parts of one that every tool understands.
 - Rules for certain files, Faraday's own and those written for Claude Code, Cursor and Copilot, in trusted folders.
 - `faraday review`, and *What happened* in the App: what a run did, from its own record.
 - A run you start goes first on the GPU; background runs wait for it and then go on.
@@ -46,6 +48,8 @@ All notable changes are listed here. The format follows
   you and ones Faraday can retry. The nightshift service does not write it automatically yet.
 
 ### Fixed
+- Opening the App without its link shows a page that says how to get one, instead of JSON.
+- The Logs page asked for a service that does not exist on computers without services.
 - The App showed a streamed answer without what the finished report added, such as a file that was claimed and not written.
 - The App's diff ran plain git in a project; it now goes through the same protections as every other git call.
 - A write tool call with no `path`, or one aimed at a directory, now says so and points at `fs_patch`, instead of failing with a raw `IsADirectoryError` that a local model repeated unchanged.

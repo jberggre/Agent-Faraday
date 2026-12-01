@@ -340,3 +340,32 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
 .fa-app-review-steps { list-style: none; padding-left: 0 !important; }
 .fa-app-review-steps span { display: inline-block; min-width: 4.5em; color: var(--fw-muted); }
 .fa-app-review-steps .is-bad { color: #e08080; }
+.fa-app-directories { margin-top: 28px; }
+.fa-app-directories h2 { margin: 18px 0 8px; font-size: 1rem; }
+.fa-app-directories h3 { margin: 0 0 4px; font-size: 0.875rem; overflow-wrap: anywhere; }
+.fa-app-directories p { margin: 4px 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.fa-app-directories-search { display: flex; gap: 8px; flex-wrap: wrap; }
+.fa-app-directories-search input { flex: 1 1 220px; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--fw-line); border-radius: 10px; background: transparent; color: inherit; }
+.fa-app-directories-list { display: grid; gap: 10px; }
+.fa-app-directories-card { padding: 12px; border: 1px solid var(--fw-line); border-radius: 10px; background: var(--fw-panel-strong); min-width: 0; }
+.fa-app-directories-from { color: var(--fw-muted); }
+.fa-app-directories-bad { color: #e08080; }
+.fa-app-directories-part { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; font-size: 0.8125rem; }
+.fa-app-directories-part span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Guided setup inside an add-on card */
+.fa-app-setup-panel { display: grid; gap: 10px; min-width: 0; max-width: 100%; }
+.fa-app-setup-body { display: grid; gap: 10px; min-width: 0; }
+.fa-app-setup-progress { margin: 0; font-size: 0.75rem; font-weight: 600; color: var(--fw-muted); }
+.fa-app-setup-title { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--fw-text); overflow-wrap: anywhere; }
+.fa-app-setup-title:focus-visible { outline: 2px solid var(--fw-accent); outline-offset: 2px; }
+.fa-app-setup-text, .fa-app-setup-hint { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--fw-muted); overflow-wrap: anywhere; }
+.fa-app-setup-status { margin: 0; font-size: 0.8125rem; color: var(--fw-text); overflow-wrap: anywhere; }
+.fa-app-setup-status[hidden] { display: none; }
+.fa-app-setup-link { justify-self: start; max-width: 100%; color: var(--fw-accent); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.fa-app-setup-panel .fa-app-addon-key-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.fa-app-setup-path { margin: 0; padding: 6px 8px; border: 1px solid var(--fw-line); border-radius: 8px; background: var(--fw-bg); color: var(--fw-text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; overflow-wrap: anywhere; word-break: break-word; }
+.fa-app-setup-folders { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.fa-app-setup-folder-btn { text-align: left; overflow-wrap: anywhere; word-break: break-word; }
+.fa-app-setup-folder-actions, .fa-app-setup-nav { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.fa-app-setup-test-words { margin: 0; font-size: 0.875rem; color: var(--fw-bad); overflow-wrap: anywhere; }

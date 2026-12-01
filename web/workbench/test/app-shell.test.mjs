@@ -262,13 +262,44 @@ test("the start card renders the setup checklist for none, some and all complete
   assert.equal((none.match(/fa-app-setup-step is-done/g) || []).length, 0);
   assert.equal((none.match(/fa-app-setup-hint/g) || []).length, 3);
 
-  const some = renderShell({ setup: { steps: [{ ...steps[0], done: true }, ...steps.slice(1)], needs: [] } });
+  const some = renderShell({
+    setup: { steps: [{ ...steps[0], label: "A project is added", done: true }, ...steps.slice(1)], needs: [] },
+  });
   assert.match(some, /fa-app-setup-step is-done/);
+  assert.match(some, /A project is added/);
   assert.equal((some.match(/fa-app-setup-hint/g) || []).length, 2);
 
-  const all = renderShell({ setup: { steps: steps.map((step) => ({ ...step, done: true })), needs: [] } });
+  const all = renderShell({
+    setup: {
+      steps: steps.map((step) => ({
+        ...step,
+        label: step.id === "project" ? "A project is added" : step.label,
+        done: true,
+      })),
+      needs: [],
+    },
+  });
   assert.equal((all.match(/fa-app-setup-step is-done/g) || []).length, 3);
+  assert.match(all, /A project is added/);
   assert.doesNotMatch(all, /fa-app-setup-hint/);
+});
+
+test("the header says No project selected when empty, Choose a project when added, and the project name when open", () => {
+  const empty = renderShell({ route: { tab: "build", project: "" }, projects: [] });
+  assert.match(empty, /<strong class="fa-app-project-title">No project selected<\/strong>/);
+
+  const added = renderShell({
+    route: { tab: "build", project: "" },
+    projects: [{ name: "Example", path: projectPath, exists: true }],
+  });
+  assert.match(added, /<strong class="fa-app-project-title">Choose a project<\/strong>/);
+  assert.doesNotMatch(added, /No project selected/);
+
+  const opened = renderShell({
+    route: { tab: "build", project: projectPath },
+    projects: [{ name: "Example", path: projectPath, exists: true }],
+  });
+  assert.match(opened, /<strong class="fa-app-project-title">Example<\/strong>/);
 });
 
 test("setup checklist text and hints are escaped", () => {

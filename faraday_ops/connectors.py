@@ -19,7 +19,8 @@ import stat
 import tempfile
 import threading
 import unicodedata
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,7 @@ class Connector:
     checked_version: str = ""
     can: tuple[str, ...] = ()
     leaves_computer: tuple[str, ...] = ()
+    setup: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -93,6 +95,7 @@ class Connector:
             "checked_version": self.checked_version,
             "can": list(self.can),
             "leaves_computer": list(self.leaves_computer),
+            "setup": {name: dict(spec) for name, spec in self.setup.items()},
         }
 
 
@@ -143,6 +146,58 @@ def _one_pinned_argument(mcp: dict[str, Any], version: str) -> bool:
     return found == 1
 
 
+def _read_setup(raw: Any) -> dict[str, dict[str, str]]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for env_name, spec in raw.items():
+        if (
+            isinstance(env_name, str)
+            and isinstance(spec, dict)
+            and all(isinstance(key, str) and isinstance(val, str) for key, val in spec.items())
+        ):
+            out[env_name] = {key: val.strip() for key, val in spec.items()}
+    return out
+
+
+def _setup_problems(
+    raw_setup: Any,
+    need_names: list[str],
+    bad: Callable[[str, str], None],
+) -> None:
+    if raw_setup is None:
+        if need_names:
+            bad("setup", f" is missing for {', '.join(need_names)}")
+        return
+    if not isinstance(raw_setup, dict):
+        bad("setup", " must be an object keyed by variable name")
+        return
+    needed = set(need_names)
+    for extra in raw_setup:
+        if not isinstance(extra, str) or extra not in needed:
+            bad("setup", f" names {extra!r}, which is not in needs")
+    for name in dict.fromkeys(need_names):
+        if name not in raw_setup:
+            bad("setup", f" is missing for {name}")
+            continue
+        spec = raw_setup[name]
+        if not isinstance(spec, dict) or not all(
+            isinstance(key, str) and isinstance(val, str) for key, val in spec.items()
+        ):
+            bad("setup", f" for {name} must be an object of strings")
+            continue
+        if _text(spec.get("kind")) not in {"key", "folder", "value"}:
+            bad("setup", f" kind for {name} must be key, folder or value")
+        try:
+            _checked_text(spec.get("title"), f"{name} title", 80, required=True)
+            _checked_text(spec.get("text"), f"{name} text", 300, required=True)
+        except ConnectorError as exc:
+            bad("setup", f" {exc}")
+        link = spec.get("link", "")
+        if _text(link) and not _https_source(link):
+            bad("setup", f" link for {name} must be empty or an https address")
+
+
 def _entry_problems(item: dict[str, Any]) -> list[str]:
     cid = _text(item.get("id"))
     prefix = f"{cid or '?'}: "
@@ -157,9 +212,9 @@ def _entry_problems(item: dict[str, Any]) -> list[str]:
         bad("kind", " must be builtin, mcp or skill")
     if _text(item.get("group")) not in GROUPS:
         bad("group", " must be one of " + ", ".join(GROUPS))
-    for field in ("can", "leaves_computer"):
-        if not _plain_list(item.get(field)):
-            bad(field, " must be a non-empty list of plain sentences")
+    for listed in ("can", "leaves_computer"):
+        if not _plain_list(item.get(listed)):
+            bad(listed, " must be a non-empty list of plain sentences")
     if _text(item.get("kind")) != "mcp":
         return said
 
@@ -200,14 +255,16 @@ def _entry_problems(item: dict[str, Any]) -> list[str]:
         bad("version", " must be a pinned x.y.z version")
 
     needs = item.get("needs") or []
+    need_names: list[str] = []
     if not isinstance(needs, (list, tuple)):
         bad("needs", " must be a list of environment names")
     else:
         for name in needs:
             try:
-                validate_env_name(name)
+                need_names.append(validate_env_name(name))
             except ConnectorError:
                 bad("needs", f" has an unsafe name: {_text(name)}")
+    _setup_problems(item.get("setup"), need_names, bad)
     return said
 
 
@@ -268,6 +325,7 @@ def _read_shipped(target: Path) -> list[Connector]:
                 checked_version=_text(item.get("checked_version")),
                 can=tuple(str(text) for text in item.get("can") or []),
                 leaves_computer=tuple(str(text) for text in item.get("leaves_computer") or []),
+                setup=_read_setup(item.get("setup")),
             )
         )
     return out

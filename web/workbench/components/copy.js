@@ -1,5 +1,6 @@
 import { escapeAttr, escapeHtml } from "../ui.js";
 
+const SLOW = { timeoutMs: 150000 }; // git may have a large project to look through
 const s = (count) => (count === 1 ? "" : "s");
 
 export function renderDiffLines(text) {
@@ -61,7 +62,7 @@ const at = (runId) => `/workbench/runs/${encodeURIComponent(runId)}/copy`;
 /** Each step returns the panel's next state and never throws. */
 export async function openCopy({ api, runId, message = "", describe = String }) {
   try {
-    const found = await api.get(at(runId));
+    const found = await api.get(at(runId), {}, SLOW);
     return {
       runId, loaded: true, message, files: Array.isArray(found.files) ? found.files.map(String) : [],
       diff: String(found.diff || ""), digest: String(found.digest || ""),
@@ -73,7 +74,7 @@ export async function openCopy({ api, runId, message = "", describe = String }) 
 
 export async function bringCopy({ api, copy, describe = String }) {
   try {
-    const done = await api.post(`${at(copy.runId)}/bring`, { digest: copy.digest });
+    const done = await api.post(`${at(copy.runId)}/bring`, { digest: copy.digest }, SLOW);
     const count = Array.isArray(done.files) ? done.files.length : 0;
     return await openCopy({ api, runId: copy.runId, message: `Brought ${count} file${s(count)} into your project. Nothing was committed.`, describe });
   } catch (error) {
@@ -90,7 +91,7 @@ export async function bringCopy({ api, copy, describe = String }) {
 export async function dropCopy({ api, copy, confirm, describe = String }) {
   if (!confirm?.("Remove this conversation's own copy? Its work stays on its branch in git.")) return copy;
   try {
-    const done = await api.post(`${at(copy.runId)}/drop`, {});
+    const done = await api.post(`${at(copy.runId)}/drop`, {}, SLOW);
     return { runId: copy.runId, loaded: false, files: [], message: `Removed. The branch ${String(done.branch || "")} is kept.` };
   } catch (error) {
     return { ...copy, message: `It was not removed: ${describe(error)}` };

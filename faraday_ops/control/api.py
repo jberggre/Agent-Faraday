@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
+import os
 import sqlite3
 from datetime import UTC, datetime
 import time
@@ -267,6 +269,163 @@ def addons_unshare(body: dict[str, Any]) -> dict[str, Any]:
     raw_tools = body.get("tools")
     tools = _check_addon_tools(raw_tools) if raw_tools is not None else None
     return everywhere_mod.unshare(body.get("id"), tools)
+
+
+def _connector_id(raw_id: Any) -> str:
+    if not isinstance(raw_id, str):
+        return ""
+    text = raw_id.strip()
+    if not text:
+        return ""
+    if ":" in text:
+        kind, ident = text.split(":", 1)
+        if kind != "connector":
+            return ""
+        text = ident.strip()
+    if not text or "/" in text or "\\" in text or any(ch.isspace() for ch in text):
+        return ""
+    return text.lower()
+
+
+def addons_folders(path: str = "") -> dict[str, Any]:
+    from .. import folders as folders_mod
+
+    return {"ok": True, **folders_mod.listing(path)}
+
+
+def addons_setup(item_id: str) -> dict[str, Any] | None:
+    from .. import connectors as connectors_mod
+    from .. import setup_steps
+
+    if not isinstance(item_id, str) or not item_id.startswith("connector:"):
+        return None
+    cid = _connector_id(item_id)
+    connector = connectors_mod.get(cid) if cid else None
+    if connector is None or connector.kind != "mcp":
+        return None
+    return {
+        "ok": True,
+        "id": f"connector:{connector.id}",
+        "name": connector.name,
+        "steps": setup_steps.steps(connector),
+    }
+
+
+def addons_setup_folder(body: dict[str, Any], workbench: Any) -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+    from .. import folders as folders_mod
+    from .. import setup_steps
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    raw_id = body.get("id")
+    cid = _connector_id(raw_id)
+    connector = connectors_mod.get(cid) if cid else None
+    if connector is None or connector.kind != "mcp":
+        raise ValueError(f"unknown add-on {raw_id!r}")
+    raw_env = body.get("env")
+    if not isinstance(raw_env, str) or not raw_env.strip():
+        raise ValueError("env is required")
+    env = raw_env.strip()
+    if env not in connector.needs:
+        raise ValueError(f"{env} is not needed by {connector.name}")
+    step = next((row for row in setup_steps.steps(connector) if row["env"] == env), None)
+    if step is None or step["kind"] != "folder":
+        raise ValueError(f"{env} is not a folder setting")
+    raw_path = body.get("path")
+    if not isinstance(raw_path, str):
+        raise folders_mod.FolderError("Folder path must be text.")
+    chosen = folders_mod.choose(raw_path)
+    workbench.save_connector_secret(env, chosen)
+    return {"ok": True, "path": chosen}
+
+
+def addons_setup_test(body: dict[str, Any], manager: Any) -> dict[str, Any]:
+    from .. import connectors as connectors_mod
+    from .. import setup_steps
+
+    if not isinstance(body, dict):
+        raise ValueError("send a JSON object")
+    raw_id = body.get("id")
+    cid = _connector_id(raw_id)
+    try:
+        if not cid:
+            raise connectors_mod.ConnectorError(f"unknown connector {raw_id!r}")
+        connector = connectors_mod.get(cid)
+        if connector is not None and connector.kind != "mcp":
+            raise connectors_mod.ConnectorError(f"unknown connector {raw_id!r}")
+        for row in setup_steps.steps(connector) if connector is not None else []:
+            held = os.environ.get(row["env"], "").strip() if row["kind"] == "folder" else ""
+            if held and not Path(held).is_dir():
+                raise connectors_mod.ConnectorError(f"the folder for {row['env']} does not exist any more")
+        if not connectors_mod.is_installed(cid):
+            installed = connectors_mod.install(cid)
+            if not installed.get("ok"):
+                raise connectors_mod.ConnectorError(
+                    str(installed.get("reason") or "could not install add-on")
+                )
+        result = connectors_mod.enable(cid, manager)
+        return {"ok": True, "tools": list(result.get("tools") or [])}
+    except (connectors_mod.ConnectorError, ValueError) as exc:
+        if cid:
+            with contextlib.suppress(Exception):
+                connectors_mod.disable(cid)
+        reason = str(exc)
+        asked = connectors_mod.get(cid) if cid else None
+        kinds = {row["kind"] for row in setup_steps.steps(asked)} if asked is not None else {"key", "folder"}
+        return {
+            "ok": False,
+            "words": setup_steps.words(reason, key=bool(kinds & {"key", "value"}), folder="folder" in kinds),
+            "detail": reason[:500],
+        }
+
+
+def directories_search(words: str) -> dict[str, Any]:
+    from .. import directories as directories_mod
+
+    return {"ok": True, **directories_mod.status(), "results": directories_mod.search(words)}
+
+
+def directories_refresh() -> dict[str, Any]:
+    from .. import directories as directories_mod
+
+    return {"ok": True, **directories_mod.refresh()}
+
+
+def tool_addons_payload() -> dict[str, Any]:
+    from .. import tool_addons as tool_addons_mod
+
+    return {"ok": True, "tools": tool_addons_mod.installed()}
+
+
+def _directory_entry(body: Any) -> dict[str, Any]:
+    """The add-on a request names: where it comes from is read here, never taken from the request."""
+    from .. import directories as directories_mod
+    from .. import parts as parts_mod
+
+    key = body.get("key") if isinstance(body, dict) else None
+    entry = directories_mod.read().get(key) if isinstance(key, str) else None
+    if entry is None:
+        raise parts_mod.PartsError("that add-on is not in the directories Faraday has read")
+    return entry
+
+
+def directory_fetch(body: Any) -> dict[str, Any]:
+    from .. import parts as parts_mod
+
+    entry = _directory_entry(body)
+    if body.get("commit") != entry["commit"]:
+        raise parts_mod.PartsError("the directories were read again since it was shown; look at it again")
+    return {"ok": True, "entry": entry, **parts_mod.parts(parts_mod.fetch(entry))}
+
+
+def directory_install(body: Any) -> dict[str, Any]:
+    from .. import parts as parts_mod
+
+    entry = _directory_entry(body)
+    if body.get("commit") != entry["commit"]:
+        raise parts_mod.PartsError("the directories were read again since it was shown; look at it again")
+    return parts_mod.install(entry, {"connections": body.get("connections"), "skills": body.get("skills")})
 
 
 def addons_payload(workbench: Any) -> dict[str, Any]:

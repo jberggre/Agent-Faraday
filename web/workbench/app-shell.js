@@ -241,6 +241,7 @@ function renderDashboard(data, section, quotas, status) {
 function renderAddons(marketState) {
   return `<section class="fa-app-addons-page" aria-label="Add-ons">
     <div id="fa-app-addons"></div>
+    <div id="fa-app-directories"></div>
     <details class="fa-app-addons-advanced">
       <summary>Advanced</summary>
       <div class="fa-app-addons-advanced-body">
@@ -302,7 +303,9 @@ export function renderShell({
   const selectedTurns = Array.isArray(turns) ? turns : [];
   const selectedProjectName = projectPath
     ? escapeHtml(projectName || projectPath)
-    : "No project selected";
+    : projects.length
+      ? "Choose a project"
+      : "No project selected";
   const projectRows = projects.length
     ? projects.map((item) => {
         const path = String(item?.path ?? "");

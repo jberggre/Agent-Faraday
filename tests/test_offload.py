@@ -59,10 +59,10 @@ def test_shipped_config_runs_opencode_headless_and_freebuff_on_a_pty():
     assert opencode.handoff == "brief"
     argv = offload.plan(cfg, "opencode", "fix the failing test")
     assert argv[:2] == ["opencode", "run"]
-    assert "Read the file" in argv[2]
-    assert "fix the failing test" not in argv[2], "the task belongs in the brief, not argv"
+    assert "Read the file" in argv[-1]
+    assert "fix the failing test" not in " ".join(argv), "the task belongs in the brief, not argv"
     briefed = offload.plan(cfg, "opencode", "fix it", brief="/tmp/run/brief.md")
-    assert "/tmp/run/brief.md" in briefed[2]
+    assert "/tmp/run/brief.md" in briefed[-1]
     freebuff = offload.providers(cfg)["freebuff"]
     assert freebuff.mode == "tty"
     assert freebuff.done_marker

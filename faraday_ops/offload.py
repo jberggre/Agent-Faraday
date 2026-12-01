@@ -71,6 +71,7 @@ from uuid import uuid4
 
 from . import active_agents
 from . import config as config_mod
+from . import helper_state
 from . import quota_pools
 from . import usage_widget as usage_widget_mod
 from . import watchlog
@@ -180,6 +181,14 @@ class OffloadError(RuntimeError):
     """The provider is unknown, interactive, misconfigured, or the cwd is out of bounds."""
 
 
+def _compiles(pattern: Any) -> bool:
+    try:
+        re.compile(str(pattern))
+    except re.error as exc:
+        raise OffloadError(f"give_up_on pattern {pattern!r} is not valid: {exc}") from exc
+    return bool(str(pattern))
+
+
 @dataclass(frozen=True)
 class Provider:
     """One configured CLI agent."""
@@ -242,6 +251,9 @@ class Provider:
     exit_keys: str = "\x03"
     login_hint: str = ""
     tier: str = ""
+    # Patterns in its stderr that mean it will never answer: some CLIs print that the account is
+    # empty and then wait for it to refill (measured 2026-12-01: OpenCode, until our own timeout).
+    give_up_on: tuple[str, ...] = ()
     json_stdout: str = ""
     usage_file_flag: str = ""
     zero_retention: bool = False
@@ -370,6 +382,7 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             notes=str(spec.get("notes") or ""),
             startup_s=float(spec.get("startup_s", 3.0)),
             idle_s=float(spec.get("idle_s", 90.0)),
+            give_up_on=tuple(str(item) for item in spec.get("give_up_on") or () if _compiles(item)),
             done_marker=str(spec.get("done_marker", DEFAULT_DONE_MARKER)),
             submit_suffix=str(spec.get("submit_suffix", "\r")),
             exit_keys=str(spec.get("exit_keys", "\x03")),
@@ -794,6 +807,28 @@ def _cooldown_remaining(entry: dict[str, Any], now: datetime) -> float:
     return max(0.0, (until - now).total_seconds())
 
 
+def _siblings(cfg: dict[str, Any], name: str) -> list[str]:
+    """The other helpers that spend the same account, from `offload.pools`."""
+    try:
+        pools = quota_pools.configured_pools(cfg).values()
+    except (AttributeError, TypeError, ValueError):
+        return []
+    found = {other for spec in pools if name in spec["providers"] for other in spec["providers"]}
+    return sorted(found - {name})
+
+
+def _rest_siblings(
+    cfg: dict[str, Any], node: dict[str, Any], name: str, moment: datetime, wait: float
+) -> None:
+    """An empty account is empty for every helper on it: none is tried until it may be back."""
+    for sibling in _siblings(cfg, name):
+        other = node.setdefault(sibling, {})
+        if _cooldown_remaining(other, moment) < wait:
+            until = moment + timedelta(seconds=wait)
+            other["cooldown_until"] = until.isoformat()
+        other["out_of_quota"] = True
+
+
 def record_outcome(
     cfg: dict[str, Any],
     result: dict[str, Any],
@@ -834,19 +869,35 @@ def record_outcome(
         entry["last_ok"] = moment.isoformat()
         entry.pop("cooldown_until", None)
         entry.pop("needs_login", None)
+        entry.pop("out_of_quota", None)
+        for sibling in _siblings(cfg, name):
+            other = providers_node.get(sibling)
+            if isinstance(other, dict) and other.get("out_of_quota"):
+                other.pop("cooldown_until", None)  # the account they share answered, so it is not empty
+                other.pop("out_of_quota", None)
         entry.pop("needs_login_at", None)
     else:
         entry["failures"] = int(entry.get("failures") or 0) + 1
         if str(result.get("reason") or "").startswith("needs sign-in: "):
             entry["needs_login"] = True
             entry["needs_login_at"] = moment.isoformat()
-        if looks_rate_limited(result):
+        said = helper_state.out_of_quota_line(result)
+        empty = said is not None
+        if empty or looks_rate_limited(result):
             text = "\n".join(
                 str(result.get(key) or "") for key in ("stderr", "stdout")
             )
-            wait = quota_retry_after_s(text) or settings["cooldown_s"]
+            hinted = quota_retry_after_s(text)
+            # "Monthly quota" inside a reply is not the account speaking: only its last error line is.
+            trusted = hinted is not None and hinted <= helper_state.HINT_MAX_S
+            wait = hinted if trusted else settings["cooldown_s"]
+            if said is not None:
+                wait = helper_state.rest_s(said)
             entry["cooldown_until"] = (moment + timedelta(seconds=wait)).isoformat()
+            entry["out_of_quota"] = empty
             entry["quota"] = int(entry.get("quota") or 0) + 1
+            if empty:
+                _rest_siblings(cfg, providers_node, name, moment, wait)
     save_state(cfg, state, log_dir)
     return entry
 
@@ -882,6 +933,7 @@ def provider_health(
             "failures": int(entry.get("failures") or 0),
             "latency_ms": entry.get("latency_ms"),
             "quota": int(entry.get("quota") or 0),
+            "out_of_quota": bool(entry.get("out_of_quota")),
             "needs_login": bool(entry.get("needs_login")) and not _login_lapsed(entry, moment),
         }
     return health
@@ -927,7 +979,7 @@ def apply_policy(
             )
         elif entry.get("cooldown_s", 0) > 0:
             cooled.append(name)
-            reasons[name] = f"cooldown {entry['cooldown_s']}s after a rate limit"
+            reasons[name] = helper_state.rest_words(entry, now)
         elif entry.get("failures", 0) >= settings["demote_after_failures"]:
             demoted.append(name)
             reasons[name] = f"{entry['failures']} consecutive failures"
@@ -1011,6 +1063,23 @@ def _probe(provider: Provider) -> str | None:
     return first[0][:80] if first else None
 
 
+def _allowance(cfg: dict[str, Any]) -> list[str]:
+    """What the owner's usage widget says, one plain line each; empty when it is off or not answering."""
+    try:
+        said = usage_widget_mod.read(cfg)
+    except Exception:  # noqa: BLE001 - the owner's widget never decides whether anything can be asked
+        return []
+    if not said["ok"]:
+        return [] if said["reason"] == "off" else [f"usage widget: {said['reason']}"]
+    lines = []
+    for row in said["rows"]:
+        used = row["problem"] or ("no limit" if row["unlimited"] else "not known")
+        if not row["problem"] and row["used_percent"] is not None:
+            used = f"{row['used_percent']:g}% used ({row['window']})"
+        lines.append(f"{row['name']}: {used}{'' if row['fresh'] and not row['old'] else ', an old reading'}")
+    return lines
+
+
 def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
     """What is installed, what is scriptable, and how much has been spent today."""
     try:
@@ -1029,6 +1098,7 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
         "health": provider_health(cfg),
         "providers": [],
         "usage": usage(cfg),
+        "allowance": _allowance(cfg),
     }
     for provider in providers(cfg).values():
         binary = shutil.which(provider.binary)
@@ -1058,6 +1128,8 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
                 f"needs sign-in ({provider.name}); sign in, then run a task to clear this"
             )
             usable = False
+        elif usable and (resting := helper_state.rest_words(report["health"].get(provider.name, {}))):
+            reason = resting
         report["providers"].append(
             {
                 "name": provider.name,
@@ -1805,6 +1877,12 @@ def _complete_batch(
             if gone
             else f"{provider.name} exited {exit_code}"
         )
+        empty = helper_state.out_of_quota_line(
+            {"exit_code": exit_code, "stderr": stderr, "stdout": stdout}
+        )
+        if empty:
+            reason = f"{provider.name} is out of quota: {empty}"
+            result["out_of_quota"] = True
     elif not out.strip():
         ok = False
         reason = f"{provider.name} exited 0 but printed nothing"
@@ -1864,13 +1942,32 @@ def _pump_fd(
                 on_text(tail)
 
 
+def _giving_up(
+    patterns: Sequence[str], hopeless: threading.Event, pass_on: Callable[[str], None] | None
+) -> Callable[[str], None]:
+    """Watch stderr, line by line, for the words that mean waiting is pointless."""
+    wanted = [re.compile(pattern) for pattern in patterns]
+    held = [""]
+
+    def seen(text: str) -> None:
+        lines = (held[0] + text).split("\n")
+        held[0] = lines.pop()[-8_000:]
+        if any(pattern.search(line) for line in lines for pattern in wanted):
+            hopeless.set()
+        if pass_on is not None:
+            with contextlib.suppress(Exception):
+                pass_on(text)
+
+    return seen
+
+
 def _run_batch_streaming(
     provider: Provider,
     argv: list[str],
     workdir: Path,
     child_env: dict[str, str],
     limit: float,
-    on_delta: Callable[[str], None],
+    on_delta: Callable[[str], None] | None,
     cancel: threading.Event | None = None,
     brief_body: str = "",
     on_stderr: Callable[[str], None] | None = None,
@@ -1907,6 +2004,9 @@ def _run_batch_streaming(
     assert process.stdout is not None and process.stderr is not None
     stdout_raw: list[bytes] = []
     stderr_raw: list[bytes] = []
+    hopeless = threading.Event()
+    if provider.give_up_on:
+        on_stderr = _giving_up(provider.give_up_on, hopeless, on_stderr)
     readers = [
         threading.Thread(
             target=_pump_fd,
@@ -1927,18 +2027,25 @@ def _run_batch_streaming(
     timed_out = False
     cancelled = False
     deadline = started + limit
-    while True:
-        if cancel is not None and cancel.is_set():
-            cancelled = True
-            _kill(process)
-            break
-        if process.poll() is not None:
-            break
-        if time.perf_counter() >= deadline:
-            timed_out = True
-            _kill(process)
-            break
-        time.sleep(0.05)
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                cancelled = True
+                _kill(process)
+                break
+            if process.poll() is not None:
+                break
+            if hopeless.is_set():
+                _kill(process)
+                break
+            if time.perf_counter() >= deadline:
+                timed_out = True
+                _kill(process)
+                break
+            time.sleep(0.05)
+    except BaseException:  # we are being stopped: a helper must not go on writing with nobody to report it
+        _kill(process)
+        raise
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=5)
     for reader in readers:
@@ -2024,7 +2131,7 @@ def run(
         return refused
     local = None if dry_run or not enabled(cfg) else _local_provider(cfg, name)
     if local is None:
-        return _run_one_retrying(cfg, name, prompt, **kwargs)
+        return _run_watching_files(cfg, name, prompt, kwargs, barred)
     from . import gpu as gpu_mod
 
     limit = max(1.0, float(timeout_s or local.timeout_s))
@@ -2036,6 +2143,24 @@ def run(
         refused["reason"] = f"gpu lease: {exc}"
         refused["blocked"] = True
         return refused
+
+
+def _run_watching_files(
+    cfg: dict[str, Any], name: str, prompt: str, kwargs: dict[str, Any], provider: Any
+) -> dict[str, Any]:
+    """A run that, when a helper that may write fails, names the files it left changed."""
+    before = None
+    if provider is not None and not provider.read_only and not kwargs.get("dry_run") and enabled(cfg):
+        with contextlib.suppress(OffloadError):
+            before = helper_state.Tree(resolve_cwd(cfg, kwargs.get("cwd")))
+    result = _run_one_retrying(cfg, name, prompt, **kwargs)
+    if before is not None and result.get("ran") and not result.get("ok"):
+        left = before.changed()
+        if left is not None:
+            result["left_changed"] = left
+            if left:
+                result["reason"] = f"{result.get('reason') or 'failed'}. {helper_state.left_words(left)}"
+    return result
 
 
 def _is_transient(result: dict[str, Any]) -> bool:
@@ -2392,7 +2517,9 @@ def _run_one(
                 _discard_brief(cfg, brief_path)
                 return result
 
-            if provider.mode == "batch" and (on_delta is not None or watcher is not None):
+            if provider.mode == "batch" and (
+                on_delta is not None or watcher is not None or provider.give_up_on
+            ):
                 watch_stdout = _watch_sink(watcher)
 
                 def deliver_stdout(text: str) -> None:
@@ -2447,35 +2574,39 @@ def _run_one(
 
             timed_out = False
             cancelled = False
-            if cancel is None:
-                try:
-                    stdout, stderr = process.communicate(timeout=limit)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
-                    _kill(process)
-                    stdout, stderr = process.communicate()
-            else:
-                # Polled, not blocked: a read-only loser must be stoppable the moment a
-                # peer answers. The provider cannot have written anything, so the kill
-                # cannot leave a half-applied edit behind.
-                deadline = started + limit
-                while True:
-                    if cancel.is_set():
-                        cancelled = True
-                        _kill(process)
-                        stdout, stderr = process.communicate()
-                        break
-                    remaining = deadline - time.perf_counter()
-                    if remaining <= 0:
+            try:
+                if cancel is None:
+                    try:
+                        stdout, stderr = process.communicate(timeout=limit)
+                    except subprocess.TimeoutExpired:
                         timed_out = True
                         _kill(process)
                         stdout, stderr = process.communicate()
-                        break
-                    try:
-                        stdout, stderr = process.communicate(timeout=min(0.25, remaining))
-                        break
-                    except subprocess.TimeoutExpired:
-                        continue
+                else:
+                    # Polled, not blocked: a read-only loser must be stoppable the moment a
+                    # peer answers. The provider cannot have written anything, so the kill
+                    # cannot leave a half-applied edit behind.
+                    deadline = started + limit
+                    while True:
+                        if cancel.is_set():
+                            cancelled = True
+                            _kill(process)
+                            stdout, stderr = process.communicate()
+                            break
+                        remaining = deadline - time.perf_counter()
+                        if remaining <= 0:
+                            timed_out = True
+                            _kill(process)
+                            stdout, stderr = process.communicate()
+                            break
+                        try:
+                            stdout, stderr = process.communicate(timeout=min(0.25, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+            except BaseException:  # we are being stopped: a helper must not go on writing with nobody to report it
+                _kill(process)
+                raise
             duration_ms = int((time.perf_counter() - started) * 1000)
             result = _complete_batch(
                 result,

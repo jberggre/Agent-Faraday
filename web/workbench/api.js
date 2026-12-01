@@ -91,7 +91,13 @@ export class WorkbenchApi {
         }
       }
       if (!response.ok || payload?.ok === false) {
-        throw new ApiError(errorMessage(payload, response.status), response.status, payload?.error?.code || payload?.code || "");
+        const refused = new ApiError(errorMessage(payload, response.status), response.status, payload?.error?.code || payload?.code || "");
+        // A plain sentence for the person, with the technical reason beside it, where the server gave both.
+        if (typeof payload?.words === "string" && payload.words) {
+          refused.words = payload.words;
+          refused.detail = typeof payload.detail === "string" ? payload.detail : "";
+        }
+        throw refused;
       }
       return payload;
     } catch (error) {

@@ -79,7 +79,9 @@ def test_project_and_build_steps_use_stored_rows(service, monkeypatch) -> None:
     folder.mkdir()
 
     workbench.add_project({"path": str(folder)})
-    assert workbench.setup()["steps"][1]["done"] is True
+    project_step = workbench.setup()["steps"][1]
+    assert project_step["done"] is True
+    assert project_step["label"] == "A project is added"
     assert workbench.setup()["steps"][3]["done"] is False
 
     store.create_run("first-run", workspace=str(folder), prompt="Build a page")

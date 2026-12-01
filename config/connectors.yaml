@@ -109,6 +109,12 @@ connectors:
     checked_at: ""
     checked_version: ""
     needs: [NOTION_TOKEN]
+    setup:
+      NOTION_TOKEN:
+        kind: key
+        title: "Your Notion key"
+        text: "In Notion, make an internal integration, copy its secret, and share the pages you want with it."
+        link: "https://www.notion.so/profile/integrations"
     can: ["Read the pages you share with it in Notion", "Create and change them"]
     leaves_computer: ["What you ask it to read or write, to Notion"]
     mcp:
@@ -126,6 +132,11 @@ connectors:
     checked_at: ""
     checked_version: ""
     needs: [CONNECTOR_ROOT]
+    setup:
+      CONNECTOR_ROOT:
+        kind: folder
+        title: "The folder it may use"
+        text: "It can read and change everything inside this folder and nothing outside it."
     can: ["Read, write and move files inside the folder you allow"]
     leaves_computer: ["Nothing by itself; an online model sees what it is shown"]
     mcp:

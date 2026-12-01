@@ -22,6 +22,7 @@ from typing import Any
 from . import budget as budget_mod
 from . import daemon as daemon_mod
 from . import desktop as desktop_mod
+from . import helper_state
 from . import offload as offload_mod
 from . import sprint as sprint_mod
 
@@ -341,6 +342,7 @@ def _providers(
             state = "missing-env"
         elif cooldown > 0:
             state = "cooldown"
+            reason = helper_state.rest_words(entry, now)
         elif name in disabled:
             state = "disabled"
         rows.append(

@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import helper_state
 from . import offload as offload_mod
 from . import paths
 from . import router as router_mod
@@ -101,7 +102,7 @@ def probe_all(cfg: dict[str, Any], *, now: datetime | None = None) -> list[dict[
         elif missing:
             state, reason = "missing-env", ", ".join(missing) + " not set"
         elif cooldown > 0:
-            state, reason = "cooldown", f"provider asked for {cooldown}s"
+            state, reason = "cooldown", helper_state.rest_words(entry, moment)
         else:
             state, reason = "ready", ""
         rows.append(

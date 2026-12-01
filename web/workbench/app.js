@@ -20,12 +20,14 @@ import { renderChat } from "./views/chat.js";
 import { renderRuns } from "./views/runs.js";
 import { renderCustomize } from "./views/customize.js";
 import {
+  ensureLogsSelection,
   logUnitNames,
   renderDaemons,
   renderLogs,
   renderNetwork,
   renderNotConnected,
   renderWebsite,
+  syncLogsSelection,
 } from "./views/system.js";
 import { renderAutomations } from "./views/automations.js";
 import { renderAgents } from "./views/agents.js";
@@ -77,7 +79,7 @@ const state = {
   logs: null,
   logsError: "",
   logsLoading: false,
-  logsUnit: "site",
+  logsUnit: "",
   logsRequest: 0,
   automations: null,
   automationsError: "",
@@ -411,7 +413,9 @@ function viewHtml() {
       loading: state.logsLoading,
       error: state.logsError,
       unit: state.logsUnit,
-      units: logUnitNames(state.snapshot, state.logsUnit),
+      units: logUnitNames(state.snapshot),
+      snapshotLoading: state.snapshotLoading && !state.snapshot,
+      snapshotError: !state.snapshot ? state.snapshotError : "",
     });
   }
   if (state.route.name === "agents") {
@@ -527,18 +531,32 @@ async function loadSnapshot(force = false) {
   render();
   try {
     state.snapshot = await state.api.get("/snapshot");
+    syncLogsSelection(state);
   } catch (error) {
     state.snapshotError = error?.message || String(error || "The host snapshot could not be read.");
   } finally {
     state.snapshotLoading = false;
-    render();
+    if (state.route.name === "logs" && state.snapshot && !state.logsLoading) {
+      ensureLogs(force);
+    } else {
+      render();
+    }
   }
 }
 
 async function loadLogs(unit = state.logsUnit, force = false) {
-  const selected = String(unit || "site");
+  const selected = String(unit || "").trim();
   state.logsUnit = selected;
+  if (!selected) {
+    state.logs = null;
+    state.logsError = "";
+    state.logsLoading = false;
+    render();
+    return;
+  }
   if (!force && state.logs?.requested_unit === selected && !state.logsError) {
+    state.logsRequest += 1;
+    state.logsLoading = false;
     render();
     return;
   }
@@ -1704,12 +1722,7 @@ function ensureSnapshot(force = false) {
 }
 
 function ensureLogs(force = false) {
-  if (state.logsLoading) return;
-  if (!force && state.logs?.requested_unit === state.logsUnit && !state.logsError) {
-    render();
-    return;
-  }
-  loadLogs(state.logsUnit, force);
+  ensureLogsSelection(state, { load: loadLogs, render, force });
 }
 
 function refreshView() {
@@ -1741,7 +1754,6 @@ function refreshView() {
   }
   if (SYSTEM_SECTIONS.has(state.route.name)) {
     loadSnapshot(true);
-    if (state.route.name === "logs") loadLogs(state.logsUnit, true);
     if (state.route.name === "automations") loadAutomations(true);
     if (state.route.name === "website" && state.route.sub === "knowledge") loadKnowledge(true);
     return;
@@ -2504,7 +2516,8 @@ function onClick(event) {
   }
   if (action === "load-logs") {
     const select = state.root?.querySelector("#fw-log-unit");
-    loadLogs(select?.value || state.logsUnit, true);
+    const unit = select?.value || state.logsUnit;
+    if (unit) loadLogs(unit, true);
   }
 }
 
@@ -2606,7 +2619,7 @@ function onChange(event) {
   if (event.target.id === "fw-perms") state.perms = event.target.value;
   if (event.target.id === "fw-mcp-tool") state.mcpTool = event.target.value;
   if (event.target.id === "fw-log-unit") {
-    loadLogs(event.target.value);
+    if (event.target.value) loadLogs(event.target.value);
     return;
   }
   if (event.target.id === "fw-reduced-motion") settingsPatch({ reduced_motion: event.target.checked });

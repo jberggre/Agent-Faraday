@@ -822,7 +822,7 @@ def test_driver_never_answers_a_screen_approval(tmp_path):
         def approve(self, *_args, **_kwargs):
             self.answered = True
 
-        def cancel(self, _run_id):
+        def cancel(self, _run_id, reason=""):
             self.status = "cancelled"
 
     fake = FakeRuntime()

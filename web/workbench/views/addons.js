@@ -1,9 +1,10 @@
 /** Add-ons page in the App: curated connectors, skills, plugins and accounts in plain words. Built with text nodes only. */
 
+import { SetupPanel } from "./setup.js";
+
 const FRESH_MS = 15_000;
 const ENABLE_TIMEOUT_MS = 270_000;
 const REMOTE = "It is a service on the internet. Every use still asks you.";
-const FOLDER = /_(ROOT|DIR|FOLDER|PATH)$/;
 const OUTSIDE = "Its program runs on this computer, outside the sandbox. Every use still asks you.";
 
 export const GROUP_LABELS = {
@@ -38,6 +39,15 @@ function whereFromText(item) {
   }
 }
 
+function connectorFailure(reply, fallback) {
+  const err = new Error(reply.detail || reply.reason || reply.words || fallback);
+  if (reply.words) {
+    err.words = String(reply.words);
+    err.detail = String(reply.detail || reply.reason || "");
+  }
+  return err;
+}
+
 function connectorId(item) {
   return String(item?.id || "").replace(/^connector:/, "");
 }
@@ -48,6 +58,10 @@ function isActionableConnector(item) {
 
 function runsWhere(item) {
   return /^https:/i.test(String(item?.details?.command || "").trim()) ? REMOTE : OUTSIDE;
+}
+
+function downloadsProgram(item) {
+  return runsWhere(item) === OUTSIDE && /^(npx|uvx|pipx|bunx)\b/i.test(String(item?.details?.command || "").trim());
 }
 
 function formatSource(source) {
@@ -113,11 +127,12 @@ export function matches(item, words) {
 }
 
 export class AddonsView {
-  constructor({ document, api, confirm = (text) => globalThis.confirm(text), clock = () => performance.now() }) {
+  constructor({ document, api, confirm = (text) => globalThis.confirm(text), clock = () => performance.now(), openLink = null }) {
     this.document = document;
     this.api = api;
     this.confirm = confirm;
     this.clock = clock;
+    this.openLink = openLink;
 
     this.items = [];
     this.foundSkills = 0;
@@ -128,14 +143,18 @@ export class AddonsView {
     this.loadError = "";
     this.query = "";
     this.openIds = new Set();
+    this.setupById = new Map();
     this.supportById = new Map();
+    this.supportSeqById = new Map();
     this.tickedToolsById = new Map();
     this.shareMessages = new Map();
     this.turnedOffShared = new Map();
     this.entries = [];
     this.actionButtons = [];
+    this.retryBtn = null;
     this.loadedAt = -Infinity;
     this.loadSeq = 0;
+    this.loading = false;
     this.busy = false;
 
     this.root = this.node("div", "fa-app-addons");
@@ -180,13 +199,16 @@ export class AddonsView {
   attach(mount) {
     if (!mount) return;
     if (this.root.parentNode !== mount) mount.append(this.root);
-    if (this.busy || this.hasTypedKey() || this.clock() - this.loadedAt < FRESH_MS) return;
+    if (this.isBusy() || this.loading || this.hasTypedKey() || this.clock() - this.loadedAt < FRESH_MS) return;
     this.loadedAt = this.clock();
     void this.load();
   }
 
   hasTypedKey() {
-    return this.entries.some((entry) => entry.passwordInputs.some((input) => String(input.value || "") !== ""));
+    for (const panel of this.setupById.values()) {
+      if (panel.hasTypedValue()) return true;
+    }
+    return false;
   }
 
   setStatus(text) {
@@ -194,13 +216,35 @@ export class AddonsView {
     this.statusEl.hidden = !text;
   }
 
+  isBusy() {
+    if (this.busy) return true;
+    for (const panel of this.setupById.values()) {
+      if (panel.busy) return true;
+    }
+    return false;
+  }
+
+  syncDisabled() {
+    const busy = this.isBusy();
+    for (const btn of this.actionButtons) btn.disabled = busy;
+    if (this.retryBtn) this.retryBtn.disabled = busy || this.loading;
+    for (const panel of this.setupById.values()) panel.syncControls();
+  }
+
   setBusy(flag) {
     this.busy = flag;
-    for (const btn of this.actionButtons) btn.disabled = flag;
+    this.syncDisabled();
+  }
+
+  invalidateSupport(itemId) {
+    this.supportById.delete(itemId);
+    this.supportSeqById.set(itemId, (this.supportSeqById.get(itemId) || 0) + 1);
   }
 
   async load() {
     const seq = ++this.loadSeq;
+    this.loading = true;
+    if (this.retryBtn) this.retryBtn.disabled = true;
     try {
       const payload = await this.api.get("/addons");
       if (seq !== this.loadSeq) return;
@@ -216,6 +260,7 @@ export class AddonsView {
       if (seq !== this.loadSeq) return;
       this.loadError = error?.message || "Could not read add-ons.";
     }
+    this.loading = false;
     this.render();
   }
 
@@ -224,7 +269,11 @@ export class AddonsView {
     if (this.loadingFirst) this.setStatus("");
     this.loadingFirst = false;
     // A card where a key is being typed is kept as it is; the others are drawn again.
-    const typing = new Map(this.entries.filter((entry) => entry.passwordInputs.some((input) => input.value)).map((entry) => [entry.item?.id, entry]));
+    const typing = new Map(
+      this.entries
+        .filter((entry) => this.setupById.get(String(entry.item?.id || ""))?.hasTypedValue())
+        .map((entry) => [entry.item?.id, entry]),
+    );
     if (!typing.size) this.actionButtons = [];
     this.renderNotices();
     this.entries = [];
@@ -236,8 +285,16 @@ export class AddonsView {
       return;
     }
 
+    const keep = new Set(); // a setup under way stays until the add-on is on, also once its last key is saved
     for (const item of this.items) {
+      const itemId = String(item?.id || "");
+      if (typing.has(item?.id) || (isActionableConnector(item) && (item?.state === "needs_you" || item?.state === "off"))) {
+        keep.add(itemId);
+      }
       this.entries.push(typing.get(item?.id) || this.createCardEntry(item));
+    }
+    for (const itemId of [...this.setupById.keys()]) {
+      if (!keep.has(itemId)) this.setupById.delete(itemId);
     }
     this.filter();
     if (focused.startsWith("addon-")) this.document.getElementById?.(focused)?.focus();
@@ -245,14 +302,17 @@ export class AddonsView {
 
   renderNotices() {
     const children = [];
+    this.retryBtn = null;
 
     if (this.loadError) {
       const box = this.node("div", "fa-app-addon-notice fa-app-addon-notice--error");
       box.append(this.node("p", "fa-app-addon-notice-text", "Add-ons could not be read."));
       const retry = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Try again");
       retry.type = "button";
+      retry.disabled = this.isBusy() || this.loading;
+      this.retryBtn = retry;
       retry.addEventListener("click", () => {
-        if (this.busy) return;
+        if (this.isBusy() || this.loading) return;
         this.loadedAt = this.clock();
         void this.load();
       });
@@ -290,7 +350,7 @@ export class AddonsView {
       const removeBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
       removeBtn.type = "button";
       removeBtn.setAttribute("aria-label", `Remove ${name} from other tools`);
-      removeBtn.disabled = this.busy;
+      removeBtn.disabled = this.isBusy();
       this.actionButtons.push(removeBtn);
       removeBtn.addEventListener("click", () => void this.handleUnshare(id, name, tools));
       box.append(removeBtn);
@@ -371,7 +431,7 @@ export class AddonsView {
 
   createCardEntry(item) {
     const card = this.node("article", "fa-app-addon-card");
-    const entry = { item, card, passwordInputs: [], detailsEl: null, errorLine: null, supportEl: null, supportButtons: [] };
+    const entry = { item, card, detailsEl: null, errorLine: null, supportEl: null, supportButtons: [] };
 
     const stateKey = STATE_INFO[item?.state] ? item.state : "off";
     const stateMeta = STATE_INFO[stateKey];
@@ -403,7 +463,7 @@ export class AddonsView {
       const on = this.node("button", "fa-app-addon-btn fa-app-addon-btn--primary", stateMeta.button);
       on.type = "button";
       on.setAttribute("aria-label", `${stateMeta.button} ${name}`);
-      on.disabled = this.busy;
+      on.disabled = this.isBusy();
       this.actionButtons.push(on);
       on.addEventListener("click", () => void this.handleTurnOn(entry));
       actions.append(on);
@@ -420,11 +480,11 @@ export class AddonsView {
       if (isOpen) {
         this.populateOpenPanel(openPanel, entry);
       } else {
-        entry.passwordInputs = [];
         entry.supportEl = null;
         this.dropButtons(entry.supportButtons);
         entry.supportButtons = [];
         openPanel.replaceChildren();
+        this.setupById.get(itemId)?.clearInput?.();
       }
       openPanel.hidden = !isOpen;
     };
@@ -448,7 +508,7 @@ export class AddonsView {
       const rmBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
       rmBtn.type = "button";
       rmBtn.setAttribute("aria-label", `Remove ${name} from other tools`);
-      rmBtn.disabled = this.busy;
+      rmBtn.disabled = this.isBusy();
       this.actionButtons.push(rmBtn);
       rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, name, stillSharedNames, entry));
       stillBox.append(rmBtn);
@@ -469,6 +529,7 @@ export class AddonsView {
 
   setCardError(entry, reason) {
     if (!entry.detailsEl) {
+      if (!reason) return;
       const details = this.detailsBlock({ errorText: reason });
       entry.detailsEl = details;
       entry.errorLine = details.children[details.children.length - 1];
@@ -490,8 +551,43 @@ export class AddonsView {
 
   populateOpenPanel(panel, entry) {
     const item = entry.item;
+    const itemId = String(item?.id || "");
+    if (isActionableConnector(item) && (item?.state === "needs_you" || (item?.state === "off" && this.setupById.has(itemId)))) {
+      entry.supportEl = null;
+      this.dropButtons(entry.supportButtons);
+      entry.supportButtons = [];
+      let setup = this.setupById.get(itemId);
+      if (!setup) {
+        setup = new SetupPanel({
+          document: this.document,
+          api: this.api,
+          item,
+          runsWhere,
+          openLink: this.openLink,
+          isBusy: () => this.busy,
+          onBusy: () => this.syncDisabled(),
+          onDone: async () => {
+            this.invalidateSupport(itemId);
+            this.turnedOffShared.delete(itemId);
+            this.shareMessages.delete(itemId);
+            this.setBusy(true);
+            try {
+              await this.load();
+            } finally {
+              this.setBusy(false);
+            }
+          },
+        });
+        this.setupById.set(itemId, setup);
+        void setup.start();
+      } else {
+        setup.item = item;
+      }
+      panel.replaceChildren(setup.root);
+      return;
+    }
+
     const children = [];
-    entry.passwordInputs = [];
 
     const canList = Array.isArray(item?.can) ? item.can.filter(Boolean) : [];
     if (canList.length) {
@@ -518,37 +614,11 @@ export class AddonsView {
     if (item?.source) children.push(this.node("p", "fa-app-addon-fact", `Source: ${String(item.source)}`));
     if (item?.details?.license) children.push(this.node("p", "fa-app-addon-fact", `License: ${String(item.details.license)}`));
 
-    if (item?.state === "needs_you") {
-      const needs = Array.isArray(item?.needs) ? item.needs.filter(Boolean).map(String) : [];
-      needs.forEach((envName, index) => {
-        const field = this.node("label", "fa-app-addon-key-field");
-        const folder = FOLDER.test(envName);
-        const labelText = folder ? "Folder on this computer" : needs.length > 1 ? `Key ${index + 1}` : "Key";
-        field.append(this.node("span", "fa-app-addon-key-label", labelText));
-
-        const row = this.node("div", "fa-app-addon-key-row");
-        const input = this.node("input", "fa-app-addon-key-input");
-        input.type = folder ? "text" : "password";
-        input.autocomplete = "off";
-        input.id = `addon-key-${connectorId(item)}-${index}`;
-        entry.passwordInputs.push(input);
-
-        const saveBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--primary", folder ? "Save folder" : "Save key");
-        saveBtn.setAttribute("aria-label", `${folder ? "Save folder" : "Save key"} for ${String(item?.name || connectorId(item))}`);
-        saveBtn.type = "button";
-        saveBtn.disabled = this.busy;
-        this.actionButtons.push(saveBtn);
-        saveBtn.addEventListener("click", () => void this.handleSaveKey(entry, envName, input));
-
-        row.append(input, saveBtn);
-        field.append(row);
-        children.push(field);
-      });
-    } else if (item?.state === "on" && isActionableConnector(item)) {
+    if (item?.state === "on" && isActionableConnector(item)) {
       const offBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Turn off");
       offBtn.type = "button";
       offBtn.setAttribute("aria-label", `Turn off ${String(item?.name || connectorId(item))}`);
-      offBtn.disabled = this.busy;
+      offBtn.disabled = this.isBusy();
       this.actionButtons.push(offBtn);
       offBtn.addEventListener("click", () => void this.handleTurnOff(entry));
       children.push(offBtn);
@@ -600,7 +670,7 @@ export class AddonsView {
         const rmBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
         rmBtn.type = "button";
         rmBtn.setAttribute("aria-label", `Remove ${itemName} from other tools`);
-        rmBtn.disabled = this.busy;
+        rmBtn.disabled = this.isBusy();
         entry.supportButtons.push(rmBtn);
         this.actionButtons.push(rmBtn);
         rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, itemName, sharedNames, entry));
@@ -664,7 +734,7 @@ export class AddonsView {
           const shareBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--primary", "Share with ticked tools");
           shareBtn.type = "button";
           shareBtn.setAttribute("aria-label", `Share ${itemName} with ticked tools`);
-          shareBtn.disabled = this.busy;
+          shareBtn.disabled = this.isBusy();
           entry.supportButtons.push(shareBtn);
           this.actionButtons.push(shareBtn);
           shareBtn.addEventListener("click", () => void this.handleShare(entry));
@@ -674,7 +744,7 @@ export class AddonsView {
           const rmBtn = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Remove from other tools");
           rmBtn.type = "button";
           rmBtn.setAttribute("aria-label", `Remove ${itemName} from other tools`);
-          rmBtn.disabled = this.busy;
+          rmBtn.disabled = this.isBusy();
           entry.supportButtons.push(rmBtn);
           this.actionButtons.push(rmBtn);
           rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, itemName, sharedNames, entry));
@@ -695,11 +765,15 @@ export class AddonsView {
   }
 
   async loadSupport(itemId, entry) {
+    const seq = (this.supportSeqById.get(itemId) || 0) + 1;
+    this.supportSeqById.set(itemId, seq);
     try {
       const payload = await this.api.get("/addons/support", { id: itemId });
+      if (seq !== this.supportSeqById.get(itemId)) return;
       const tools = Array.isArray(payload?.tools) ? payload.tools : [];
       this.supportById.set(itemId, { loading: false, tools, error: "" });
     } catch (error) {
+      if (seq !== this.supportSeqById.get(itemId)) return;
       this.supportById.set(itemId, {
         loading: false,
         tools: [],
@@ -712,7 +786,7 @@ export class AddonsView {
   }
 
   async handleShare(entry) {
-    if (this.busy) return;
+    if (this.isBusy()) return;
     const item = entry.item;
     const itemId = String(item?.id || "");
     const itemName = String(item?.name || connectorId(item) || itemId);
@@ -745,10 +819,10 @@ export class AddonsView {
         if (r && (r.state === "shared" || r.state === "unchanged")) ticked.delete(r.tool);
       }
       if (ticked.size === 0) this.tickedToolsById.delete(itemId);
-      this.supportById.delete(itemId);
+      this.invalidateSupport(itemId);
       this.setCardError(entry, "");
-      this.setBusy(false);
       await this.load();
+      this.setBusy(false);
     } catch (error) {
       const reason = error?.message || "Could not share.";
       this.shareMessages.set(itemId, reason);
@@ -760,7 +834,7 @@ export class AddonsView {
   }
 
   async handleUnshare(itemId, itemName, sharedNames, entry = null) {
-    if (this.busy) return;
+    if (this.isBusy()) return;
     const where = sharedNames.length ? joinNames(sharedNames) : "other tools";
     if (!this.confirm(`Remove ${itemName} from ${where}?`)) return;
     this.setBusy(true);
@@ -784,11 +858,11 @@ export class AddonsView {
         this.shareMessages.set(itemId, `Removed from ${where}.`);
         this.setStatus(`Removed ${itemName} from ${where}.`);
       }
-      this.supportById.delete(itemId);
+      this.invalidateSupport(itemId);
       this.tickedToolsById.delete(itemId);
       if (entry) this.setCardError(entry, "");
-      this.setBusy(false);
       await this.load();
+      this.setBusy(false);
     } catch (error) {
       const reason = error?.message || "Could not remove from other tools.";
       if (entry) this.setCardError(entry, reason);
@@ -799,67 +873,44 @@ export class AddonsView {
   }
 
   async handleTurnOn(entry) {
-    if (this.busy) return;
+    if (this.isBusy()) return;
     const item = entry.item;
     const id = connectorId(item);
     const name = String(item?.name || id);
     const publisher = String(item?.publisher || "Unknown");
     const command = String(item?.details?.command || "");
     const leaves = (Array.isArray(item?.leaves_computer) ? item.leaves_computer : []).join(", ");
-    const message = `Turn on ${name} by ${publisher}?\nThis runs: ${command}\n${runsWhere(item)}\nLeaves this computer: ${leaves || "not stated"}${runsWhere(item) === OUTSIDE ? "\nIt downloads that program from the internet the first time." : ""}`;
+    const message = `Turn on ${name} by ${publisher}?\nThis runs: ${command}\n${runsWhere(item)}\nLeaves this computer: ${leaves || "not stated"}${downloadsProgram(item) ? "\nIt downloads that program from the internet the first time." : ""}`;
     if (!this.confirm(message)) return;
 
     this.setBusy(true);
     this.setStatus(`Starting ${name}. This can take a few minutes the first time.`);
     try {
-      const installed = await this.api.post("/connectors/install", { id });
-      if (installed?.ok === false) throw new Error(installed.reason || "Could not install.");
-      const enabled = await this.api.post("/connectors/enable", { id }, { timeoutMs: ENABLE_TIMEOUT_MS });
-      if (enabled?.ok === false) throw new Error(enabled.reason || "Could not start.");
+      const enabled = await this.api.post("/addons/setup/test", { id: `connector:${id}` }, { timeoutMs: ENABLE_TIMEOUT_MS });
+      if (!enabled || typeof enabled !== "object") throw new Error("Could not start.");
+      if (enabled.ok === false) throw connectorFailure(enabled, "Could not start.");
 
       const count = Array.isArray(enabled?.tools) ? enabled.tools.length : 0;
       const toolWords = count === 1 ? "1 tool" : `${count} tools`;
       const itemId = String(item?.id || "");
-      this.supportById.delete(itemId);
+      this.invalidateSupport(itemId);
       this.turnedOffShared.delete(itemId);
       this.shareMessages.delete(itemId);
       this.setCardError(entry, "");
       this.setStatus(`${name} is on. It offers ${toolWords}.`);
-      this.setBusy(false);
       await this.load();
+      this.setBusy(false);
     } catch (error) {
-      this.setCardError(entry, error?.message || "Could not start.");
-      this.setCardNote(entry, "Did not start, so it is still off. The reason is under Details.");
+      const words = error?.words ? String(error.words) : "";
+      this.setCardError(entry, words ? String(error.detail || "") : error?.message || "Could not start.");
+      this.setCardNote(entry, words || "Did not start, so it is still off. The reason is under Details.");
       this.setStatus(`${name} did not start, so it is still off.`);
       this.setBusy(false);
     }
   }
 
-  async handleSaveKey(entry, envName, input) {
-    if (this.busy) return;
-    const value = input.value;
-    input.value = "";
-    if (!String(value).trim()) return this.setStatus(FOLDER.test(envName) ? "Type the folder first." : "Paste the key first.");
-
-    this.setBusy(true);
-    const name = String(entry.item?.name || connectorId(entry.item));
-    try {
-      const reply = await this.api.post("/workbench/connectors/secret", { env: envName, env_name: envName, value });
-      if (reply?.ok === false) throw new Error(reply.reason || "Could not save key.");
-      this.setCardError(entry, "");
-      this.setStatus(`Saved key for ${name}.`);
-      this.setBusy(false);
-      await this.load();
-    } catch (error) {
-      if (!input.value) input.value = value;
-      this.setCardError(entry, error?.message || "Could not save key.");
-      this.setStatus(`Key for ${name} could not be saved.`);
-      this.setBusy(false);
-    }
-  }
-
   async handleTurnOff(entry) {
-    if (this.busy) return;
+    if (this.isBusy()) return;
     const item = entry.item;
     const itemId = String(item?.id || "");
     const id = connectorId(item);
@@ -874,14 +925,14 @@ export class AddonsView {
       const reply = await this.api.post("/connectors/disable", { id });
       if (reply?.ok === false) throw new Error(reply.reason || "Could not turn off.");
       this.setCardError(entry, "");
-      this.supportById.delete(itemId);
+      this.invalidateSupport(itemId);
       this.tickedToolsById.delete(itemId);
       this.shareMessages.delete(itemId);
       if (sharedWith.length) this.turnedOffShared.set(itemId, sharedWith);
       else this.turnedOffShared.delete(itemId);
       this.setStatus(`${name} is off.`);
-      this.setBusy(false);
       await this.load();
+      this.setBusy(false);
     } catch (error) {
       this.setCardError(entry, error?.message || "Could not turn off.");
       this.setStatus(`${name} could not be turned off.`);

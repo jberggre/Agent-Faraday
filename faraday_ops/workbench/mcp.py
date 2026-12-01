@@ -210,7 +210,7 @@ class McpManager:
             rows.append(
                 {
                     "id": server.id,
-                    "command": list(server.command),
+                    "command": [self._sanitize(server, part) for part in server.command],
                     "url": server.url,
                     "bearer_env": server.bearer_env,
                     "cwd": str(server.cwd),

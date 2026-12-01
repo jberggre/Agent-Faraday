@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ensureLogsSelection,
   logUnitNames,
   renderDaemons,
   renderLogs,
   renderNetwork,
   renderNotConnected,
   renderWebsite,
+  resolveLogUnit,
 } from "../views/system.js";
 
 const snapshot = {
@@ -172,6 +174,66 @@ test("logs cover success, empty and error states", () => {
   const failed = renderLogs({ error: "control service is unavailable", unit: "site", units: ["site"] });
   assert.match(failed, /Journal unavailable/);
   assert.match(failed, /control service is unavailable/);
+});
+
+test("logs open on the first listed service and ask for no log when none are set up", () => {
+  const emptySnapshot = { units: { declared: [], runtime: [] } };
+  assert.deepEqual(logUnitNames(null), []);
+  assert.deepEqual(logUnitNames(emptySnapshot), []);
+  assert.equal(resolveLogUnit(emptySnapshot, "site"), "");
+  assert.equal(resolveLogUnit(snapshot, "site"), "watchdog");
+  assert.equal(
+    resolveLogUnit(
+      { units: { declared: [{ name: "daemon" }, { name: "watchdog" }], runtime: [] } },
+      "",
+    ),
+    "daemon",
+  );
+  assert.equal(
+    resolveLogUnit(
+      { units: { declared: [{ name: "daemon" }, { name: "watchdog" }], runtime: [] } },
+      "watchdog",
+    ),
+    "watchdog",
+  );
+
+  const requested = [];
+  let rendered = 0;
+  const noServicesState = { snapshot: emptySnapshot, logsUnit: "", logs: null, logsError: "", logsLoading: false };
+  assert.equal(
+    ensureLogsSelection(noServicesState, {
+      load: (unit) => requested.push(unit),
+      render: () => { rendered += 1; },
+    }),
+    false,
+  );
+  assert.deepEqual(requested, []);
+  assert.equal(rendered, 1);
+
+  const noServicesHtml = renderLogs({ units: logUnitNames(emptySnapshot), unit: noServicesState.logsUnit });
+  assert.match(noServicesHtml, /No services are set up on this computer\./);
+  assert.doesNotMatch(noServicesHtml, /<select|Read journal|site/);
+
+  const multiState = {
+    snapshot: { units: { declared: [{ name: "daemon" }, { name: "watchdog" }], runtime: [] } },
+    logsUnit: "",
+    logs: null,
+    logsError: "",
+    logsLoading: false,
+  };
+  assert.equal(
+    ensureLogsSelection(multiState, {
+      load: (unit) => requested.push(unit),
+      render: () => { rendered += 1; },
+    }),
+    true,
+  );
+  assert.deepEqual(requested, ["daemon"]);
+  assert.equal(multiState.logsUnit, "daemon");
+
+  const selectedHtml = renderLogs({ units: logUnitNames(multiState.snapshot), unit: multiState.logsUnit });
+  assert.match(selectedHtml, /<option value="daemon" selected>daemon<\/option>/);
+  assert.match(selectedHtml, /<option value="watchdog">watchdog<\/option>/);
 });
 
 test("agents and providers are visibly not connected", () => {

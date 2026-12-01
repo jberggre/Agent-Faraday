@@ -87,3 +87,8 @@ test("does not retry a mutation automatically", async () => {
   await assert.rejects(api.post("/workbench/runs", { prompt: "x" }));
   assert.equal(calls, 1);
 });
+
+test("a refusal's plain words and technical detail reach the page", async () => {
+  const api = new WorkbenchApi({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: false, words: "The key was not accepted.", detail: "401" }) }) });
+  await assert.rejects(api.post("/addons/setup/test", {}), (error) => error.words === "The key was not accepted." && error.detail === "401");
+});

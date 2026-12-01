@@ -87,12 +87,14 @@ class _Upstream:
         self._server.close()
 
 
-def _request(port, method, path, *, cookie=None, host=None):
+def _request(port, method, path, *, cookie=None, host=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    headers = {"Host": host or f"127.0.0.1:{port}"}
+    sent = {"Host": host or f"127.0.0.1:{port}"}
     if cookie:
-        headers["Cookie"] = f"{host_mod.COOKIE_NAME}={cookie}"
-    conn.request(method, path, headers=headers)
+        sent["Cookie"] = f"{host_mod.COOKIE_NAME}={cookie}"
+    if headers:
+        sent.update(headers)
+    conn.request(method, path, headers=sent)
     response = conn.getresponse()
     body = response.read()
     headers_out = {name.lower(): value for name, value in response.getheaders()}
@@ -440,3 +442,133 @@ def test_a_refused_body_is_not_read_as_the_next_request(served) -> None:
         assert response.will_close or conn.sock is None or conn.sock.recv(1) == b""
     finally:
         conn.close()
+
+
+def test_unauthorized_browser_page_requests_return_owner_only_html(served, app_root) -> None:
+    (app_root / "app.html").write_text(
+        '<!doctype html><html><body><main id="faraday-app"></main></body></html>',
+        encoding="utf-8",
+    )
+    (app_root / "live.html").write_text(
+        '<!doctype html><html><body><main id="faraday-live"></main></body></html>',
+        encoding="utf-8",
+    )
+    instance, _ = served
+    html_headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+
+    for path in ("/", "/faraday/", "/faraday/app.html", "/faraday/live.html"):
+        status, headers, body = _request(
+            instance.port, "GET", path, headers=html_headers
+        )
+        assert status == 403, path
+        assert headers["content-type"].startswith("text/html"), path
+        assert headers["cache-control"] == "no-store", path
+        page = body.decode("utf-8")
+        assert 'lang="en"' in page
+        assert '<meta name="viewport"' in page
+        assert "color-scheme" in page
+        assert "<style>" in page
+        assert "<script" not in page.lower()
+        assert "<link" not in page.lower()
+        assert "http://" not in page.lower() and "https://" not in page.lower()
+        assert "<title>Open Faraday from its link</title>" in page
+        assert (
+            "This page belongs to the person who runs Faraday on this computer. "
+            "For their safety it opens only from a fresh link."
+        ) in page
+        assert "Run this in a terminal to get one:" in page
+        assert "<pre>faraday app</pre>" in page
+
+
+def test_unauthorized_api_non_html_and_non_get_keep_json(served, app_root) -> None:
+    (app_root / "app.html").write_text("<html></html>", encoding="utf-8")
+    (app_root / "live.html").write_text("<html></html>", encoding="utf-8")
+    instance, _ = served
+    cases = [
+        ("GET", "/admin/api/faraday/workbench/bootstrap", {"Accept": "text/html"}),
+        ("GET", "/admin/api/faraday/page.html", {"Accept": "text/html"}),
+        ("GET", "/", {}),
+        ("GET", "/faraday/app.html", {}),
+        ("GET", "/faraday/live.html", {"Accept": "application/json"}),
+        ("POST", "/faraday/app.html", {"Accept": "text/html"}),
+        ("HEAD", "/faraday/app.html", {"Accept": "text/html"}),
+    ]
+    for method, path, headers in cases:
+        status, headers_out, body = _request(
+            instance.port, method, path, headers=headers
+        )
+        assert status == 403, (method, path, headers)
+        assert headers_out["content-type"] == "application/json", (method, path)
+        assert headers_out["cache-control"] == "no-store", (method, path)
+        if method == "HEAD":
+            assert body == b""
+        else:
+            payload = json.loads(body)
+            assert payload["ok"] is False
+            assert "owner-only" in payload["reason"]
+
+
+def test_unauthorized_html_ignores_query_markup_and_wrong_key_and_closes(served) -> None:
+    instance, _ = served
+    html_headers = {"Accept": "text/html"}
+
+    plain_status, _, plain_body = _request(
+        instance.port, "GET", "/faraday/", headers=html_headers
+    )
+    markup_status, _, markup_body = _request(
+        instance.port,
+        "GET",
+        "/faraday/?next=<img+src=x+onerror=alert(1)>",
+        headers=html_headers,
+    )
+    wrong_key_status, _, wrong_key_body = _request(
+        instance.port,
+        "GET",
+        "/faraday/?k=definitely-wrong",
+        headers=html_headers,
+    )
+    assert plain_status == markup_status == wrong_key_status == 403
+    assert b"<img" not in markup_body
+    assert b"onerror" not in markup_body
+    assert b"definitely-wrong" not in wrong_key_body
+    assert plain_body == markup_body == wrong_key_body
+
+    conn = http.client.HTTPConnection("127.0.0.1", instance.port, timeout=5)
+    try:
+        conn.request(
+            "GET",
+            "/faraday/",
+            headers={"Host": f"127.0.0.1:{instance.port}", "Accept": "text/html"},
+        )
+        response = conn.getresponse()
+        assert response.status == 403
+        response.read()
+        assert response.will_close or conn.sock is None or conn.sock.recv(1) == b""
+    finally:
+        conn.close()
+
+
+def test_authorized_page_request_with_html_accept_is_unchanged(served, app_root) -> None:
+    (app_root / "app.html").write_text(
+        '<!doctype html><html><body><main id="faraday-app"></main></body></html>',
+        encoding="utf-8",
+    )
+    (app_root / "live.html").write_text(
+        '<!doctype html><html><body><main id="faraday-live"></main></body></html>',
+        encoding="utf-8",
+    )
+    instance, _ = served
+    html_headers = {"Accept": "text/html"}
+
+    for path, marker in (
+        ("/", b'id="faraday-view"'),
+        ("/faraday/", b'id="faraday-view"'),
+        ("/faraday/app.html", b'id="faraday-app"'),
+        ("/faraday/live.html", b'id="faraday-live"'),
+    ):
+        status, headers, body = _request(
+            instance.port, "GET", path, cookie=instance.session, headers=html_headers
+        )
+        assert status == 200, path
+        assert headers["content-type"].startswith("text/html"), path
+        assert marker in body, path

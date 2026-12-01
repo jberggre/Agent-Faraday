@@ -162,7 +162,7 @@ def review(row: dict[str, Any], events: Sequence[dict[str, Any]], approvals: Seq
         "run_id": _clean(row.get("id"), 80),
         "prompt": _clean(row.get("prompt"), 400),
         "status": status,
-        "ending": failure.friendly_reason(reason) if status == "failed" else {
+        "ending": failure.friendly_reason(reason) if status == "failed" or _timed_out(status, reason) else {
             "succeeded": "It finished.", "cancelled": "You stopped it.", "running": "It is still working.",
         }.get(status, "It has not finished."),
         "model": _clean(started.get("model"), 80),
@@ -175,6 +175,10 @@ def review(row: dict[str, Any], events: Sequence[dict[str, Any]], approvals: Seq
         "notes": notes,
         "advice": advice,
     }
+
+
+def _timed_out(status: str, reason: str) -> bool:
+    return status == "cancelled" and reason.lower().startswith("timed out after")
 
 
 def _what_went_wrong(
@@ -225,6 +229,10 @@ def _what_went_wrong(
     retries = sum(e.get("kind") == "run.model_retry" for e in events)
     if retries:
         notes.append(f"The model did not answer {retries} time{'s' if retries != 1 else ''} and was asked again.")
+    rambled = sum(e.get("kind") == "run.rambled" for e in events)
+    if rambled:
+        notes.append(f"It went back and forth without doing anything {rambled} time{'s' if rambled != 1 else ''} and was stopped.")
+        advice.append("Check that what you asked for is possible with the limits you gave it.")
     waited = [e.get("data") or {} for e in events if e.get("kind") == "run.resumed"]
     if waited:
         notes.append(f"It waited {round(_number(waited[-1].get('waited_s')))} seconds for your own run.")
@@ -237,8 +245,8 @@ def _what_went_wrong(
         notes.append("Its page has details nobody gave it; the answer lists them.")
         advice.append("Give the real prices, phone number, address and hours in your message, or ask for blanks.")
     low = reason.lower()
-    if status == "failed":
-        if low.startswith(("step budget spent", "runtime budget spent")):
+    if status == "failed" or _timed_out(status, reason):
+        if low.startswith(("step budget spent", "runtime budget spent", "timed out after")):
             advice.append("Ask for a smaller piece first, or let it run longer.")
         elif low.startswith("tool_loop") and not advice:
             advice.append("Say which file and which part you mean; it was going round in circles.")

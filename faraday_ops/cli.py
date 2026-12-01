@@ -29,6 +29,7 @@ Exit codes: 0 healthy, 1 degraded or failed.
 """
 from __future__ import annotations
 
+import signal
 import argparse
 import base64
 import contextlib
@@ -1092,6 +1093,11 @@ def cmd_offload(cfg: dict, args: argparse.Namespace) -> int:
                 print(outcome["stdout"])
         return 0 if fan["ok"] else 1
 
+    def stop(_signal: int, _frame: object) -> None:
+        raise SystemExit(143)  # so the helper is stopped too, instead of writing on alone
+
+    with contextlib.suppress(ValueError):  # not the main thread
+        signal.signal(signal.SIGTERM, stop)
     result = offload_mod.run(
         cfg,
         args.provider,

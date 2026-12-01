@@ -124,7 +124,7 @@ def drive(
                 runtime.approve(run_id, approval["id"], True)
         waited = getattr(runtime, "paused_s", None)  # the owner's turn on the GPU is not this run's time
         if time.monotonic() > deadline + (waited(run_id) if callable(waited) else 0.0):
-            runtime.cancel(run_id)
+            runtime.cancel(run_id, reason=f"timed out after {timeout_s:g}s")
             cancel_deadline = time.monotonic() + 10
             while True:
                 final = runtime.inspect(run_id)

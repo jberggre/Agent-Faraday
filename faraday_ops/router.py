@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import helper_state
 from . import offload as offload_mod
 from . import paths
 from . import quota_pools
@@ -264,7 +265,7 @@ def plan(
             continue
         if int(entry.get("cooldown_s") or 0) > 0:
             skipped.append(
-                {"name": name, "reason": f"cooldown {entry['cooldown_s']}s"}
+                {"name": name, "reason": helper_state.rest_words(entry, moment)}
             )
             continue
         if name in disabled:

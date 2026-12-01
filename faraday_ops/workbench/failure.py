@@ -37,7 +37,7 @@ def friendly_reason(reason: str) -> str:
     steps = re.search(r"step budget spent \((\d+)\)", low)
     if steps:
         return f"It used all {steps.group(1)} steps before finishing."
-    if low.startswith("runtime budget spent"):
+    if low.startswith(("runtime budget spent", "timed out after")):
         return "It ran out of time before finishing."
     if low.startswith("tool_loop"):
         return "It got stuck repeating the same action."

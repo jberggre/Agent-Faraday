@@ -124,7 +124,8 @@ def run_headless(
     text = str(terminal.get("text") or terminal.get("reason") or row.get("reason") or "")
     if timed_out and status == "cancelled":
         timeout_text = f"timed out after {timeout_s:g}s"
-        text = f"{timeout_text}: {text}" if text else timeout_text
+        if not text.startswith(timeout_text):
+            text = f"{timeout_text}: {text}" if text else timeout_text
     if status == "cancelled":
         code = 3
     elif status == "succeeded":

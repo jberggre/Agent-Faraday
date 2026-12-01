@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import secrets
 import socket
 import threading
@@ -65,14 +66,91 @@ STATIC_TYPES = {
     ".ico": "image/x-icon",
 }
 
+_OWNER_ONLY_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Open Faraday from its link</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --line: #d6dde8;
+      --text: #111827;
+      --code-bg: #eef2f7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #070b16;
+        --card: #0b132b;
+        --line: #24405f;
+        --text: #f1f7ff;
+        --code-bg: #070b16;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    main {
+      width: min(100%, 460px);
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card);
+    }
+    h1 { margin: 0 0 12px; font-size: 1.25rem; line-height: 1.3; }
+    p { margin: 0 0 12px; }
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--code-bg);
+      font: 0.9375rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Open Faraday from its link</h1>
+    <p>This page belongs to the person who runs Faraday on this computer. For their safety it opens only from a fresh link.</p>
+    <p>Run this in a terminal to get one:</p>
+    <pre>faraday app</pre>
+  </main>
+</body>
+</html>
+""".encode("utf-8")
+
 
 class HostError(Exception):
     """The host cannot start. The message is safe to show the owner."""
 
 
 def upstream_timeout(route: str) -> float:
-    """Turning an add-on on may download it first; everything else answers soon."""
-    return connectors_mod.FIRST_START_S + 30.0 if route.split("?", 1)[0] == "/v1/connectors/enable" else 30.0
+    """Turning an add-on on may download it first, and git may have a large project to copy; the rest answers soon."""
+    path = route.split("?", 1)[0]
+    if path in {"/v1/connectors/enable", "/v1/addons/setup/test"}:
+        return connectors_mod.FIRST_START_S + 30.0
+    if path == "/v1/workbench/runs" or re.fullmatch(r"/v1/workbench/runs/[^/]+/copy(?:/bring|/drop)?", path):
+        return 180.0
+    if path == "/v1/addons/directories/refresh":
+        return 180.0
+    if path == "/v1/addons/directories/fetch":
+        return 270.0
+    return 60.0 if path == "/v1/addons/tools" else 30.0
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -156,6 +234,21 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
         return secrets.compare_digest(self._cookie(), self.server.session)
+
+    def _wants_html_page(self, method: str, route: str) -> bool:
+        if method != "GET":
+            return False
+        if route == API_PREFIX or route.startswith(API_PREFIX + "/"):
+            return False
+        accept = (self.headers.get("Accept") or "").lower()
+        if "text/html" not in accept:
+            return False
+        return (
+            route == "/"
+            or route == APP_PREFIX
+            or route.startswith(APP_PREFIX + "/")
+            or route.endswith(".html")
+        )
 
     def _same_origin(self) -> bool:
         port = self.server.server_address[1]
@@ -310,6 +403,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             # The body is not read, so what follows on this connection would be taken as the next request.
             self.close_connection = True
+            if self._wants_html_page(method, route):
+                return self._send(403, _OWNER_ONLY_HTML, "text/html; charset=utf-8")
             return self._refuse(
                 403,
                 "this workbench host is owner-only; open the URL `faraday dashboard` printed",

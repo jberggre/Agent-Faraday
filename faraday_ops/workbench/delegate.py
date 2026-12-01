@@ -93,6 +93,23 @@ def choose(
     raise ToolError(f"no eligible delegation provider; skipped: {skipped}")
 
 
+def writers(cfg: dict[str, Any], *, private: bool = False) -> list[str] | None:
+    """Helpers that could take a writing task now, best first; None when none is set up at all."""
+    try:
+        if not any(not p.read_only and p.mode == "batch" for p in offload_mod.providers(cfg).values()):
+            return None
+        return choose(cfg, ["write"], None, "implement", private=private)
+    except ToolError:
+        return []
+    except (offload_mod.OffloadError, router_mod.RoutingError, OSError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def named(names: Sequence[str] | None) -> str:
+    """`a` or `b`, for the model's instructions."""
+    return " or ".join(f"`{name}`" for name in list(names or [])[:2]) or "A helper"
+
+
 # With the prompt's 4000 characters it all fits in the 12000 an approval shows: nothing leaves unseen.
 MAX_SKILL_TEXT = 7000
 

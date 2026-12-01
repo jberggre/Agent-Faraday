@@ -240,6 +240,17 @@ def _bounded(text: str, limit: int) -> tuple[str, bool]:
     return raw[:limit] + "\n… output truncated …\n", True
 
 
+def _bounded_ends(text: str, limit: int) -> tuple[str, bool]:
+    """Keep the start and, mostly, the end: what went wrong with a command is in its last lines."""
+    raw = str(text or "")
+    if len(raw) <= limit:
+        return raw, False
+    marker = "\n… output truncated …\n"
+    room = max(2, limit - len(marker))
+    head = room * 3 // 10
+    return f"{raw[:head]}{marker}{raw[-(room - head):]}", True
+
+
 def _bounded_data(data: dict[str, Any], limit: int) -> dict[str, Any]:
     if not data:
         return {}
@@ -1112,9 +1123,19 @@ def _delegate_roster(cfg: dict[str, Any] | None) -> str:
         configured = offload_mod.providers(cfg or {})
     except (offload_mod.OffloadError, AttributeError, TypeError):
         return ""
+    from .. import helper_state
+
+    try:
+        health = offload_mod.provider_health(cfg or {})
+    except Exception:  # noqa: BLE001 - an unreadable record only means nobody is known to be resting
+        health = {}
     lines = []
+    resting = []
     for name, provider in configured.items():
         if getattr(provider, "blocked_reason", "") or provider.mode != "batch":
+            continue
+        if words := helper_state.rest_words(health.get(name) or {}):
+            resting.append(f"{name} ({words})")
             continue
         parts = []
         if provider.strengths:
@@ -1127,7 +1148,9 @@ def _delegate_roster(cfg: dict[str, Any] | None) -> str:
             lines.append(f"{name}: {'; '.join(parts)}")
     if not lines:
         return ""
-    return " Pass `task` and optional `importance` so free/coding CLIs handle daily builds and frontier/expiring pools handle critical review. Providers: " + " | ".join(lines) + "."
+    return " Pass `task` and optional `importance` so free/coding CLIs handle daily builds and frontier/expiring pools handle critical review. Providers: " + " | ".join(lines) + "." + (
+        f" Not available now: {', '.join(resting)}." if resting else ""
+    )
 
 
 def _delegate_config(ctx: ToolContext) -> dict[str, Any]:
@@ -1225,8 +1248,18 @@ def _delegate_run_cfg(ctx: ToolContext) -> dict[str, Any]:
     return {**ctx.cfg, "offload": offload_section}
 
 
+def _leftover_note(left: list[str]) -> str:
+    from .. import helper_state
+
+    return (
+        f"Another helper {helper_state.left_words(left)[3:]}. Look at the diff first: keep what is right, "
+        "finish or undo the rest."
+    )
+
+
 def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from . import delegate
+    from .. import helper_state
 
     refused = _private_refusal(ctx, "delegate", args)
     if refused:
@@ -1267,6 +1300,8 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     run_cfg = _delegate_run_cfg(ctx)
     started = time.perf_counter()
     attempts: list[dict[str, Any]] = []
+    left: list[str] = []
+    stopped: list[str] = []
     for name in names:
         skill_text = delegate.skill_guidance(
             ctx.cfg,
@@ -1275,14 +1310,20 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             allowed_providers=names,
             private=getattr(ctx, "private", False),
         )
-        outgoing = f"{prompt}\n\n{skill_text}" if skill_text else prompt
+        task_text = f"{prompt}\n\n{_leftover_note(left)}" if left else prompt
+        outgoing = f"{task_text}\n\n{skill_text}" if skill_text else task_text
         report = offload_mod.run(run_cfg, name, outgoing, cwd=str(ctx.workspace))
         ok = bool(report.get("ok"))
         reason = str(report.get("reason") or "").replace("\r", " ").replace("\n", " ")[:500]
         attempts.append({"provider": name, "ok": ok, "reason": reason})
+        now_left = report.get("left_changed")
+        if not ok and isinstance(now_left, list) and now_left:
+            left = list(dict.fromkeys([*left, *(str(item) for item in now_left)]))
+            stopped.append(f"{name} stopped part way and {helper_state.left_words([str(i) for i in now_left], lead='')}")
         if ok:
             output, truncated = _bounded(str(report.get("stdout") or ""), MAX_OUTPUT)
-            output = f"[answered by {name}]\n{output}"
+            before = "".join(f"[{line}; check those too]\n" for line in stopped)
+            output = f"{before}[answered by {name}]\n{output}"
             duration_ms = int((time.perf_counter() - started) * 1000)
             return ToolResult(
                 True,
@@ -1302,7 +1343,9 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     details = "\n".join(
         f"{attempt['provider']}: {attempt['reason'] or 'failed'}" for attempt in attempts
     )
-    failure = _fail(f"all delegation providers failed:\n{details}")
+    details += "".join(f"\n{line}" for line in stopped if line.split(" and ", 1)[1] not in details)
+    advice = "look at `git diff` first: keep what is right, then do it yourself" if left else "do it yourself"
+    failure = _fail(f"all delegation providers failed:\n{details}\nDo not delegate this again; {advice}.")
     return ToolResult(False, error=failure.error, duration_ms=duration_ms)
 
 
@@ -1317,7 +1360,10 @@ def _argv(args: dict[str, Any]) -> list[str]:
         or not raw
         or not all(isinstance(part, str) and part for part in raw)
     ):
-        raise ToolError("argv must be a non-empty list of strings")
+        raise ToolError(
+            'argv must be a list such as ["python3", "-c", "print(1)"], not text that looks like one'
+            if isinstance(raw, str) else "argv must be a non-empty list of strings"
+        )
     return [str(part) for part in raw]
 
 
@@ -1451,7 +1497,7 @@ def _run_argv_unscanned(
         except subprocess.TimeoutExpired:
             continue
     combined = output or ""
-    bounded, truncated = _bounded(combined, ctx.max_output)
+    bounded, truncated = _bounded_ends(combined, ctx.max_output)
     return ToolResult(
         process.returncode == 0,
         output=bounded,

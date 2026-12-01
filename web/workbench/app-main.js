@@ -3,6 +3,7 @@ import { revertTurnFlow } from "./components/revert.js";
 import { openReview } from "./components/review.js";
 import { bringCopy, dropCopy, openCopy } from "./components/copy.js";
 import { AddonsView } from "./views/addons.js";
+import { DirectoriesView } from "./views/directories.js";
 import { LessonsView } from "./views/lessons.js";
 import { ServicesView } from "./views/services.js";
 import { TrustCard } from "./views/trust.js";
@@ -22,6 +23,12 @@ import {
   turnFromRun,
 } from "./app-chat.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
+import { findMark, focusMark, latest, once } from "./latest.js";
+
+const diffTurn = latest();
+const copyTurn = latest();
+const touchTurn = latest();
+const pressOnce = once();
 
 const BUILD_EVENT_KINDS = [
   "run.started",
@@ -44,6 +51,7 @@ const api = new WorkbenchApi();
 const services = new ServicesView({ document, api });
 const lessons = new LessonsView({ document, api });
 const addons = new AddonsView({ document, api });
+const directories = new DirectoriesView({ document, api });
 const trust = new TrustCard({ document, api });
 const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
@@ -111,17 +119,18 @@ const state = {
 // Without this, whoever is typing loses the caret on each one.
 function captureFocus() {
   const element = globalThis.document?.activeElement;
-  if (!element || !root.contains(element) || !("selectionStart" in element)) return null;
-  return { id: element.id, name: element.name, start: element.selectionStart, end: element.selectionEnd };
+  if (!element || element === root || !root.contains(element)) return null;
+  const mark = focusMark(root, element);
+  if ("selectionStart" in element) Object.assign(mark, { start: element.selectionStart, end: element.selectionEnd });
+  return mark;
 }
 
 function restoreFocus(saved) {
   if (!saved) return;
-  const escape = (value) => (globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value);
-  const next = (saved.id && root.querySelector(`#${escape(saved.id)}`))
-    || (saved.name && root.querySelector(`[name="${escape(saved.name)}"]`));
-  if (!next || next.disabled) return;
-  next.focus();
+  const next = findMark(root, saved, (value) => (globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value));
+  if (!next || next.disabled || next === globalThis.document?.activeElement) return;
+  next.focus({ preventScroll: true });
+  if (saved.start === undefined) return;
   try {
     next.setSelectionRange(saved.start, saved.end);
   } catch {
@@ -185,6 +194,7 @@ function render() {
   services.attach(root.querySelector("#fa-app-services-mount"));
   lessons.attach(root.querySelector("#fa-app-lessons"));
   addons.attach(root.querySelector("#fa-app-addons"));
+  directories.attach(root.querySelector("#fa-app-directories"));
   trust.attach(root.querySelector("#fa-app-trust"), projectPath);
   const advanced = root.querySelector(".fa-app-advanced");
   if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
@@ -294,8 +304,9 @@ async function showReview(runId) {
 // One step of the panel for a conversation's own copy; another project's answer never replaces this one's.
 async function copyStep(step, details) {
   const project = String(state.route.project || "");
+  const mine = copyTurn.begin();
   const next = await step({ api, confirm: globalThis.confirm?.bind(globalThis), describe: requestError, ...details });
-  if (project !== String(state.route.project || "")) return;
+  if (!mine() || project !== String(state.route.project || "")) return;
   state.activeCopy = next ? { ...next, project } : null;
   render();
 }
@@ -1006,7 +1017,11 @@ function addContextEntry() {
   render();
 }
 
-async function settleQuestion(runId, approvalId, body) {
+function settleQuestion(runId, approvalId, body) {
+  return pressOnce(`answer:${approvalId}`, () => settleQuestionNow(runId, approvalId, body));
+}
+
+async function settleQuestionNow(runId, approvalId, body) {
   if (!runId || !approvalId) return;
   try {
     await api.post(`/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, body);
@@ -1017,7 +1032,11 @@ async function settleQuestion(runId, approvalId, body) {
   render();
 }
 
-async function decideBuildApproval(runId, approvalId, approved) {
+function decideBuildApproval(runId, approvalId, approved) {
+  return pressOnce(`answer:${approvalId}`, () => decideBuildApprovalNow(runId, approvalId, approved));
+}
+
+async function decideBuildApprovalNow(runId, approvalId, approved) {
   if (!runId || !approvalId) return;
   try {
     await api.post(
@@ -1040,7 +1059,11 @@ async function decideBuildApproval(runId, approvalId, approved) {
   render();
 }
 
-async function stopBuildRun() {
+function stopBuildRun() {
+  return pressOnce(`stop:${state.activeRun?.id || ""}`, () => stopBuildRunNow());
+}
+
+async function stopBuildRunNow() {
   const active = state.activeRun;
   if (!active) return;
   state.chatBusy = true;
@@ -1058,12 +1081,31 @@ async function stopBuildRun() {
   }
 }
 
+async function inspectDiff(project, file, run) {
+  const mine = diffTurn.begin();
+  let found = null;
+  let failed = "";
+  try {
+    const payload = await api.get("/workbench/diff", { project, file, run });
+    found = { file: String(payload.file || file), diff: String(payload.diff || "") };
+  } catch (error) {
+    failed = requestError(error);
+  }
+  if (!mine() || project !== String(state.route.project || "")) return;
+  if (found) state.activeDiff = found;
+  else state.errors.chat = failed;
+  render();
+}
+
 async function touchProject(path) {
+  const mine = touchTurn.begin();
   try {
     const payload = await api.post("/workbench/projects/touch", { path });
+    if (!mine()) return;
     if (Array.isArray(payload.projects)) state.projects = payload.projects;
     clearActionErrors();
   } catch (error) {
+    if (!mine()) return;
     state.errors.touch = `Could not open project: ${requestError(error)}`;
   }
   render();
@@ -1104,7 +1146,11 @@ async function findProjects() {
   }
 }
 
-async function addFoundProject(path) {
+function addFoundProject(path) {
+  return pressOnce(`found:${path}`, () => addFoundProjectNow(path));
+}
+
+async function addFoundProjectNow(path) {
   if (!path) return;
   state.errors.found = "";
   try {
@@ -1422,18 +1468,11 @@ root?.addEventListener("click", (event) => {
     const file = target.dataset.file || "";
     if (!project || !file) return;
     const run = [...(state.turnsByProject[project] || [])].reverse().find((item) => item?.worktree)?.runId || "";
-    void api.get("/workbench/diff", { project, file, run })
-      .then((payload) => {
-        state.activeDiff = { file: String(payload.file || file), diff: String(payload.diff || "") };
-        render();
-      })
-      .catch((error) => {
-        state.errors.chat = requestError(error);
-        render();
-      });
+    void inspectDiff(project, file, run);
     return;
   }
   if (target.dataset.action === "close-diff") {
+    diffTurn.cancel();
     state.activeDiff = null;
     render();
     return;
@@ -1508,6 +1547,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "copy-close") {
+    copyTurn.cancel();
     state.activeCopy = null;
     render();
     return;
@@ -1558,6 +1598,7 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.tab) {
     const nextProject = target.dataset.tab === "build" ? state.lastProject : "";
+    state.errors.chat = "";
     closeBuildRunForProject(nextProject);
     const changed = navigate({
       tab: target.dataset.tab,
@@ -1567,6 +1608,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   const path = target.dataset.projectPath || "";
+  if (path !== state.route.project) state.errors.chat = "";
   closeBuildRunForProject(path);
   state.route = { tab: "build", project: path };
   state.lastProject = path;
@@ -1599,7 +1641,11 @@ root?.addEventListener("change", (event) => {
   }
 });
 
-async function setExperience(level) {
+function setExperience(level) {
+  return pressOnce("experience", () => setExperienceNow(level));
+}
+
+async function setExperienceNow(level) {
   if (!["never_coded", "know_a_little", "developer"].includes(level)) return;
   state.experienceError = "";
   try {

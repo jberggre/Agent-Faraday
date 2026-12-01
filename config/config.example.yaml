@@ -120,6 +120,10 @@ models:
       - "claude"
       - "gemini"
 
+# The owner's CodeMode widget on this computer: how much of each AI allowance is used.
+usage_widget:
+  enabled: false
+
 offload:
   # Free CLI agents are the pressure valve for the local 14B: hand off one stuck
   # task, get text back, then verify it like any other artifact (
@@ -341,7 +345,8 @@ offload:
     - name: "opencode-zen"
       mode: "batch"
       handoff: "brief"
-      command: ["opencode", "run", "-m", "opencode/deepseek-v4.1-flash-free", "--pure", "--format", "json", "{instruction}"]
+      command: ["opencode", "run", "--print-logs", "--log-level", "ERROR", "-m", "opencode/deepseek-v4.1-flash-free", "--pure", "--format", "json", "{instruction}"]
+      give_up_on: ['^timestamp=\S+ level=ERROR .*small=false.*[Ff]ree usage limit reached']
       family: "opencode"
       tier: "free_cloud"
       json_stdout: "opencode"
@@ -358,7 +363,9 @@ offload:
     - name: "opencode"
       mode: "batch"           # `opencode run "<prompt>"` prints the reply and exits
       handoff: "brief"
-      command: ["opencode", "run", "{instruction}"]
+      # Without its log on stderr it says nothing when its free allowance is spent: it waits.
+      command: ["opencode", "run", "--print-logs", "--log-level", "ERROR", "{instruction}"]
+      give_up_on: ['^timestamp=\S+ level=ERROR .*small=false.*[Ff]ree usage limit reached']
       login_hint: "Open a terminal and run opencode once, then follow the sign-in steps."
       family: "opencode"
       tier: "free_cloud"

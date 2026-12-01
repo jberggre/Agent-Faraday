@@ -36,6 +36,17 @@ def _isolated_faraday_env(monkeypatch, tmp_path, request):
         "EXA_API_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
+    # A test never reads the owner's real allowances, which would also reorder helpers.
+    from faraday_ops import usage_widget
+
+    real_fetch = usage_widget._fetch
+
+    def fetch(url):
+        if url == usage_widget.DEFAULT_URL:
+            raise OSError("the owner's widget is not for tests")
+        return real_fetch(url)
+
+    monkeypatch.setattr(usage_widget, "_fetch", fetch)
     # Neither the developer's goals file nor their work queue belongs in a test:
     # an absent file is the stated hygiene-only mode. Tests that exercise goals
     # point this at their own file.

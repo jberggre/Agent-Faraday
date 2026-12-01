@@ -30,6 +30,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import budget as budget_mod, config as config_mod, paths
 from ..everywhere import EverywhereError
+from ..folders import FolderError
+from ..parts import PartsError
 from ..improve import apply as improve_apply
 from ..improve import lessons as improve_lessons
 from ..improve.store import OpportunityStore as ImproveStore
@@ -63,6 +65,9 @@ READ_ROUTES = {
     "/v1/market",
     "/v1/addons",
     "/v1/addons/support",
+    "/v1/addons/directories",
+    "/v1/addons/folders",
+    "/v1/addons/setup",
     "/v1/sessions",
     "/v1/connectors",
     "/v1/autonomy",
@@ -112,6 +117,12 @@ WRITE_ROUTES = {
     "/v1/market/unshare",
     "/v1/addons/share",
     "/v1/addons/unshare",
+    "/v1/addons/directories/refresh",
+    "/v1/addons/directories/fetch",
+    "/v1/addons/directories/install",
+    "/v1/addons/tools",
+    "/v1/addons/setup/folder",
+    "/v1/addons/setup/test",
     "/v1/workbench/connectors/secret",
     "/v1/autonomy",
     "/v1/gpu/extend",
@@ -531,12 +542,33 @@ class ControlHandler(BaseHTTPRequestHandler):
         if path == "/v1/addons":
             self._json(200, api.addons_payload(self.server.workbench))
             return
+        if path == "/v1/addons/directories":
+            self._json(200, api.directories_search((query.get("q") or [""])[0][:200]))
+            return
         if path == "/v1/addons/support":
             item_id = (query.get("id") or [""])[0]
             try:
                 self._json(200, api.addons_support(item_id))
             except EverywhereError as exc:
                 self._json(_everywhere_status(exc), {"ok": False, "error": str(exc)})
+            return
+        if path == "/v1/addons/folders":
+            folder_path = (query.get("path") or [""])[0]
+            try:
+                self._json(200, api.addons_folders(folder_path))
+            except FolderError as exc:
+                self._json(400, {"ok": False, "error": {"code": "folder", "message": str(exc)}})
+            return
+        if path == "/v1/addons/setup":
+            item_id = (query.get("id") or [""])[0]
+            payload = api.addons_setup(item_id)
+            if payload is None:
+                self._json(
+                    404,
+                    {"ok": False, "error": {"code": "not_found", "message": f"unknown add-on {item_id!r}"}},
+                )
+            else:
+                self._json(200, payload)
             return
         if path == "/v1/autonomy":
             self._json(200, api.autonomy_payload(self.server.cfg))
@@ -999,8 +1031,27 @@ class ControlHandler(BaseHTTPRequestHandler):
             if path == "/v1/addons/share":
                 self._json(200, api.addons_share(body))
                 return
+            if path == "/v1/addons/directories/refresh":
+                self._json(200, api.directories_refresh())
+                return
+            if path == "/v1/addons/tools":
+                self._json(200, api.tool_addons_payload())
+                return
+            if path in ("/v1/addons/directories/fetch", "/v1/addons/directories/install"):
+                act = api.directory_fetch if path.endswith("/fetch") else api.directory_install
+                try:
+                    self._json(200, act(body))
+                except PartsError as exc:
+                    self._json(409, {"ok": False, "error": {"code": "addon_refused", "message": str(exc)}})
+                return
             if path == "/v1/addons/unshare":
                 self._json(200, api.addons_unshare(body))
+                return
+            if path == "/v1/addons/setup/folder":
+                self._json(200, api.addons_setup_folder(body, self.server.workbench))
+                return
+            if path == "/v1/addons/setup/test":
+                self._json(200, api.addons_setup_test(body, self.server.workbench.mcp))
                 return
             if path == "/v1/autonomy":
                 self._json(200, api.autonomy_action(self.server.cfg, body))
@@ -1205,6 +1256,11 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._json(
                 _everywhere_status(exc),
                 {"ok": False, "error": {"code": "sharing", "message": str(exc)}},
+            )
+            return
+        except FolderError as exc:
+            self._json(
+                400, {"ok": False, "error": {"code": "folder", "message": str(exc)}}
             )
             return
         except ValueError as exc:

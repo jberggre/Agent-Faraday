@@ -199,7 +199,7 @@ class WorkbenchService:
             {"id": "model", "label": "Choose a model", "done": model_ready, "hint": model_hint},
             {
                 "id": "project",
-                "label": "Add a project",
+                "label": "A project is added" if has_projects else "Add a project",
                 "done": has_projects,
                 "hint": ""
                 if has_projects

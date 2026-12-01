@@ -39,18 +39,21 @@ from .. import sprint as sprint_mod
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
 from .checkpoint import CheckpointError, CheckpointStore
+from . import argshape
 from . import claims as claims_mod
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import convtree
 from . import failure as failure_mod
 from . import invented as invented_mod
+from . import pace as pace_mod
 from . import promises
 from . import review as review_mod
 from . import rules as rules_mod
 from . import sandbox as sandbox_mod
 from . import trust as trust_mod
 from . import until as until_mod
+from . import unused as unused_mod
 from . import toolrepair
 from .reasoning import ReasoningStreamFilter, strip_reasoning
 from .model import (
@@ -340,6 +343,9 @@ class _Control:
     budget_wait: str = ""
     monitor: Any = None
     cancel: threading.Event = field(default_factory=threading.Event)
+    cancel_reason: str = "owner cancelled the run"
+    rambles: int = 0
+    pace: Any = None
     approval_event: threading.Event = field(default_factory=threading.Event)
     approval_decision: bool | str | None = None
     approval_id: str = ""
@@ -568,7 +574,7 @@ class AgentRuntime:
         with contextlib.suppress(StoreError):
             self.bus.publish(control.run_id, "run.check", outcome)
         if control.cancel.is_set():
-            self._finish(control, "cancelled", "owner cancelled the run")
+            self._finish(control, "cancelled", control.cancel_reason)
             return "", ""
         if outcome["ok"]:
             return "", text.rstrip() + check.passed()
@@ -1288,7 +1294,8 @@ class AgentRuntime:
             tree = convtree.drop(project, session_id)
         return {"ok": True, "run_id": run_id, "branch": tree.branch}
 
-    def cancel(self, run_id: str) -> dict[str, Any]:
+    def cancel(self, run_id: str, *, reason: str = "") -> dict[str, Any]:
+        """Stop a run. `reason` is for a stop that was not the owner's, such as the caller's time limit."""
         row = self.store.run(run_id)
         if row is None:
             raise WorkbenchError(404, "not_found", f"unknown run {run_id!r}")
@@ -1296,6 +1303,8 @@ class AgentRuntime:
             control = self._controls.get(run_id)
         if control is None:
             return {"ok": True, "cancelled": False, "run": row}
+        if reason and not control.cancel.is_set():
+            control.cancel_reason = reason[:200]
         control.cancel.set()
         cancelled_approval = ""
         with self._lock:
@@ -1725,8 +1734,15 @@ class AgentRuntime:
             "the prompt. Treat the response as advice or work to verify, not as truth."
         )
         if "delegate" in tool_names:
+            from . import delegate as delegate_mod
+
+            writers = delegate_mod.writers(self.cfg)
             system.insert(
                 1,
+                "No helper that can write is available now, so do not use `delegate` to have files written. Work "
+                "in small pieces and run the tests after each one. For a job too large for that, finish a first "
+                "piece that works and say what is left. Read-only questions may still be delegated with need=[]."
+                if writers == [] else
                 "CRITICAL DELEGATION RULE — CHECK THIS BEFORE `todo_write` OR `fs_write`: "
                 "Your context window is small and hand-authoring files step-by-step burns turns "
                 "and GPU. Whenever a request asks to build, scaffold, refactor, or test a new "
@@ -1734,7 +1750,7 @@ class AgentRuntime:
                 "more files (including anything touching more than three files, or a port of more "
                 "than 300 lines), make `delegate(need=[\"write\"], task=\"implement\", "
                 "importance=\"normal\")` your VERY FIRST tool call — do NOT call `todo_write` or "
-                "`fs_write` to author the files one-by-one yourself. `opencode-zen` or `copilot` "
+                "`fs_write` to author the files one-by-one yourself. " + delegate_mod.named(writers) + " "
                 "implements and tests multi-file changes in a single delegated call while "
                 "conserving local GPU and paid frontier tiers. Always name the exact file paths, "
                 "name the specific targeted test file/command to run (never tell a child CLI to "
@@ -1802,10 +1818,12 @@ class AgentRuntime:
         ]
         completion_nudges = 0
         promised = False  # it has been asked once to keep a promise
+        asked_unused = False
         window_scale = 1.0
         explore_nudges = 0
         explored = 0
         writes: dict[str, int] = {}
+        pace = control.pace = pace_mod.Pace(runtime_s)
         try:
             while True:
                 if self._stop_for_budget(control):
@@ -1813,7 +1831,7 @@ class AgentRuntime:
                 if control.budget_wait and self._stop_for_gpu_budget(control):
                     return
                 if control.cancel.is_set():
-                    self._finish(control, "cancelled", "owner cancelled the run")
+                    self._finish(control, "cancelled", control.cancel_reason)
                     return
                 if control.steps >= max_steps:
                     self._finish(
@@ -1831,6 +1849,14 @@ class AgentRuntime:
                         control, "failed", f"runtime budget spent ({runtime_s:g}s)"
                     )
                     return
+                if control.check is not None and pace.check_now(self._spent_s(control)):
+                    ask, report = self._check_until(control, ctx, "Time was nearly up, so the check was run early.")
+                    if report:
+                        self._finish(control, "succeeded", "completed", text=report)
+                        return
+                    if not ask:
+                        return
+                    messages.append({"role": "user", "content": f"Time is nearly up. {ask}"})
                 control.steps += 1
                 self._take_steering(control, messages)
                 # system + resumed history + the current goal are the head.
@@ -1855,12 +1881,19 @@ class AgentRuntime:
                             if vision or d["function"]["name"] != "fs_view_image"
                         ],
                     )
+                except pace_mod.Rambling as exc:
+                    control.rambles += 1
+                    messages.append({"role": "assistant", "content": exc.text[-1500:]})
+                    messages.append({"role": "user", "content": pace_mod.RAMBLE_ASK})
+                    with contextlib.suppress(StoreError):
+                        self.bus.publish(control.run_id, "run.rambled", {"characters": len(exc.text)})
+                    continue
                 except ModelCancelled:
                     if self._stop_for_budget(control):
                         return
                     if control.budget_wait and self._stop_for_gpu_budget(control):
                         return
-                    self._finish(control, "cancelled", "owner cancelled the run")
+                    self._finish(control, "cancelled", control.cancel_reason)
                     return
                 except ModelError as exc:
                     self._finish(control, "failed", f"model_error: {exc}")
@@ -1883,7 +1916,7 @@ class AgentRuntime:
                 if control.budget_wait and self._stop_for_gpu_budget(control):
                     return
                 if control.cancel.is_set():
-                    self._finish(control, "cancelled", "owner cancelled the run")
+                    self._finish(control, "cancelled", control.cancel_reason)
                     return
                 if time.monotonic() - control.started >= runtime_s:
                     self._finish(
@@ -1954,6 +1987,9 @@ class AgentRuntime:
                             )
                         # Budget warning: tell the model when its step budget is running low.
                         content = self._warn_budget(control, max_steps, content)
+                        content += pace.time_note(self._spent_s(control))
+                        content += pace.read_note(tool_name, call.get("arguments"))
+                        pace.saw(tool_name, result.ok, result.exit_code)
                         if streak >= LOOP_STOP:
                             self._finish(
                                 control,
@@ -2027,6 +2063,8 @@ class AgentRuntime:
                             }
                         )
                         explored = 0
+                    if stuck := pace.stuck_note(tool_names):
+                        messages.append({"role": "user", "content": stuck})
                     if seen_images:
                         messages.append(
                             {"role": "user", "content": "[the image(s) you asked to see]", "images": seen_images}
@@ -2055,6 +2093,11 @@ class AgentRuntime:
                         promised = True
                         messages.append({"role": "assistant", "content": reply.text})
                         messages.append({"role": "user", "content": promises.ASK})
+                        continue
+                    if not asked_unused and (unused := self._unused(control)):
+                        asked_unused = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": unused_mod.ask(unused)})
                         continue
                     report = reply.text
                     if control.check is not None:
@@ -2100,7 +2143,7 @@ class AgentRuntime:
                 self._finish(control, "failed", "model returned no text or tool call")
                 return
         except ModelCancelled:
-            self._finish(control, "cancelled", "owner cancelled the run")
+            self._finish(control, "cancelled", control.cancel_reason)
         except Exception as exc:  # noqa: BLE001 - a worker crash must not leave the run running
             self._finish(
                 control, "failed", f"runtime_error: {type(exc).__name__}: {exc}"
@@ -2317,6 +2360,7 @@ class AgentRuntime:
     ) -> ToolResult | None:
         name = str(call.get("name") or "").strip()
         args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+        args = argshape.repair(name, args, sandboxed=ctx.sandbox != "off")
         is_screen = name.startswith("screen_")
         try:
             spec = registry.spec(name)
@@ -2463,7 +2507,7 @@ class AgentRuntime:
             self._finish(control, "failed", control.budget_blocked)
             return None
         if control.cancel.is_set() or (result.data or {}).get("cancelled"):
-            self._finish(control, "cancelled", "owner cancelled the run")
+            self._finish(control, "cancelled", control.cancel_reason)
             return None
         return result
 
@@ -2541,7 +2585,7 @@ class AgentRuntime:
             return None
         if control.cancel.is_set():
             self._set_approval(approval_id, "cancelled")
-            self._finish(control, "cancelled", "owner cancelled the run")
+            self._finish(control, "cancelled", control.cancel_reason)
             return None
         if decision is False:
             self._finish(control, "failed", "approval_denied: owner stopped the run at a question")
@@ -2676,7 +2720,7 @@ class AgentRuntime:
                 self._set_approval(approval_id, "cancelled")
                 if approval_id in control.screen_approval_paths:
                     self._clear_screen_approval(control, approval_id)
-                self._finish(control, "cancelled", "owner cancelled the run")
+                self._finish(control, "cancelled", control.cancel_reason)
                 return "cancelled"
             if time.monotonic() >= deadline:
                 self._set_approval(approval_id, "expired")
@@ -2708,7 +2752,7 @@ class AgentRuntime:
         if control.cancel.is_set():
             if approval_id in control.screen_approval_paths:
                 self._clear_screen_approval(control, approval_id)
-            self._finish(control, "cancelled", "owner cancelled the run")
+            self._finish(control, "cancelled", control.cancel_reason)
             return "cancelled"
         with self._lock:
             decision = control.approval_decision
@@ -2935,7 +2979,7 @@ class AgentRuntime:
         while not control.approval_event.wait(0.1):
             if control.cancel.is_set():
                 self._set_approval(approval_id, "cancelled")
-                self._finish(control, "cancelled", "owner cancelled the run")
+                self._finish(control, "cancelled", control.cancel_reason)
                 return "cancelled"
             if time.monotonic() >= deadline:
                 self._set_approval(approval_id, "expired")
@@ -2963,6 +3007,10 @@ class AgentRuntime:
         if decision is False:
             return "denied"
         return "missing"
+
+    @staticmethod
+    def _spent_s(control: _Control) -> float:
+        return time.monotonic() - control.started
 
     def _warn_budget(self, control: _Control, max_steps: int, content: str) -> str:
         """Return *content* with a [budget: ...] note appended when the step budget is running low.
@@ -3095,16 +3143,28 @@ class AgentRuntime:
         for attempt in range(1, attempts + 1):
             try:
                 reasoning = ReasoningStreamFilter()
+                watched = [pace_mod.Ramble()]
 
                 def relay(text: str) -> None:
                     visible = reasoning.feed(text)
                     if visible:
+                        watched[0].feed(visible)
                         self._delta(control, visible)
 
-                reply = self._giving_way(
-                    control,
-                    lambda stop: control.model.chat(messages, tools, on_delta=relay, should_cancel=stop),
-                )
+                def ask(stop: Callable[[], bool]) -> ModelReply:
+                    ramble = watched[0] = pace_mod.Ramble()
+                    over = control.rambles >= pace_mod.RAMBLE_STOPS or not tools
+                    try:
+                        return control.model.chat(
+                            messages, tools, on_delta=relay,
+                            should_cancel=lambda: stop() or (ramble.tripped and not over),
+                        )
+                    except ModelCancelled:
+                        if ramble.tripped and not over and not control.cancel.is_set():
+                            raise pace_mod.Rambling(ramble.text) from None
+                        raise
+
+                reply = self._giving_way(control, ask)
                 tail = reasoning.flush()
                 if tail:
                     self._delta(control, tail)
@@ -3144,6 +3204,8 @@ class AgentRuntime:
         if status in ("succeeded", "failed") and text:
             with contextlib.suppress(OSError, ValueError):
                 text = text.rstrip() + self._made_up(control)
+                if status == "succeeded" and (unused := self._unused(control)):
+                    text = text.rstrip() + unused_mod.warning(unused)
         if status == "succeeded" and control.project is not None:
             text = text.rstrip() + self._where_it_is(control)
         if text:
@@ -3219,6 +3281,19 @@ class AgentRuntime:
         if control.sources_chars < invented_mod.MAX_SEEN:
             control.sources.append(str(result.output or ""))
             control.sources_chars += len(control.sources[-1])
+
+    @staticmethod
+    def _unused(control: _Control) -> list[str]:
+        """New files only their tests load, in a run that also changed other code."""
+        wrote = [(tool, target) for tool, target, ok in control.activity if ok and target]
+        created = [target for tool, target in wrote if tool == "fs_write"]
+        changed = [target for tool, target in wrote if tool in pace_mod.WRITE_TOOLS and tool != "fs_write"]
+        if not created or not changed:
+            return []
+        try:
+            return unused_mod.tested_only(Path(control.workspace), created, changed)
+        except (OSError, ValueError, RecursionError):
+            return []
 
     @staticmethod
     def _made_up(control: _Control) -> str:

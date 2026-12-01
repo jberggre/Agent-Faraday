@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { AddonsView, matches } from "../views/addons.js";
 
 class Node {
-  constructor(tag) { Object.assign(this, { tag, children: [], listeners: {}, textContent: "", value: "", attrs: {}, parentNode: null, hidden: false, open: false }); }
+  constructor(tag) { Object.assign(this, { tag, children: [], listeners: {}, textContent: "", value: "", attrs: {}, parentNode: null, hidden: false, disabled: false, open: false }); }
   append(...nodes) { for (const node of nodes) { if (node.parentNode) node.parentNode.children = node.parentNode.children.filter((c) => c !== node); node.parentNode = this; this.children.push(node); } }
   replaceChildren(...nodes) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...nodes); }
   addEventListener(name, run) { (this.listeners[name] ||= []).push(run); }
@@ -11,6 +11,7 @@ class Node {
   getAttribute(name) { return this.attrs[name] ?? null; }
   focus() {}
   all(test) { return [...(test(this) ? [this] : []), ...this.children.flatMap((c) => c.all(test))]; }
+  get tagName() { return this.tag.toUpperCase(); }
   get text() { return [this.textContent, ...this.children.map((c) => c.text)].join(" "); }
 }
 const item = (id, more = {}) => ({
@@ -18,7 +19,20 @@ const item = (id, more = {}) => ({
   label: "not_started", checked_at: "", state: "off", needs: [], can: ["Look at pages"], leaves_computer: ["Page addresses"],
   source: "https://github.com/a/b", details: { command: `npx -y ${id}@1.0.0`, license: "MIT", version: "1.0.0" }, ...more,
 });
-async function view(items, { more = {}, post = async () => ({ ok: true, tools: ["a"] }), confirm = () => true } = {}) {
+function defaultSteps(target) {
+  const needs = Array.isArray(target?.needs) ? target.needs : [];
+  const steps = needs.map((env) => ({
+    kind: /_(ROOT|DIR|FOLDER|PATH)$/.test(env) ? "folder" : "key",
+    env,
+    title: /_(ROOT|DIR|FOLDER|PATH)$/.test(env) ? "Folder on this computer" : "Key",
+    text: "",
+    link: "",
+    done: false,
+  }));
+  steps.push({ kind: "test", env: "", title: "Test", text: "", link: "", done: false });
+  return steps;
+}
+async function view(items, { more = {}, post = async () => ({ ok: true, tools: ["a"] }), confirm = () => true, setup = null, folders = null } = {}) {
   const gets = [], posts = [], asked = [], waits = [];
   let now = 1000;
   const mount = new Node("div");
@@ -27,12 +41,24 @@ async function view(items, { more = {}, post = async () => ({ ok: true, tools: [
     confirm: (text) => { asked.push(text); return confirm(text); },
     clock: () => now,
     api: {
-      get: async (path) => { gets.push(path); if (items instanceof Error) throw items; return { ok: true, items, found_skills: 0, gone: [], problems: [], ...more }; },
+      get: async (path, query) => {
+        gets.push(path);
+        if (path === "/addons/setup") {
+          const found = (Array.isArray(items) ? items : []).find((entry) => entry.id === query?.id);
+          const steps = setup ? (typeof setup === "function" ? setup(query?.id, found) : setup) : defaultSteps(found);
+          return { ok: true, id: query?.id, name: found?.name || "", steps };
+        }
+        if (path === "/addons/folders") {
+          return folders || { path: "/home/user", parent: "", folders: [{ name: "docs", path: "/home/user/docs" }], ok_to_choose: true };
+        }
+        if (items instanceof Error) throw items;
+        return { ok: true, items, found_skills: 0, gone: [], problems: [], ...more };
+      },
       post: async (path, body, options) => { posts.push([path, body]); waits.push(options?.timeoutMs); return post(path, body); },
     },
   });
   made.attach(mount);
-  const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise(setImmediate); };
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
   await settle();
   const fire = async (node, name, event = {}) => { for (const run of node.listeners[name] || []) await run({ target: node, preventDefault() {}, ...event }); await settle(); };
   const button = (label) => made.root.all((n) => n.tag === "button" && n.textContent === label)[0];
@@ -88,12 +114,12 @@ test("opening a card says what it can do, what leaves the computer, and that it 
   assert.ok(button("Turn off"));
 });
 
-test("turning on confirms with the maker, the program and its version, then installs and enables once", async () => {
+test("turning on confirms with the maker, the program and its version, then tests and enables once", async () => {
   const { posts, asked, press, made } = await view([item("a")]);
   await press("Turn on");
   assert.equal(asked.length, 1);
   for (const words of ["Someone", "npx -y a@1.0.0", "internet"]) assert.ok(asked[0].includes(words), words);
-  assert.deepEqual(posts, [["/connectors/install", { id: "a" }], ["/connectors/enable", { id: "a" }]]);
+  assert.deepEqual(posts, [["/addons/setup/test", { id: "connector:a" }]]);
   assert.match(made.root.text, /is on\. It offers 1 tool\./);
 });
 
@@ -104,7 +130,7 @@ test("a declined confirm does nothing", async () => {
 });
 
 test("a failed start says it is still off, with the reason under Details", async () => {
-  const { made, press } = await view([item("a")], { post: async (path) => { if (path.endsWith("enable")) throw new Error("spawn npx ENOENT"); return { ok: true }; } });
+  const { made, press } = await view([item("a")], { post: async () => { throw new Error("spawn npx ENOENT"); } });
   await press("Turn on");
   assert.match(outside(made.root), /did not start, so it is still off/);
   assert.doesNotMatch(outside(made.root), /ENOENT/);
@@ -117,12 +143,21 @@ test("an answer that says no is a failure too", async () => {
   assert.match(outside(made.root), /still off/);
 });
 
-test("a saved key leaves the box empty and is nowhere in the page", async () => {
-  const { made, posts, press } = await view([item("a", { state: "needs_you", needs: ["B_KEY"] })]);
+test("a saved key clears the box before sending and is nowhere in the page", async () => {
+  let release;
+  const { made, posts, press, settle } = await view(
+    [item("a", { state: "needs_you", needs: ["B_KEY"] })],
+    { post: () => new Promise((done) => { release = () => done({ ok: true }); }) },
+  );
   await press("Set up");
   const box = made.root.all((n) => n.tag === "input" && n.type === "password")[0];
   box.value = "top-secret";
-  await press("Save key");
+  const saving = press("Save and go on");
+  await settle();
+  assert.equal(box.value, "");
+  release();
+  await saving;
+  await settle();
   assert.deepEqual(posts, [["/workbench/connectors/secret", { env: "B_KEY", env_name: "B_KEY", value: "top-secret" }]]);
   assert.equal(made.root.all((n) => n.value === "top-secret").length, 0);
   assert.doesNotMatch(made.root.text, /top-secret/);
@@ -135,7 +170,7 @@ test("turning off posts once", async () => {
   assert.deepEqual(posts, [["/connectors/disable", { id: "a" }]]);
 });
 
-test("a redraw keeps the search, the open card and a half-typed key, and does not load again at once", async () => {
+test("a redraw or search filter keeps the search, the open setup panel and a half-typed key, and does not load again at once", async () => {
   const { made, gets, press, search, settle, tick } = await view([item("a", { state: "needs_you", needs: ["B_KEY"] }), item("z", { name: "Zed" })]);
   await search("a");
   await press("Set up");
@@ -143,13 +178,15 @@ test("a redraw keeps the search, the open card and a half-typed key, and does no
   box.value = "half";
   made.attach(new Node("div"));
   await settle();
-  assert.equal(gets.length, 1);
+  assert.equal(gets.filter((p) => p === "/addons").length, 1);
   tick(60_000);
   made.attach(new Node("div"));
   await settle();
-  assert.equal(gets.length, 1, "a key is being typed");
+  assert.equal(gets.filter((p) => p === "/addons").length, 1, "a key is being typed");
   assert.equal(made.root.all((n) => n.tag === "input" && n.type === "password")[0].value, "half");
   assert.equal(made.root.all((n) => n.tag === "input" && n.type === "search")[0].value, "a");
+  await search("");
+  assert.equal(made.root.all((n) => n.tag === "input" && n.type === "password")[0].value, "half");
 });
 
 test("it loads again later when nothing is being typed", async () => {
@@ -209,14 +246,15 @@ test("a skill or account can be read about too, without talk of programs", async
   assert.doesNotMatch(made.root.text, /outside the sandbox/);
 });
 
-test("saving one key keeps the other half-typed one", async () => {
-  const { made, press, fire } = await view([item("a", { state: "needs_you", needs: ["ONE", "TWO"] })]);
+test("saving one key advances to the next step with an empty box", async () => {
+  const { made, press } = await view([item("a", { state: "needs_you", needs: ["ONE", "TWO"] })]);
   await press("Set up");
   const boxes = () => made.root.all((n) => n.tag === "input" && n.type === "password");
   boxes()[0].value = "first";
-  boxes()[1].value = "half";
-  await fire(made.root.all((n) => n.tag === "button" && n.textContent === "Save key")[0], "click");
-  assert.deepEqual(boxes().map((b) => b.value), ["", "half"]);
+  await press("Save and go on");
+  assert.match(made.root.text, /Step 2 of 3/);
+  assert.deepEqual(boxes().map((b) => b.value), [""]);
+  assert.doesNotMatch(made.root.text, /first/);
 });
 
 test("a load that ends while a key is being typed does not wipe it", async () => {
@@ -242,7 +280,7 @@ test("while it loads for the first time it says so, and only then", async () => 
   made.attach(new Node("div"));
   assert.match(made.root.text, /Loading your add-ons/);
   release();
-  for (let i = 0; i < 5; i += 1) await new Promise(setImmediate);
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
   assert.doesNotMatch(made.root.text, /Loading your add-ons/);
 });
 
@@ -255,13 +293,15 @@ test("what is part of Faraday says Built in, never On, because it may not be set
 
 test("the first start is given minutes, and the person is told why", async () => {
   let release;
-  const { made, press, waits } = await view([item("a")], { post: (path) => (path.endsWith("enable") ? new Promise((done) => { release = () => done({ ok: true, tools: [] }); }) : { ok: true }) });
+  const { made, press, waits, settle } = await view([item("a")], { post: () => new Promise((done) => { release = () => done({ ok: true, tools: [] }); }) });
   const pressed = press("Turn on");
-  for (let i = 0; i < 5; i += 1) await new Promise(setImmediate);
+  await settle();
   assert.match(made.root.text, /can take a few minutes the first time/);
   release();
   await pressed;
-  assert.ok(waits[1] >= 240_000);
+  await settle();
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0] >= 240_000);
 });
 
 const named = (root, name) => root.all((n) => n.tag === "button" && n.getAttribute("aria-label") === name)[0];
@@ -279,44 +319,48 @@ test("a key that could not be saved is still in its box", async () => {
   await press("Set up");
   const box = () => made.root.all((n) => n.type === "password")[0];
   box().value = "typed";
-  await press("Save key");
+  await press("Save and go on");
   assert.equal(box().value, "typed");
-  assert.match(made.root.text, /could not be saved/);
+  assert.match(made.root.text, /away/);
 });
 
 test("saving an empty box says what to do", async () => {
   const { made, press, posts } = await view([item("a", { state: "needs_you", needs: ["ONE"] })]);
   await press("Set up");
   made.root.all((n) => n.type === "password")[0].value = "  ";
-  await press("Save key");
+  await press("Save and go on");
   assert.deepEqual(posts, []);
   assert.match(made.root.text, /Paste the key first/);
 });
 
-test("a folder is asked for as a folder, in plain sight", async () => {
+test("a folder is chosen with the folder picker, with no typed path", async () => {
   const { made, press, button } = await view([item("f", { state: "needs_you", needs: ["CONNECTOR_ROOT"] })]);
   await press("Set up");
   assert.ok(made.root.text.includes("Folder on this computer"));
-  assert.equal(made.root.all((n) => n.type === "password").length, 0);
-  assert.ok(button("Save folder"));
+  assert.equal(made.root.all((n) => n.tag === "input" && n.type !== "search").length, 0);
+  assert.ok(button("Use this folder"));
+  assert.ok(button("docs"));
 });
 
-test("every button says which add-on it is for, to a screen reader", async () => {
+test("every button and setup label says which add-on it is for, to a screen reader", async () => {
   const { made, press } = await view([item("a", { name: "Alpha" }), item("b", { name: "Beta", state: "needs_you", needs: ["K"] })]);
   await press("Set up");
-  for (const label of ["Turn on Alpha", "About Alpha", "Set up Beta", "Save key for Beta"]) assert.ok(named(made.root, label), label);
+  for (const label of ["Turn on Alpha", "About Alpha", "Set up Beta", "Save and go on for Beta"]) assert.ok(named(made.root, label), label);
+  const keyInput = made.root.all((n) => n.tag === "input" && n.type === "password")[0];
+  assert.match(keyInput.getAttribute("aria-label"), /Beta/);
+  assert.ok(made.root.all((n) => n.tag === "label" && n.text.includes("Beta")).length > 0);
 });
 
 test("boxes have ids, so the App can give focus back after a redraw", async () => {
   const { made, press } = await view([item("a", { state: "needs_you", needs: ["ONE", "TWO"] })]);
   await press("Set up");
   const ids = made.root.all((n) => n.tag === "input").map((n) => n.id);
-  assert.equal(ids.filter(Boolean).length, 3);
-  assert.equal(new Set(ids).size, 3);
+  assert.equal(ids.filter(Boolean).length, 2);
+  assert.equal(new Set(ids).size, 2);
 });
 
 test("a failed start is said on its own card", async () => {
-  const { made, press } = await view([item("a", { name: "Alpha" }), item("b")], { post: async (path) => { if (path.endsWith("enable")) throw new Error("ENOENT"); return { ok: true }; } });
+  const { made, press } = await view([item("a", { name: "Alpha" }), item("b")], { post: async () => { throw new Error("ENOENT"); } });
   await press("Turn on");
   const card = made.root.all((n) => n.tag === "article" && n.text.includes("Alpha"))[0];
   assert.match(card.text, /Did not start, so it is still off/);
@@ -344,11 +388,26 @@ async function shareView(tools, { items = [item("a", { name: "Alpha", state: "on
     document: { createElement: (tag) => new Node(tag) }, clock: () => 1,
     confirm: (text) => { calls.asked.push(text); return confirm(text); },
     api: {
-      get: async (path, query) => { calls.gets.push([path, query]); return path.startsWith("/addons/support") ? { ok: true, tools } : { ok: true, items, found_skills: 0, gone: [], changed: [], problems: [], left_behind: [], ...more }; },
+      get: async (path, query) => {
+        calls.gets.push([path, query]);
+        if (path.startsWith("/addons/support")) return { ok: true, tools };
+        if (path === "/addons/setup") {
+          return {
+            ok: true,
+            id: query?.id,
+            name: "Keyed",
+            steps: [
+              { kind: "key", env: "K", title: "Key", text: "", link: "", done: false },
+              { kind: "test", env: "", title: "Test", text: "", link: "", done: false },
+            ],
+          };
+        }
+        return { ok: true, items, found_skills: 0, gone: [], changed: [], problems: [], left_behind: [], ...more };
+      },
       post: async (path, body) => { calls.posts.push([path, body]); if (answer instanceof Error) throw answer; return answer; },
     },
   });
-  const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise(setImmediate); };
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
   made.attach(new Node("div"));
   await settle();
   const press = async (label) => { const b = made.root.all((n) => n.tag === "button" && n.textContent === label)[0]; assert.ok(b, `no "${label}" in: ${made.root.text}`); for (const run of b.listeners.click) await run({ target: b }); await settle(); };
@@ -466,4 +525,184 @@ test("pressing Share with nothing ticked says what to do", async () => {
   await press("Share with ticked tools");
   assert.match(made.root.text, /Tick a tool first/);
   assert.deepEqual(posts, []);
+});
+
+test("Turn on shows reply.words when present on failure and detail under Details", async () => {
+  const { made, press } = await view([item("a", { name: "Alpha" })], {
+    post: async () => ({ ok: false, words: "Install Node.js first.", detail: "ENOENT" }),
+  });
+  await press("Turn on");
+  assert.match(outside(made.root), /Install Node\.js first\./);
+  assert.match(outside(made.root), /Alpha did not start, so it is still off\./);
+  assert.doesNotMatch(outside(made.root), /ENOENT/);
+  assert.match(made.root.text, /ENOENT/);
+});
+
+test("completing guided setup reloads the add-ons list and removes the panel once no longer needs_you", async () => {
+  const list = [item("a", { name: "Alpha", state: "needs_you", needs: [] })];
+  const { made, gets, press } = await view(list, {
+    setup: [{ kind: "test", env: "", title: "Test", text: "", link: "", done: false }],
+    post: async () => {
+      list[0] = { ...list[0], state: "on" };
+      return { ok: true, tools: ["one"] };
+    },
+  });
+  await press("Set up");
+  assert.equal(made.setupById.has("connector:a"), true);
+  await press("Try it");
+  assert.equal(gets.filter((p) => p === "/addons").length, 2);
+  assert.ok(made.root.text.includes("On"));
+  assert.equal(made.setupById.has("connector:a"), false);
+});
+
+test("closing, reopening, or reloading keeps one SetupPanel while needs_you without calling start twice", async () => {
+  const list = [item("a", { name: "Alpha", state: "needs_you", needs: ["ONE", "TWO"] })];
+  const { made, gets, press, tick, settle } = await view(list);
+
+  await press("Set up");
+  const panel = made.setupById.get("connector:a");
+  assert.ok(panel);
+  assert.equal(gets.filter((p) => p === "/addons/setup").length, 1);
+
+  made.root.all((n) => n.type === "password")[0].value = "secret-one";
+  await press("Save and go on");
+  assert.match(made.root.text, /Step 2 of 3/);
+
+  await press("Set up");
+  assert.equal(made.setupById.get("connector:a"), panel);
+
+  tick(16_000);
+  made.attach(new Node("div"));
+  await settle();
+  assert.equal(made.setupById.get("connector:a"), panel);
+  assert.equal(gets.filter((p) => p === "/addons/setup").length, 1);
+
+  await press("Set up");
+  assert.equal(made.setupById.get("connector:a"), panel);
+  assert.equal(gets.filter((p) => p === "/addons/setup").length, 1);
+  assert.match(made.root.text, /Step 2 of 3/);
+
+  list[0] = { ...list[0], state: "on" };
+  tick(16_000);
+  made.attach(new Node("div"));
+  await settle();
+  assert.equal(made.setupById.has("connector:a"), false);
+});
+
+test("a failed setup load only calls start again when Try again is pressed", async () => {
+  let failSetup = true;
+  const { made, gets, press } = await view([item("a", { name: "Alpha", state: "needs_you", needs: ["ONE"] })], {
+    setup: () => {
+      if (failSetup) throw new Error("setup down");
+      return [{ kind: "test", env: "", title: "Test", text: "", link: "", done: false }];
+    },
+  });
+  await press("Set up");
+  assert.match(made.root.text, /setup down/);
+  assert.equal(gets.filter((p) => p === "/addons/setup").length, 1);
+
+  await press("Set up");
+  await press("Set up");
+  assert.equal(gets.filter((p) => p === "/addons/setup").length, 1);
+
+  failSetup = false;
+  await press("Try again");
+  assert.equal(gets.filter((p) => p === "/addons/setup").length, 2);
+  assert.match(made.root.text, /Step 1 of 1/);
+});
+
+test("a setup under way stays open once its last key is saved, until the add-on is on", async () => {
+  const items = [item("a", { state: "needs_you", needs: ["ONE"] })];
+  const { made, press, settle } = await view(items);
+  await press("Set up");
+  const panel = made.setupById.get("connector:a");
+  assert.ok(panel);
+  items[0] = item("a", { state: "off", needs: [] });
+  await made.load();
+  await settle?.();
+  assert.equal(made.setupById.get("connector:a"), panel);
+  assert.ok(made.root.all((n) => n === panel.root).length === 1);
+  items[0] = item("a", { state: "on" });
+  await made.load();
+  assert.equal(made.setupById.has("connector:a"), false);
+});
+
+test("a press cannot be repeated while the list is being read again", async () => {
+  const v = await view([item("a", { state: "on" })]);
+  await v.press("Manage");
+  let done;
+  v.made.api.get = () => new Promise((ok) => { done = ok; });
+  const pressed = v.press("Turn off");
+  await v.settle();
+  assert.equal(v.button("Turn off").disabled, true);
+  const before = v.posts.length;
+  await v.made.handleTurnOff(v.made.entries[0]);
+  assert.equal(v.posts.length, before);
+  done({ ok: true, items: [item("a")], found_skills: 0, gone: [], problems: [] });
+  await pressed;
+  await v.settle();
+  assert.equal(v.button("Turn on").disabled, false);
+});
+
+test("trying again twice asks once", async () => {
+  const v = await view(new Error("not answering"));
+  let asked = 0;
+  v.made.api.get = () => { asked += 1; return new Promise(() => {}); };
+  const again = v.button("Try again");
+  await v.fire(again, "click");
+  await v.fire(again, "click");
+  assert.equal(asked, 1);
+  assert.equal(again.disabled, true);
+});
+
+test("a panel that is trying something locks the card it belongs to", async () => {
+  const v = await view([item("a", { state: "needs_you", needs: ["A_KEY"] }), item("b")]);
+  await v.press("Set up");
+  const panel = [...v.made.setupById.values()][0];
+  panel.setBusy(true);
+  const before = v.posts.length;
+  await v.press("Turn on");
+  assert.equal(v.posts.length, before);
+  assert.equal(v.button("Turn on").disabled, true);
+  panel.setBusy(false);
+  assert.equal(v.button("Turn on").disabled, false);
+});
+
+test("an older answer about which tools have it never replaces a newer one", async () => {
+  const v = await view([item("a", { state: "on" })]);
+  const waiting = [];
+  v.made.api.get = (path) => (path === "/addons/support" ? new Promise((ok) => waiting.push(ok)) : { ok: true, items: [item("a", { state: "on" })], found_skills: 0, gone: [], problems: [] });
+  const entry = v.made.entries[0];
+  const id = "connector:a";
+  void v.made.loadSupport(id, entry);
+  v.made.invalidateSupport(id);
+  void v.made.loadSupport(id, entry);
+  waiting[1]({ tools: [{ id: "new" }] });
+  await v.settle();
+  waiting[0]({ tools: [{ id: "old" }] });
+  await v.settle();
+  assert.deepEqual(v.made.supportById.get(id).tools, [{ id: "new" }]);
+});
+
+test("a half-typed key survives its add-on being turned on elsewhere, and closing Set up forgets it", async () => {
+  const items = [item("a", { state: "needs_you", needs: ["A_KEY"] })];
+  const v = await view(items);
+  await v.press("Set up");
+  const panel = [...v.made.setupById.values()][0];
+  if (!panel.currentInput) { await panel.start(); await v.settle(); }
+  panel.currentInput.value = "half";
+  items[0] = { ...items[0], state: "on" };
+  await v.made.load();
+  await v.made.load();
+  assert.equal([...v.made.setupById.values()][0], panel);
+  assert.equal(panel.currentInput.value, "half");
+  items[0] = { ...items[0], state: "needs_you" };
+  await v.press("Set up");
+  assert.equal(panel.hasTypedValue(), false);
+});
+
+test("only a program that is downloaded is said to be downloaded", async () => {
+  const v = await view([item("a", { details: { command: "/usr/bin/python3 server.py", license: "MIT", version: "1" } })]);
+  await v.press("Turn on");
+  assert.doesNotMatch(v.asked[0], /downloads that program/);
 });
