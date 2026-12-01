@@ -805,6 +805,87 @@ def windows(cfg: dict[str, Any], *, limit: int = 60) -> dict[str, Any]:
         return {"ok": False, "windows": [], "focused": None, "reason": str(exc)}
 
 
+def windows_above(cfg: dict[str, Any], window_id: int) -> list[tuple[int, int, int, int]] | None:
+    """Return viewable window rectangles stacked above a client, or None if uncertain."""
+    del cfg
+    from Xlib import X
+
+    try:
+        with _display() as display:
+            root = display.screen().root
+            prop = root.get_full_property(
+                display.intern_atom("_NET_CLIENT_LIST_STACKING"), X.AnyPropertyType
+            )
+            if prop is None or not prop.value:
+                return None
+            stacking = [int(value) for value in prop.value]
+            target = display.create_resource_object("window", int(window_id))
+            top = target
+            visited: set[int] = set()
+            while int(top.id) not in visited:
+                visited.add(int(top.id))
+                tree = top.query_tree()
+                parent = tree.parent
+                if parent is None:
+                    return None
+                if int(parent.id) == int(root.id):
+                    break
+                top = parent
+            else:
+                return None
+            try:
+                target_index = stacking.index(int(window_id))
+            except ValueError:
+                return None
+            root_children = list(root.query_tree().children)
+            try:
+                target_tree_index = next(
+                    index for index, child in enumerate(root_children)
+                    if int(child.id) == int(top.id)
+                )
+            except StopIteration:
+                return None
+
+            rectangles: list[tuple[int, int, int, int]] = []
+            seen: set[int] = set()
+            for candidate_id in stacking[target_index + 1 :]:
+                if int(candidate_id) in seen:
+                    continue
+                seen.add(int(candidate_id))
+                candidate = display.create_resource_object("window", int(candidate_id))
+                attributes = candidate.get_attributes()
+                if attributes.map_state != X.IsViewable:
+                    continue
+                info = _window_info(display, candidate)
+                if info is None:
+                    return None
+                rectangles.append((info["x"], info["y"], info["w"], info["h"]))
+
+            for candidate in root_children[target_tree_index + 1 :]:
+                candidate_id = int(candidate.id)
+                if candidate_id in seen:
+                    continue
+                attributes = candidate.get_attributes()
+                window_class = getattr(
+                    attributes, "_class", getattr(attributes, "win_class", None)
+                )
+                if window_class is None:
+                    return None
+                if (
+                    attributes.map_state != X.IsViewable
+                    or not attributes.override_redirect
+                    or window_class != X.InputOutput
+                ):
+                    continue
+                info = _window_info(display, candidate)
+                if info is None:
+                    return None
+                rectangles.append((info["x"], info["y"], info["w"], info["h"]))
+            return rectangles
+    except Exception:  # noqa: BLE001 - unknown stacking order must fail closed
+        return None
+
+
 def focused_window(cfg: dict[str, Any]) -> dict[str, Any] | None:
     listing = windows(cfg, limit=200)
     for item in listing.get("windows") or []:

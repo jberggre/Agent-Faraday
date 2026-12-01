@@ -278,7 +278,7 @@ def resolve(
         return Resolution(
             route=route, seat=seat_name, private=private, chat_spec=chat_spec,
             context_tokens=context, think=think,
-            vision_input=vision or bool(seat.get("vision")),
+            vision_input=vision or bool(seat.get("vision")) or bool(primary.get("sees_images")),
             delegate_providers=delegates,
             reason=f"{route}: seat {seat_name} via {str(members[0]) if members else 'no chat provider'}",
             skipped=skipped,

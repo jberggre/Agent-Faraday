@@ -434,6 +434,65 @@ def test_windows_are_reported_with_geometry(cfg):
         assert item["id"] > 0
 
 
+def test_windows_above_uses_stacking_order_and_later_override_redirect_children(monkeypatch):
+    class FakeWindow:
+        def __init__(self, window_id, rect, *, parent=None, override=False):
+            self.id = window_id
+            self.rect = rect
+            self.parent = parent
+            self.override_redirect = override
+
+        def query_tree(self):
+            return SimpleNamespace(parent=self.parent, children=[])
+
+        def get_geometry(self):
+            return SimpleNamespace(width=self.rect[2], height=self.rect[3])
+
+        def get_attributes(self):
+            return SimpleNamespace(map_state=X.IsViewable, override_redirect=self.override_redirect, _class=X.InputOutput)
+
+        def get_wm_name(self):
+            return ""
+
+        def get_wm_class(self):
+            return ("", "")
+
+    root = FakeWindow(1, (0, 0, 800, 600))
+    behind = FakeWindow(10, (0, 0, 50, 50), parent=root)
+    frame = FakeWindow(40, (95, 95, 110, 110), parent=root)
+    target = FakeWindow(41, (100, 100, 100, 100), parent=frame)
+    stacked_above = FakeWindow(42, (110, 110, 20, 20), parent=root)
+    override_below = FakeWindow(43, (120, 120, 10, 10), parent=root, override=True)
+    override_above = FakeWindow(44, (130, 130, 10, 10), parent=root, override=True)
+    children = [behind, override_below, frame, stacked_above, override_above]
+    root.query_tree = lambda: SimpleNamespace(parent=None, children=children)
+    root.get_full_property = lambda _atom, _kind: SimpleNamespace(value=[10, 41, 42])
+    windows = {item.id: item for item in children}
+    windows[target.id] = target
+
+    class FakeDisplay:
+        def screen(self):
+            return SimpleNamespace(root=root)
+
+        def intern_atom(self, name):
+            return name
+
+        def create_resource_object(self, _kind, window_id):
+            return windows[window_id]
+
+    @contextmanager
+    def fake_display():
+        yield FakeDisplay()
+
+    monkeypatch.setattr(desktop, "_display", fake_display)
+    monkeypatch.setattr(desktop, "absolute_origin", lambda window, _display: window.rect[:2])
+
+    assert desktop.windows_above({}, 41) == [
+        (110, 110, 20, 20),
+        (130, 130, 10, 10),
+    ]
+
+
 def test_idle_time_comes_from_the_screensaver_extension(monkeypatch):
     root = SimpleNamespace()
     display = SimpleNamespace(screen=lambda: SimpleNamespace(root=root))

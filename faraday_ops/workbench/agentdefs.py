@@ -21,7 +21,21 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-NOT_FOR_SUBAGENTS = {"agent_spawn", "todo_write", "fs_view_image", "proc_read", "proc_stop", "mcp_call", "mail_draft"}
+NOT_FOR_SUBAGENTS = {
+    "agent_spawn",
+    "todo_write",
+    "fs_view_image",
+    "proc_read",
+    "proc_stop",
+    "mcp_call",
+    "mail_draft",
+    "screen_look",
+    "screen_focus",
+    "screen_scroll",
+    "screen_type",
+    "screen_click",
+    "screen_key",
+}
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 
 

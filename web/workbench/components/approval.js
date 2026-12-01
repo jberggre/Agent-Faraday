@@ -39,12 +39,31 @@ function renderQuestion(approval, id, runId, pending, status) {
   </section>`;
 }
 
+function renderScreenApproval(approval, id, runId, pending, status) {
+  const picture = typeof approval?.picture === "string"
+    && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(approval.picture)
+    ? `<img class="fw-screen-approval-picture" alt="Screen preview with the target marked" style="max-width:100%;height:auto" src="${escapeHtml(approval.picture)}">`
+    : "";
+  const imageLabel = approval?.whole_window ? "Whole window shown." : "Target crop shown.";
+  return `<section class="fw-approval fw-approval--screen${pending ? "" : " is-decided"}" data-approval="${escapeHtml(id)}" data-status="${escapeHtml(status)}">
+    <header><div><strong>${pending ? "Screen approval required" : `Screen approval ${escapeHtml(status)}`}</strong><span>${escapeHtml(approval?.tool || "screen action")}</span></div>${statusBadge(status)}</header>
+    <p class="fw-approval-target">${escapeHtml(approval?.target || "Screen action")}</p>
+    ${picture}
+    <p class="fw-approval-reason">${imageLabel}</p>
+    ${approval?.text_so_far ? `<p class="fw-approval-reason">Text typed so far: <q>${escapeHtml(approval.text_so_far)}</q></p>` : ""}
+    ${approval?.screen_text ? `<p class="fw-approval-reason">Text to type: <q>${escapeHtml(approval.screen_text)}</q></p>` : ""}
+    ${approval?.reason ? `<p class="fw-approval-reason">Why: <q>${escapeHtml(approval.reason)}</q></p>` : ""}
+    ${pending ? `<p class="fw-muted">One action only · expires ${escapeHtml(fmtTime(approval?.expires_at))}. No remembered approval.</p><div class="fw-approval-actions"><button type="button" class="fw-btn fw-btn--primary" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="true">Allow once</button><button type="button" class="fw-btn fw-btn--danger" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="false">Deny</button></div>` : ""}
+  </section>`;
+}
+
 export function renderApproval(approval, runId = "") {
   const id = approval?.id || "";
   if (!id) return "";
   const status = approval?.status || "pending";
   const pending = status === "pending";
   if (approval?.kind === "question") return renderQuestion(approval, id, runId, pending, status);
+  if (approval?.kind === "screen") return renderScreenApproval(approval, id, runId, pending, status);
   const tool = approval?.tool || approval?.kind || "tool";
   const badges = approvalBadges(approval);
   return `<section class="fw-approval${pending ? "" : " is-decided"}" data-approval="${escapeHtml(id)}" data-status="${escapeHtml(status)}">

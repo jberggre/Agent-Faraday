@@ -101,8 +101,10 @@ you run an `ollama pull` command yourself.
   its tools to runs that are not private, each call shown and approved first. Its program runs on your
   computer outside the sandbox: add only ones you trust. Exercised with a real local MCP program;
   **not run** against an outside service.
-- **What to improve.** `faraday improve scan` groups repeated failures from your own run history.
-  Researching, testing and applying a fix from that list is `[planned]`.
+- **What to improve.** `faraday improve` groups repeated failures and failing checks. With
+  `improve.enabled` a cycle plans and writes a change, tries it in a sandbox with a measure before and
+  after, and offers it as a card you can apply and undo. It never pushes. Tried once with a local model
+  on a toy project; a night or a week on real projects is **not run**.
 - **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
   to import or set up is reported and never takes the console, daemon or workbench down.
 - **Two front ends and a headless one.** A Textual console, a browser workbench with

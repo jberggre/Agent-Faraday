@@ -9,14 +9,16 @@ import os
 import re
 import secrets
 import sqlite3
+import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 4
 HISTORY_LIMIT = 40
 CLOSED_LIMIT = 500
-MAX_EVIDENCE_CHARS = 12_000
+MAX_EVIDENCE_CHARS = 400_000
 LEASE_MINUTES = 15
 DECLINED_DAYS = 60
 READY_DAYS = 30
@@ -24,7 +26,16 @@ APPROVAL_MINUTES = 10
 BACKOFF_DAYS = (1, 7, 30)
 
 _ACTIVE = ("seen", "researched", "planned", "tested")
-_VALID_TARGETS = {"researched", "planned", "tested", "ready", "declined", "never", "failed"}
+_VALID_TARGETS = {
+    "researched",
+    "planned",
+    "tested",
+    "ready",
+    "declined",
+    "never",
+    "failed",
+    "undone",
+}
 _TRANSITIONS = {
     "seen": {"researched"},
     "researched": {"planned"},
@@ -83,7 +94,8 @@ def _clean(value: Any, *, key: str = "", depth: int = 0) -> Any:
     if isinstance(value, (list, tuple)):
         return [_clean(child, key=key, depth=depth + 1) for child in list(value)[:100]]
     if isinstance(value, str):
-        return _SECRET_TEXT.sub("[redacted]", value[:3_000])
+        limit = 380_000 if key == "diff" else 3_000
+        return _SECRET_TEXT.sub("[redacted]", value[:limit])
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     if value is None or isinstance(value, (bool, int, float)):
@@ -188,7 +200,8 @@ class OpportunityStore:
                             attempts INTEGER NOT NULL DEFAULT 0,
                             not_before TEXT,
                             history TEXT NOT NULL DEFAULT '[]',
-                            ready_at TEXT
+                            ready_at TEXT,
+                            card TEXT NOT NULL DEFAULT '{}'
                         )""",
                         "CREATE INDEX opportunities_queue "
                         "ON opportunities(state, not_before, score DESC)",
@@ -201,17 +214,82 @@ class OpportunityStore:
                         )""",
                         """CREATE TABLE approvals (
                             token_hash TEXT PRIMARY KEY,
-                            opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+                            opportunity_id TEXT NOT NULL REFERENCES opportunities(id)
+                                ON DELETE CASCADE,
                             expires_at TEXT NOT NULL,
                             used_at TEXT
                         )""",
                         "CREATE INDEX approvals_opportunity ON approvals(opportunity_id)",
+                        """CREATE TABLE improvement_journal (
+                            journal_key TEXT PRIMARY KEY,
+                            id TEXT NOT NULL REFERENCES opportunities(id)
+                                ON DELETE CASCADE,
+                            project TEXT NOT NULL,
+                            owner_ref TEXT NOT NULL,
+                            old_commit TEXT NOT NULL,
+                            new_commit TEXT NOT NULL,
+                            files TEXT NOT NULL,
+                            kind TEXT NOT NULL CHECK(kind IN ('apply', 'undo')),
+                            owner_token_consumed INTEGER NOT NULL DEFAULT 0,
+                            process_id INTEGER NOT NULL,
+                            code_running INTEGER NOT NULL DEFAULT 1,
+                            created_ns INTEGER NOT NULL,
+                            aux_ref TEXT,
+                            status TEXT NOT NULL DEFAULT 'pending'
+                        )""",
+                        "CREATE INDEX improvement_journal_status "
+                        "ON improvement_journal(status, project)",
                     )
                     for statement in statements:
                         connection.execute(statement)
                     connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                elif version == 1:
+                    connection.execute(
+                        "ALTER TABLE opportunities ADD COLUMN card TEXT NOT NULL DEFAULT '{}'"
+                    )
+                    self._create_journal(connection)
+                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                elif version == 2:
+                    self._create_journal(connection)
+                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                elif version == 3:
+                    connection.execute(
+                        "ALTER TABLE improvement_journal ADD COLUMN "
+                        "owner_token_consumed INTEGER NOT NULL DEFAULT 0"
+                    )
+                    connection.execute(
+                        "UPDATE improvement_journal SET owner_token_consumed=1 "
+                        "WHERE kind='apply'"
+                    )
+                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         except sqlite3.Error as exc:
             raise StoreError(f"cannot initialize opportunity database {self.path}: {exc}") from exc
+
+    @staticmethod
+    def _create_journal(connection: sqlite3.Connection) -> None:
+        connection.execute(
+            """CREATE TABLE improvement_journal (
+                journal_key TEXT PRIMARY KEY,
+                id TEXT NOT NULL REFERENCES opportunities(id)
+                    ON DELETE CASCADE,
+                project TEXT NOT NULL,
+                owner_ref TEXT NOT NULL,
+                old_commit TEXT NOT NULL,
+                new_commit TEXT NOT NULL,
+                files TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('apply', 'undo')),
+                owner_token_consumed INTEGER NOT NULL DEFAULT 0,
+                process_id INTEGER NOT NULL,
+                code_running INTEGER NOT NULL DEFAULT 1,
+                created_ns INTEGER NOT NULL,
+                aux_ref TEXT,
+                status TEXT NOT NULL DEFAULT 'pending'
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX improvement_journal_status "
+            "ON improvement_journal(status, project)"
+        )
 
     def _now(self, value: datetime | None = None) -> datetime:
         return _moment(value or self.clock())
@@ -225,6 +303,7 @@ class OpportunityStore:
         result["local_only"] = bool(result.get("local_only", 0))
         result["evidence"] = _decode(result.get("evidence", "{}"), {})
         result["history"] = _decode(result.get("history", "[]"), [])
+        result["card"] = _decode(result.get("card", "{}"), {})
         return result
 
     @staticmethod
@@ -482,6 +561,8 @@ class OpportunityStore:
             raise TransitionError("only apply_by_owner can mark an opportunity applied")
         if target not in _VALID_TARGETS:
             raise TransitionError(f"unknown opportunity state {target!r}")
+        if target == "undone":
+            raise TransitionError("only undo may mark an opportunity undone")
         moment = self._now()
         with self._transaction() as connection:
             row = connection.execute(
@@ -529,6 +610,40 @@ class OpportunityStore:
                 moment,
                 evidence=evidence if evidence is not None else None,
             )
+
+    def save_card(self, opportunity_id: str, card: dict[str, Any]) -> dict[str, Any]:
+        """Store the bounded, hash-checked card separately from short scan evidence."""
+        encoded = json.dumps(card, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > 440 * 1024:
+            raise EvidenceError("improvement card is over its storage limit")
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT state FROM opportunities WHERE id=?", (str(opportunity_id),)
+            ).fetchone()
+            if row is None or row["state"] not in {"tested", "ready", "applied", "undone"}:
+                raise TransitionError("only a tested or closed opportunity can store a card")
+            connection.execute(
+                "UPDATE opportunities SET card=?, updated_at=? WHERE id=?",
+                (encoded, _stamp(self._now()), str(opportunity_id)),
+            )
+            updated = connection.execute(
+                "SELECT * FROM opportunities WHERE id=?", (str(opportunity_id),)
+            ).fetchone()
+            return self._row(updated) or {}
+
+    def mark_undone(self, opportunity_id: str, why: str) -> dict[str, Any]:
+        """Record a completed filesystem undo; generic transitions cannot do this."""
+        explanation = str(why or "").strip()
+        if not explanation:
+            raise TransitionError("why must not be empty")
+        moment = self._now()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM opportunities WHERE id=?", (str(opportunity_id),)
+            ).fetchone()
+            if row is None or row["state"] != "applied":
+                raise TransitionError("only an applied opportunity can be undone")
+            return self._record(connection, row, "undone", explanation, moment)
 
     @staticmethod
     def _validate_evidence(evidence: Any) -> None:
@@ -590,7 +705,9 @@ class OpportunityStore:
                 or token["used_at"] is not None
                 or _moment(datetime.fromisoformat(token["expires_at"])) <= moment
             ):
-                raise ApprovalError("owner approval is invalid, expired, or already used")
+                raise ApprovalError(
+                    "owner approval is invalid, expired, or already used"
+                )
             row = connection.execute(
                 "SELECT * FROM opportunities WHERE id=?", (str(opportunity_id),)
             ).fetchone()
@@ -603,6 +720,217 @@ class OpportunityStore:
             return self._record(
                 connection, row, "applied", "owner approved", moment
             )
+
+    def begin_apply_journal(
+        self,
+        opportunity_id: str,
+        approval_token: str,
+        *,
+        project: str | os.PathLike[str],
+        owner_ref: str,
+        old_commit: str,
+        new_commit: str,
+        files: list[str],
+    ) -> str:
+        """Consume the owner's token and journal the filesystem operation atomically."""
+        digest = hashlib.sha256(str(approval_token).encode("utf-8")).hexdigest()
+        moment = self._now()
+        journal_key = uuid.uuid4().hex
+        with self._transaction() as connection:
+            token = connection.execute(
+                "SELECT * FROM approvals WHERE token_hash=? AND opportunity_id=?",
+                (digest, str(opportunity_id)),
+            ).fetchone()
+            if (
+                token is None
+                or token["used_at"] is not None
+                or _moment(datetime.fromisoformat(token["expires_at"])) <= moment
+            ):
+                raise ApprovalError(
+                    "owner approval is invalid, expired, or already used"
+                )
+            row = connection.execute(
+                "SELECT * FROM opportunities WHERE id=?", (str(opportunity_id),)
+            ).fetchone()
+            if row is None or row["state"] != "ready":
+                raise ApprovalError("only a ready opportunity can be applied")
+            card = _decode(row["card"], {})
+            if not isinstance(card, dict) or not card:
+                raise EvidenceError("opportunity has no attached card")
+            card.update(
+                {
+                    "applied_commit": str(new_commit),
+                    "owner_ref": str(owner_ref),
+                    "applied_parent": str(old_commit),
+                }
+            )
+            encoded = json.dumps(
+                card, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            connection.execute(
+                "UPDATE approvals SET used_at=? WHERE token_hash=? AND used_at IS NULL",
+                (_stamp(moment), digest),
+            )
+            connection.execute(
+                "UPDATE opportunities SET card=?, updated_at=? WHERE id=?",
+                (encoded, _stamp(moment), str(opportunity_id)),
+            )
+            self._insert_journal(
+                connection,
+                journal_key,
+                opportunity_id,
+                project,
+                owner_ref,
+                old_commit,
+                new_commit,
+                files,
+                "apply",
+                None,
+            )
+        return journal_key
+
+    def begin_undo_journal(
+        self,
+        opportunity_id: str,
+        *,
+        project: str | os.PathLike[str],
+        owner_ref: str,
+        old_commit: str,
+        new_commit: str,
+        files: list[str],
+        aux_ref: str | None,
+    ) -> str:
+        journal_key = uuid.uuid4().hex
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT state FROM opportunities WHERE id=?", (str(opportunity_id),)
+            ).fetchone()
+            if row is None or row["state"] != "applied":
+                raise TransitionError("only an applied opportunity can be undone")
+            self._insert_journal(
+                connection,
+                journal_key,
+                opportunity_id,
+                project,
+                owner_ref,
+                old_commit,
+                new_commit,
+                files,
+                "undo",
+                aux_ref,
+            )
+        return journal_key
+
+    @staticmethod
+    def _insert_journal(
+        connection: sqlite3.Connection,
+        journal_key: str,
+        opportunity_id: str,
+        project: str | os.PathLike[str],
+        owner_ref: str,
+        old_commit: str,
+        new_commit: str,
+        files: list[str],
+        kind: str,
+        aux_ref: str | None,
+    ) -> None:
+        connection.execute(
+            """INSERT INTO improvement_journal
+            (journal_key, id, project, owner_ref, old_commit, new_commit, files,
+             kind, owner_token_consumed, process_id, code_running, created_ns,
+             aux_ref, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'pending')""",
+            (
+                journal_key,
+                str(opportunity_id),
+                _canonical_project(project),
+                str(owner_ref),
+                str(old_commit),
+                str(new_commit),
+                json.dumps(list(files), ensure_ascii=False),
+                kind,
+                int(kind == "apply"),
+                os.getpid(),
+                time.time_ns(),
+                aux_ref,
+            ),
+        )
+
+    def pending_journal(
+        self, project: str | os.PathLike[str] | None = None
+    ) -> list[dict[str, Any]]:
+        connection = self._connect()
+        try:
+            if project is None:
+                rows = connection.execute(
+                    "SELECT * FROM improvement_journal WHERE status='pending' "
+                    "ORDER BY created_ns, journal_key"
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM improvement_journal "
+                    "WHERE status='pending' AND project=? "
+                    "ORDER BY created_ns, journal_key",
+                    (_canonical_project(project),),
+                ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item["files"] = _decode(item["files"], [])
+                result.append(item)
+            return result
+        except sqlite3.Error as exc:
+            raise StoreError(f"cannot read improvement journal: {exc}") from exc
+        finally:
+            connection.close()
+
+    def finish_journal(self, journal_key: str, *, applied: bool) -> dict[str, Any]:
+        moment = self._now()
+        with self._transaction() as connection:
+            journal = connection.execute(
+                "SELECT * FROM improvement_journal WHERE journal_key=?",
+                (str(journal_key),),
+            ).fetchone()
+            if journal is None:
+                raise StoreError("improvement journal row is missing")
+            if journal["status"] != "pending":
+                row = connection.execute(
+                    "SELECT * FROM opportunities WHERE id=?", (journal["id"],)
+                ).fetchone()
+                return self._row(row) or {}
+            row = connection.execute(
+                "SELECT * FROM opportunities WHERE id=?", (journal["id"],)
+            ).fetchone()
+            if row is None:
+                raise StoreError("journal opportunity is missing")
+            if applied:
+                if journal["kind"] == "apply" and row["state"] == "ready":
+                    result = self._record(
+                        connection, row, "applied", "owner approved", moment
+                    )
+                elif journal["kind"] == "undo" and row["state"] == "applied":
+                    result = self._record(
+                        connection,
+                        row,
+                        "undone",
+                        "owner restored the tested base"
+                        if journal["new_commit"]
+                        == _decode(row["card"], {}).get("applied_parent")
+                        else "owner created a guarded revert commit",
+                        moment,
+                    )
+                else:
+                    raise TransitionError(
+                        f"cannot finish {journal['kind']} journal "
+                        f"from state {row['state']!r}"
+                    )
+            else:
+                result = self._row(row) or {}
+            connection.execute(
+                "UPDATE improvement_journal SET status=? WHERE journal_key=?",
+                ("completed" if applied else "rolled_back", str(journal_key)),
+            )
+            return result
 
     def claim(
         self,

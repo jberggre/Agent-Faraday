@@ -25,7 +25,9 @@ from .. import quota_pools
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
 from . import context_items as context_items_mod
+from . import modelcheck as modelcheck_mod
 from . import preview as preview_mod
+from . import trust as trust_mod
 from .automations import AutomationService
 from .conversations import ConversationError, ConversationIndex
 from .customization import CustomizationService
@@ -191,7 +193,9 @@ class WorkbenchService:
         installable = [
             provider.name for provider in configured.values() if provider.install
         ]
+        model_ready, model_hint = modelcheck_mod.status(self.cfg)
         steps = [
+            {"id": "model", "label": "Choose a model", "done": model_ready, "hint": model_hint},
             {
                 "id": "project",
                 "label": "Add a project",
@@ -402,7 +406,9 @@ class WorkbenchService:
         return self.runtime.rollback(run_id, force=force)
 
     def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
-        return self.runtime.approve(run_id, approval_id, approved, remember=True)
+        return self.runtime.approve(
+            run_id, approval_id, approved, remember=True, owner_press=True
+        )
 
     def answer(self, run_id: str, approval_id: str, text: Any) -> dict[str, Any]:
         return self.runtime.answer(run_id, approval_id, text)
@@ -453,6 +459,26 @@ class WorkbenchService:
         # `exists` lets a client show "folder missing" for a project that was moved or deleted.
         listed = [{**row, "exists": Path(row["path"]).is_dir()} for row in self.store.list_projects()]
         return {"ok": True, "projects": listed}
+
+    def _listed_project(self, raw: Any) -> str:
+        path = str(raw or "")
+        if path not in {row["path"] for row in self.store.list_projects()}:
+            raise WorkbenchError(404, "project_not_found", "choose one of your projects")
+        return path
+
+    def project_trust(self, project: Any) -> dict[str, Any]:
+        path = self._listed_project(project)
+        return {"ok": True, "project": path, **trust_mod.describe(path, self.store)}
+
+    def trust_project(self, body: dict[str, Any]) -> dict[str, Any]:
+        path = self._listed_project(body.get("project") if isinstance(body, dict) else "")
+        if body.get("trusted") is False:
+            trust_mod.forget(path)
+        elif body.get("digest") != trust_mod.describe(path)["digest"]:
+            raise WorkbenchError(409, "instructions_changed", "the instructions changed; read them again")
+        else:
+            trust_mod.trust(path)
+        return self.project_trust(path)
 
     def diff(self, project: str, rel_path: str) -> dict[str, Any]:
         if self.workspace_service is None:
@@ -674,6 +700,7 @@ class WorkbenchService:
             home or roots[0], body.get("name"), body.get("template")
         )
         self.store.add_project(created["path"], created["name"])
+        trust_mod.trust(created["path"])  # Faraday wrote everything in it
         return {**self.projects(), "created": created}
 
     def remove_project(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -683,6 +710,7 @@ class WorkbenchService:
         # cannot be resolved); anything else must be a valid path like every other action.
         path = raw.strip() if isinstance(raw, str) and raw.strip() in stored else self._project_path(body)
         self.store.remove_project(path)
+        trust_mod.forget(path)
         return self.projects()
 
     def touch_project(self, body: dict[str, Any]) -> dict[str, Any]:

@@ -52,7 +52,9 @@ def drive(
             if approval.get("status") != "pending" or approve == "none":
                 continue
             tool = approval.get("tool")
-            if approval.get("kind") == "question":
+            if approval.get("kind") == "screen":
+                refused.append("screen: requires a one-time owner press")
+            elif approval.get("kind") == "question":
                 refused.append(f"question: {approval.get('target') or ''}")
                 runtime.approve(run_id, approval["id"], "skip")
             elif approve == "readonly":

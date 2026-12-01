@@ -20,7 +20,10 @@ All notable changes are listed here. The format follows
 - An outbox: `mail_draft` lets a run write mail that only the owner can send (`faraday outbox`, SMTP over TLS).
 - Connectors of your own (`faraday connectors add`), and `enable`, which makes a connector work: installing one
   used to write a file that nothing read.
-- A sandboxed trial of a change, measured before and after (`improve/trial.py`); nothing calls it yet.
+- `faraday improve cycle`, `cards`, `apply`, `undo` and `recover`: find a problem, try a change in a sandbox with a
+  measure before and after, and apply or undo it with one press. Off until `improve.enabled`.
+- Guarded use of one window in a private run (X11, experimental): controls are chosen from the accessibility list and
+  every click and key asks first.
 - `faraday improve`: a queue of repeated failures found in your own run history.
 - `google-flash-lite`, an opt-in chat provider; Gemini's thought signatures are returned so a run continues
   past its first tool call.

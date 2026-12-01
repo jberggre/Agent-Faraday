@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from faraday_ops import budget, session
+from faraday_ops import budget, seats, session
 from faraday_ops.workbench import delegate, tools
 from faraday_ops.workbench.events import EventBus
 from faraday_ops.workbench.model import FakeModel, ModelReply, _is_hosted
@@ -85,6 +85,24 @@ def test_private_selection_uses_a_loopback_chat_model_and_no_hosted_fallback(tmp
     assert section["allow_hosted"] is False
     assert all(not _is_hosted(spec, section) for spec in section["fallbacks"])
     assert _started(runtime, started["run_id"])["private"] is True
+
+
+def test_provider_entry_can_mark_its_private_model_as_seeing_images(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["seats"]["chat_providers"]["local"]["sees_images"] = True
+    result = seats.resolve(cfg, route="private", prompt="operate the window")
+
+    assert result.private
+    assert result.seat == "desk"
+    assert result.vision_input is True
+    assert result.chat_spec["model"] == "gemma4:12b"
+
+
+def test_another_provider_does_not_inherit_sees_images(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg["seats"]["chat_providers"]["cloud"]["sees_images"] = True
+    result = seats.resolve(cfg, route="private", prompt="operate the window")
+    assert result.vision_input is False
 
 
 def test_a_private_prompt_keyword_marks_the_run_private(tmp_path, monkeypatch):

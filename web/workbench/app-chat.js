@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
+import { WorkbenchApi } from "./api.js";
 import { renderMarkdown } from "./components/markdown.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
 
@@ -18,6 +19,46 @@ const ROUTE_OPTIONS = [
   ["fast", "Fast", "Uses a quicker answer for simple requests."],
   ["private", "Private", "Nothing leaves this computer."],
 ];
+const screenPictureApi = new WorkbenchApi();
+const screenPictureRequests = new Map();
+
+function requestScreenPicture(runId, approvalId) {
+  const key = `${runId}:${approvalId}`;
+  if (screenPictureRequests.has(key)) return;
+  const request = screenPictureApi
+    .get(`/workbench/runs/${encodeURIComponent(runId)}`)
+    .then((payload) => {
+      const approval = (Array.isArray(payload.approvals) ? payload.approvals : [])
+        .find((item) => String(item?.id || "") === approvalId && item?.status === "pending");
+      const picture = typeof approval?.picture === "string"
+        && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(approval.picture)
+        ? approval.picture
+        : "";
+      const nodes = globalThis.document?.querySelectorAll?.("[data-screen-picture]") || [];
+      for (const node of nodes) {
+        if (node.dataset.runId !== runId || node.dataset.approvalId !== approvalId) continue;
+        if (picture) {
+          node.src = picture;
+          node.hidden = false;
+          const status = node.parentElement?.querySelector?.("[data-screen-picture-status]");
+          if (status) status.remove();
+        } else {
+          const status = node.parentElement?.querySelector?.("[data-screen-picture-status]");
+          if (status) status.textContent = "Screen picture unavailable.";
+        }
+      }
+    })
+    .catch(() => {
+      const nodes = globalThis.document?.querySelectorAll?.("[data-screen-picture]") || [];
+      for (const node of nodes) {
+        if (node.dataset.runId !== runId || node.dataset.approvalId !== approvalId) continue;
+        const status = node.parentElement?.querySelector?.("[data-screen-picture-status]");
+        if (status) status.textContent = "Screen picture unavailable.";
+      }
+    })
+    .finally(() => screenPictureRequests.delete(key));
+  screenPictureRequests.set(key, request);
+}
 
 function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -317,11 +358,57 @@ function renderQuestionCard(value, id, runId) {
   </section>`;
 }
 
-function renderApprovalCard(approval) {
+/** What the owner should know before saying yes. */
+export function approvalWarnings(approval) {
+  const value = asObject(approval);
+  const warnings = [];
+  if (value.network) warnings.push("Uses the network");
+  const shell = value.kind === "shell" || value.tool === "shell_run" || value.tool === "test_run";
+  if (shell && (value.sandbox === "off" || value.sandbox_note)) warnings.push("No sandbox");
+  return warnings;
+}
+
+/** Everything that is being approved, not only its first line. */
+function approvalDetail(value) {
+  const preview = asObject(value.preview);
+  const diff = String(value.diff || preview.diff || "");
+  const command = [].concat(value.command || preview.command || []).map(String).join(" ");
+  const why = String(value.reason || preview.reason || "");
+  return [
+    ...approvalWarnings(value).map((text) => `<p class="fa-app-approval-warning">${escapeHtml(text)}</p>`),
+    why ? `<p class="fa-app-approval-target">${escapeHtml(why)}</p>` : "",
+    command && command !== String(value.target || "") ? `<pre class="fa-app-approval-detail">${escapeHtml(command)}</pre>` : "",
+    diff ? `<pre class="fa-app-approval-detail">${escapeHtml(diff)}</pre>` : "",
+  ].join("");
+}
+
+export function renderApprovalCard(approval, runIdOverride = "") {
   const value = asObject(approval);
   const id = String(value.id || value.approval_id || "");
-  const runId = String(value.run_id || value.runId || "");
+  const runId = String(value.run_id || value.runId || runIdOverride || "");
   if (String(value.kind || "") === "question") return renderQuestionCard(value, id, runId);
+  if (String(value.kind || "") === "screen") {
+    const status = String(value.status || "pending");
+    const pending = status === "pending";
+    if (pending && !value.picture && runId) requestScreenPicture(runId, id);
+    const picture = typeof value.picture === "string"
+      && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.picture)
+      ? `<img class="fa-app-screen-picture" alt="Screen preview with the target marked" style="max-width:100%;height:auto" src="${escapeAttr(value.picture)}">`
+      : `<span data-screen-picture-status>Loading screen picture…</span><img class="fa-app-screen-picture" data-screen-picture data-run-id="${escapeAttr(runId)}" data-approval-id="${escapeAttr(id)}" alt="Screen preview with the target marked" style="max-width:100%;height:auto" hidden>`;
+    const actions = pending
+      ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow once</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Deny</button></div>`
+      : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}</p>`;
+    return `<section class="fa-app-approval fa-app-approval--screen${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
+      <p class="fa-app-approval-question">Screen action needs your one-time approval</p>
+      <p class="fa-app-approval-target">${escapeHtml(String(value.target || ""))}</p>
+      ${picture}
+      <p class="fa-app-approval-target">${value.whole_window === true ? "Whole window shown." : "Target crop shown."}</p>
+      ${value.text_so_far ? `<p class="fa-app-approval-target">Text typed so far: <q>${escapeHtml(String(value.text_so_far))}</q></p>` : ""}
+      ${value.screen_text ? `<p class="fa-app-approval-target">Text to type: <q>${escapeHtml(String(value.screen_text))}</q></p>` : ""}
+      ${value.reason ? `<p class="fa-app-approval-target">Why: <q>${escapeHtml(String(value.reason))}</q></p>` : ""}
+      ${actions}
+    </section>`;
+  }
   const target = String(value.target || "");
   const status = String(value.status || "pending");
   const pending = status === "pending";
@@ -332,6 +419,7 @@ function renderApprovalCard(approval) {
   return `<section class="fa-app-approval${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
     <p class="fa-app-approval-question">${escapeHtml(approvalText(value))}</p>
     ${target ? `<p class="fa-app-approval-target">${escapeHtml(target)}</p>` : ""}
+    ${pending ? approvalDetail(value) : ""}
     ${actions}
   </section>`;
 }
@@ -380,7 +468,9 @@ function renderTurn(turn) {
   const reason = status !== "failed" && status !== "cancelled" && status !== "done" && reasonText
     ? `<p class="fa-app-turn-error">${escapeHtml(reasonText)}</p>`
     : "";
-  const approvals = (Array.isArray(value.approvals) ? value.approvals : []).map(renderApprovalCard).join("");
+  const approvals = (Array.isArray(value.approvals) ? value.approvals : [])
+    .map((approval) => renderApprovalCard(approval, String(value.runId || value.id || "")))
+    .join("");
   const notes = (Array.isArray(value.notes) ? value.notes : [])
     .map((text) => `<p class="fa-app-turn-said">You added: ${escapeHtml(String(text))}</p>`).join("");
   const minutes = Number(asObject(value.extend).minutes);
@@ -656,6 +746,7 @@ export function turnFromRun(runPayload) {
   ];
   const events = Array.isArray(payload.events) ? payload.events : [];
   for (const event of events) turns = applyRunEvent(turns, event);
+  turns = mergeRunApprovals(turns, payload.approvals, runId);
   const index = targetIndex(turns, runId);
   if (index >= 0) {
     const turn = turns[index];
@@ -666,6 +757,20 @@ export function turnFromRun(runPayload) {
     if (run.reason && !turn.reason) turn.reason = String(run.reason);
   }
   return turns[index >= 0 ? index : 0];
+}
+
+export function mergeRunApprovals(turns, approvals, runId = "") {
+  const rows = Array.isArray(turns) ? cloneTurns(turns) : [];
+  const index = targetIndex(rows, runId);
+  if (index < 0 || !Array.isArray(approvals)) return rows;
+  const existing = rows[index].approvals;
+  const incoming = approvals.filter((item) => item && typeof item === "object");
+  rows[index].approvals = incoming.map((item) => {
+    const id = String(item.id || item.approval_id || "");
+    const prior = existing.find((entry) => String(entry?.id || entry?.approval_id || "") === id);
+    return { ...asObject(prior), ...item };
+  });
+  return rows;
 }
 
 // Re-attaching to a project's newest run must add to the conversation the person already has, not

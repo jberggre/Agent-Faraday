@@ -27,7 +27,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .. import budget as budget_mod, paths
+from .. import budget as budget_mod, config as config_mod, paths
+from ..improve import apply as improve_apply
+from ..improve.store import OpportunityStore as ImproveStore
+from ..improve.store import StoreError as ImproveStoreError
 from ..outbox import (
     DigestMismatch,
     Outbox,
@@ -66,6 +69,7 @@ READ_ROUTES = {
     "/v1/workbench/projects",
     "/v1/workbench/projects/files",
     "/v1/workbench/projects/discover",
+    "/v1/workbench/projects/instructions",
     "/v1/workbench/diff",
     "/v1/workbench/setup",
     "/v1/voice/status",
@@ -86,6 +90,7 @@ READ_ROUTES = {
     "/v1/workbench/customization/skills",
     "/v1/workbench/customization/revisions",
     "/v1/outbox",
+    "/v1/improve/cards",
 }
 WRITE_ROUTES = {
     "/v1/connectors/install",
@@ -115,6 +120,7 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/attach",
     "/v1/workbench/projects/attach-file",
     "/v1/workbench/projects/touch",
+    "/v1/workbench/projects/trust",
     "/v1/workbench/projects/pin",
     "/v1/workbench/runs",
     "/v1/workbench/automations/validate",
@@ -141,6 +147,10 @@ WRITE_ROUTES = {
     "/v1/outbox/send",
     "/v1/outbox/delete",
     "/v1/outbox/reopen",
+    "/v1/improve/apply",
+    "/v1/improve/undo",
+    "/v1/improve/decline",
+    "/v1/improve/never",
 }
 
 
@@ -427,6 +437,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 LOGGER.warning("outbox read failed: %s", exc)
                 self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             return
+        if path == "/v1/improve/cards":
+            try:
+                store = ImproveStore(config_mod.data_dir(self.server.cfg) / "improve.db")
+                self._json(200, {"ok": True, "cards": improve_apply.cards(store)})
+            except (ImproveStoreError, OSError, ValueError) as exc:
+                LOGGER.warning("improvement card read failed: %s", exc)
+                self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            return
         if path == "/v1/health":
             self._json(
                 200,
@@ -545,6 +563,10 @@ class ControlHandler(BaseHTTPRequestHandler):
         if path == "/v1/workbench/preview":
             project = (query.get("project") or [""])[0]
             self._workbench_call(lambda: self.server.workbench.preview(project))
+            return
+        if path == "/v1/workbench/projects/instructions":
+            project = (query.get("project") or [""])[0]
+            self._workbench_call(lambda: self.server.workbench.project_trust(project))
             return
         if path == "/v1/workbench/diff":
             project = (query.get("project") or [""])[0]
@@ -817,6 +839,39 @@ class ControlHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json()
             if path in {
+                "/v1/improve/apply",
+                "/v1/improve/undo",
+                "/v1/improve/decline",
+                "/v1/improve/never",
+            }:
+                opportunity_id = str(body.get("id") or "")
+                store = ImproveStore(config_mod.data_dir(self.server.cfg) / "improve.db")
+                row = store.get(opportunity_id)
+                card = row.get("card") if row else None
+                if not isinstance(card, dict) or not card:
+                    raise BodyError(404, "no improvement card")
+                try:
+                    improve_apply._verify_card(row)
+                except ValueError:
+                    raise DigestMismatch("card is no longer valid") from None
+                supplied = str(body.get("digest") or "")
+                if not hmac.compare_digest(str(card.get("digest") or ""), supplied):
+                    raise DigestMismatch("card digest does not match the displayed card")
+                if path == "/v1/improve/apply":
+                    token = store.issue_approval(opportunity_id)
+                    result = improve_apply.apply(store, opportunity_id, token)
+                elif path == "/v1/improve/undo":
+                    result = improve_apply.undo(store, opportunity_id)
+                else:
+                    state = "declined" if path.endswith("/decline") else "never"
+                    result = store.advance(
+                        opportunity_id,
+                        state,
+                        "owner chose not now" if state == "declined" else "owner marked never",
+                    )
+                self._json(200, {"ok": True, "opportunity": result})
+                return
+            if path in {
                 "/v1/outbox/edit",
                 "/v1/outbox/send",
                 "/v1/outbox/delete",
@@ -917,6 +972,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                     body.get("name") if isinstance(body, dict) else "",
                     body.get("data_base64") if isinstance(body, dict) else "",
                 )
+            elif path == "/v1/workbench/projects/trust":
+                payload = self.server.workbench.trust_project(body)
             elif path == "/v1/workbench/projects/touch":
                 payload = self.server.workbench.touch_project(body)
             elif path == "/v1/workbench/projects/pin":

@@ -415,6 +415,7 @@ export function renderShell({
       ${renderQuotaChip(quotas)}
     </header>
     <div class="fa-app-status" role="status">${statusText}</div>
+    <div id="fa-app-trust"></div>
     <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>
     <section class="fa-app-body">${body}</section>
   </div>`;

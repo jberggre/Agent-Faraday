@@ -1,8 +1,9 @@
 import { WorkbenchApi } from "../api.js";
-import { applyRunEvent, buildRunRequest, pickActiveRun, turnFromRun } from "../app-chat.js";
+import { approvalWarnings, applyRunEvent, buildRunRequest, mergeRunApprovals, pickActiveRun, turnFromRun } from "../app-chat.js";
 import { isActiveRunStatus } from "../state.js";
 import { daySections, spokenDay } from "./day.js";
 import { OutboxView } from "../views/outbox.js";
+import { ImproveView } from "../views/improve.js";
 import { NebulaFace } from "./nebula-face.js";
 import { caption, expressionForEvent, isDelegating, MoodBoard, moodForEvent } from "./mood.js";
 import { Sight } from "./sight.js";
@@ -38,6 +39,7 @@ function approvalSummary(approval) {
   const tool = String(approval?.tool || "");
   const kind = String(approval?.kind || "");
   const target = String(approval?.target || "");
+  if (kind === "screen") return target ? `Faraday wants one screen action: ${target}` : "Faraday wants one screen action";
   if (["fs_write", "fs_patch", "fs_edit", "fs_multi_edit"].includes(tool) || kind === "write") {
     return target ? `Faraday wants to change ${target}` : "Faraday wants to change a file";
   }
@@ -49,13 +51,7 @@ function approvalSummary(approval) {
 }
 
 /** What the owner must know before allowing this, in the App's order. */
-export function approvalWarnings(approval) {
-  const warnings = [];
-  if (approval?.network) warnings.push("Uses the network");
-  const shell = approval?.kind === "shell" || approval?.tool === "shell_run" || approval?.tool === "test_run";
-  if (shell && (approval?.sandbox === "off" || approval?.sandbox_note)) warnings.push("No sandbox");
-  return warnings;
-}
+export { approvalWarnings };
 
 export function imageLine(path) {
   return `[Attached image: ${path} — inspect with fs_view_image]`;
@@ -131,6 +127,18 @@ export class LiveApp {
     this.outboxTimer = this.outbox
       ? globalThis.setInterval(() => void this.outbox.load(), 10000)
       : null;
+    const improveRoot = doc.querySelector("#live-improve-card");
+    this.improve = improveRoot
+      ? new ImproveView({
+        document: doc,
+        root: improveRoot,
+        api,
+        onError: (message) => { this.note.textContent = message; },
+      })
+      : null;
+    this.improveTimer = this.improve
+      ? globalThis.setInterval(() => void this.improve.load(), 10000)
+      : null;
     this.board = new MoodBoard();
     this.face = new NebulaFace(doc.querySelector("#live-face"));
     this.faceSelect = doc.querySelector("#live-persona");
@@ -167,6 +175,7 @@ export class LiveApp {
     }, 250);
     this.bind();
     void this.outbox?.load();
+    void this.improve?.load();
     void this.loadProjects();
     void this.loadVoiceStatus();
     void this.loadDayStatus();
@@ -294,6 +303,7 @@ export class LiveApp {
       this.face.destroy();
       globalThis.clearInterval(this.moodTimer);
       if (this.outboxTimer) globalThis.clearInterval(this.outboxTimer);
+      if (this.improveTimer) globalThis.clearInterval(this.improveTimer);
     }, { once: true });
   }
 
@@ -482,10 +492,23 @@ export class LiveApp {
       const detail = await this.api.get(`/workbench/runs/${encodeURIComponent(active.id)}`);
       for (const event of Array.isArray(detail.events) ? detail.events : []) this.applyEvent(event);
       if (!this.active || this.active !== active) return;
+      this.turns = mergeRunApprovals(this.turns, detail.approvals, active.id);
+      this.render();
     } catch {
       this.sayCaption("Connection dropped. Reconnecting to Faraday.");
     }
     this.openStream();
+  }
+
+  async refreshApprovals(active) {
+    try {
+      const detail = await this.api.get(`/workbench/runs/${encodeURIComponent(active.id)}`);
+      if (this.active !== active || active.stopped) return;
+      this.turns = mergeRunApprovals(this.turns, detail.approvals, active.id);
+      this.render();
+    } catch {
+      this.sayCaption("The screen approval picture could not be loaded.");
+    }
   }
 
   openStream() {
@@ -508,7 +531,11 @@ export class LiveApp {
     for (const kind of BUILD_EVENT_KINDS) {
       stream.addEventListener(kind, (message) => {
         try {
-          this.applyEvent(JSON.parse(message.data));
+          const event = JSON.parse(message.data);
+          this.applyEvent(event);
+          if (event.kind === "run.approval" && event.data?.kind === "screen" && !event.data?.status) {
+            void this.refreshApprovals(active);
+          }
         } catch {
           this.sayCaption("A run update could not be read.");
         }
@@ -593,9 +620,22 @@ export class LiveApp {
   renderApproval(approval, runId) {
     const card = element("article", "live-card");
     const question = approval.kind === "question";
-    card.append(element("h2", "", question ? "Question" : approval.status === "pending" ? "Approval required" : `Approval ${approval.status}`));
+    const screen = approval.kind === "screen";
+    card.append(element("h2", "", question ? "Question" : screen ? "Screen approval required" : approval.status === "pending" ? "Approval required" : `Approval ${approval.status}`));
     if (!question) card.append(element("p", "", approvalSummary(approval)));
     if (approval.target) card.append(element("p", "", String(approval.target)));
+    if (screen) {
+      if (typeof approval.picture === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(approval.picture)) {
+        const picture = element("img", "live-screen-picture");
+        picture.alt = "Screen preview with the target marked";
+        picture.src = approval.picture;
+        card.append(picture);
+      }
+      card.append(element("p", "live-warning", approval.whole_window === true ? "Whole window shown." : "Target crop shown."));
+      if (approval.text_so_far) card.append(element("p", "", `Text typed so far: "${approval.text_so_far}"`));
+      if (approval.screen_text) card.append(element("p", "", `Text to type: "${approval.screen_text}"`));
+      if (approval.reason) card.append(element("p", "", `Why: ${approval.reason}`));
+    }
     for (const warning of question ? [] : approvalWarnings(approval)) card.append(element("p", "live-warning", warning));
     if (approval.diff) {
       const diff = element("pre", "live-diff");
@@ -635,7 +675,7 @@ export class LiveApp {
         skip.dataset.approvalId = input.dataset.approvalId;
         actions.append(skip);
       } else {
-        const allowLabel = approval.kind === "gpu" ? "Add time" : "Allow";
+        const allowLabel = approval.kind === "gpu" ? "Add time" : screen ? "Allow once" : "Allow";
         for (const [action, label] of [["allow", allowLabel], ["not-now", "Not now"]]) {
           const button = element("button", "", label);
           button.type = "button";

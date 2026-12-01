@@ -1,6 +1,7 @@
 import { WorkbenchApi } from "./api.js";
 import { revertTurnFlow } from "./components/revert.js";
 import { ServicesView } from "./views/services.js";
+import { TrustCard } from "./views/trust.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
 import {
   applyRunEvent,
@@ -36,6 +37,7 @@ const BUILD_POLL_MS = 2000;
 const root = document.querySelector("#faraday-app");
 const api = new WorkbenchApi();
 const services = new ServicesView({ document, api });
+const trust = new TrustCard({ document, api });
 const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
   projects: [],
@@ -162,6 +164,7 @@ function render() {
     },
   }));
   services.attach(root.querySelector("#fa-app-services-mount"));
+  trust.attach(root.querySelector("#fa-app-trust"), projectPath);
   const advanced = root.querySelector(".fa-app-advanced");
   if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
     advanced.open = true;

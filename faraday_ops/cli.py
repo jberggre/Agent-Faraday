@@ -63,6 +63,9 @@ from .eye import run as eye_run
 from . import goals as goals_mod
 from . import google_read as google_read_mod
 from .improve import scan as improve_scan_mod
+from .improve import apply as improve_apply_mod
+from .improve import cycle as improve_cycle_mod
+from .improve import report as improve_report_mod
 from .improve.store import (
     ApprovalError as ImproveApprovalError,
     OpportunityStore,
@@ -663,6 +666,8 @@ def cmd_reflect(cfg: dict, args: argparse.Namespace) -> int:
             f"[faraday] {result.get('reason')} ({result['failures']} failure(s) in window)"
         )
         return 0
+    if config_mod.get(cfg, "improve", "enabled", default=False) is True:
+        result["improve_cycle"] = improve_cycle_mod.cycle(cfg, kind="weekly")
     printable = {key: value for key, value in result.items() if key != "prompt"}
     print(json.dumps(printable, indent=2))
     return 0 if result.get("ok") else 1
@@ -1122,6 +1127,47 @@ def cmd_needs_owner(cfg: dict, args: argparse.Namespace) -> int:
 
 class FaradayParser(argparse.ArgumentParser):
     """argparse with the same colour policy everywhere help is printed."""
+
+    def parse_args(self, args=None, namespace=None):
+        values = list(sys.argv[1:] if args is None else args)
+        if "improve" in values:
+            position = values.index("improve")
+            if position + 2 < len(values):
+                action = values[position + 1]
+                cursor = position + 2
+                while (
+                    action in {"show", "decline", "never", "apply", "undo"}
+                    and cursor < len(values)
+                ):
+                    candidate = values[cursor]
+                    if candidate in {
+                        "--json",
+                        "--dry-run",
+                        "-q",
+                        "--quiet",
+                        "-v",
+                        "--verbose",
+                    }:
+                        cursor += 1
+                        continue
+                    if candidate == "--project":
+                        cursor += 2
+                        continue
+                    if candidate.startswith("--project="):
+                        cursor += 1
+                        continue
+                    if (
+                        candidate.startswith("-")
+                        and candidate != "--"
+                        and not candidate.startswith("--id=")
+                    ):
+                        values[cursor] = f"--id={candidate}"
+                    break
+        parsed = super().parse_args(values, namespace)
+        option_id = getattr(parsed, "id_option", None)
+        if option_id is not None:
+            parsed.id = option_id
+        return parsed
 
     def format_help(self) -> str:
         return color_mod.help_text(super().format_help())
@@ -1665,12 +1711,30 @@ def build_parser() -> argparse.ArgumentParser:
         "action",
         nargs="?",
         default="list",
-        choices=["scan", "list", "show", "decline", "never", "stats"],
+        choices=[
+            "scan",
+            "list",
+            "show",
+            "decline",
+            "never",
+            "stats",
+            "cards",
+            "apply",
+            "undo",
+            "recover",
+            "cycle",
+            "report",
+        ],
     )
     improve.add_argument("id", nargs="?", default=None, metavar="ID")
+    improve.add_argument("--id", dest="id_option", help=argparse.SUPPRESS)
     improve.add_argument("--json", action="store_true", help="print the result as JSON")
     improve.add_argument("--project", default=None, help="limit the scan or list to one project")
     improve.add_argument("--dry-run", action="store_true", help="scan without saving opportunities")
+    improve.add_argument(
+        "--kind", choices=["nightly", "weekly"], default="nightly",
+        help="cadence for cycle or report",
+    )
 
     outbox = sub.add_parser("outbox", help="review and send owner-approved mail drafts")
     outbox_sub = outbox.add_subparsers(dest="outbox_action")
@@ -2353,6 +2417,9 @@ def cmd_self_build(cfg: dict, args: argparse.Namespace) -> int:
         payload = self_build_mod.gaps_mod.scan(cfg, root=args.root)
         print(json.dumps(payload, indent=2))
         return 0
+    improve_result = None
+    if not args.dry_run and config_mod.get(cfg, "improve", "enabled", default=False) is True:
+        improve_result = improve_cycle_mod.cycle(cfg, kind="nightly")
     result = self_build_mod.run_shift(
         cfg,
         root=args.root,
@@ -2363,6 +2430,9 @@ def cmd_self_build(cfg: dict, args: argparse.Namespace) -> int:
         do_preflight=not args.no_preflight,
         base_ref=args.base,
     )
+    if improve_result is not None:
+        result["improve_cycle"] = improve_result
+        result["ok"] = bool(result.get("ok")) and bool(improve_result.get("ok"))
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 
@@ -3101,14 +3171,18 @@ def cmd_outbox(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_improve(cfg: dict, args: argparse.Namespace) -> int:
-    if args.action in {"show", "decline", "never"} and not args.id:
+    if args.action in {"show", "decline", "never", "apply", "undo"} and not args.id:
         print(f"[faraday] improve {args.action} requires an ID", file=sys.stderr)
         return 2
-    if args.action not in {"show", "decline", "never"} and args.id:
+    if args.action not in {"show", "decline", "never", "apply", "undo"} and args.id:
         print(f"[faraday] improve {args.action} does not take an ID", file=sys.stderr)
         return 2
     try:
-        if args.action == "scan":
+        if args.action == "cycle":
+            result = improve_cycle_mod.cycle(cfg, kind=args.kind)
+        elif args.action == "report":
+            result = improve_report_mod.report(cfg, kind=args.kind)
+        elif args.action == "scan":
             projects = _improve_projects(cfg, args.project)
             report = improve_scan_mod.scan(cfg, projects)
             if not args.dry_run:
@@ -3133,8 +3207,12 @@ def cmd_improve(cfg: dict, args: argparse.Namespace) -> int:
         else:
             store = OpportunityStore(config_mod.data_dir(cfg) / "improve.db")
             project = str(Path(args.project).expanduser().resolve()) if args.project else None
-            if args.action == "list":
+            if args.action == "recover":
+                result = {"recovered": improve_apply_mod.recover(store, project)}
+            elif args.action == "list":
                 result = {"opportunities": store.list(project=project)}
+            elif args.action == "cards":
+                result = {"cards": improve_apply_mod.cards(store, project)}
             elif args.action == "show":
                 row = store.get(args.id)
                 if row is None or (project is not None and row["project"] != project):
@@ -3154,6 +3232,32 @@ def cmd_improve(cfg: dict, args: argparse.Namespace) -> int:
                     if destination == "declined"
                     else "owner marked this opportunity never",
                 )
+            elif args.action == "apply":
+                row = store.get(args.id)
+                if row is None or (project is not None and row["project"] != project):
+                    print(f"[faraday] no opportunity {args.id!r}", file=sys.stderr)
+                    return 1
+                card = row.get("card") or {}
+                print(json.dumps(card, indent=2, ensure_ascii=True))
+                if not sys.stdin.isatty():
+                    print("[faraday] apply refused: a real terminal is required", file=sys.stderr)
+                    return 2
+                try:
+                    confirmation = input("Type APPLY to apply exactly this card: ")
+                except EOFError:
+                    print("[faraday] apply refused", file=sys.stderr)
+                    return 2
+                if confirmation != "APPLY":
+                    print("[faraday] apply refused", file=sys.stderr)
+                    return 2
+                token = store.issue_approval(args.id)
+                result = improve_apply_mod.apply(store, args.id, token)
+            elif args.action == "undo":
+                row = store.get(args.id)
+                if row is None or (project is not None and row["project"] != project):
+                    print(f"[faraday] no opportunity {args.id!r}", file=sys.stderr)
+                    return 1
+                result = improve_apply_mod.undo(store, args.id)
             else:
                 result = store.stats()
                 if project is not None:
@@ -3162,20 +3266,30 @@ def cmd_improve(cfg: dict, args: argparse.Namespace) -> int:
                         for key, value in result["projects"].items()
                         if key == project
                     }
-            if args.action == "list":
-                rows = result["opportunities"]
-                if args.json:
-                    print(json.dumps(result, indent=2, default=str))
-                else:
-                    for row in rows:
-                        print(
-                            f"{row['id']}  {row['state']}  {row['kind']}  "
-                            f"{row['project']}  {row['title']}"
-                        )
-                    if not rows:
-                        print("No improvement opportunities.")
-                return 0
-    except (ImproveStoreError, ImproveTransitionError, ImproveApprovalError, OSError, ValueError) as exc:
+        if args.action == "report" and not args.json:
+            print(result["text"])
+            return 0
+        if args.action == "list":
+            rows = result["opportunities"]
+            if args.json:
+                print(json.dumps(result, indent=2, default=str))
+            else:
+                for row in rows:
+                    print(
+                        f"{row['id']}  {row['state']}  {row['kind']}  "
+                        f"{row['project']}  {row['title']}"
+                    )
+                if not rows:
+                    print("No improvement opportunities.")
+            return 0
+    except (
+        ImproveStoreError,
+        ImproveTransitionError,
+        ImproveApprovalError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
         print(f"[faraday] improve: {exc}", file=sys.stderr)
         return 1
 

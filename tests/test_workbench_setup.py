@@ -53,21 +53,22 @@ def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return workbench, store, root
 
 
-def test_setup_returns_the_three_steps_for_an_empty_store(service, monkeypatch) -> None:
+def test_setup_returns_the_four_steps_for_an_empty_store(service, monkeypatch) -> None:
     workbench, _store, _root = service
     monkeypatch.setattr("faraday_ops.workbench.service.shutil.which", lambda _binary: None)
 
     payload = workbench.setup()
 
     assert payload["ok"] is True
-    assert [step["id"] for step in payload["steps"]] == ["project", "helper", "build"]
+    assert [step["id"] for step in payload["steps"]] == ["model", "project", "helper", "build"]
     assert [step["label"] for step in payload["steps"]] == [
+        "Choose a model",
         "Add a project",
         "Connect an AI helper",
         "Ask for your first build",
     ]
-    assert [step["done"] for step in payload["steps"]] == [False, False, False]
-    assert payload["steps"][1]["hint"] == "Install one of: copilot"
+    assert [step["done"] for step in payload["steps"]] == [False, False, False, False]
+    assert payload["steps"][2]["hint"] == "Install one of: copilot"
     assert payload["needs"] == []
 
 
@@ -78,11 +79,11 @@ def test_project_and_build_steps_use_stored_rows(service, monkeypatch) -> None:
     folder.mkdir()
 
     workbench.add_project({"path": str(folder)})
-    assert workbench.setup()["steps"][0]["done"] is True
-    assert workbench.setup()["steps"][2]["done"] is False
+    assert workbench.setup()["steps"][1]["done"] is True
+    assert workbench.setup()["steps"][3]["done"] is False
 
     store.create_run("first-run", workspace=str(folder), prompt="Build a page")
-    assert workbench.setup()["steps"][2]["done"] is True
+    assert workbench.setup()["steps"][3]["done"] is True
 
 
 def test_helper_step_uses_installed_provider_and_login_health(service, monkeypatch) -> None:
@@ -91,14 +92,14 @@ def test_helper_step_uses_installed_provider_and_login_health(service, monkeypat
         "faraday_ops.workbench.service.shutil.which",
         lambda binary: f"/bin/{binary}" if binary == "copilot" else None,
     )
-    assert workbench.setup()["steps"][1]["done"] is True
+    assert workbench.setup()["steps"][2]["done"] is True
 
     monkeypatch.setattr(
         offload,
         "provider_health",
         lambda _cfg: {"copilot": {"needs_login": True}},
     )
-    assert workbench.setup()["steps"][1]["done"] is False
+    assert workbench.setup()["steps"][2]["done"] is False
 
 
 def test_setup_lists_installed_providers_that_need_sign_in(service, monkeypatch) -> None:
@@ -204,6 +205,7 @@ def test_setup_route_is_owner_only_and_returns_the_payload(service, tmp_path: Pa
             set(step) == {"id", "label", "done", "hint"} for step in payload["steps"]
         )
         assert [step["id"] for step in payload["steps"]] == [
+            "model",
             "project",
             "helper",
             "build",
