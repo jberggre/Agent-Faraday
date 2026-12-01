@@ -250,3 +250,13 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
 .fa-app-approval-warning { margin: 0; font-weight: 600; }
 .fa-app-trust-card { margin: 12px 16px; }
 .fa-app-trust-why { margin: 0; max-width: 68ch; }
+
+.fa-app-lessons { display: grid; gap: 10px; min-width: 0; }
+.fa-app-lesson-heading { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--fw-text); }
+.fa-app-lesson-list { display: grid; gap: 10px; min-width: 0; }
+.fa-app-lesson { display: grid; gap: 6px; min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--fw-panel-strong); box-shadow: 0 0 0 1px var(--fw-line); overflow-wrap: anywhere; }
+.fa-app-lesson-tried { margin: 0; font-size: 0.9375rem; font-weight: 600; line-height: 1.45; }
+.fa-app-lesson-result { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--fw-text); }
+.fa-app-lesson-meta { margin: 0; font-size: 0.75rem; color: var(--fw-muted); }
+.fa-app-lesson-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.fa-app-lesson .fa-app-error { padding: 0; border-bottom: 0; background: transparent; }

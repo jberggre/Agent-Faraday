@@ -300,8 +300,8 @@ def _daemons(
                 schedule="60s",
                 approval="smart",
                 gpu_policy="cpu_only",
-                state="running" if pid else "stopped",
-                pid=int(pid) if pid else None,
+                state="running" if lock_pid else "stopped",
+                pid=int(lock_pid) if lock_pid else None,
                 next_run=daemon_state.get("next_tick_at"),
             )
         )

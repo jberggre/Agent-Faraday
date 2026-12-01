@@ -15,7 +15,7 @@ Before dispatching any prompt or delegating any build, evaluate these five gates
    - **Full-stack multi-file implementation (backend + UI + tests):** Medium complexity → **Coding Subscription (`copilot`)** or **Local Builder (`qwen3.6:35b-a3b`)** when offline.
    - **Cross-surface architecture / memory unification / complex refactoring:** High ambiguity, touches multiple subsystems → **Frontier Sonnet (`claude` / `antigravity-sonnet` → `claude-sonnet-4-6`)** or **Hydrogen (`antigravity-hydrogen` → `gemini-4-hydrogen-high`)**.
    - **Blind diff review / UX & security audit:**
-     - Routine review → **Fast Flash (`antigravity` → `gemini-3.8-flash-high`)** or **`copilot-review`** (read-only).
+     - Routine review → **Fast Flash (`antigravity` → `gemini-4-hydrogen-low`)** or **`copilot-review`** (read-only).
      - High-importance / release-gate audit → **`antigravity-sonnet`** (`claude-sonnet-4-6`) or **`antigravity-opus`** (`claude-opus-4-6-thinking`).
    - **Large-context research / synthesis:** **`antigravity-hydrogen`** (`gemini-4-hydrogen-high`) or **`gemini`** (`gemini-3-flash-preview`).
 3. **Quota-Pool & Burn-Window Check (`quota_pools.py`):**
@@ -28,6 +28,8 @@ Before dispatching any prompt or delegating any build, evaluate these five gates
    - Every delegated change is verified locally by running targeted `pytest`, `node --test`, and `ruff check` before committing.
 
 ---
+
+> 2026-11-30: `agy models` lists only `gemini-4-hydrogen-{low,medium,high,xhigh}` on this account. The `antigravity-sonnet`, `antigravity-opus` and `antigravity-gpt` entries are blocked in config until their models are listed again.
 
 ## 2. Concrete Model-to-Provider-to-Task Map
 
@@ -44,7 +46,7 @@ Before dispatching any prompt or delegating any build, evaluate these five gates
 | GitHub Copilot CLI (`mai-code-2-flash` / Copilot) | `copilot` / `copilot-review` | `copilot` monthly pool | Full-stack feature builds (backend + UI + tests), fast read-only reviews |
 | `claude-sonnet-4-6` | `claude` / `antigravity-sonnet` | `antigravity_claude` weekly pool | Cross-surface architecture, memory/session glue, UI refactors, high-importance reviews |
 | `claude-opus-4-6-thinking` | `antigravity-opus` | `antigravity_claude` weekly pool | Hardest architectural deadlocks & release-gate audits |
-| `gemini-3.8-flash-high` | `antigravity` | `antigravity_gemini` weekly pool | Routine blind diff reviews & visual/UX checks (cheapest on quota) |
+| `gemini-4-hydrogen-low` | `antigravity` | `antigravity_gemini` weekly pool | Routine blind diff reviews & visual/UX checks (cheapest on quota) |
 | `gemini-4-hydrogen-high` | `antigravity-hydrogen` | `antigravity_gemini` weekly pool | Deep research, multi-doc synthesis, complex planning |
 | `gpt-oss-120b-medium` | `antigravity-gpt` | `antigravity_gemini` weekly pool | Open-weight reasoning & secondary review |
 | `gemini-3-flash-preview` | `gemini` | `ai_studio_monthly` pool | Fast read-only CLI research (`--approval-mode plan`) |

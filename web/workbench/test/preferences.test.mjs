@@ -59,3 +59,10 @@ test("a vesper backdrop saved by the console is accepted, and the browser keeps 
   const { normalizePreferences } = await import("../state.js");
   assert.equal(normalizePreferences({ wallpaper: "vesper" }).wallpaper, "vesper");
 });
+
+test("the experience level the App saves is kept, and a made-up one is refused", () => {
+  assert.equal(normalizePreferences({ experience_level: "never_coded" }).experience_level, "never_coded");
+  assert.equal(normalizePreferences({}).experience_level, "know_a_little");
+  assert.equal(resetPreferences().experience_level, "know_a_little");
+  assert.throws(() => normalizePreferences({ experience_level: "wizard" }), /experience_level/);
+});

@@ -66,6 +66,7 @@ from .improve import scan as improve_scan_mod
 from .improve import apply as improve_apply_mod
 from .improve import cycle as improve_cycle_mod
 from .improve import report as improve_report_mod
+from .improve import lessons as improve_lessons_mod
 from .improve.store import (
     ApprovalError as ImproveApprovalError,
     OpportunityStore,
@@ -1724,6 +1725,8 @@ def build_parser() -> argparse.ArgumentParser:
             "recover",
             "cycle",
             "report",
+            "lessons",
+            "forget",
         ],
     )
     improve.add_argument("id", nargs="?", default=None, metavar="ID")
@@ -3170,13 +3173,35 @@ def cmd_outbox(cfg: dict, args: argparse.Namespace) -> int:
     return 2
 
 
+def _improve_lessons(cfg: dict, args: argparse.Namespace) -> int:
+    store = improve_lessons_mod.LessonStore(config_mod.data_dir(cfg) / "improve-lessons.db")
+    try:
+        if args.action == "forget":
+            if not store.forget(args.id):
+                print(f"[faraday] no lesson {args.id!r}", file=sys.stderr)
+                return 1
+            print(json.dumps({"forgot": args.id}) if args.json else f"Forgot {args.id}.")
+            return 0
+        rows = store.list(str(Path(args.project).expanduser().resolve()) if args.project else None)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"[faraday] improve: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"lessons": rows}, indent=2))
+    else:
+        print("\n".join(f"{row['id']} {improve_lessons_mod.lines([row])}" for row in rows) or "No lessons yet.")
+    return 0
+
+
 def cmd_improve(cfg: dict, args: argparse.Namespace) -> int:
-    if args.action in {"show", "decline", "never", "apply", "undo"} and not args.id:
+    if args.action in {"show", "decline", "never", "apply", "undo", "forget"} and not args.id:
         print(f"[faraday] improve {args.action} requires an ID", file=sys.stderr)
         return 2
-    if args.action not in {"show", "decline", "never", "apply", "undo"} and args.id:
+    if args.action not in {"show", "decline", "never", "apply", "undo", "forget"} and args.id:
         print(f"[faraday] improve {args.action} does not take an ID", file=sys.stderr)
         return 2
+    if args.action in {"lessons", "forget"}:
+        return _improve_lessons(cfg, args)
     try:
         if args.action == "cycle":
             result = improve_cycle_mod.cycle(cfg, kind=args.kind)

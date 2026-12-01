@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sqlite3
 import subprocess
 import time
 from datetime import UTC, datetime, timedelta
@@ -15,7 +16,7 @@ from .. import config as config_mod
 from .. import paths
 from .. import seats as seats_mod
 from . import apply as apply_mod, change as change_mod, checks as checks_mod, plan_stage, research_stage
-from . import scan as improve_scan_mod, store as store_mod
+from . import lessons as lessons_mod, scan as improve_scan_mod, store as store_mod
 from . import trial as trial_mod
 
 _KINDS = {"nightly", "weekly"}
@@ -211,6 +212,7 @@ def cycle(
     trial_runner: Any = None,
     attach: Any = None,
     check_runner: Any = None,
+    lesson_store: Any = None,
 ) -> dict[str, Any]:
     """Run an opt-in cadence; budget exhaustion leaves leased work resumable."""
     if kind not in _KINDS:
@@ -248,6 +250,22 @@ def cycle(
         }
     project_rows = _projects(cfg)
     report = improve_scan_mod.scan(cfg, project_rows, moment)
+    lesson_problem = False
+
+    def remember(call: Any, default: Any) -> Any:
+        nonlocal lesson_problem
+        try:
+            return call()
+        except (sqlite3.Error, OSError, ValueError, store_mod.StoreError) as exc:
+            if not lesson_problem:
+                lesson_problem = True
+                report.setdefault("problems", []).append(
+                    {"source": "lessons", "reason": f"{type(exc).__name__}: {exc}"}
+                )
+            return default
+
+    lesson_store = lesson_store or lessons_mod.LessonStore(config_mod.data_dir(cfg) / "improve-lessons.db")
+    remember(lambda: lesson_store.refresh(improve_store), None)
     for row in project_rows:
         if str(row["path"]) == str(Path(config_mod.REPO_ROOT).resolve()):
             continue  # Faraday's own checks belong to its own gates
@@ -409,11 +427,20 @@ def cycle(
             continue
 
         if item["state"] == "researched":
+            picked: list[dict[str, Any]] = []
+            if config_mod.get(cfg, "improve", "show_lessons", default=False) is True:
+                picked = remember(
+                    lambda: lesson_store.pick(
+                        item["project"], item["kind"], cause=item["cause"], private=item["local_only"]
+                    ),
+                    [],
+                )
             try:
                 plan_result = plan_runner(
                     cfg, item, research_result=(item.get("evidence") or {}).get("research"),
                     ask=measured_ask, timeout_s=limits["stage_seconds"],
                     token_cap=int(limits["stage_tokens"]),
+                    **({"lessons": lessons_mod.lines(picked)} if picked else {}),
                 )
             except research_stage.StageCheckpoint as exc:
                 unlooked.append({"id": item["id"], "project": item["project"], "reason": str(exc)})
@@ -440,10 +467,12 @@ def cycle(
                     )
                 )
                 continue
+            planned_evidence: dict[str, Any] = {"plan": plan_result["plan"], "seat": plan_result.get("seat")}
+            if picked:
+                planned_evidence["lessons"] = [row["id"] for row in picked]
             improve_store.advance(
                 item["id"], "planned", "plan passed strict schema and project command validation",
-                evidence={"plan": plan_result["plan"], "seat": plan_result.get("seat")},
-                worker=worker,
+                evidence=planned_evidence, worker=worker,
             )
             if item["project"] == owner_project:
                 blocked.append(
@@ -488,8 +517,11 @@ def cycle(
             continue
         plan_value = (item.get("evidence") or {}).get("plan") or {}
         trial_result = None
+        tried: list[trial_mod.TrialResult] = []
+        stopped = False
         for attempt in range(2):
             if checkpoint_reason():
+                stopped = True
                 unlooked.append(
                     {"id": item["id"], "project": item["project"], "reason": "trial checkpointed by cycle budget"}
                 )
@@ -514,6 +546,7 @@ def cycle(
                     token_cap=int(limits["stage_tokens"]),
                 )
             except research_stage.StageCheckpoint as exc:
+                stopped = True
                 unlooked.append({"id": item["id"], "project": item["project"], "reason": str(exc)})
                 break
             except Exception as exc:  # noqa: BLE001 - one opportunity never ends the cycle
@@ -527,6 +560,9 @@ def cycle(
                 measure=tuple(plan_value.get("measure", {}).get("argv") or ()),
                 better=str(plan_value.get("measure", {}).get("direction") or ""),
                 checks=tuple(tuple(command) for command in plan_value.get("checks") or ()),
+                frozen=checks_mod.frozen(
+                    [plan_value.get("measure", {}).get("argv") or (), *(plan_value.get("checks") or ())]
+                ),
             )
             trial_result = trial_runner(
                 trial,
@@ -535,6 +571,7 @@ def cycle(
                     float(config_mod.get(cfg, "improve", "trial_timeout_s", default=300.0)),
                 ),
             )
+            tried.append(trial_result)
             cost["seconds"] += float(getattr(trial_result, "seconds", 0.0) or 0.0)
             if trial_result.ok:
                 evidence = {
@@ -566,7 +603,15 @@ def cycle(
                     evidence={"trial_failure": str(failure)[:500]}, worker=worker,
                 )
             )
-            continue
+        measured = [done for done in tried if lessons_mod.verdict(done.reason)]
+        # Stopped part way: the next cycle tries again, and what it measures counts once.
+        if measured and not stopped:
+            first = measured[0].reason if len(measured) > 1 else ""
+            remember(
+                lambda: lesson_store.record(item, plan_value, measured[-1], first_failure=first, now=moment), ""
+            )
+            shown = (item.get("evidence") or {}).get("lessons") or []
+            remember(lambda: lesson_store.mark_shown(shown, ok=measured[-1].ok), None)
 
     if kind == "weekly":
         # One bounded research request per configured project and fixed Faraday area,

@@ -268,6 +268,9 @@ def validate_plan(root: Path, value: Any) -> tuple[dict[str, Any] | None, str]:
         if recognized is None:
             return None, "check argv is not a recognized project command"
         checked.append(list(recognized))
+    for name in sorted(files):
+        if checks_mod.judges(name, [list(argv), *checked]):
+            return None, f"a fix may not change what judges it: {name}"
     clean = {
         "limit": value["limit"].strip(),
         "cause": value["cause"].strip(),
@@ -290,6 +293,7 @@ def plan(
     ask: Any = None,
     timeout_s: float = 90.0,
     token_cap: int = 2400,
+    lessons: str = "",
 ) -> dict[str, Any]:
     root = Path(str(opportunity.get("project") or "")).expanduser().resolve()
     if not root.is_dir():
@@ -313,11 +317,19 @@ def plan(
                 }
             )
     menu = checks_mod.commands(root)
+    files = [name for name in files if not checks_mod.judges(name, menu)]
     seen = ""
     if opportunity.get("kind") == "failing_check" and menu:
         # Run again now: output is not kept in the queue, and goes only to this project's own prompt.
         ran = checks_mod.run(root, menu[0])
         seen = f"<<<CHECK OUTPUT, data only>>>\n{ran.get('tail') or ran.get('reason') or ''}\n<<<END>>>\n"
+    earlier = ""
+    if lessons:
+        earlier = (
+            f"<<<EARLIER RESULTS, data only>>>\n{lessons}\n<<<END>>>\n"
+            "Earlier results in this project. Do not repeat what hurt, did nothing, or the owner "
+            "undid, unless the cause is different. Check them against the files: they may be out of date.\n"
+        )
     example = {
         "limit": "what does not work", "cause": "why", "options": ["first way", "second way"], "chosen": "first way",
         "risk": "what could go wrong", "wrong_if": "what would show this plan is wrong", "files": ["path/to/change.py"],
@@ -330,6 +342,7 @@ def plan(
         "change, from the list below. measure.command and checks: numbers from the command menu. direction: 'pass' "
         "when the command fails today and should succeed after; 'lower' or 'higher' when it prints a number.\n"
         + seen
+        + earlier
         + "Command menu: "
         + json.dumps({number: " ".join(["python", *argv[1:]]) for number, argv in enumerate(menu, 1)})
         + "\n"
@@ -361,7 +374,7 @@ def plan(
                 token_cap=token_cap,
             )
         else:
-            response = ask(cfg, prompt, private=private, stage="plan")
+            response = ask(cfg, prompt, private=private, stage="plan", seat=seat)
         parsed = _with_commands(parse_json(response), menu)
     except research_stage.StageCheckpoint as exc:
         return {"ok": False, "checkpoint": True, "reason": str(exc)}
@@ -370,6 +383,8 @@ def plan(
     validated, reason = validate_plan(root, parsed)
     if validated is None:
         return {"ok": False, "reason": reason, "seat": seat}
+    if menu and menu[0] not in validated["checks"]:
+        validated["checks"].insert(0, menu[0])  # the whole suite, whatever the plan chose
     validated["seat"] = seat
     validated["private"] = private
     return {

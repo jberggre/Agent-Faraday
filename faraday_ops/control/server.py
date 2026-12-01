@@ -18,6 +18,7 @@ import secrets
 import signal
 import socket
 import socketserver
+import sqlite3
 import struct
 import threading
 import time
@@ -29,6 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import budget as budget_mod, config as config_mod, paths
 from ..improve import apply as improve_apply
+from ..improve import lessons as improve_lessons
 from ..improve.store import OpportunityStore as ImproveStore
 from ..improve.store import StoreError as ImproveStoreError
 from ..outbox import (
@@ -91,6 +93,7 @@ READ_ROUTES = {
     "/v1/workbench/customization/revisions",
     "/v1/outbox",
     "/v1/improve/cards",
+    "/v1/improve/lessons",
 }
 WRITE_ROUTES = {
     "/v1/connectors/install",
@@ -151,6 +154,7 @@ WRITE_ROUTES = {
     "/v1/improve/undo",
     "/v1/improve/decline",
     "/v1/improve/never",
+    "/v1/improve/lessons/forget",
 }
 
 
@@ -443,6 +447,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "cards": improve_apply.cards(store)})
             except (ImproveStoreError, OSError, ValueError) as exc:
                 LOGGER.warning("improvement card read failed: %s", exc)
+                self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            return
+        if path == "/v1/improve/lessons":
+            try:
+                store = improve_lessons.LessonStore(config_mod.data_dir(self.server.cfg) / "improve-lessons.db")
+                self._json(200, {"ok": True, "lessons": store.list()})
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                LOGGER.warning("improvement lessons read failed: %s", exc)
                 self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             return
         if path == "/v1/health":
@@ -870,6 +882,15 @@ class ControlHandler(BaseHTTPRequestHandler):
                         "owner chose not now" if state == "declined" else "owner marked never",
                     )
                 self._json(200, {"ok": True, "opportunity": result})
+                return
+            if path == "/v1/improve/lessons/forget":
+                raw_id = body.get("id")
+                if not isinstance(raw_id, str) or not raw_id:
+                    raise BodyError(404, "unknown lesson id")
+                store = improve_lessons.LessonStore(config_mod.data_dir(self.server.cfg) / "improve-lessons.db")
+                if not store.forget(raw_id):
+                    raise BodyError(404, "unknown lesson id")
+                self._json(200, {"ok": True})
                 return
             if path in {
                 "/v1/outbox/edit",

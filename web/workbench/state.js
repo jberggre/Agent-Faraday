@@ -42,7 +42,10 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   home_widgets: Object.freeze([...WIDGETS]),
   wallpaper: "off",
   reduced_motion: false,
+  experience_level: "know_a_little",
 });
+
+const EXPERIENCE_LEVELS = Object.freeze(["never_coded", "know_a_little", "developer"]);
 
 function cloneDefaults() {
   return {
@@ -51,6 +54,7 @@ function cloneDefaults() {
     home_widgets: [...DEFAULT_PREFERENCES.home_widgets],
     wallpaper: DEFAULT_PREFERENCES.wallpaper,
     reduced_motion: DEFAULT_PREFERENCES.reduced_motion,
+    experience_level: DEFAULT_PREFERENCES.experience_level,
   };
 }
 
@@ -80,6 +84,9 @@ export function normalizePreferences(value) {
   }
   if (typeof merged.reduced_motion !== "boolean") {
     throw new Error("reduced_motion must be a boolean");
+  }
+  if (!EXPERIENCE_LEVELS.includes(merged.experience_level)) {
+    throw new Error(`experience_level must be one of ${EXPERIENCE_LEVELS.join(", ")}`);
   }
   return merged;
 }

@@ -1,11 +1,13 @@
 """Run a project's own checks, in the sandbox, on what is committed: a failure is something to fix."""
 from __future__ import annotations
 
+import fnmatch
 import re
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,26 @@ from ..workbench import sandbox
 from . import trial as trial_mod
 
 MAX_TAIL = 4000
-_FAILED = re.compile(r"^(?:FAILED|ERROR) ([^\s]+)", re.MULTILINE)
+
+# Tests, and the files that say which tests run. fnmatch's * crosses folders.
+JUDGES = (
+    "tests/*", "*/tests/*", "test/*", "*/test/*", "__tests__/*", "*/__tests__/*", "test_*.py", "*/test_*.py",
+    "*_test.py", "*.test.?s", "*.test.??s", "*.spec.?s", "*.spec.??s", "conftest.py", "*/conftest.py",
+    "pytest.ini", "*/pytest.ini", "tox.ini", "*/tox.ini", "setup.cfg", "*/setup.cfg", "pyproject.toml",
+    "*/pyproject.toml", "package.json", "*/package.json", "makefile", "*/makefile",
+    "gnumakefile", "*/gnumakefile", ".pytest.ini", "*/.pytest.ini", "pytest.toml", "*/pytest.toml", ".pytest.toml",
+    "*/.pytest.toml", "noxfile.py", "*/noxfile.py", ".coveragerc", "*/.coveragerc",
+)
+
+
+def frozen(argvs: Sequence[Sequence[str]]) -> tuple[str, ...]:
+    """Patterns a fix may not touch: what decides whether it worked."""
+    named = (token for argv in argvs for token in list(argv)[1:] if "/" in token or "." in token)
+    return (*JUDGES, *sorted({token.removeprefix("./") for token in named if not re.search(r"[\s*?\[]", token)}))
+
+
+def judges(path: str, argvs: Sequence[Sequence[str]]) -> bool:
+    return any(fnmatch.fnmatchcase(path.casefold(), pattern.casefold()) for pattern in frozen(argvs))
 
 
 def commands(root: Path) -> list[list[str]]:
@@ -52,7 +73,7 @@ def run(project: Path, argv: list[str], *, timeout_s: float = 300.0) -> dict[str
     tail = trial_mod._clean_tail(done.stdout + done.stderr)
     return {
         "ok": True, "exit": done.code, "timed_out": done.timed_out, "tail": tail[-MAX_TAIL:],
-        "failing": sorted(set(_FAILED.findall(done.stdout)))[:20], "base": base,
+        "failing": sorted(set(trial_mod.FAILED_IDS.findall(done.stdout)))[:20], "base": base,
     }
 
 

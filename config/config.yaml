@@ -502,7 +502,7 @@ offload:
     - name: "antigravity"
       mode: "batch"           # `agy -p "..."` is documented headless/print mode
       handoff: "paste"
-      command: ["agy", "-p", "{prompt}", "--model", "gemini-3.8-flash-high",
+      command: ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-low",
                 "--mode", "accept-edits", "--output-format", "text",
                 "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
       login_hint: "Open a terminal and run agy once, then follow the sign-in steps."
@@ -525,14 +525,16 @@ offload:
       strengths: ["review", "visual", "research"]
       notes: >-
         Installed 2026-11-23 as Antigravity CLI 1.5.14 at ~/.local/bin/agy with
-        the official installer. Pinned to `gemini-3.8-flash-high` for routine
-        reviews (cheapest on quota). `--mode accept-edits` approves workspace
+        the official installer. Pinned to `gemini-4-hydrogen-low` for routine
+        reviews: on 2026-11-30 `agy models` listed only the four gemini-4-hydrogen
+        efforts and refused the earlier `gemini-3.8-flash-high`. `--mode accept-edits` approves workspace
         edits while shell tools follow Antigravity's permission policy.
         Measured 2026-11-28: with the --settings allow-list it runs the venv
         python/pytest/ruff (18 passed, live). No deny-rule syntax tried
         stopped a file write, so run review tasks on a disposable checkout.
     - name: "antigravity-sonnet"
       mode: "batch"
+      blocked_reason: "this account's Antigravity no longer lists its model (agy models, 2026-11-30)"
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--model", "claude-sonnet-4-6",
                 "--mode", "accept-edits", "--output-format", "text",
@@ -572,6 +574,7 @@ offload:
         `gemini-4-hydrogen-high` (shares the `antigravity_gemini` pool).
     - name: "antigravity-opus"
       mode: "batch"
+      blocked_reason: "this account's Antigravity no longer lists its model (agy models, 2026-11-30)"
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--model", "claude-opus-4-6-thinking",
                 "--mode", "accept-edits", "--output-format", "text",
@@ -591,6 +594,7 @@ offload:
         `claude-opus-4-6-thinking` (shares the `antigravity_claude` pool).
     - name: "antigravity-gpt"
       mode: "batch"
+      blocked_reason: "this account's Antigravity no longer lists its model (agy models, 2026-11-30)"
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--model", "gpt-oss-120b-medium",
                 "--mode", "accept-edits", "--output-format", "text",

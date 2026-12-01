@@ -12,6 +12,7 @@ def _project(tmp_path):
     )
     (root / "tests").mkdir()
     (root / "tests" / "test_sample.py").write_text("def test_sample(): pass\n", encoding="utf-8")
+    (root / "app.py").write_text("", encoding="utf-8")
     return root
 
 
@@ -41,7 +42,7 @@ def test_plan_uses_selected_seat_and_validates_command_and_project_paths(tmp_pat
 
     def ask(cfg, prompt, **kwargs):
         prompt_context.update(prompt=prompt, **kwargs)
-        return json.dumps(_plan("tests/test_sample.py"))
+        return json.dumps(_plan("app.py"))
 
     monkeypatch.setattr(plan_stage.research_stage, "_default_ask", ask)
     result = plan_stage.plan(
@@ -57,7 +58,7 @@ def test_plan_uses_selected_seat_and_validates_command_and_project_paths(tmp_pat
 
     assert result["ok"] is True
     assert result["seat"] == "builder-seat"
-    assert result["plan"]["files"] == ["tests/test_sample.py"]
+    assert result["plan"]["files"] == ["app.py"]
     assert prompt_context["private"] is False
     assert prompt_context["seat"] == "builder-seat"
     assert "count" in prompt_context["prompt"] and "3" in prompt_context["prompt"]
@@ -106,3 +107,16 @@ def test_plan_rejects_unrecognized_commands_and_malformed_schema(tmp_path):
     assert unsafe["ok"] is False
     assert "command" in unsafe["reason"].lower() or "argv" in unsafe["reason"].lower()
     assert malformed["ok"] is False
+
+
+def test_the_planner_seat_also_reaches_an_ask_that_was_passed_in(tmp_path):
+    """The cycle passes its own ask, to count what is spent: the builder must still do the planning."""
+    seen = {}
+
+    def ask(_cfg, _prompt, **kwargs):
+        seen.update(kwargs)
+        return json.dumps(_plan("app.py"))
+
+    item = {"project": str(_project(tmp_path)), "kind": "failed_run", "local_only": True}
+    made = plan_stage.plan({"seats": {"seats": {"builder": {"chat": []}}}}, item, ask=ask)
+    assert seen["seat"] == made["seat"] == "builder"

@@ -63,6 +63,7 @@ _GIT_CONFIG = (
     "submodule.recurse=false",
 )
 
+FAILED_IDS = re.compile(r"^(?:FAILED|ERROR) ([^\s]+)", re.MULTILINE)  # pytest's own summary
 Runner = Callable[[Sequence[str], Path, dict[str, str], float], subprocess.CompletedProcess[str]]
 
 
@@ -541,6 +542,16 @@ def _fresh(source: Path, run: Path) -> Path:
     return run
 
 
+def _got_worse(before: _Outcome, after: _Outcome) -> bool:
+    """A check that failed before fails now in a new place, or no longer runs to its end."""
+    if after.timed_out and not before.timed_out:
+        return True
+    # pytest: 1 is "tests failed", 2 and up is "could not run them all". Any other way of ending is worse too.
+    if before.code in (1, 2) and after.code not in (0, before.code):
+        return True
+    return bool(set(FAILED_IDS.findall(after.stdout)) - set(FAILED_IDS.findall(before.stdout)))
+
+
 def _record_check(
     argv: tuple[str, ...],
     outcome: _Outcome,
@@ -725,7 +736,7 @@ def run(
             record["before_exit"] = before_check.code
             record["before_tail"] = _clean_tail(before_check.stdout + before_check.stderr)
             check_results.append(record)
-            if after_check.code != 0 and not before_failed:
+            if after_check.code != 0 and (not before_failed or _got_worse(before_check, after_check)):
                 regression = True
 
         if regression:

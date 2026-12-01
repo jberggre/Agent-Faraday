@@ -140,6 +140,10 @@ TRANSIENT_NOTE = (
     "working tree may already hold part of the work. Check its current state first and do not "
     "redo what is finished."
 )
+_MODEL_GONE = re.compile(
+    r"(?i)^(?:error:|\w*ModelNotFoundError:).*\b(?:unknown model:? ['\"]?(?P<a>[\w./:-]+)"
+    r"|model ['\"]?(?P<b>[\w./:-]+)['\"]? (?:is )?not (?:found|recognized))"
+)
 LOGIN_RETRY_S = 1800.0  # a "needs sign-in" flag lapses after this, so a provider the owner has since signed in to is tried again
 AUTH_SCAN_MAX_CHARS = 2000  # a bare auth error is short; a long failed run's output can mention "Unauthorized" for other reasons
 AUTH_SECRET_RE = re.compile(
@@ -1782,7 +1786,14 @@ def _complete_batch(
     elif timed_out:
         reason = f"timeout after {limit:.0f}s; process group killed"
     elif exit_code != 0:
-        reason = f"{provider.name} exited {exit_code}"
+        # Its own last error line only: a reply, or a line in the middle of a log, proves nothing.
+        said = (stderr or "").split("\nAvailable models", 1)[0].strip().rsplit("\n", 1)[-1]
+        gone = _MODEL_GONE.match(said)
+        reason = (
+            f"{provider.name}: the model {gone['a'] or gone['b']} is no longer offered; choose another in config"
+            if gone
+            else f"{provider.name} exited {exit_code}"
+        )
     elif not out.strip():
         ok = False
         reason = f"{provider.name} exited 0 but printed nothing"

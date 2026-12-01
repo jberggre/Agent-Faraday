@@ -220,7 +220,7 @@ function renderDashboard(data, section, quotas, status, marketState) {
         ? `<p><strong>${approvals}</strong> ${approvals === 1 ? "approval is" : "approvals are"} waiting.</p>`
         : '<p class="fa-app-dash-empty">Nothing is waiting for you.</p>')}
       ${dashCard("Activity", `<p>${escapeHtml(Number(counts.runs) || 0)} runs · ${escapeHtml(Number(counts.conversations) || 0)} conversations</p>`)}
-    </div>`;
+    </div><div id="fa-app-lessons"></div>`;
   }
   return `<section class="fa-app-dashboard-native" aria-label="Dashboard">${nav}${panel}<div id="fa-app-dashboard-mount"></div></section>`;
 }
