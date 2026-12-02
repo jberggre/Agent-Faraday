@@ -72,7 +72,7 @@ def available() -> tuple[bool, str]:
     return (True, "") if usable else (False, why)
 
 
-def _chrome_argv(binary: str) -> list[str]:
+def _chrome_argv(binary: str, mark: str = "") -> list[str]:
     return [
         binary,
         "--headless=new",
@@ -88,7 +88,7 @@ def _chrome_argv(binary: str) -> list[str]:
         "--disable-sync",
         "--mute-audio",
         "--host-resolver-rules=MAP * ~NOTFOUND",
-        "--user-data-dir=/tmp/page-look-profile",
+        f"--user-data-dir=/tmp/page-look-profile{mark}",
         "--remote-debugging-pipe",
         "about:blank",
     ]
@@ -112,7 +112,8 @@ class _Chrome:
         ok, why = sandbox.diagnose()
         if not ok:
             raise LookError(f"page_look needs the sandbox and will not run a page without it: {why}")
-        argv = sandbox.wrap(_chrome_argv(binary), self.folder, "read-only")
+        self.mark = "-" + os.urandom(6).hex()  # names this look's processes, so close can wait for them
+        argv = sandbox.wrap(_chrome_argv(binary, self.mark), self.folder, "read-only")
         # Four pipe ends, moved high so that dup2 onto 3 and 4 in the child cannot clobber one.
         to_chrome_r, self._to_chrome = (self._high(fd) for fd in os.pipe())
         self._from_chrome, from_chrome_w = (self._high(fd) for fd in os.pipe())
@@ -160,6 +161,32 @@ class _Chrome:
                 os.killpg(proc.pid, signal.SIGKILL)
             with contextlib.suppress(Exception):
                 proc.wait(timeout=5)
+        self._wait_gone(getattr(self, "mark", ""))
+
+    @staticmethod
+    def _wait_gone(mark: str, limit_s: float = 5.0) -> None:
+        """The sandbox dying ends Chrome, but not at once: wait until none of this look's processes is left."""
+        if not mark:
+            return
+        needle = f"page-look-profile{mark}".encode()
+        deadline = time.monotonic() + limit_s
+        while True:
+            left = []
+            for entry in os.scandir("/proc"):
+                if not entry.name.isdigit():
+                    continue
+                with contextlib.suppress(OSError):
+                    with open(f"/proc/{entry.name}/cmdline", "rb") as handle:
+                        if needle in handle.read():
+                            left.append(int(entry.name))
+            if not left:
+                return
+            if time.monotonic() >= deadline:
+                for pid in left:
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGKILL)
+                return
+            time.sleep(0.05)
 
     # -- protocol ----------------------------------------------------------------------------
 
