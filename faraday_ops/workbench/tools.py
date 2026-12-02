@@ -55,6 +55,7 @@ from .tools_base import (  # noqa: F401 - also the names other modules import fr
     ToolResult,
     ToolSpec,
 )
+from .page_look import page_look as _page_look
 from .tools_web import _web_fetch, _web_search
 
 MAX_FILE_BYTES = 1_000_000
@@ -1996,6 +1997,17 @@ def _specs() -> dict[str, ToolSpec]:
             "read",
             _fs_view_image,
         ),
+        "page_look": ToolSpec(
+            "page_look",
+            "Render one .html file of the workspace in a sandboxed headless browser at 1400 and 400 wide and "
+            "get back what a visitor sees: the visible text, text that is invisible or hard to read (opacity, "
+            "low contrast, zero size, off screen), sideways overflow on a phone, console errors and files that "
+            "failed to load. Only files in the page's own folder are loaded; there is no network. Use it once "
+            "after writing a page, then fix what it reports.",
+            _schema({"path": {"type": "string"}}, ("path",)),
+            "read",
+            _page_look,
+        ),
         "proc_start": ToolSpec(
             "proc_start",
             "Start a long-running command (dev server, watcher) in the background; returns an id. "
@@ -2040,7 +2052,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "made_things": ToolSpec(
             "made_things",
-            "Use this when the owner asks about the models, prints, designs or previews Faraday made, where they are, or to show them or move them to review. Lists what Faraday made, newest first: designs, models, exports, listings and the review folder. Names, dates, source and absolute paths only, never file contents. If it finds nothing, say that and what it did find.",
+            "Use this when the owner asks about the models, prints, designs or previews Faraday made, where they are, how to open or inspect them, or to show them or move them to review. Lists what Faraday made, newest first: designs, models, exports, listings and the review folder. Names, dates, source and absolute paths only, never file contents; the last line names the review folder. If it finds nothing, say that and what it did find.",
             _schema(
                 {
                     "words": {"type": "string", "description": "Optional words to narrow the list."},
@@ -2052,7 +2064,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "put_for_review": ToolSpec(
             "put_for_review",
-            "For 'move my models to review' or 'put them on my desktop': copies named made things from made_things into the owner's review folder, one folder each (copies files, does not move originals; never overwrites). The owner approves the exact files each time. Say it copied, not moved.",
+            "For 'move my models to review', 'put them on my desktop' or 'the review_models page/folder': the destination is fixed (the review folder named by made_things), so do not search for it or ask where. Copies named made things from made_things into the owner's review folder, one folder each (copies files, does not move originals; never overwrites). The owner approves the exact files each time. Say it copied, not moved.",
             _schema(
                 {
                     "things": {"type": "array", "items": {"type": "string"}, "description": "Exact names from made_things to copy."},

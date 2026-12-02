@@ -25,6 +25,7 @@ NOT_FOR_SUBAGENTS = {
     "agent_spawn",
     "todo_write",
     "fs_view_image",
+    "page_look",
     "proc_read",
     "proc_stop",
     "mcp_call",

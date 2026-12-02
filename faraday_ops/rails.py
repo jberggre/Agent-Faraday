@@ -76,6 +76,7 @@ FROZEN_PATHS = frozenset(
         "faraday_ops/workbench/gitsafe.py",
         "faraday_ops/workbench/host.py",
         "faraday_ops/workbench/made.py",
+        "faraday_ops/workbench/page_look.py",
         "faraday_ops/workbench/rules.py",
         "faraday_ops/workbench/runtime.py",
         "faraday_ops/workbench/sandbox.py",

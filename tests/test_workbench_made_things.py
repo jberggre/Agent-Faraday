@@ -251,3 +251,50 @@ def test_an_odd_limit_is_refused_or_bounded(world, limit):
     _seed(world)
     result = _call(world, "made_things", limit=limit)
     assert (not result.ok and "whole number" in result.error) or len(result.data["items"]) >= 1
+
+
+def test_the_listing_names_the_review_folder_so_the_owners_words_for_it_need_no_search(world):
+    _seed(world)
+    out = _call(world, "made_things").output
+    assert str(world.review) in out
+    # an empty listing still says where copies would go
+    empty = _call(world, "made_things", words="zzz-nothing").output
+    assert str(world.review) in empty
+
+
+def test_the_copy_result_says_where_the_copies_are_and_how_to_open_them(world):
+    _seed(world)
+    _file(world.exports / "models" / "model-aa.stl", "S", 1)
+    _file(world.exports / "models" / "previews" / "model-aa.png", "p", 1)
+    out = _call(world, "put_for_review", things=["model-aa"]).output
+    assert str(world.review / "model-aa") in out
+    assert "file manager" in out and ".png" in out and ".stl" in out
+
+
+def test_the_system_prompt_names_the_review_folder_and_forbids_hunting_for_it(tmp_path):
+    from test_workbench_runtime import make_runtime, wait_for
+
+    from faraday_ops.workbench.model import ModelReply
+    from faraday_ops.workbench.runtime import RunRequest
+
+    review = tmp_path / "Review_Models"
+    cfg = {"workbench": {"review_folder": str(review)}}
+    runtime, fake, workspace, _store, _bus = make_runtime(tmp_path, [ModelReply(text="done")], cfg=cfg)
+    started = runtime.start(RunRequest("move my models to review", str(workspace)))
+    wait_for(runtime, started["run_id"], {"succeeded"})
+    system = fake.calls[0]["messages"][0]["content"]
+    assert str(review) in system
+    low = system.lower()
+    # the owner's own names for it, the fixed destination, and no search, shell or question about where
+    assert "review_models" in low and "on my desktop" in low
+    assert "do not search" in low and "do not ask where" in low
+    # a made thing sits outside the project on purpose; the project's own instructions do not matter to it
+    assert "outside the project" in low
+    # how to answer "how do I inspect them": from what the tools showed, no invented steps
+    assert "preview" in low and "never invent" in low
+    assert "answered in words" in low
+
+
+def test_the_listing_tool_says_it_also_answers_where_to_find_and_how_to_open_them():
+    description = ToolRegistry().spec("made_things").description.lower()
+    assert "inspect" in description and "open" in description

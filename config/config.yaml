@@ -1118,6 +1118,8 @@ workbench:
       enabled: true
     runtime_s: 1800
     approval_timeout_s: 120
+    # After writing a web page, a build run is asked once to look at it with page_look (needs Chrome).
+    look_at_pages: true
     # A run you started in the App waits this long (seconds) for your answer to an approval or a
     # question, with the graphics card given back and its run time not counting. Other runs use
     # approval_timeout_s.

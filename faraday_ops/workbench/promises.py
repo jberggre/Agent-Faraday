@@ -63,3 +63,27 @@ def gave_up(text: str) -> bool:
     if _LOOKED_ALREADY.search(value) or _REAL_REFUSAL.search(value):
         return False
     return bool(_GAVE_UP.search(value))
+
+
+LOOK_AT_MADE_ASK = (
+    "The owner is asking where the models, prints or previews Faraday made are, or how to look at them. Call "
+    "`made_things` first, then answer only from what it shows: the review folder, what is in each thing's folder "
+    "(a .png preview opens in any image viewer, a .stl in any 3D viewer). Do not invent a page, gallery, viewer "
+    "or step that no tool result showed, and do not change or add project files: this is a question, so answer it in words."
+)
+
+_MADE_WORDS = r"(?:models?|prints?|previews?|designs?|stl s?|things)"
+_ABOUT_MADE = re.compile(
+    r"\b(?:inspect|open|view|see|look\s+at|check|review|examine|find)\b[^.?\n]{0,30}\b(?:them|those|these)\b"
+    r"|\bwhere\s+(?:are|did|do|is|can\s+i\s+find)\b[^.?\n]{0,30}\b(?:them|those|these|"
+    + _MADE_WORDS
+    + r")\b"
+    r"|\bhow\s+(?:do|can|should)\s+i\s+(?:inspect|open|view|see|look\s+at)\b[^.?\n]{0,30}\b(?:them|those|these)\b",
+    re.I,
+)
+
+
+def asks_about_made(prompt: str) -> bool:
+    """True when a short request asks where Faraday's made things are or how to look at them."""
+    value = str(prompt or "").replace("’", "'").strip()
+    return 0 < len(value) <= 200 and bool(_ABOUT_MADE.search(value))

@@ -66,6 +66,7 @@ FROZEN_CASES = (
     "faraday_ops/self_build.py",
     "faraday_ops/worker.py",
     "faraday_ops/notify.py",
+    "faraday_ops/workbench/page_look.py",
     "mcp_servers/verifier_gate.py",
     "config/config.yaml",
     "deploy/systemd/faraday-nightshift.service",

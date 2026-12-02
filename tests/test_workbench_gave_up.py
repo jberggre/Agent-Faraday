@@ -78,3 +78,66 @@ def test_an_answer_after_a_tool_call_is_never_asked_again(tmp_path, monkeypatch)
 def test_a_real_refusal_is_not_asked_to_look(tmp_path, monkeypatch):
     payload, fake = go(tmp_path, monkeypatch, [ModelReply(text="I can't help with passwords; type them yourself.")])
     assert len(fake.calls) == 1 and payload["run"]["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("text", [
+    "whats the best way for me to inspect them?",
+    "how do I open those",
+    "Where are my models?",
+    "where did the previews go",
+    "can I look at them",
+])
+def test_these_ask_about_the_made_things(text):
+    assert promises.asks_about_made(text)
+
+
+@pytest.mark.parametrize("text", [
+    "fix the failing test in app.js",
+    "inspect the css of the header",
+    "where is the config loaded",
+    "",
+    "x" * 300 + " inspect them",
+])
+def test_these_do_not_ask_about_the_made_things(text):
+    assert not promises.asks_about_made(text)
+
+
+def test_a_question_about_the_made_things_answered_without_looking_is_sent_to_made_things_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("FARADAY_EXPORTS", str(tmp_path / "exports"))
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    payload, fake = go(tmp_path, monkeypatch, [
+        ModelReply(text="Open them in MeshLab or on viewstl.com."),
+        ModelReply(tool_calls=[{"name": "made_things", "arguments": {}}]),
+        ModelReply(text="They are in the review folder."),
+    ], prompt="whats the best way for me to inspect them?")
+    assert len(fake.calls) == 3
+    assert any("Call `made_things` first" in str(m["content"]) for m in fake.calls[1]["messages"] if m["role"] == "user")
+    assert any("answer it in words" in str(m["content"]) for m in fake.calls[1]["messages"] if m["role"] == "user")
+    assert payload["run"]["status"] == "succeeded"
+
+
+def test_it_is_not_nudged_again_nor_after_it_looked(tmp_path, monkeypatch):
+    monkeypatch.setenv("FARADAY_EXPORTS", str(tmp_path / "exports"))
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    payload, fake = go(tmp_path, monkeypatch, [
+        ModelReply(text="Open them in MeshLab."),
+        ModelReply(text="Use any viewer."),
+    ], prompt="how do I open them")
+    assert len(fake.calls) == 2
+    payload, fake = go(tmp_path / "b", monkeypatch, [
+        ModelReply(tool_calls=[{"name": "made_things", "arguments": {}}]),
+        ModelReply(text="They are in the review folder."),
+    ], prompt="how do I open them")
+    assert len(fake.calls) == 2
+
+
+def test_it_is_sent_to_made_things_even_after_other_tools_were_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("FARADAY_EXPORTS", str(tmp_path / "exports"))
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    payload, fake = go(tmp_path, monkeypatch, [
+        ModelReply(tool_calls=[{"name": "fs_list", "arguments": {"path": "."}}]),
+        ModelReply(text="Open them in a viewer."),
+        ModelReply(tool_calls=[{"name": "made_things", "arguments": {}}]),
+        ModelReply(text="They are in the review folder."),
+    ], prompt="whats the best way for me to inspect them?")
+    assert len(fake.calls) == 4 and payload["run"]["status"] == "succeeded"

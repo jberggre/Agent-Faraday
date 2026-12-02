@@ -47,6 +47,7 @@ from . import convtree
 from . import egress_run
 from . import failure as failure_mod
 from . import invented as invented_mod
+from . import made as made_mod
 from . import pace as pace_mod
 from . import promises
 from . import review as review_mod
@@ -89,7 +90,16 @@ BUILD_RULE = (
     "never invent facts about a person. Choose the design yourself, write the files with the tools, "
     "and in the report say what you assumed and what to replace. Ask with ask_owner only for a "
     "decision that cannot be undone or cannot be made safely. To read a file or list a folder use "
-    "fs_read and fs_list, not a shell command."
+    "fs_read and fs_list, not a shell command. After you write a web page (.html), call page_look on it "
+    "once: it shows what a visitor sees, including text that is invisible or too faint to read and a "
+    "page too wide for a phone. Fix what it reports."
+)
+# Measured 2026-12-01: a site the local model wrote had an invisible hero name and headline, very faint body
+# text and a large empty area, because the model never looks at what it builds.
+LOOK_ASK = (
+    "You wrote {files} but have not looked at the page. Call page_look on it once now, read what it "
+    "reports (text that is invisible or too faint, a page wider than a phone, errors, files that did not "
+    "load), fix what is wrong, then finish."
 )
 BUILD_NUDGE = (
     "Do not ask me to go ahead: the owner already did. Write the files now with fs_write, using the "
@@ -1776,10 +1786,19 @@ class AgentRuntime:
             "not check. `todo_write` is your private checklist for this run, not the owner's to-do list: "
             "the owner's list is `owner_queue` and the goals."
         )
+        review_dir = made_mod.review_folder(self.cfg)
         system.append(
-            "Models, prints, designs and previews Faraday itself made are not in this project: ask `made_things` "
+            "Models, prints, designs and previews Faraday itself made are not in this project, on purpose: ask `made_things` "
             "(say \"I find none\" and what it does list when nothing matches), and use `put_for_review` to copy them to "
-            "the owner's review folder; \"move\" means copy. Look with a tool before saying you cannot find or do something."
+            f"the owner's review folder, {review_dir}; \"move\" means copy. The owner's words \"review_models\", "
+            "\"the review page/folder on my desktop\" or \"review\" all mean that one folder. The destination is fixed and "
+            "`put_for_review` is allowed for it: do not search for it, do not ask where it is, do not use shell or "
+            "file tools for it, and the project's own instructions about staying in the workspace do not apply to it. "
+            "Paths outside the project that `made_things` lists are normal; name things to `put_for_review`, not paths. "
+            "To answer where they are or how to inspect them: call `made_things`, then give the review folder, the "
+            "files in each thing's folder (a .png preview opens in any image viewer, a .stl in any 3D viewer) and stop; "
+            "never invent a page, gallery, viewer or step you did not see in a tool result, and do not edit or add project files for it: a question about them is answered in words. "
+            "Look with a tool before saying you cannot find or do something."
         )
         system.append(
             "Delegate long read-only research or a second opinion on a diff with need=[]; "
@@ -1875,9 +1894,12 @@ class AgentRuntime:
         completion_nudges = 0
         promised = False  # it has been asked once to keep a promise
         asked_look = False
+        asked_made = False
+        looked_made = False
         used_tool = False
         asked_unused = False
         asked_unchanged = False
+        asked_page = False  # it has been asked once to look at a page it wrote
         told_to_build = False  # it has been told once not to end on a question before writing anything
         window_scale = 1.0
         explore_nudges = 0
@@ -2102,6 +2124,7 @@ class AgentRuntime:
                     # text and then does it has not run out of chances.
                     completion_nudges = 0
                     used_tool = True
+                    looked_made = looked_made or any(c.get("name") == "made_things" for c in calls)
                     if made_progress(calls, writes):
                         explored = 0
                     else:
@@ -2166,6 +2189,16 @@ class AgentRuntime:
                         messages.append({"role": "assistant", "content": reply.text})
                         messages.append({"role": "user", "content": promises.ASK})
                         continue
+                    if (
+                        not asked_made
+                        and not looked_made
+                        and "made_things" in tool_names
+                        and promises.asks_about_made(request.prompt)
+                    ):
+                        asked_made = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": promises.LOOK_AT_MADE_ASK})
+                        continue
                     if not asked_look and not used_tool and promises.gave_up(reply.text):
                         asked_look = True
                         messages.append({"role": "assistant", "content": reply.text})
@@ -2180,6 +2213,16 @@ class AgentRuntime:
                         asked_unused = True
                         messages.append({"role": "assistant", "content": reply.text})
                         messages.append({"role": "user", "content": unused_mod.ask(unused)})
+                        continue
+                    if (
+                        not asked_page
+                        and config_mod.get(self.cfg, "workbench", "runtime", "look_at_pages", default=False) is True
+                        and (unlooked := self._unlooked(control))
+                        and "page_look" in tool_names
+                    ):
+                        asked_page = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": LOOK_ASK.format(files=", ".join(unlooked[:3]))})
                         continue
                     report = reply.text
                     if control.check is not None:
@@ -3546,6 +3589,14 @@ class AgentRuntime:
             return False
         changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create"}
         return not any(ok and tool in changers for tool, _target, ok in control.activity)
+
+    @staticmethod
+    def _unlooked(control: _Control) -> list[str]:
+        """HTML files a build run wrote and never called page_look on (a call that failed still counts as looking)."""
+        if control.request.mode != "build" or any(tool == "page_look" for tool, _target, _ok in control.activity):
+            return []
+        wrote = [t for tool, t, ok in control.activity if ok and tool in pace_mod.WRITE_TOOLS and t]
+        return list(dict.fromkeys(t for t in wrote if t.lower().endswith((".html", ".htm"))))
 
     @staticmethod
     def _unused(control: _Control) -> list[str]:

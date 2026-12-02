@@ -214,6 +214,14 @@ def things(cfg: dict, words: str | None = None, limit: int = 20) -> tuple[list[d
     return items, total
 
 
+def review_note(cfg: dict) -> str:
+    """Where copies go, said in the listing itself so the model does not go looking for it."""
+    return (
+        f"Review folder (the owner's \"review_models\" place on the desktop; `put_for_review` copies here): {review_folder(cfg)}. "
+        "These things are Faraday's own, kept apart from the project on purpose; name them to `put_for_review`, never by path."
+    )
+
+
 def made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     words = args.get("words")
     words = words if isinstance(words, str) else None
@@ -256,6 +264,7 @@ def made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             for f in item["files"]:
                 output_parts.append(f"  - {f['path']}")
 
+    output_parts.append(review_note(ctx.cfg))
     return ToolResult(True, output="\n".join(output_parts), data={"items": items, "total": total})
 
 
@@ -360,4 +369,8 @@ def put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         parts.append("Copied (not moved):\n" + "\n".join(f"  - {c}" for c in copied))
     if skipped:
         parts.append("Skipped:\n" + "\n".join(f"  - {s}" for s in skipped))
+    parts.append(
+        f"To look at them: open {dest_root} in the file manager; each thing has its own folder. "
+        "A .png is a preview picture and opens in any image viewer; a .stl opens in any 3D viewer."
+    )
     return ToolResult(True, output="\n".join(parts), data={"copied": copied, "skipped": skipped})

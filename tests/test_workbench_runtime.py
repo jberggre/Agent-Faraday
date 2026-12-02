@@ -1351,6 +1351,7 @@ def test_a_build_run_that_asks_whether_to_go_ahead_is_told_to_write_the_files(tm
             ModelReply(text="Here is my plan. Shall I go ahead and build this now?"),
             ModelReply(tool_calls=[{"name": "fs_write", "arguments": {"path": "index.html", "content": "<h1>YOUR NAME</h1>\n"}}]),
             ModelReply(text="Built index.html with placeholders."),
+            ModelReply(text="Built index.html with placeholders."),  # again, after being asked once to look at the page
         ],
     )
     started = runtime.start(RunRequest("build me my own website", str(workspace)))
