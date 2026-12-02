@@ -51,3 +51,13 @@ def test_plain_answers_are_left_alone(tmp_path):
     for said in ("The tests are in tests/test_a.py; I did not change anything.", "You could add a test to tests/test_a.py."):
         assert claims.claimed_changes(said) == []
     assert claims.claimed_changes(SAID) == ["tests/test_a.py", "README.md"]
+
+
+def test_a_report_of_changes_without_saying_i_counts_too():
+    said = (
+        "All 523 tests pass (0 failures).\n\n**Changes made in `web/workbench/app.css`:**\n"
+        "1. **Line ~129**: Changed `font-weight: 700` → `font-weight: 600`.\n"
+        "2. **Line ~1636**: Replaced `background: linear-gradient(...)` → `background: var(--fa-accent)`."
+    )
+    assert claims.claimed_changes(said) == ["web/workbench/app.css"]
+    assert claims.claimed_changes("The tests in tests/test_a.py pass. Nothing needed changing.") == []

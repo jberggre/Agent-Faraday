@@ -53,6 +53,19 @@ const ICON_PATHS = {
   "plug-circle-plus": '<path d="M5.5 2.5v3M9.5 2.5v3M4 5.5h7v2a3.5 3.5 0 0 1-7 0zM12 10.5v3M10.5 12h3"/>',
   server: '<rect x="2.5" y="2.5" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><circle cx="5" cy="4.7" r="0.6" fill="currentColor" stroke="none"/><circle cx="5" cy="11.2" r="0.6" fill="currentColor" stroke="none"/>',
   sliders: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.2" fill="currentColor"/><circle cx="10.5" cy="8" r="1.2" fill="currentColor"/><circle cx="5" cy="11.5" r="1.2" fill="currentColor"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  sidebar: '<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/>',
+  eye: '<path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/><circle cx="8" cy="8" r="1.8"/>',
+  mic: '<rect x="5.5" y="2" width="5" height="7" rx="2.5"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5M6 14.5h4"/>',
+  paperclip: '<path d="M11.5 5.5l-5 5a2 2 0 0 1-2.8-2.8l5.4-5.4a3.2 3.2 0 0 1 4.5 4.5l-5.4 5.4a4.4 4.4 0 0 1-6.2-6.2l5-5"/>',
+  link: '<path d="M6.5 9.5l3-3M5 7.5L3.8 8.7a2.5 2.5 0 0 0 3.5 3.5L8.5 11M11 8.5l1.2-1.2a2.5 2.5 0 0 0-3.5-3.5L7.5 5"/>',
+  sparkles: '<path d="M8 1.8l1.3 3.7L13 6.8l-3.7 1.3L8 11.8 6.7 8.1 3 6.8l3.7-1.3zM12.5 10.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/>',
+  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>',
+  undo: '<path d="M3.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6 4L3.5 6.5 6 9"/>',
+  shield: '<path d="M8 2l5 2v4c0 3.2-2.1 5.4-5 6.3C5.1 13.4 3 11.2 3 8V4z"/>',
+  sun: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>',
+  moon: '<path d="M12.6 10.2A5.5 5.5 0 0 1 5.8 3.4a5.5 5.5 0 1 0 6.8 6.8z"/>',
+  code: '<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10"/>',
 };
 
 const ICON_FALLBACK = '<circle cx="8" cy="8" r="2.5"/>';

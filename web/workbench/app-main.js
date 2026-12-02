@@ -7,6 +7,8 @@ import { DirectoriesView } from "./views/directories.js";
 import { LessonsView } from "./views/lessons.js";
 import { ServicesView } from "./views/services.js";
 import { TrustCard } from "./views/trust.js";
+import { GUIDED_GOALS } from "./components/onboarding.js";
+import { MascotTutor } from "./components/mascot-tutor.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
 import {
   applyRunEvent,
@@ -30,6 +32,10 @@ const copyTurn = latest();
 const touchTurn = latest();
 const pressOnce = once();
 
+const UI_PREFS_KEY = "faraday.app.ui.v1";
+const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "system"]);
+const VALID_MASCOTS = new Set(["nebula", "buddy", "vesper"]);
+
 const BUILD_EVENT_KINDS = [
   "run.started",
   "run.model_fallback",
@@ -46,6 +52,64 @@ const TERMINAL_BUILD_EVENT_KINDS = new Set(["run.done", "run.failed", "run.cance
 const TERMINAL_RUN_STATUSES = new Set(["succeeded", "done", "failed", "cancelled"]);
 const BUILD_POLL_MS = 2000;
 
+function loadUiPrefs() {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(UI_PREFS_KEY) || "{}");
+    const obj = raw && typeof raw === "object" ? raw : {};
+    return {
+      theme: VALID_THEMES.has(obj.theme) ? obj.theme : "nebula-dark",
+      tutorEnabled: typeof obj.tutorEnabled === "boolean" ? obj.tutorEnabled : true,
+      tutorMascot: VALID_MASCOTS.has(obj.tutorMascot) ? obj.tutorMascot : "nebula",
+      dismissedTips: Array.isArray(obj.dismissedTips) ? obj.dismissedTips.map(String) : [],
+      onboardingDone: Boolean(obj.onboardingDone),
+      showTechnical: Boolean(obj.showTechnical),
+      memorySync: typeof obj.memorySync === "boolean" ? obj.memorySync : true,
+      sidebarOpen: typeof obj.sidebarOpen === "boolean" ? obj.sidebarOpen : true,
+    };
+  } catch {
+    return {
+      theme: "nebula-dark",
+      tutorEnabled: true,
+      tutorMascot: "nebula",
+      dismissedTips: [],
+      onboardingDone: false,
+      showTechnical: false,
+      memorySync: true,
+      sidebarOpen: true,
+    };
+  }
+}
+
+function saveUiPrefs(state) {
+  try {
+    globalThis.localStorage?.setItem(
+      UI_PREFS_KEY,
+      JSON.stringify({
+        theme: state.theme,
+        tutorEnabled: state.tutorEnabled,
+        tutorMascot: state.tutorMascot,
+        dismissedTips: state.dismissedTips,
+        onboardingDone: state.onboardingDone,
+        showTechnical: state.showTechnical,
+        memorySync: state.memorySync,
+        sidebarOpen: state.sidebarOpen,
+      }),
+    );
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+
+function applyThemeToDocument(theme) {
+  const chosen = VALID_THEMES.has(theme) ? theme : "nebula-dark";
+  if (globalThis.document?.documentElement) {
+    globalThis.document.documentElement.dataset.theme = chosen;
+  }
+}
+
+const savedUi = loadUiPrefs();
+applyThemeToDocument(savedUi.theme);
+
 const root = document.querySelector("#faraday-app");
 const api = new WorkbenchApi();
 const services = new ServicesView({ document, api });
@@ -53,14 +117,15 @@ const lessons = new LessonsView({ document, api });
 const addons = new AddonsView({ document, api });
 const directories = new DirectoriesView({ document, api });
 const trust = new TrustCard({ document, api });
+
 const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
   projects: [],
+  projectsLoaded: false,
   status: null,
   setup: null,
   quotas: null,
   dashboardData: null,
-  dashboardSection: "overview",
   marketData: null,
   marketLoading: false,
   marketError: "",
@@ -72,16 +137,35 @@ const state = {
   marketTool: "all",
   marketLimit: 50,
   marketSendAlong: {},
+  addonsItems: [],
   newTemplate: "",
-  sideTab: "changes",
+  sideTab: "preview",
+  drawerOpen: false,
+  sidebarOpen: savedUi.sidebarOpen,
+  activeModal: "",
+  settingsTab: "general",
+  wizardStep: 1,
+  theme: savedUi.theme,
+  wallpaper: "off",
+  reducedMotion: false,
+  tutorEnabled: savedUi.tutorEnabled,
+  tutorMascot: savedUi.tutorMascot,
+  dismissedTips: savedUi.dismissedTips,
+  activeTutorTip: "",
+  onboardingDone: savedUi.onboardingDone,
+  showTechnical: savedUi.showTechnical,
+  showDevTools: false,
+  connectionsTab: "assistants",
+  memorySync: savedUi.memorySync,
+  memorySyncNotice: "",
   preview: null,
   previewRequest: 0,
   errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
   routeChoicesByProject: {},
   draftsByProject: {},
+  landingDraft: "",
   advancedOpenByProject: {},
-  addonsAdvancedOpen: false,
   chatBusy: false,
   activeRun: null,
   lastProject: "",
@@ -115,8 +199,49 @@ const state = {
   contextUiProject: "",
 };
 
-// The page is rebuilt on every render (a streamed answer renders many times a second).
-// Without this, whoever is typing loses the caret on each one.
+const tutor = new MascotTutor({
+  document,
+  onLearnMore(tip) {
+    if (!tip?.learnPrompt) return;
+    dismissTutorTip(tip.id);
+    const project = String(state.route.project || "");
+    if (project) {
+      setDraft(tip.learnPrompt, project);
+      render();
+      void sendBuildMessage();
+    } else {
+      state.landingDraft = tip.learnPrompt;
+      render();
+      root?.querySelector("#build-prompt")?.focus();
+    }
+  },
+  onDismiss(tipId) {
+    dismissTutorTip(tipId);
+  },
+  onPause(tipId) {
+    if (tipId) dismissTutorTip(tipId);
+    state.tutorEnabled = false;
+    state.activeTutorTip = "";
+    saveUiPrefs(state);
+    render();
+  },
+});
+
+function showTutorTip(tipId) {
+  if (!state.tutorEnabled || !tipId) return;
+  if (state.dismissedTips.includes(tipId)) return;
+  state.activeTutorTip = tipId;
+}
+
+function dismissTutorTip(tipId) {
+  if (tipId && !state.dismissedTips.includes(tipId)) {
+    state.dismissedTips = [...state.dismissedTips, tipId];
+  }
+  if (state.activeTutorTip === tipId) state.activeTutorTip = "";
+  saveUiPrefs(state);
+  render();
+}
+
 function captureFocus() {
   const element = globalThis.document?.activeElement;
   if (!element || element === root || !root.contains(element)) return null;
@@ -134,21 +259,25 @@ function restoreFocus(saved) {
   try {
     next.setSelectionRange(saved.start, saved.end);
   } catch {
-    // an input type without a selection range keeps its default caret
+    // An input type without a selection range keeps its default caret.
   }
 }
 
 function currentDraft(path = String(state.route.project || "")) {
-  return path ? String(state.draftsByProject[path] || "") : "";
+  return path ? String(state.draftsByProject[path] || "") : String(state.landingDraft || "");
 }
 
 function setDraft(value, path = String(state.route.project || "")) {
-  if (!path) return;
+  if (!path) {
+    state.landingDraft = String(value || "");
+    return;
+  }
   state.draftsByProject[path] = String(value || "");
 }
 
 function render() {
   if (!root) return;
+  applyThemeToDocument(state.theme);
   const projectPath = String(state.route.project || "");
   if (state.contextUiProject !== projectPath) {
     state.contextUiProject = projectPath;
@@ -166,12 +295,9 @@ function render() {
   if (previousAdvanced && projectPath) {
     state.advancedOpenByProject[projectPath] = Boolean(previousAdvanced.open);
   }
-  const previousAddonsAdvanced = root.querySelector(".fa-app-addons-advanced");
-  if (previousAddonsAdvanced) {
-    state.addonsAdvancedOpen = Boolean(previousAddonsAdvanced.open);
-  }
   const previousUntil = root.querySelector(".fa-app-until");
   if (previousUntil) state.untilOpen = Boolean(previousUntil.open);
+
   const savedFocus = captureFocus();
   root.innerHTML = renderShell(shellProps({
     ...state,
@@ -191,18 +317,29 @@ function render() {
       limit: state.marketLimit,
     },
   }));
+
   services.attach(root.querySelector("#fa-app-services-mount"));
   lessons.attach(root.querySelector("#fa-app-lessons"));
   addons.attach(root.querySelector("#fa-app-addons"));
   directories.attach(root.querySelector("#fa-app-directories"));
   trust.attach(root.querySelector("#fa-app-trust"), projectPath);
+
+  const tutorMount = root.querySelector("#fa-app-tutor");
+  if (tutorMount) {
+    tutor.attach(tutorMount);
+    tutor.update({
+      enabled: state.tutorEnabled && !state.activeModal,
+      mascot: state.tutorMascot,
+      reducedMotion: state.reducedMotion,
+      tipId: state.activeTutorTip,
+      open: Boolean(state.activeTutorTip),
+      mood: state.chatBusy ? "thinking" : "pleased",
+    });
+  }
+
   const advanced = root.querySelector(".fa-app-advanced");
   if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
     advanced.open = true;
-  }
-  const addonsAdvanced = root.querySelector(".fa-app-addons-advanced");
-  if (addonsAdvanced && state.addonsAdvancedOpen) {
-    addonsAdvanced.open = true;
   }
   const errorLine = root.querySelector("#app-error");
   const errors = Object.entries(state.errors)
@@ -245,12 +382,62 @@ function friendlyCreateError(error) {
   return requestError(error);
 }
 
+function suggestProjectName(prompt) {
+  const words = String(prompt || "")
+    .replace(/[^a-zA-Z0-9\s]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 4);
+  if (!words.length) return `Project ${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`;
+  return words.join(" ").slice(0, 40);
+}
+
+async function createAndOpenProject(name, template = "") {
+  const candidate = String(name || "").trim() || suggestProjectName("");
+  let payload;
+  try {
+    payload = await api.post("/workbench/projects/create", template ? { name: candidate, template } : { name: candidate });
+  } catch (error) {
+    if (error?.code === "project_exists") {
+      const unique = `${candidate.slice(0, 32)} ${String(Date.now()).slice(-4)}`;
+      payload = await api.post("/workbench/projects/create", template ? { name: unique, template } : { name: unique });
+    } else {
+      throw error;
+    }
+  }
+  if (!Array.isArray(payload?.projects)) throw new Error("Faraday could not read the new project details.");
+  const path = String(payload.created?.path ?? "");
+  if (!path) throw new Error("Faraday could not read the new project details.");
+  state.projects = payload.projects;
+  state.onboardingDone = true;
+  saveUiPrefs(state);
+  closeBuildRunForProject(path);
+  state.route = { tab: "build", project: path };
+  state.lastProject = path;
+  state.preview = null;
+  state.drawerOpen = false;
+  clearActionErrors();
+  void loadSetup();
+  navigate(state.route);
+  void touchProject(path);
+  return path;
+}
+
 async function loadProjects() {
   try {
     const payload = await api.get("/workbench/projects");
     if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");
     state.projects = payload.projects;
+    state.projectsLoaded = true;
     state.errors.projects = "";
+    if (!state.onboardingDone && state.projects.length === 0 && !state.route.project && !state.activeModal) {
+      state.activeModal = "wizard";
+      void loadAddonsSummary();
+    } else if (state.projects.length > 0 && !state.onboardingDone) {
+      state.onboardingDone = true;
+      saveUiPrefs(state);
+    }
   } catch (error) {
     state.errors.projects = `Projects unavailable: ${requestError(error)}`;
   }
@@ -281,6 +468,30 @@ async function loadSetup() {
   render();
 }
 
+async function loadPreferences() {
+  try {
+    const payload = await api.get("/workbench/preferences");
+    const prefs = payload?.preferences || {};
+    if (typeof prefs.wallpaper === "string") state.wallpaper = prefs.wallpaper;
+    if (typeof prefs.reduced_motion === "boolean") state.reducedMotion = prefs.reduced_motion;
+    render();
+  } catch {
+    // Preferences remain at safe defaults.
+  }
+}
+
+async function loadAddonsSummary() {
+  try {
+    const payload = await api.get("/addons");
+    if (Array.isArray(payload?.items)) {
+      state.addonsItems = payload.items;
+      render();
+    }
+  } catch {
+    // Summary falls back to setup needs cleanly.
+  }
+}
+
 async function revertTurn(runId) {
   if (!runId) return;
   const outcome = await revertTurnFlow({ api, runId, confirm: globalThis.confirm?.bind(globalThis), describe: requestError });
@@ -293,25 +504,29 @@ async function revertTurn(runId) {
 async function showReview(runId) {
   const project = String(state.route.project || "");
   state.activeReview = { runId, project, message: "Looking…" };
+  state.sideTab = "changes";
+  state.drawerOpen = true;
   render();
   const found = await openReview({ api, runId, describe: requestError });
-  // A later press, another project or Close wins over a slower answer.
   if (state.activeReview?.runId !== runId || state.activeReview?.project !== project) return;
   state.activeReview = { ...found, project };
   render();
 }
 
-// One step of the panel for a conversation's own copy; another project's answer never replaces this one's.
 async function copyStep(step, details) {
   const project = String(state.route.project || "");
   const mine = copyTurn.begin();
   const next = await step({ api, confirm: globalThis.confirm?.bind(globalThis), describe: requestError, ...details });
   if (!mine() || project !== String(state.route.project || "")) return;
   state.activeCopy = next ? { ...next, project } : null;
+  if (state.activeCopy) {
+    state.sideTab = "changes";
+    state.drawerOpen = true;
+  }
   render();
 }
 
-async function loadPreview() {
+async function loadPreview(autoOpen = false) {
   const project = String(state.route.project || "");
   const request = ++state.previewRequest;
   if (!project) {
@@ -325,9 +540,13 @@ async function loadPreview() {
   } catch (error) {
     next = { error: `The preview is unavailable: ${requestError(error)}` };
   }
-  // A slower answer for an earlier project or an earlier click must not replace the current one.
   if (request !== state.previewRequest || project !== String(state.route.project || "")) return;
   state.preview = next;
+  if (autoOpen && next?.found) {
+    state.sideTab = "preview";
+    state.drawerOpen = true;
+    showTutorTip("preview_ready");
+  }
   render();
 }
 
@@ -476,7 +695,6 @@ function navigate(route) {
   return true;
 }
 
-// A successful action clears the messages left by earlier failed ones.
 function clearActionErrors() {
   state.errors.add = "";
   state.errors.touch = "";
@@ -541,7 +759,7 @@ function syncActiveRunState(active, payload) {
   closeBuildRun();
   void loadSetup();
   void loadQuotas();
-  if (state.sideTab === "preview") void loadPreview();
+  void loadPreview(true);
   render();
   return true;
 }
@@ -567,16 +785,12 @@ function patchDeltaTurn(active) {
     (node) => (node.dataset?.runId || node.getAttribute?.("data-run-id")) === active.id,
   );
   if (!article) return false;
+  const body = article.querySelector?.(".fa-app-assistant-body") || article;
   let answerNode = article.querySelector?.(".fa-app-turn-answer");
   if (!answerNode && typeof globalThis.document?.createElement === "function") {
     answerNode = globalThis.document.createElement("div");
-    answerNode.className = "fa-app-turn-answer";
-    const promptNode = article.querySelector?.(".fa-app-turn-prompt");
-    if (promptNode?.parentNode === article) {
-      promptNode.insertAdjacentElement("afterend", answerNode);
-    } else {
-      article.prepend?.(answerNode);
-    }
+    answerNode.className = "fa-app-turn-answer fa-app-turn-answer--streaming";
+    body.appendChild?.(answerNode);
   }
   if (!answerNode) return false;
   answerNode.textContent = String(turn.text || "");
@@ -599,6 +813,8 @@ function applyBuildEvent(active, event) {
   }
   state.turnsByProject[active.project] = applyRunEvent(state.turnsByProject[active.project] || [], event);
   const kind = String(event.kind || "");
+  if (kind === "run.tool") showTutorTip("first_tools");
+  if (kind === "run.approval" && event.data?.status === "pending") showTutorTip("first_approval");
   if (kind === "run.delta" && patchDeltaTurn(active)) return;
   if (TERMINAL_BUILD_EVENT_KINDS.has(kind)) {
     const status = kind === "run.failed" ? "failed" : kind === "run.cancelled" ? "cancelled" : "succeeded";
@@ -609,6 +825,7 @@ function applyBuildEvent(active, event) {
     closeBuildRun();
     void loadSetup();
     void loadQuotas();
+    void loadPreview(true);
   }
   render();
 }
@@ -685,13 +902,19 @@ async function reattachProjectRun(path) {
     const turn = turnFromRun(detail);
     const status = String(detail?.run?.status || picked.status || "").toLowerCase();
     const known = state.turnsByProject[project] || [];
-    // The page already shows a finished run it has seen; replaying it would only add noise.
     if (known.length && !isActiveRunStatus(status)) return;
     state.turnsByProject[project] = mergeReattachedTurn(known, turn);
     if (isActiveRunStatus(status)) {
       state.chatBusy = true;
       state.errors.chat = "";
-      const active = { id: String(picked.id), project, seenEvents: new Set((Array.isArray(detail.events) ? detail.events : []).map((e) => String(e?.id ?? e?.seq ?? "")).filter(Boolean)), stream: null, poll: null, stopped: false };
+      const active = {
+        id: String(picked.id),
+        project,
+        seenEvents: new Set((Array.isArray(detail.events) ? detail.events : []).map((e) => String(e?.id ?? e?.seq ?? "")).filter(Boolean)),
+        stream: null,
+        poll: null,
+        stopped: false,
+      };
       state.activeRun = active;
       render();
       connectBuildStream(active);
@@ -701,7 +924,7 @@ async function reattachProjectRun(path) {
     state.errors.chat = status === "failed" ? terminalNote(status, detail?.run?.reason || picked.reason) : "";
     render();
   } catch {
-    // no run to reattach; leave the page usable
+    // Leave page usable.
   }
 }
 
@@ -747,8 +970,17 @@ function fileToBase64(file) {
 }
 
 async function attachImageFiles(files) {
-  const path = String(state.route.project || "");
-  if (!path || !files?.length) return;
+  let path = String(state.route.project || "");
+  if (!files?.length) return;
+  if (!path) {
+    try {
+      path = await createAndOpenProject("Workspace");
+    } catch (error) {
+      state.errors.chat = friendlyCreateError(error);
+      render();
+      return;
+    }
+  }
   for (const file of Array.from(files)) {
     const name = String(file?.name || "");
     if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
@@ -761,10 +993,7 @@ async function attachImageFiles(files) {
       });
       if (!payload?.path) continue;
       const images = state.attachedImagesByProject[path] || [];
-      state.attachedImagesByProject[path] = [
-        ...images,
-        { name, path: String(payload.path) },
-      ];
+      state.attachedImagesByProject[path] = [...images, { name, path: String(payload.path) }];
       render();
     } catch (error) {
       state.errors.chat = requestError(error);
@@ -780,8 +1009,17 @@ function addContextItem(path, item) {
 }
 
 async function attachContextFiles(files) {
-  const path = String(state.route.project || "");
-  if (!path || !files?.length) return;
+  let path = String(state.route.project || "");
+  if (!files?.length) return;
+  if (!path) {
+    try {
+      path = await createAndOpenProject("Workspace");
+    } catch (error) {
+      state.errors.chat = friendlyCreateError(error);
+      render();
+      return;
+    }
+  }
   for (const file of Array.from(files)) {
     const name = String(file?.name || "");
     if (/\.(png|jpe?g|webp)$/i.test(name)) {
@@ -809,11 +1047,7 @@ async function attachContextFiles(files) {
 async function refreshProjectFiles(path, query) {
   const request = ++state.contextFileRequest;
   try {
-    const payload = await api.get("/workbench/projects/files", {
-      project: path,
-      q: query,
-      limit: 50,
-    });
+    const payload = await api.get("/workbench/projects/files", { project: path, q: query, limit: 50 });
     if (request !== state.contextFileRequest || path !== String(state.route.project || "")) return;
     state.contextPickerFilesByProject[path] = Array.isArray(payload.files)
       ? payload.files.filter((file) => typeof file === "string")
@@ -870,26 +1104,34 @@ function selectProjectFile(file) {
 }
 
 async function sendBuildMessage(worktree = "") {
-  const path = String(state.route.project || "");
-  const draft = currentDraft(path).trim();
-  const attachments = state.attachedImagesByProject[path] || [];
-  const contextItems = state.contextItemsByProject[path] || [];
-  const attachmentLines = attachments.map((item) =>
-    `[Attached image: ${item.path} — inspect with fs_view_image]`
-  );
-  const prompt = [draft, ...attachmentLines, ...contextPromptLines(contextItems)].filter(Boolean).join("\n");
-  if (!path) {
-    state.errors.chat = "Choose a project first.";
-    render();
-    return;
-  }
+  let path = String(state.route.project || "");
+  const rawDraft = currentDraft(path).trim();
+  const attachments = path ? (state.attachedImagesByProject[path] || []) : [];
+  const contextItems = path ? (state.contextItemsByProject[path] || []) : [];
+  const attachmentLines = attachments.map((item) => `[Attached image: ${item.path} — inspect with fs_view_image]`);
+  const prompt = [rawDraft, ...attachmentLines, ...contextPromptLines(contextItems)].filter(Boolean).join("\n");
   if (!prompt) {
     state.errors.chat = "Write a message first.";
     render();
     return;
   }
+  if (!path) {
+    try {
+      state.creating = true;
+      render();
+      path = await createAndOpenProject(suggestProjectName(rawDraft));
+      setDraft(rawDraft, path);
+      state.landingDraft = "";
+    } catch (error) {
+      state.errors.chat = friendlyCreateError(error);
+      render();
+      return;
+    } finally {
+      state.creating = false;
+    }
+  }
   if (state.chatBusy) {
-    await talkToRun(path, prompt, draft);
+    await talkToRun(path, prompt, rawDraft);
     return;
   }
   const turns = state.turnsByProject[path] || [];
@@ -911,13 +1153,13 @@ async function sendBuildMessage(worktree = "") {
         worktree,
         until: state.untilByProject[path] || "",
       }),
-      { timeoutMs: 150000 }, // a first turn may check out its own copy of a large project
+      { timeoutMs: 150000 },
     );
     const runId = String(payload.run_id || "");
     if (!runId) throw new Error("Faraday could not start the work.");
     state.attachedImagesByProject[path] = [];
     state.contextItemsByProject[path] = [];
-    state.untilByProject[path] = ""; // one message's check is not the next one's
+    state.untilByProject[path] = "";
     state.untilOpen = false;
     state.turnsByProject[path] = [
       ...turns,
@@ -945,36 +1187,39 @@ async function sendBuildMessage(worktree = "") {
     await loadBuildRun(active);
   } catch (error) {
     state.chatBusy = false;
-    setDraft(draft, path);
+    setDraft(rawDraft, path);
     if (error?.code === "worktree_choice") state.treeChoice = { project: path, message: requestError(error) };
     else state.errors.chat = friendlyRunError(error);
     render();
   }
 }
 
-// A run the server refused for lack of computer time offers one click: add the time, then send it again.
 async function extendAndRetry(runId) {
   const path = String(state.route.project || "");
   const turns = state.turnsByProject[path] || [];
   const failed = turns.find((item) => item?.runId === runId && item.extend);
-  if (!failed || state.chatBusy || state.extending) return;
+  if (state.chatBusy || state.extending) return;
   state.extending = true;
   try {
     await api.post("/gpu/extend", {});
+    void loadStatus();
+    void loadQuotas();
   } catch (error) {
-    // The button stays, so the person can try again.
     state.extending = false;
     state.errors.chat = friendlyRunError(error);
     render();
     return;
   }
   state.extending = false;
-  state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => (item === failed ? { ...item, extend: null } : item));
-  setDraft(failed.prompt, path);
-  await sendBuildMessage();
+  if (failed) {
+    state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => (item === failed ? { ...item, extend: null } : item));
+    setDraft(failed.prompt, path);
+    await sendBuildMessage();
+  } else {
+    render();
+  }
 }
 
-// While a run works, the composer answers its question or adds a note to it.
 async function talkToRun(path, text, draft = text) {
   const active = state.activeRun;
   if (!active || active.project !== path || !text) return;
@@ -1013,8 +1258,8 @@ function addContextEntry() {
       render();
       return;
     }
-    addContextItem(path, { type: "link", url: value });
-  } else if (state.contextEntryMode === "note" && value) {
+    if (path) addContextItem(path, { type: "link", url: value });
+  } else if (state.contextEntryMode === "note" && value && path) {
     addContextItem(path, { type: "note", text: value });
   }
   state.contextEntryMode = "";
@@ -1047,7 +1292,7 @@ async function decideBuildApprovalNow(runId, approvalId, approved) {
   try {
     await api.post(
       `/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
-      { approved }
+      { approved },
     );
     const path = state.activeRun?.project || state.route.project;
     state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => ({
@@ -1098,8 +1343,13 @@ async function inspectDiff(project, file, run) {
     failed = requestError(error);
   }
   if (!mine() || project !== String(state.route.project || "")) return;
-  if (found) state.activeDiff = found;
-  else state.errors.chat = failed;
+  if (found) {
+    state.activeDiff = found;
+    state.sideTab = "changes";
+    state.drawerOpen = true;
+  } else {
+    state.errors.chat = failed;
+  }
   render();
 }
 
@@ -1118,15 +1368,9 @@ async function touchProject(path) {
 }
 
 function focusNewProject() {
-  const input = root?.querySelector("#new-project-name");
-  if (input) {
-    input.focus();
-    return;
-  }
-  closeBuildRunForProject("");
-  state.route = { tab: "build", project: "" };
+  state.activeModal = "import";
   state.pendingFocusNewProject = true;
-  navigate(state.route);
+  render();
 }
 
 async function findProjects() {
@@ -1165,6 +1409,9 @@ async function addFoundProjectNow(path) {
     state.projects = payload.projects;
     state.found = state.found.filter((item) => String(item?.path ?? "") !== path);
     state.findNote = state.found.length ? state.findNote : "No projects found yet.";
+    state.activeModal = "";
+    state.onboardingDone = true;
+    saveUiPrefs(state);
     closeBuildRunForProject(path);
     state.route = { tab: "build", project: path };
     state.lastProject = path;
@@ -1173,6 +1420,7 @@ async function addFoundProjectNow(path) {
     render();
     const changed = navigate(state.route);
     void touchProject(path);
+    void loadPreview(true);
     if (!changed) void reattachProjectRun(path);
     return;
   } catch {
@@ -1181,8 +1429,51 @@ async function addFoundProjectNow(path) {
   render();
 }
 
+async function startGuidedGoal(goalId) {
+  const goal = GUIDED_GOALS.find((g) => g.id === goalId);
+  if (!goal) return;
+  state.activeModal = "";
+  state.onboardingDone = true;
+  saveUiPrefs(state);
+  try {
+    const label = goal.id === "personal-site" ? "My Website" : goal.id === "simple-app" ? "My Web App" : "Workspace";
+    const path = await createAndOpenProject(label, goal.template);
+    if (goal.prompt) {
+      setDraft(goal.prompt, path);
+      render();
+      await sendBuildMessage();
+    } else {
+      render();
+      root?.querySelector("#build-prompt")?.focus();
+    }
+  } catch (error) {
+    state.errors.chat = friendlyCreateError(error);
+    render();
+  }
+}
+
+async function saveRemotePref(patch) {
+  try {
+    await api.put("/workbench/preferences", patch);
+    await loadPreferences();
+  } catch (error) {
+    state.errors.chat = requestError(error);
+    render();
+  }
+}
+
 root?.addEventListener("input", (event) => {
   const input = event.target;
+  if (input?.id === "dash-settings-confirm" && state.dashboardData) {
+    state.dashboardData.settingsConfirm = String(input.value || "");
+    return;
+  }
+  if (input?.id === "fa-market-search") {
+    state.marketQuery = input.value;
+    state.marketLimit = 50;
+    render();
+    return;
+  }
   if (input?.name === "path" && input.form?.dataset.action === "add-project") {
     state.addPath = input.value;
   }
@@ -1229,24 +1520,45 @@ root?.addEventListener("input", (event) => {
 });
 
 root?.addEventListener("change", (event) => {
-  const fileInput = event.target;
-  if (fileInput?.dataset?.action === "attach-file") {
-    void attachImageFiles(fileInput.files);
-    fileInput.value = "";
+  const target = event.target;
+  if (target?.id === "fa-market-source") {
+    state.marketSource = target.value || "all";
+    state.marketLimit = 50;
+    render();
     return;
   }
-  if (fileInput?.dataset?.action === "context-file") {
-    void attachContextFiles(fileInput.files);
-    fileInput.value = "";
+  if (target?.id === "fa-market-tool") {
+    state.marketTool = target.value || "all";
+    state.marketLimit = 50;
+    render();
+    return;
+  }
+  if (target?.matches?.("[data-market-send-along]")) {
+    void changeMarketSendAlong(target);
+    return;
+  }
+  if (target?.dataset?.action === "wizard-toggle-memory-sync") {
+    state.memorySync = Boolean(target.checked);
+    saveUiPrefs(state);
+    return;
+  }
+  if (target?.dataset?.action === "attach-file") {
+    void attachImageFiles(target.files);
+    target.value = "";
+    state.contextMenuOpen = false;
+    return;
+  }
+  if (target?.dataset?.action === "context-file") {
+    void attachContextFiles(target.files);
+    target.value = "";
     state.contextMenuOpen = false;
     render();
     return;
   }
-  const select = event.target;
   const path = String(state.route.project || "");
   const project = state.projects.find((item) => item?.path === path);
-  if (select?.name !== "route" || !path || project?.private === true) return;
-  const choice = String(select.value || "");
+  if (target?.name !== "route" || !path || project?.private === true) return;
+  const choice = String(target.value || "");
   if (!["auto", "deep", "fast", "private"].includes(choice)) return;
   state.routeChoicesByProject[path] = choice;
   saveRouteChoice(path, choice);
@@ -1254,7 +1566,12 @@ root?.addEventListener("change", (event) => {
 
 root?.addEventListener("keydown", (event) => {
   const input = event.target;
-  // The box is inside the composer's form, where Enter would send the message.
+  if (event.key === "Escape" && state.activeModal) {
+    state.activeModal = "";
+    if (state.route.tab === "dashboard") navigate({ tab: "build", project: state.lastProject });
+    else render();
+    return;
+  }
   if (input?.id === "context-entry-value" && event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     addContextEntry();
@@ -1289,9 +1606,7 @@ root?.addEventListener("keydown", (event) => {
 root?.addEventListener("paste", (event) => {
   const target = event.target;
   if (target?.id !== "build-prompt") return;
-  const items = event.clipboardData?.items
-    ? Array.from(event.clipboardData.items)
-    : [];
+  const items = event.clipboardData?.items ? Array.from(event.clipboardData.items) : [];
   const files = items
     .filter((item) => item?.kind === "file" && /^image\/(png|jpeg|webp)$/i.test(item.type))
     .map((item) => item.getAsFile?.())
@@ -1328,7 +1643,6 @@ root?.addEventListener("submit", async (event) => {
     const input = form.elements.namedItem("path");
     const path = String(input?.value ?? "");
     if (!path.trim()) return;
-
     state.addPath = path;
     state.addingProject = true;
     const button = form.querySelector('button[type="submit"]');
@@ -1338,6 +1652,7 @@ root?.addEventListener("submit", async (event) => {
       if (!Array.isArray(payload.projects)) throw new Error("The project list response was invalid.");
       state.projects = payload.projects;
       state.addPath = "";
+      state.activeModal = "";
       clearActionErrors();
       void loadSetup();
     } catch (error) {
@@ -1356,20 +1671,16 @@ root?.addEventListener("submit", async (event) => {
       const path = el.dataset.dashSetting;
       const kind = el.dataset.dashKind;
       if (!path) continue;
-      // Only what the owner changed is sent: a field that could not be read must never be saved as blank.
       const now = kind === "boolean" ? String(Boolean(el.checked)) : String(el.value ?? "");
       if (now === String(el.dataset.dashWas ?? "")) continue;
-      if (kind === "boolean") {
-        patch[path] = Boolean(el.checked);
-      } else if (kind === "integer") {
+      if (kind === "boolean") patch[path] = Boolean(el.checked);
+      else if (kind === "integer") {
         const n = Number.parseInt(el.value, 10);
         if (Number.isFinite(n)) patch[path] = n;
       } else if (kind === "number") {
         const n = Number.parseFloat(el.value);
         if (Number.isFinite(n)) patch[path] = n;
-      } else {
-        patch[path] = String(el.value ?? "");
-      }
+      } else patch[path] = String(el.value ?? "");
     }
     if (!Object.keys(patch).length) {
       state.dashboardData.settingsNotice = "Nothing was changed.";
@@ -1397,28 +1708,15 @@ root?.addEventListener("submit", async (event) => {
   const input = form.elements.namedItem("name");
   const name = String(input?.value ?? "");
   if (!name.trim()) return;
-
   state.newName = name;
   state.creating = true;
   state.errors.create = "";
   render();
   try {
-    const payload = await api.post("/workbench/projects/create", state.newTemplate ? { name, template: state.newTemplate } : { name });
-    if (!Array.isArray(payload.projects)) throw new Error("Faraday could not read the new project details.");
-    const path = String(payload.created?.path ?? "");
-    if (!path) throw new Error("Faraday could not read the new project details.");
-    state.projects = payload.projects;
+    await createAndOpenProject(name, state.newTemplate);
     state.newName = "";
     state.newTemplate = "";
-    closeBuildRunForProject(path);
-    state.route = { tab: "build", project: path };
-    state.lastProject = path;
-    clearActionErrors();
-    void loadSetup();
-    render();
-    const changed = navigate(state.route);
-    void touchProject(path);
-    if (!changed) void reattachProjectRun(path);
+    state.activeModal = "";
   } catch (error) {
     state.errors.create = friendlyCreateError(error);
   } finally {
@@ -1428,13 +1726,9 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
-  if (target.dataset.dashSection) {
-    state.dashboardSection = target.dataset.dashSection;
-    render();
-    return;
-  }
+
   if (target.hasAttribute("data-market-refresh")) {
     state.marketLimit = 50;
     void loadMarket(true);
@@ -1447,6 +1741,186 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.marketAction) {
     void marketAction(target);
+    return;
+  }
+  if (target.dataset.action === "go-home") {
+    state.activeModal = "";
+    state.errors.chat = "";
+    closeBuildRunForProject("");
+    navigate({ tab: "build", project: "" });
+    return;
+  }
+  if (target.dataset.action === "toggle-sidebar") {
+    state.sidebarOpen = !state.sidebarOpen;
+    saveUiPrefs(state);
+    render();
+    return;
+  }
+  if (target.dataset.action === "open-import-modal") {
+    state.activeModal = "import";
+    render();
+    return;
+  }
+  if (target.dataset.action === "open-connections") {
+    state.activeModal = "";
+    showTutorTip("first_connection");
+    void loadAddonsSummary();
+    navigate({ tab: "connections", project: "" });
+    return;
+  }
+  if (target.dataset.action === "close-connections") {
+    navigate({ tab: "build", project: state.lastProject });
+    return;
+  }
+  if (target.dataset.action === "connections-tab") {
+    state.connectionsTab = target.dataset.connectionsTab || "assistants";
+    if (state.connectionsTab === "developer") void loadMarket();
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-dev-tools") {
+    state.showDevTools = !state.showDevTools;
+    if (!state.showDevTools && state.connectionsTab === "developer") state.connectionsTab = "assistants";
+    render();
+    return;
+  }
+  if (target.dataset.action === "sync-memory-export") {
+    state.memorySync = true;
+    state.memorySyncNotice = "Style & memory sharing preference saved. Run `faraday memory --export` or share skills from Apps & Tools.";
+    saveUiPrefs(state);
+    render();
+    return;
+  }
+  if (target.dataset.action === "open-addon-tab") {
+    state.connectionsTab = "tools";
+    render();
+    return;
+  }
+  if (target.dataset.action === "open-usage") {
+    state.settingsTab = "usage";
+    state.activeModal = "settings";
+    void loadDashboard();
+    void loadQuotas();
+    render();
+    return;
+  }
+  if (target.dataset.action === "open-settings") {
+    state.settingsTab = "general";
+    state.activeModal = "settings";
+    void loadDashboard();
+    void loadQuotas();
+    render();
+    return;
+  }
+  if (target.dataset.action === "settings-tab") {
+    state.settingsTab = target.dataset.settingsTab || "general";
+    if (["usage", "safety"].includes(state.settingsTab)) void loadDashboard();
+    render();
+    return;
+  }
+  if (target.dataset.action === "close-modal") {
+    state.activeModal = "";
+    if (state.route.tab === "dashboard") navigate({ tab: "build", project: state.lastProject });
+    else render();
+    return;
+  }
+  if (target.dataset.action === "toggle-drawer") {
+    state.drawerOpen = !state.drawerOpen;
+    if (state.drawerOpen && state.sideTab === "preview") void loadPreview();
+    render();
+    return;
+  }
+  if (target.dataset.action === "close-drawer") {
+    state.drawerOpen = false;
+    render();
+    return;
+  }
+  if (target.dataset.action === "pick-theme") {
+    const next = target.dataset.theme || "nebula-dark";
+    if (VALID_THEMES.has(next)) {
+      state.theme = next;
+      saveUiPrefs(state);
+      render();
+    }
+    return;
+  }
+  if (target.dataset.action === "pick-wallpaper") {
+    const wp = target.dataset.wallpaper || "off";
+    state.wallpaper = wp;
+    void saveRemotePref({ wallpaper: wp });
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-reduced-motion") {
+    state.reducedMotion = !state.reducedMotion;
+    void saveRemotePref({ reduced_motion: state.reducedMotion });
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-show-tech") {
+    state.showTechnical = !state.showTechnical;
+    saveUiPrefs(state);
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-tutor" || target.dataset.action === "wizard-tutor-toggle") {
+    state.tutorEnabled = !state.tutorEnabled;
+    saveUiPrefs(state);
+    render();
+    return;
+  }
+  if (target.dataset.action === "pick-tutor-mascot" || target.dataset.action === "wizard-pick-mascot") {
+    const mascot = target.dataset.mascot || "nebula";
+    if (VALID_MASCOTS.has(mascot)) {
+      state.tutorMascot = mascot;
+      saveUiPrefs(state);
+      render();
+    }
+    return;
+  }
+  if (target.dataset.action === "reset-tutor-tips") {
+    state.dismissedTips = [];
+    saveUiPrefs(state);
+    showTutorTip("welcome_done");
+    render();
+    return;
+  }
+  if (target.dataset.action === "wizard-skip" || target.dataset.action === "wizard-finish") {
+    state.activeModal = "";
+    state.onboardingDone = true;
+    saveUiPrefs(state);
+    showTutorTip("welcome_done");
+    render();
+    return;
+  }
+  if (target.dataset.action === "wizard-next") {
+    state.wizardStep = Math.min(3, (Number(state.wizardStep) || 1) + 1);
+    if (state.wizardStep === 2) void loadAddonsSummary();
+    render();
+    return;
+  }
+  if (target.dataset.action === "wizard-prev") {
+    state.wizardStep = Math.max(1, (Number(state.wizardStep) || 1) - 1);
+    render();
+    return;
+  }
+  if (target.dataset.action === "wizard-reopen") {
+    state.wizardStep = 1;
+    state.activeModal = "wizard";
+    void loadAddonsSummary();
+    render();
+    return;
+  }
+  if (target.dataset.action === "wizard-open-connections") {
+    state.activeModal = "";
+    state.onboardingDone = true;
+    saveUiPrefs(state);
+    void loadAddonsSummary();
+    navigate({ tab: "connections", project: "" });
+    return;
+  }
+  if (target.dataset.action === "wizard-start-goal") {
+    void startGuidedGoal(target.dataset.goal || "");
     return;
   }
   if (target.dataset.action === "attach-image") {
@@ -1551,6 +2025,7 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "side-tab") {
     state.sideTab = target.dataset.side === "preview" ? "preview" : "changes";
+    state.drawerOpen = true;
     if (state.sideTab === "preview") void loadPreview();
     render();
     return;
@@ -1566,12 +2041,12 @@ root?.addEventListener("click", (event) => {
     if (!path || !previewError) return;
     setDraft(`Fix the preview error: ${previewError}`, path);
     render();
-    const composer = root.querySelector("#build-prompt");
-    composer?.focus();
+    root.querySelector("#build-prompt")?.focus();
     return;
   }
   if (target.dataset.action === "review-open") {
-    state.sideTab = "changes"; // the panel is there
+    state.sideTab = "changes";
+    state.drawerOpen = true;
     void showReview(target.dataset.runId || "");
     return;
   }
@@ -1583,6 +2058,8 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "copy-open") {
     const runId = target.dataset.runId || "";
     state.activeCopy = { runId, project: String(state.route.project || ""), files: [], busy: true, message: "Looking…" };
+    state.sideTab = "changes";
+    state.drawerOpen = true;
     render();
     void copyStep(openCopy, { runId });
     return;
@@ -1614,7 +2091,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "copy-code") {
-    const code = target.parentElement?.querySelector?.("code")?.textContent ?? "";
+    const code = target.parentElement?.parentElement?.querySelector?.("code")?.textContent ?? target.parentElement?.querySelector?.("code")?.textContent ?? "";
     void globalThis.navigator?.clipboard?.writeText?.(code).then(() => {
       target.textContent = "Copied";
       globalThis.setTimeout(() => { target.textContent = "Copy"; }, 1500);
@@ -1628,9 +2105,12 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "starter-prompt") {
     const prompt = String(target.dataset.prompt || "");
     if (!prompt) return;
-    const project = String(state.route.project || state.lastProject || state.projects[0]?.path || "");
+    const project = String(state.route.project || "");
     if (!project) {
-      focusNewProject();
+      state.landingDraft = prompt;
+      if (state.route.tab !== "build") navigate({ tab: "build", project: "" });
+      else render();
+      root.querySelector("#build-prompt")?.focus();
       return;
     }
     setDraft(prompt, project);
@@ -1659,7 +2139,6 @@ root?.addEventListener("click", (event) => {
     state.dashboardData.settingsBusy = true;
     state.dashboardData.settingsError = "";
     render();
-    // Kept as it is typed: the page is redrawn often, and a redraw must not empty the box.
     const confirm = String(state.dashboardData.settingsConfirm || root.querySelector("#dash-settings-confirm")?.value || "").trim();
     if (!confirm) {
       state.dashboardData.settingsBusy = false;
@@ -1708,49 +2187,20 @@ root?.addEventListener("click", (event) => {
     const nextProject = target.dataset.tab === "build" ? state.lastProject : "";
     state.errors.chat = "";
     closeBuildRunForProject(nextProject);
-    const changed = navigate({
-      tab: target.dataset.tab,
-      project: nextProject,
-    });
-    if (!changed && state.route.tab === "addons") void loadMarket();
+    const changed = navigate({ tab: target.dataset.tab, project: nextProject });
+    if (!changed && state.route.tab === "connections" && state.connectionsTab === "developer") void loadMarket();
     return;
   }
   const path = target.dataset.projectPath || "";
   if (path !== state.route.project) state.errors.chat = "";
+  state.activeModal = "";
   closeBuildRunForProject(path);
   state.route = { tab: "build", project: path };
   state.lastProject = path;
   const changed = navigate(state.route);
   void touchProject(path);
+  void loadPreview(false);
   if (!changed) void reattachProjectRun(path);
-});
-
-root?.addEventListener("input", (event) => {
-  const target = event.target;
-  if (target?.id === "dash-settings-confirm" && state.dashboardData) {
-    state.dashboardData.settingsConfirm = String(target.value || "");
-    return;
-  }
-  if (target?.id === "fa-market-search") {
-    state.marketQuery = target.value;
-    state.marketLimit = 50;
-    render();
-  }
-});
-
-root?.addEventListener("change", (event) => {
-  const target = event.target;
-  if (target?.id === "fa-market-source") {
-    state.marketSource = target.value || "all";
-    state.marketLimit = 50;
-    render();
-  } else if (target?.id === "fa-market-tool") {
-    state.marketTool = target.value || "all";
-    state.marketLimit = 50;
-    render();
-  } else if (target?.matches?.("[data-market-send-along]")) {
-    void changeMarketSendAlong(target);
-  }
 });
 
 function setExperience(level) {
@@ -1799,17 +2249,23 @@ globalThis.addEventListener?.("hashchange", () => {
   closeBuildRunForProject(state.route.project);
   render();
   if (state.route.tab === "dashboard") void loadDashboard();
-  if (state.route.tab === "addons") void loadMarket();
+  if (state.route.tab === "connections") {
+    void loadAddonsSummary();
+    if (state.connectionsTab === "developer") void loadMarket();
+  }
+  if (state.route.project) void loadPreview(false);
   void reattachProjectRun(state.route.project);
 });
 
 render();
 if (state.route.tab === "dashboard") void loadDashboard();
-if (state.route.tab === "addons") void loadMarket();
+if (state.route.tab === "connections") void loadAddonsSummary();
 void loadProjects();
 void loadStatus();
 void loadSetup();
+void loadPreferences();
 void loadQuotas();
+if (state.route.project) void loadPreview(false);
 void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);
 globalThis.setInterval(() => void loadSetup(), 60_000);

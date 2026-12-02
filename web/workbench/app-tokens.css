@@ -1,0 +1,221 @@
+/* Faraday App design tokens: offline typography, spacing, elevation, and selectable themes.
+ * Kept separate from workbench.css (--fw-*) so the classic Workbench & TUI palette tests stay untouched. */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/faraday/assets/media/fonts/inter-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/faraday/assets/media/fonts/inter-latin-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/faraday/assets/media/fonts/inter-latin-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/faraday/assets/media/fonts/inter-latin-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/faraday/assets/media/fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
+:root,
+[data-theme="nebula-dark"] {
+  color-scheme: dark;
+  --fa-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fa-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* God's Eye Nebula default: deep cosmic slate with calm nebula-blue + warm ember-orange */
+  --fa-bg: #0b0e14;
+  --fa-bg-elevated: #121620;
+  --fa-surface: #171c28;
+  --fa-surface-hover: #1e2536;
+  --fa-surface-user: #1b2232;
+  --fa-sidebar: #0e121a;
+  --fa-scrim: rgba(7, 10, 16, 0.72);
+
+  --fa-border: rgba(255, 255, 255, 0.08);
+  --fa-border-strong: rgba(255, 255, 255, 0.14);
+  --fa-border-focus: rgba(92, 200, 255, 0.55);
+
+  --fa-text: #f3f5f8;
+  --fa-text-secondary: #c5cedd;
+  --fa-muted: #8b97ad;
+
+  --fa-accent: #5cc8ff;
+  --fa-accent-hover: #7fd4ff;
+  --fa-accent-soft: rgba(92, 200, 255, 0.12);
+  --fa-accent-ink: #07131d;
+
+  --fa-ember: #ff8c42;
+  --fa-ember-soft: rgba(255, 140, 66, 0.14);
+
+  --fa-ok: #5be09d;
+  --fa-ok-soft: rgba(91, 224, 157, 0.12);
+  --fa-warn: #f6c453;
+  --fa-warn-soft: rgba(246, 196, 83, 0.12);
+  --fa-bad: #ff7a8a;
+  --fa-bad-soft: rgba(255, 122, 138, 0.12);
+
+  --fa-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --fa-shadow-md: 0 8px 28px rgba(0, 0, 0, 0.38);
+  --fa-shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.55);
+
+  --fa-radius-sm: 8px;
+  --fa-radius-md: 12px;
+  --fa-radius-lg: 18px;
+  --fa-radius-pill: 999px;
+}
+
+[data-theme="nebula-light"] {
+  color-scheme: light;
+  --fa-bg: #f8f9fb;
+  --fa-bg-elevated: #ffffff;
+  --fa-surface: #ffffff;
+  --fa-surface-hover: #f1f4f9;
+  --fa-surface-user: #eef2f8;
+  --fa-sidebar: #f2f4f8;
+  --fa-scrim: rgba(15, 23, 42, 0.42);
+
+  --fa-border: rgba(15, 23, 42, 0.09);
+  --fa-border-strong: rgba(15, 23, 42, 0.16);
+  --fa-border-focus: rgba(2, 132, 199, 0.5);
+
+  --fa-text: #111827;
+  --fa-text-secondary: #334155;
+  --fa-muted: #64748b;
+
+  --fa-accent: #0284c7;
+  --fa-accent-hover: #0369a1;
+  --fa-accent-soft: rgba(2, 132, 199, 0.1);
+  --fa-accent-ink: #ffffff;
+
+  --fa-ember: #d95d16;
+  --fa-ember-soft: rgba(217, 93, 22, 0.11);
+
+  --fa-ok: #059669;
+  --fa-ok-soft: rgba(5, 150, 105, 0.1);
+  --fa-warn: #b45309;
+  --fa-warn-soft: rgba(180, 83, 9, 0.1);
+  --fa-bad: #dc2626;
+  --fa-bad-soft: rgba(220, 38, 38, 0.09);
+
+  --fa-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --fa-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.09);
+  --fa-shadow-lg: 0 20px 56px rgba(15, 23, 42, 0.16);
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+  /* Claude-inspired warm charcoal + warm ember accent */
+  --fa-bg: #191918;
+  --fa-bg-elevated: #21201e;
+  --fa-surface: #272623;
+  --fa-surface-hover: #302f2b;
+  --fa-surface-user: #2d2c28;
+  --fa-sidebar: #141413;
+  --fa-scrim: rgba(12, 12, 11, 0.72);
+
+  --fa-border: rgba(255, 250, 240, 0.08);
+  --fa-border-strong: rgba(255, 250, 240, 0.15);
+  --fa-border-focus: rgba(217, 119, 87, 0.6);
+
+  --fa-text: #f3f1ec;
+  --fa-text-secondary: #d4d0c7;
+  --fa-muted: #989389;
+
+  --fa-accent: #d97757;
+  --fa-accent-hover: #e58a6c;
+  --fa-accent-soft: rgba(217, 119, 87, 0.14);
+  --fa-accent-ink: #191410;
+
+  --fa-ember: #6bb5ff;
+  --fa-ember-soft: rgba(107, 181, 255, 0.12);
+
+  --fa-ok: #78c994;
+  --fa-ok-soft: rgba(120, 201, 148, 0.12);
+  --fa-warn: #eab354;
+  --fa-warn-soft: rgba(234, 179, 84, 0.12);
+  --fa-bad: #e87c86;
+  --fa-bad-soft: rgba(232, 124, 134, 0.12);
+}
+
+[data-theme="slate"] {
+  color-scheme: dark;
+  /* Freebuff / Linear-inspired cool neutral zinc */
+  --fa-bg: #0f1115;
+  --fa-bg-elevated: #161920;
+  --fa-surface: #1b1f28;
+  --fa-surface-hover: #232834;
+  --fa-surface-user: #202633;
+  --fa-sidebar: #0c0e12;
+  --fa-scrim: rgba(6, 8, 12, 0.74);
+
+  --fa-border: rgba(255, 255, 255, 0.075);
+  --fa-border-strong: rgba(255, 255, 255, 0.14);
+  --fa-border-focus: rgba(125, 211, 252, 0.55);
+
+  --fa-text: #eef1f7;
+  --fa-text-secondary: #c4cad8;
+  --fa-muted: #848da1;
+
+  --fa-accent: #7dd3fc;
+  --fa-accent-hover: #bae6fd;
+  --fa-accent-soft: rgba(125, 211, 252, 0.12);
+  --fa-accent-ink: #08121c;
+
+  --fa-ember: #fb923c;
+  --fa-ember-soft: rgba(251, 146, 60, 0.14);
+}
+
+@media (prefers-color-scheme: light) {
+  [data-theme="system"] {
+    color-scheme: light;
+    --fa-bg: #f8f9fb;
+    --fa-bg-elevated: #ffffff;
+    --fa-surface: #ffffff;
+    --fa-surface-hover: #f1f4f9;
+    --fa-surface-user: #eef2f8;
+    --fa-sidebar: #f2f4f8;
+    --fa-scrim: rgba(15, 23, 42, 0.42);
+    --fa-border: rgba(15, 23, 42, 0.09);
+    --fa-border-strong: rgba(15, 23, 42, 0.16);
+    --fa-border-focus: rgba(2, 132, 199, 0.5);
+    --fa-text: #111827;
+    --fa-text-secondary: #334155;
+    --fa-muted: #64748b;
+    --fa-accent: #0284c7;
+    --fa-accent-hover: #0369a1;
+    --fa-accent-soft: rgba(2, 132, 199, 0.1);
+    --fa-accent-ink: #ffffff;
+    --fa-ember: #d95d16;
+    --fa-ember-soft: rgba(217, 93, 22, 0.11);
+    --fa-ok: #059669;
+    --fa-ok-soft: rgba(5, 150, 105, 0.1);
+    --fa-warn: #b45309;
+    --fa-warn-soft: rgba(180, 83, 9, 0.1);
+    --fa-bad: #dc2626;
+    --fa-bad-soft: rgba(220, 38, 38, 0.09);
+    --fa-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --fa-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.09);
+    --fa-shadow-lg: 0 20px 56px rgba(15, 23, 42, 0.16);
+  }
+}

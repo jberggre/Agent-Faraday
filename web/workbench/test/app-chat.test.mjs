@@ -377,7 +377,7 @@ test("a shell approval names the command in plain words", () => {
 test("busy state disables Send, disables the text area and shows Stop", () => {
   const html = panel({ busy: true, draft: "Sending" });
   assert.match(html, /<textarea[^>]* disabled>Sending<\/textarea>/);
-  assert.match(html, /<button type="submit" class="fa-app-primary" data-action="build-send" disabled>Send<\/button>/);
+  assert.match(html, /<button type="submit" class="[^"]*fa-app-primary[^"]*" data-action="build-send" disabled>Send<\/button>/);
   assert.match(html, /data-action="build-stop">Stop<\/button>/);
 });
 
@@ -388,6 +388,15 @@ test("markup in prompts, answers, paths and names is escaped", () => {
     text: '<b>answer</b> " &',
     path: '<img src=x>&.txt',
   };
+  const emptyHtml = renderBuildPanel({
+    project: { name: unsafe.name, path: "/work/p" },
+    turns: [],
+    draft: '<input value="x">',
+  });
+  assert.ok(!emptyHtml.includes("<img src=x"));
+  assert.ok(!emptyHtml.includes("<input value="));
+  assert.match(emptyHtml, /What should we build in &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;P&quot;\?/);
+
   const html = renderBuildPanel({
     project: { name: unsafe.name, path: "/work/p" },
     turns: [
@@ -408,7 +417,6 @@ test("markup in prompts, answers, paths and names is escaped", () => {
   assert.ok(!html.includes("<script>"));
   assert.ok(!html.includes("<img src=x"));
   assert.ok(!html.includes("<input value="));
-  assert.match(html, /What should we build in &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;P&quot;\?/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; &quot; &amp;/);
   assert.match(html, /&lt;b&gt;answer&lt;\/b&gt; &quot; &amp;/);
   assert.match(html, /&lt;img src=x&gt;&amp;\.txt/);
@@ -420,6 +428,8 @@ test("the Changes panel lists changed files newest first and deduplicates them",
   const html = renderShell({
     route: { tab: "build", project: project.path },
     projects: [project],
+    sideTab: "changes",
+    drawerOpen: true,
     turns: [
       turn({ id: "run-1", files: ["old.txt", "shared.txt"] }),
       turn({ id: "run-2", files: ["shared.txt", "new.txt"] }),
@@ -430,12 +440,17 @@ test("the Changes panel lists changed files newest first and deduplicates them",
     'data-action="inspect-diff" data-file="shared.txt"',
     'data-action="inspect-diff" data-file="old.txt"',
   ]);
-  assert.doesNotMatch(html, /Files Faraday changes will show up here\./);
+  assert.doesNotMatch(html, /Files Faraday creates or updates will show up here\./);
 });
 
 test("the Changes panel says what will appear when nothing changed yet", () => {
-  const html = renderShell({ route: { tab: "build", project: project.path }, projects: [project] });
-  assert.match(html, /Files Faraday changes will show up here\./);
+  const html = renderShell({
+    route: { tab: "build", project: project.path },
+    projects: [project],
+    sideTab: "changes",
+    drawerOpen: true,
+  });
+  assert.match(html, /Files Faraday creates or updates will show up here\./);
   assert.match(html, /What should we build in Bakery site\?/);
 });
 
@@ -461,9 +476,10 @@ test("shellProps hands the selected project's turns and the busy flag to the ren
   assert.match(html, /disabled/, "Send is disabled while a run is active");
 });
 
-test("shellProps with no project or no turns renders the start card, not an error", () => {
+test("shellProps with no project or no turns renders the landing hero, not an error", () => {
   const html = renderShell(shellProps({ route: {}, projects: [], turnsByProject: {}, errors: {} }));
-  assert.match(html, /Start something/);
+  assert.match(html, /What would you like to build today\?/);
+  assert.match(html, /data-action="build-send"/);
   const quiet = shellProps({ route: { project: "/x" }, turnsByProject: {}, errors: {} });
   assert.deepEqual(quiet.turns, []);
   assert.equal(quiet.busy, false);
@@ -588,16 +604,21 @@ test("turnFromRun replays a failed run with its plain-words reason", () => {
   assert.equal(turn.reason, "The GPU was too hot");
 });
 
-test("the app shell grid gives the error line its own row", async () => {
+test("the main column grid gives topbar, error, needs strip, trust and body dedicated rows", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../app.css", import.meta.url), "utf8");
-  const rule = css.split("\n").find((line) => line.startsWith(".fa-app-shell {"));
-  assert.match(rule, /grid-template-rows:\s*auto auto auto 1fr/, "four children need four rows");
-  // A hidden element is not a grid item, so without explicit rows the body slides into the
-  // error line's row and stops filling the window (seen in a browser, 2026-11-28).
-  for (const [cls, row] of [["fa-app-topbar", 1], ["fa-app-status", 2], ["fa-app-error", 3], ["fa-app-body", 4]]) {
-    const line = css.split("\n").find((item) => item.startsWith(`.${cls} {`) || item.startsWith(`.${cls}{`));
-    assert.match(line || "", new RegExp(`grid-row:\\s*${row}\\b`), `${cls} is placed in row ${row}`);
+  const mainMatch = css.match(/\.fa-main-col\s*\{[^}]*\}/);
+  assert.ok(mainMatch, "expected .fa-main-col rule");
+  assert.match(mainMatch[0], /grid-template-rows:\s*auto auto auto auto minmax\(0,\s*1fr\)/, "five children need five rows");
+  for (const [selector, row] of [
+    ["\\.fa-app-topbar", 1],
+    ["\\.fa-app-error", 2],
+    ["\\.fa-app-needs--strip", 3],
+    ["#fa-app-trust", 4],
+    ["\\.fa-app-body", 5],
+  ]) {
+    const block = css.match(new RegExp(`${selector}\\s*\\{[^}]*\\}`));
+    assert.match(block ? block[0] : "", new RegExp(`grid-row:\\s*${row}\\b`), `${selector} is placed in row ${row}`);
   }
 });
 

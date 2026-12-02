@@ -40,6 +40,8 @@ def repair(name: str, args: dict[str, Any], *, sandboxed: bool = False) -> dict[
     """`sandboxed`: a bash script is allowed here, so shell syntax in command text may become one."""
     if name == "fs_multi_edit":
         return _edits(args)
+    if name == "todo_write":
+        return _todos(args)
     command = args.get("command")
     if name == "shell_run" and sandboxed and isinstance(command, str) and not args.get("argv") and not args.get("script"):
         if _needs_shell(command):
@@ -68,3 +70,18 @@ def _edits(args: dict[str, Any]) -> dict[str, Any]:
         rest = {key: value for key, value in args.items() if key not in ("old", "new")}
         return {**rest, "edits": [{"old": args["old"], "new": args["new"]}]}
     return {**args, "edits": edits} if isinstance(edits, list) else args
+
+
+def _todos(args: dict[str, Any]) -> dict[str, Any]:
+    """Measured 2026-12-01: a local model sent `items"` (a stray quote in the key) with the list as text, eight times."""
+    key = next((k for k in args if k.strip('"\' ') == "items"), None)
+    if key is None:
+        return args
+    items = args[key]
+    if isinstance(items, str):
+        items = _listed(items)
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list):
+        return args
+    return {**{k: v for k, v in args.items() if k != key}, "items": items}

@@ -8,27 +8,33 @@ import { renderShell } from "../app-shell.js";
 test("empty build panel offers clickable starter prompt chips", () => {
   const html = renderBuildPanel({ project: { name: "Demo", path: "/tmp/demo" }, turns: [] });
   assert.match(html, /data-action="starter-prompt"/);
-  assert.match(html, /Build a clean website for this project/);
-  assert.match(html, /Show what models you made/);
+  assert.match(html, /Walk me through the files/);
+  assert.match(html, /Polish the look &amp; feel/);
 });
 
-test("dashboard overview offers quick-action buttons and ask-faraday chips", () => {
-  const html = renderShell({
+test("settings usage modal and connections hub offer actions and free assistants", () => {
+  const usageHtml = renderShell({
     route: { tab: "dashboard", project: "" },
-    dashboardSection: "overview",
     status: { remaining: 42 },
+    quotas: { ok: true, gpu: { remaining_minutes: 42 } },
     dashboardData: {
       bootstrap: { version: "0.9", counts: { runs: 2, conversations: 1, open_approvals: 1 } },
       plugins: [],
       settings: {},
     },
   });
-  assert.match(html, /data-action="build-extend"/);
-  assert.match(html, /data-tab="addons"/);
-  assert.match(html, /Review in Build/);
-  assert.match(html, /data-action="starter-prompt"/);
-  assert.match(html, /Free coding assistants/);
-  assert.match(html, /Faraday/);
+  assert.match(usageHtml, /data-action="build-extend"/);
+  assert.match(usageHtml, /2 runs · 1 conversations/);
+  assert.match(usageHtml, /42 min left today/);
+
+  const connectionsHtml = renderShell({
+    route: { tab: "connections", project: "" },
+    addonsItems: [],
+  });
+  assert.match(connectionsHtml, /Connections/);
+  assert.match(connectionsHtml, /Claude/);
+  assert.match(connectionsHtml, /Gemini/);
+  assert.match(connectionsHtml, /OpenCode Free/);
 });
 
 test("dashboard settings renders dropdowns, checkboxes, and 1-click apply preview", () => {
@@ -74,11 +80,11 @@ test("dashboard settings renders dropdowns, checkboxes, and 1-click apply previe
 
 test("applying settings from the Dashboard needs the words typed by the owner", () => {
   const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
-  const shell = readFileSync(new URL("../app-shell.js", import.meta.url), "utf8");
+  const modal = readFileSync(new URL("../components/settings-modal.js", import.meta.url), "utf8");
   assert.doesNotMatch(main, /confirm:\s*"APPLY SETTINGS"/);
   assert.match(main, /#dash-settings-confirm/);
-  assert.match(shell, /id="dash-settings-confirm"/);
-  assert.match(shell, /settingsPreview\.warnings/);
+  assert.match(modal, /id="dash-settings-confirm"/);
+  assert.match(modal, /settingsPreview\.warnings/);
 });
 
 test("a starter prompt goes into the project's own draft box", () => {

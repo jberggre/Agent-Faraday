@@ -304,3 +304,17 @@ def test_shell_syntax_stays_refused_without_the_sandbox():
 def test_a_refused_command_stays_refused_as_a_script(tmp_path):
     _w, fake = _ask(tmp_path, ModelReply(tool_calls=[{"name": "shell_run", "arguments": {"command": "echo hi && sudo id"}}]))
     assert "uid=" not in said(fake)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {'items"': json.dumps([{"content": "one", "status": "pending"}])},
+        {"items": json.dumps([{"content": "one", "status": "pending"}])},
+        {"items": {"content": "one", "status": "pending"}},
+    ],
+)
+def test_a_todo_list_in_a_slightly_wrong_shape_is_understood(arguments):
+    from faraday_ops.workbench import argshape
+
+    assert argshape.repair("todo_write", arguments) == {"items": [{"content": "one", "status": "pending"}]}

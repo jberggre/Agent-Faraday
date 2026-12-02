@@ -1,0 +1,538 @@
+import { escapeAttr, escapeHtml, icon } from "../ui.js";
+
+/** Available visual themes for the Faraday workbench. */
+export const THEMES = [
+  {
+    id: "nebula-dark",
+    label: "Nebula Dark",
+    subtitle: "Cosmic slate with blue & ember orange",
+    swatches: ["#0b0e14", "#5cc8ff", "#ff8c42"],
+  },
+  {
+    id: "nebula-light",
+    label: "Nebula Light",
+    subtitle: "Clean alabaster with cobalt & orange",
+    swatches: ["#f8f9fb", "#0284c7", "#d95d16"],
+  },
+  {
+    id: "obsidian",
+    label: "Warm Obsidian",
+    subtitle: "Charcoal warmth inspired by Claude",
+    swatches: ["#191918", "#d97757", "#6bb5ff"],
+  },
+  {
+    id: "slate",
+    label: "Cool Slate",
+    subtitle: "Crisp neutral zinc inspired by Freebuff",
+    swatches: ["#0f1115", "#7dd3fc", "#fb923c"],
+  },
+  {
+    id: "system",
+    label: "Match System",
+    subtitle: "Follows your computer light/dark mode",
+    swatches: ["#0b0e14", "#f8f9fb", "#5cc8ff"],
+  },
+];
+
+/** Navigation tabs shown inside the Settings modal. */
+export const SETTINGS_TABS = [
+  ["general", "General"],
+  ["appearance", "Appearance"],
+  ["tutor", "Mascot Tutor"],
+  ["usage", "Usage & Activity"],
+  ["safety", "Safety & System"],
+];
+
+const EXPERIENCE_LEVELS = [
+  {
+    id: "never_coded",
+    label: "Never coded",
+    description: "Plain English, step-by-step guidance, and zero jargon.",
+  },
+  {
+    id: "know_a_little",
+    label: "Know a little",
+    description: "Friendly explanations with helpful control over files and previews.",
+  },
+  {
+    id: "developer",
+    label: "Developer",
+    description: "Full technical details, diffs, commands, and model routing.",
+  },
+];
+
+const WALLPAPERS = [
+  { id: "off", label: "Off", description: "Solid theme background" },
+  { id: "nebula", label: "Nebula", description: "Soft cosmic backdrop" },
+  { id: "buddy", label: "Buddy", description: "Subtle warm ambient glow" },
+];
+
+const MASCOT_CHOICES = [
+  {
+    id: "nebula",
+    name: "Nebula",
+    tagline: "Calm cosmic guide who keeps every step clear.",
+    mark: '<circle cx="16" cy="16" r="11" fill="#5cc8ff" fill-opacity="0.18" stroke="#5cc8ff" stroke-width="1.6"/><circle cx="16" cy="16" r="4.5" fill="#5cc8ff"/><path d="M6 19c4 3.5 16-3 20-7" stroke="#ff8c42" stroke-width="1.5" stroke-linecap="round"/>',
+  },
+  {
+    id: "buddy",
+    name: "Buddy",
+    tagline: "Upbeat builder who celebrates quick wins and prototypes.",
+    mark: '<path d="M17.5 4L9.5 17h6l-1.5 11L23 15h-6z" fill="#ff8c42" fill-opacity="0.22" stroke="#ff8c42" stroke-width="1.6" stroke-linejoin="round"/>',
+  },
+  {
+    id: "vesper",
+    name: "Vesper",
+    tagline: "Thoughtful owl who explains the why behind every choice.",
+    mark: '<rect x="7" y="7" width="18" height="18" rx="7" fill="#a78bfa" fill-opacity="0.18" stroke="#a78bfa" stroke-width="1.6"/><circle cx="12.5" cy="15" r="1.8" fill="#a78bfa"/><circle cx="19.5" cy="15" r="1.8" fill="#a78bfa"/><path d="M14.5 19.5l1.5 1.5 1.5-1.5" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+];
+
+const SECRET_KEY = /secret|token|password|passwd|credential|api_?key|private/i;
+
+function clampPct(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+function renderToggleRow({ action, label, description = "", checked = false }) {
+  return `<div class="fa-settings-row">
+    <div class="fa-settings-row-copy">
+      <strong>${escapeHtml(label)}</strong>
+      ${description ? `<small>${escapeHtml(description)}</small>` : ""}
+    </div>
+    <button type="button" role="switch" aria-checked="${Boolean(checked)}" class="fa-switch${checked ? " is-on" : ""}" data-action="${escapeAttr(action)}">
+      <span class="fa-switch-knob" aria-hidden="true"></span>
+      <span>${checked ? "On" : "Off"}</span>
+    </button>
+  </div>`;
+}
+
+function renderGeneralTab(state) {
+  const selectedLevel = EXPERIENCE_LEVELS.some((c) => c.id === state.experienceLevel)
+    ? state.experienceLevel
+    : EXPERIENCE_LEVELS.some((c) => c.id === state.setup?.experience_level)
+      ? state.setup.experience_level
+      : "know_a_little";
+  const showTech = Boolean(state.showTechnical ?? state.showTech ?? state.show_technical);
+  const experienceErr = state.experienceError
+    ? `<p class="fa-app-experience-error" role="alert">${escapeHtml(state.experienceError)}</p>`
+    : "";
+
+  const levelCards = EXPERIENCE_LEVELS.map((choice) => {
+    const active = choice.id === selectedLevel;
+    return `<button type="button" role="radio" aria-checked="${active}" class="fa-choice-card${active ? " is-active" : ""}" data-action="set-experience" data-level="${escapeAttr(choice.id)}">
+      <strong>${escapeHtml(choice.label)}</strong>
+      <span>${escapeHtml(choice.description)}</span>
+    </button>`;
+  }).join("");
+
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="General">
+    <section class="fa-settings-group">
+      <h3>Experience level</h3>
+      <p class="fa-settings-help">Choose how much technical detail Faraday shows while you build.</p>
+      <div class="fa-choice-grid" role="radiogroup" aria-label="Experience level">${levelCards}</div>
+      ${experienceErr}
+    </section>
+    <section class="fa-settings-group">
+      <h3>Interface detail</h3>
+      ${renderToggleRow({
+        action: "toggle-show-tech",
+        label: "Show technical details everywhere",
+        description: "Reveal raw file paths, command output, and model routing controls even in beginner mode.",
+        checked: showTech,
+      })}
+    </section>
+    <section class="fa-settings-group">
+      <h3>Welcome guide</h3>
+      <div class="fa-settings-row">
+        <div class="fa-settings-row-copy">
+          <strong>Need a fresh tour?</strong>
+          <small>Re-run the 3-step setup to pick a mascot, review AI connections, or start a guided project.</small>
+        </div>
+        <button type="button" class="fa-app-secondary" data-action="wizard-reopen">Run Welcome Setup again</button>
+      </div>
+    </section>
+  </div>`;
+}
+
+function renderAppearanceTab(state) {
+  const currentTheme = THEMES.some((t) => t.id === state.theme) ? state.theme : "nebula-dark";
+  const reducedMotion = Boolean(state.reducedMotion);
+  const currentWallpaper = WALLPAPERS.some((w) => w.id === state.wallpaper) ? state.wallpaper : "off";
+
+  const themeCards = THEMES.map((theme) => {
+    const active = theme.id === currentTheme;
+    const swatches = theme.swatches
+      .map((hex) => `<span class="fa-theme-swatch" style="background:${escapeAttr(hex)}" aria-hidden="true"></span>`)
+      .join("");
+    return `<button type="button" aria-pressed="${active}" class="fa-theme-card${active ? " is-active" : ""}" data-action="pick-theme" data-theme="${escapeAttr(theme.id)}">
+      <div class="fa-theme-swatches">${swatches}</div>
+      <div class="fa-theme-copy">
+        <strong>${escapeHtml(theme.label)}</strong>
+        <small>${escapeHtml(theme.subtitle)}</small>
+      </div>
+    </button>`;
+  }).join("");
+
+  const wallpaperButtons = WALLPAPERS.map((wp) => {
+    const active = wp.id === currentWallpaper;
+    return `<button type="button" role="radio" aria-checked="${active}" class="fa-choice-card${active ? " is-active" : ""}" data-action="pick-wallpaper" data-wallpaper="${escapeAttr(wp.id)}">
+      <strong>${escapeHtml(wp.label)}</strong>
+      <span>${escapeHtml(wp.description)}</span>
+    </button>`;
+  }).join("");
+
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Appearance">
+    <section class="fa-settings-group">
+      <h3>Color theme</h3>
+      <div class="fa-theme-grid">${themeCards}</div>
+    </section>
+    <section class="fa-settings-group">
+      <h3>Wallpaper &amp; backdrop</h3>
+      <div class="fa-choice-grid" role="radiogroup" aria-label="Wallpaper backdrop">${wallpaperButtons}</div>
+    </section>
+    <section class="fa-settings-group">
+      <h3>Motion</h3>
+      ${renderToggleRow({
+        action: "toggle-reduced-motion",
+        label: "Reduced Motion",
+        description: "Pause animated backdrops and keep transitions minimal.",
+        checked: reducedMotion,
+      })}
+    </section>
+  </div>`;
+}
+
+function renderTutorTab(state) {
+  const tutorEnabled = Boolean(state.tutorEnabled ?? state.tutor?.enabled);
+  const selectedMascot = MASCOT_CHOICES.some((m) => m.id === (state.tutorMascot || state.tutor?.mascot))
+    ? (state.tutorMascot || state.tutor?.mascot)
+    : "nebula";
+
+  const mascotCards = MASCOT_CHOICES.map((mascot) => {
+    const active = mascot.id === selectedMascot;
+    return `<button type="button" role="radio" aria-checked="${active}" class="fa-mascot-card${active ? " is-active" : ""}" data-action="pick-tutor-mascot" data-mascot="${escapeAttr(mascot.id)}">
+      <svg class="fa-mascot-svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">${mascot.mark}</svg>
+      <span class="fa-mascot-copy">
+        <strong>${escapeHtml(mascot.name)}</strong>
+        <small>${escapeHtml(mascot.tagline)}</small>
+      </span>
+    </button>`;
+  }).join("");
+
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Mascot Tutor">
+    <section class="fa-settings-group">
+      <h3>Guided tips</h3>
+      ${renderToggleRow({
+        action: "toggle-tutor",
+        label: "Learn as you go hints",
+        description: "Show gentle tips from your mascot companion as you explore new panels.",
+        checked: tutorEnabled,
+      })}
+    </section>
+    <section class="fa-settings-group">
+      <h3>Choose your mascot</h3>
+      <div class="fa-mascot-grid" role="radiogroup" aria-label="Mascot companion">${mascotCards}</div>
+    </section>
+    <section class="fa-settings-group">
+      <h3>Dismissed tips</h3>
+      <div class="fa-settings-row">
+        <div class="fa-settings-row-copy">
+          <strong>Bring back hidden hints</strong>
+          <small>Show every contextual tip again from the beginning.</small>
+        </div>
+        <button type="button" class="fa-app-secondary" data-action="reset-tutor-tips">Reset dismissed tips</button>
+      </div>
+    </section>
+  </div>`;
+}
+
+function renderQuotaBar(label, detail, pct, tone = "accent") {
+  const barMarkup = pct === null
+    ? ""
+    : `<div class="fa-quota-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${escapeAttr(label)}">
+        <div class="fa-quota-fill fa-quota-fill--${escapeAttr(tone)}" style="width:${pct}%"></div>
+      </div>`;
+  return `<div class="fa-quota-row">
+    <div class="fa-quota-meta">
+      <strong>${escapeHtml(label)}</strong>
+      <span>${escapeHtml(detail)}</span>
+    </div>
+    ${barMarkup}
+  </div>`;
+}
+
+function renderQuotaRows(quotas) {
+  if (!quotas || quotas.ok === false) return [];
+  const bars = [];
+
+  const gpuLeft = Number(quotas.gpu?.remaining_minutes);
+  if (Number.isFinite(gpuLeft)) {
+    const total = Number(quotas.gpu?.total_minutes ?? quotas.gpu?.limit_minutes ?? quotas.gpu?.daily_limit_minutes);
+    const pct = Number.isFinite(total) && total > 0
+      ? clampPct((gpuLeft / total) * 100)
+      : clampPct(quotas.gpu?.remaining_pct);
+    const tone = pct !== null && pct < 15 ? "warn" : "ok";
+    bars.push(renderQuotaBar("Computer time", `${Math.round(gpuLeft)} min left today`, pct, tone));
+  }
+
+  const spend = quotas.spend;
+  if (spend && Number(spend.cap) > 0) {
+    const usd = Number(spend.usd || 0);
+    const cap = Number(spend.cap);
+    const pct = clampPct((usd / cap) * 100);
+    const tone = pct !== null && pct >= 85 ? "warn" : "accent";
+    bars.push(
+      renderQuotaBar(
+        "Monthly spend",
+        `$${usd.toFixed(2)} of $${cap.toFixed(2)} this month`,
+        pct,
+        tone,
+      ),
+    );
+  }
+
+  for (const pool of Array.isArray(quotas.pools) ? quotas.pools : []) {
+    if (!pool?.measured || !Number.isFinite(Number(pool.remaining_pct))) continue;
+    const label = String(pool.label || pool.id || "Pool").split("_").join(" ");
+    const pct = clampPct(pool.remaining_pct);
+    const tone = pct !== null && pct < 15 ? "warn" : "accent";
+    bars.push(renderQuotaBar(label, `${pct}% left`, pct, tone));
+  }
+
+  const allowanceRows = quotas.allowance?.ok && Array.isArray(quotas.allowance.rows)
+    ? quotas.allowance.rows
+    : [];
+  for (const row of allowanceRows) {
+    const name = String(row?.name || row?.id || "Allowance");
+    if (row?.problem) {
+      bars.push(renderQuotaBar(name, String(row.problem), null, "warn"));
+      continue;
+    }
+    if (typeof row?.used_percent !== "number") {
+      const text = row?.unlimited ? "no limit" : "not known";
+      bars.push(renderQuotaBar(name, text, null, "accent"));
+      continue;
+    }
+    const pct = clampPct(row.used_percent);
+    const when = row.resets_at ? `, resets ${String(row.resets_at).slice(0, 10)}` : "";
+    const win = row.window ? ` (${String(row.window)})` : "";
+    const old = row.old ? ", older reading" : "";
+    const tone = pct !== null && pct >= 85 ? "warn" : "accent";
+    bars.push(renderQuotaBar(name, `${pct}% used${win}${when}${old}`, pct, tone));
+  }
+
+  return bars;
+}
+
+function renderUsageTab(state) {
+  const quotaBars = renderQuotaRows(state.quotas);
+  const quotasHtml = quotaBars.length
+    ? `<div class="fa-quota-list">${quotaBars.join("")}</div>`
+    : '<p class="fa-app-dash-empty">No measured quotas yet.</p>';
+
+  const counts = state.dashboardData?.bootstrap?.counts || state.counts || {};
+  const runsCount = Number(counts.runs) || 0;
+  const convCount = Number(counts.conversations) || 0;
+
+  const recentRuns = Array.isArray(state.dashboardData?.bootstrap?.recent_runs)
+    ? state.dashboardData.bootstrap.recent_runs
+    : Array.isArray(state.recentRuns)
+      ? state.recentRuns
+      : [];
+  const runRows = recentRuns.slice(0, 8).map((run) => {
+    const st = String(run?.status || "unknown");
+    const tone = st === "succeeded" ? "ok" : st === "failed" ? "bad" : st === "waiting" ? "warn" : "muted";
+    const label = String(run?.prompt || run?.workspace || run?.id || "Run").slice(0, 56);
+    const ws = String(run?.workspace || "");
+    const openBtn = ws
+      ? `<button type="button" class="fa-app-dash-open" data-project-path="${escapeAttr(ws)}">Open</button>`
+      : "";
+    return `<div class="fa-app-dash-run">
+      <span class="fa-app-pill fa-app-pill--${escapeAttr(tone)}">${escapeHtml(st)}</span>
+      <span class="fa-app-dash-run-text">${escapeHtml(label)}</span>
+      ${openBtn}
+    </div>`;
+  }).join("");
+
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Usage and Activity">
+    <section class="fa-settings-group">
+      <div class="fa-settings-group-head">
+        <h3>Quotas &amp; computer time</h3>
+        <button type="button" class="fa-app-secondary" data-action="build-extend">Add 30 min</button>
+      </div>
+      ${quotasHtml}
+    </section>
+    <section class="fa-settings-group">
+      <h3>Activity</h3>
+      <p class="fa-settings-summary">${escapeHtml(runsCount)} runs · ${escapeHtml(convCount)} conversations</p>
+      ${runRows ? `<div class="fa-app-dash-runs">${runRows}</div>` : '<p class="fa-app-dash-empty">No recent runs yet.</p>'}
+    </section>
+    <section class="fa-settings-group">
+      <div id="fa-app-lessons"></div>
+    </section>
+  </div>`;
+}
+
+function readSettingPath(obj, dotPath) {
+  let cur = obj;
+  for (const part of String(dotPath || "").split(".")) {
+    if (!cur || typeof cur !== "object") return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+function renderSettingControl(field, value) {
+  const path = String(field?.path || "");
+  if (!path || SECRET_KEY.test(path)) return "";
+  const kind = String(field?.type || field?.kind || "string");
+  const label = escapeHtml(field?.label || path);
+  const desc = field?.description ? `<small>${escapeHtml(field.description)}</small>` : "";
+  const shown = value === undefined || value === null ? "" : String(value);
+  const attrs = `data-dash-setting="${escapeAttr(path)}" data-dash-kind="${escapeAttr(kind)}" data-dash-was="${escapeAttr(shown)}"`;
+  if (kind === "boolean") {
+    return `<label class="fa-app-dash-field fa-app-dash-check">
+      <input type="checkbox" ${attrs}${value === true ? " checked" : ""}>
+      <span><strong>${label}</strong>${desc}</span>
+    </label>`;
+  }
+  if (kind === "enum") {
+    const opts = (Array.isArray(field?.options) ? field.options : []).map((opt) =>
+      `<option value="${escapeAttr(opt)}"${String(value ?? "") === String(opt) ? " selected" : ""}>${escapeHtml(opt)}</option>`,
+    ).join("");
+    return `<label class="fa-app-dash-field">
+      <span><strong>${label}</strong>${desc}</span>
+      <select ${attrs}>${opts}</select>
+    </label>`;
+  }
+  if (kind === "list") return "";
+  const inputType = kind === "integer" || kind === "number" ? "number" : "text";
+  return `<label class="fa-app-dash-field">
+    <span><strong>${label}</strong>${desc}</span>
+    <input type="${escapeAttr(inputType)}" ${attrs} value="${escapeAttr(value ?? "")}">
+  </label>`;
+}
+
+function renderSafetyTab(state) {
+  const d = state.dashboardData && typeof state.dashboardData === "object" ? state.dashboardData : null;
+  if (!d) {
+    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+      <p class="fa-app-dash-empty">Loading system settings…</p>
+    </div>`;
+  }
+
+  const raw = d.settings && typeof d.settings === "object"
+    ? (d.settings.settings ?? d.settings.values ?? d.settings)
+    : {};
+  const sections = Array.isArray(d.settingsSchema?.sections)
+    ? d.settingsSchema.sections
+    : Array.isArray(d.settingsSchema?.schema)
+      ? d.settingsSchema.schema
+      : [];
+  const notice = d.settingsNotice
+    ? `<p class="fa-app-dash-notice" role="status">${escapeHtml(d.settingsNotice)}</p>`
+    : "";
+  const error = d.settingsError
+    ? `<p class="fa-app-dash-error" role="alert">${escapeHtml(d.settingsError)}</p>`
+    : "";
+
+  if (d.settingsPreview) {
+    const pid = String(d.settingsPreview.preview_id || "");
+    const summary = String(d.settingsPreview.diff || d.settingsPreview.summary || "Ready to apply changes.");
+    const word = String(d.settingsPreview.confirm || "APPLY SETTINGS");
+    const warnings = (Array.isArray(d.settingsPreview.warnings) ? d.settingsPreview.warnings : [])
+      .map((text) => `<p class="fa-app-dash-error" role="alert">${escapeHtml(String(text))}</p>`)
+      .join("");
+    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+      <section class="fa-settings-group">
+        <h3>Review settings changes</h3>
+        ${notice}${error}${warnings}
+        <pre class="fa-app-diff">${escapeHtml(summary)}</pre>
+        <label class="fa-app-dash-confirm">Type <code>${escapeHtml(word)}</code> to apply
+          <input id="dash-settings-confirm" autocomplete="off" spellcheck="false" value="${escapeAttr(d.settingsConfirm || "")}">
+        </label>
+        <div class="fa-app-dash-actions">
+          <button type="button" class="fa-app-primary" data-action="dash-apply-settings" data-preview-id="${escapeAttr(pid)}"${d.settingsBusy ? " disabled" : ""}>Apply changes</button>
+          <button type="button" class="fa-app-secondary" data-action="dash-cancel-settings"${d.settingsBusy ? " disabled" : ""}>Cancel</button>
+        </div>
+      </section>
+    </div>`;
+  }
+
+  if (!sections.length) {
+    const rows = Object.entries(raw || {})
+      .filter(([key, value]) => !SECRET_KEY.test(key) && ["string", "number", "boolean"].includes(typeof value))
+      .slice(0, 40)
+      .map(([key, value]) => `<li>${escapeHtml(key)} <small>${escapeHtml(String(value))}</small></li>`)
+      .join("");
+    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+      <section class="fa-settings-group">
+        <h3>Safety &amp; System</h3>
+        ${notice}${error}
+        ${rows ? `<ul class="fa-app-dash-list">${rows}</ul>` : '<p class="fa-app-dash-empty">No settings to show.</p>'}
+      </section>
+    </div>`;
+  }
+
+  const blocks = sections.map((sec) => {
+    const fields = (Array.isArray(sec?.fields) ? sec.fields : [])
+      .map((f) => renderSettingControl(f, Object.hasOwn(raw || {}, String(f?.path || "")) ? raw[f.path] : readSettingPath(raw, f?.path)))
+      .filter(Boolean)
+      .join("");
+    if (!fields) return "";
+    return `<fieldset class="fa-app-dash-fieldset"><legend>${escapeHtml(sec?.title || sec?.name || "General")}</legend>${fields}</fieldset>`;
+  }).filter(Boolean).join("");
+
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+    <section class="fa-settings-group">
+      <h3>Safety &amp; System</h3>
+      ${notice}${error}
+      <form class="fa-app-dash-settings" data-action="dash-save-settings">${blocks}
+        <div class="fa-app-dash-actions">
+          <button type="submit" class="fa-app-primary"${d.settingsBusy ? " disabled" : ""}>${d.settingsBusy ? "Checking…" : "Save changes"}</button>
+        </div>
+      </form>
+    </section>
+  </div>`;
+}
+
+/**
+ * Render the unified Settings modal with General, Appearance, Mascot Tutor, Usage, and Safety tabs.
+ * @param {object} [state]
+ * @returns {string}
+ */
+export function renderSettingsModal(state = {}) {
+  const activeTab = SETTINGS_TABS.some(([id]) => id === state.settingsTab) ? state.settingsTab : "general";
+
+  const navButtons = SETTINGS_TABS.map(([id, label]) => {
+    const active = id === activeTab;
+    return `<button type="button" role="tab" aria-selected="${active}" class="fa-settings-tab${active ? " is-active" : ""}" data-action="settings-tab" data-settings-tab="${escapeAttr(id)}">${escapeHtml(label)}</button>`;
+  }).join("");
+
+  let panel = "";
+  if (activeTab === "general") panel = renderGeneralTab(state);
+  else if (activeTab === "appearance") panel = renderAppearanceTab(state);
+  else if (activeTab === "tutor") panel = renderTutorTab(state);
+  else if (activeTab === "usage") panel = renderUsageTab(state);
+  else panel = renderSafetyTab(state);
+
+  return `<div class="fa-modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="fa-modal fa-settings-modal">
+      <header class="fa-modal-head">
+        <h2>Settings</h2>
+        <button type="button" class="fa-modal-close" data-action="close-modal" aria-label="Close settings">${icon("xmark")}</button>
+      </header>
+      <div class="fa-settings-body">
+        <nav class="fa-settings-nav" role="tablist" aria-label="Settings sections">
+          ${navButtons}
+        </nav>
+        <div class="fa-settings-content">
+          ${panel}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}

@@ -3,6 +3,14 @@ import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { WorkbenchApi } from "./api.js";
 import { renderMarkdown } from "./components/markdown.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
+import {
+  followUpChipsForTurn,
+  friendlyApprovalCopy,
+  friendlyStepLabel,
+  normalizeExperience,
+  starterPromptsForLevel,
+  uiLevelFlags,
+} from "./components/experience.js";
 
 const FILE_TOOLS = new Set(["fs_write", "fs_patch", "fs_edit", "fs_multi_edit"]);
 const READ_TOOLS = new Set(["fs_read", "read_file", "fs_list", "fs_search", "grep", "glob"]);
@@ -289,8 +297,6 @@ export function applyRunEvent(turns, event) {
     if (index < 0) return current;
     next[index].status = TERMINAL_STATUSES[kind];
     if (data.reason !== undefined) next[index].reason = String(data.reason || "");
-    // The finished report can say more than what was streamed, such as a file it claimed and did not write.
-    // It is cut at REPORT_LIMIT, so a longer streamed answer is kept.
     const report = String(data.text || "");
     const streamed = String(next[index].text || "");
     if (report && (!streamed || report.length < REPORT_LIMIT || streamed.length < report.length)) next[index].text = report;
@@ -316,7 +322,8 @@ export function pendingQuestion(turns = []) {
   return null;
 }
 
-function stepLabel(step) {
+function stepLabel(step, simpleLabels = false) {
+  if (simpleLabels) return friendlyStepLabel(step, true);
   const tool = String(step?.tool || "");
   const target = String(step?.target || "");
   if (FILE_TOOLS.has(tool)) return target ? `Changed ${target}` : "Changed a file";
@@ -328,17 +335,26 @@ function stepLabel(step) {
   return "Took an action";
 }
 
-function renderSteps(steps) {
+function renderSteps(steps, { active = false, simpleLabels = false } = {}) {
   const rows = steps.map((step) => {
     const value = asObject(step);
     const tone = value.ok === true ? "is-ok" : "is-bad";
-    return `<li class="${tone}">${escapeHtml(stepLabel(value))}</li>`;
+    return `<li class="${tone}">${escapeHtml(stepLabel(value, simpleLabels))}</li>`;
   });
   if (!rows.length) return "";
-  return `<div class="fa-app-steps"><strong>Steps</strong><ul>${rows.join("")}</ul></div>`;
+  const count = rows.length;
+  const latest = stepLabel(asObject(steps[steps.length - 1]), simpleLabels);
+  const summaryText = active
+    ? `<span class="fa-live-dot" aria-hidden="true"></span><span>Steps · ${escapeHtml(latest)}</span>`
+    : `${icon("check")}<span>Steps (${count} ${count === 1 ? "action" : "actions"})</span>`;
+  return `<details class="fa-app-steps-pill"${active ? " open" : ""}>
+    <summary>${summaryText}</summary>
+    <ul class="fa-app-steps-list">${rows.join("")}</ul>
+  </details>`;
 }
 
-function approvalText(approval) {
+function approvalText(approval, simpleLabels = false) {
+  if (simpleLabels) return friendlyApprovalCopy(approval, true).headline;
   const tool = String(approval?.tool || "");
   const kind = String(approval?.kind || "");
   const target = String(approval?.target || "");
@@ -374,7 +390,7 @@ function renderQuestionCard(value, id, runId) {
   const choices = Array.isArray(asObject(value.arguments).choices) ? value.arguments.choices : [];
   const ids = `data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}"`;
   const buttons = choices.slice(0, 6).map((choice) =>
-    `<button type="button" class="fa-app-secondary" data-action="build-answer" data-answer="${escapeAttr(String(choice))}" ${ids}>${escapeHtml(String(choice))}</button>`
+    `<button type="button" class="fa-app-secondary" data-action="build-answer" data-answer="${escapeAttr(String(choice))}" ${ids}>${escapeHtml(String(choice))}</button>`,
   ).join("");
   const settled = status === "answered" && value.answer ? `You answered: ${String(value.answer)}` : "Not answered";
   const waitNote = pending && value.waiting_note ? `<p class="fa-app-approval-target">${escapeHtml(String(value.waiting_note))}</p>` : "";
@@ -400,18 +416,24 @@ export function approvalWarnings(approval) {
 }
 
 /** Everything that is being approved, not only its first line. */
-function approvalDetail(value) {
+function approvalDetail(value, collapseTech = false) {
   const preview = asObject(value.preview);
   const diff = String(value.diff || preview.diff || "");
   const command = [].concat(value.command || preview.command || []).map(String).join(" ");
   const why = String(value.reason || preview.reason || "");
-  return [
-    ...approvalWarnings(value).map((text) => `<p class="fa-app-approval-warning">${escapeHtml(text)}</p>`),
-    value.waiting_note ? `<p class="fa-app-approval-target">${escapeHtml(String(value.waiting_note))}</p>` : "",
-    why ? `<p class="fa-app-approval-target">${escapeHtml(why)}</p>` : "",
+  const warningsHtml = approvalWarnings(value).map((text) => `<p class="fa-app-approval-warning">${escapeHtml(text)}</p>`).join("");
+  const waitHtml = value.waiting_note ? `<p class="fa-app-approval-target">${escapeHtml(String(value.waiting_note))}</p>` : "";
+  const whyHtml = why ? `<p class="fa-app-approval-target">${escapeHtml(why)}</p>` : "";
+  const techBlocks = [
     command && command !== String(value.target || "") ? `<pre class="fa-app-approval-detail">${escapeHtml(command)}</pre>` : "",
     diff ? `<pre class="fa-app-approval-detail">${escapeHtml(diff)}</pre>` : "",
-  ].join("");
+  ].filter(Boolean).join("");
+  const techWrap = techBlocks
+    ? (collapseTech
+        ? `<details class="fa-app-approval-tech"><summary>View technical details</summary>${techBlocks}</details>`
+        : techBlocks)
+    : "";
+  return `${warningsHtml}${waitHtml}${whyHtml}${techWrap}`;
 }
 
 /** An approval that ran out keeps what was proposed: the owner can still read it, and copy it. */
@@ -423,8 +445,10 @@ function keptProposal(value) {
   return `<details class="fa-app-approval-kept"><summary>What Faraday was about to do (kept, nothing was changed)</summary><pre class="fa-app-approval-detail">${escapeHtml(text)}</pre></details>`;
 }
 
-export function renderApprovalCard(approval, runIdOverride = "") {
+export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
   const value = asObject(approval);
+  const simpleLabels = Boolean(options?.simpleLabels);
+  const collapseTech = Boolean(options?.collapseTech);
   const id = String(value.id || value.approval_id || "");
   const runId = String(value.run_id || value.runId || runIdOverride || "");
   if (String(value.kind || "") === "question") return renderQuestionCard(value, id, runId);
@@ -458,17 +482,18 @@ export function renderApprovalCard(approval, runIdOverride = "") {
     ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button></div>`
     : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}</p>`;
   return `<section class="fa-app-approval${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
-    <p class="fa-app-approval-question">${escapeHtml(approvalText(value))}</p>
-    ${target ? `<p class="fa-app-approval-target">${escapeHtml(target)}</p>` : ""}
-    ${pending ? approvalDetail(value) : ""}
+    <p class="fa-app-approval-question">${escapeHtml(approvalText(value, simpleLabels))}</p>
+    ${target && !simpleLabels ? `<p class="fa-app-approval-target">${escapeHtml(target)}</p>` : ""}
+    ${pending ? approvalDetail(value, collapseTech) : ""}
     ${actions}
     ${status === "expired" ? keptProposal(value) : ""}
   </section>`;
 }
 
-function renderTurn(turn) {
+function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview = false, isLast = false } = {}) {
   const value = asObject(turn);
   const status = String(value.status || "queued");
+  const active = ["queued", "running", "streaming", "awaiting_approval"].includes(status);
   const note = {
     queued: "Faraday is starting…",
     running: "Faraday is working…",
@@ -478,9 +503,9 @@ function renderTurn(turn) {
     cancelled: "Stopped",
   }[status];
   const answer = String(value.text || "")
-    ? `<div class="fa-app-turn-answer">${status === "done" ? renderMarkdown(value.text) : escapeHtml(value.text)}</div>`
-    : note && ["queued", "running", "streaming", "awaiting_approval"].includes(status)
-      ? `<p class="fa-app-turn-note">${escapeHtml(note)}</p>`
+    ? `<div class="fa-app-turn-answer${status === "done" ? "" : " fa-app-turn-answer--streaming"}">${status === "done" ? renderMarkdown(value.text) : escapeHtml(value.text)}</div>`
+    : note && active
+      ? `<p class="fa-app-turn-note"><span class="fa-live-dot" aria-hidden="true"></span> ${escapeHtml(note)}</p>`
       : "";
   const routed = asObject(value.routed);
   const hasRouted = value.routed && typeof value.routed === "object" && !Array.isArray(value.routed);
@@ -510,8 +535,9 @@ function renderTurn(turn) {
   const reason = status !== "failed" && status !== "cancelled" && status !== "done" && reasonText
     ? `<p class="fa-app-turn-error">${escapeHtml(reasonText)}</p>`
     : "";
+  const runId = String(value.runId || value.id || "");
   const approvals = (Array.isArray(value.approvals) ? value.approvals : [])
-    .map((approval) => renderApprovalCard(approval, String(value.runId || value.id || "")))
+    .map((approval) => renderApprovalCard(approval, runId, { simpleLabels, collapseTech: simpleLabels }))
     .join("");
   const notes = (Array.isArray(value.notes) ? value.notes : [])
     .map((text) => `<p class="fa-app-turn-said">You added: ${escapeHtml(String(text))}</p>`).join("");
@@ -519,18 +545,169 @@ function renderTurn(turn) {
     .map((text) => `<p class="fa-app-turn-note">${escapeHtml(String(text))}</p>`).join("");
   const minutes = Number(asObject(value.extend).minutes);
   const extend = status === "failed" && Number.isFinite(minutes) && minutes > 0
-    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-extend" data-run-id="${escapeAttr(value.runId || value.id || "")}">Add ${escapeHtml(String(Math.round(minutes)))} minutes and try again</button></div>`
+    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-extend" data-run-id="${escapeAttr(runId)}">Add ${escapeHtml(String(Math.round(minutes)))} minutes and try again</button></div>`
     : "";
   const changed = Array.isArray(value.files) ? value.files.filter(Boolean) : [];
   const revert = ["done", "failed", "cancelled"].includes(status) && changed.length && !value.reverted
-    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-secondary" data-action="revert-turn" data-run-id="${escapeAttr(value.runId || value.id || "")}">Revert this turn (${escapeHtml(String(changed.length))} file${changed.length === 1 ? "" : "s"})</button></div>`
+    ? `<button type="button" class="fa-app-quiet-btn" data-action="revert-turn" data-run-id="${escapeAttr(runId)}">${icon("undo")} Revert this turn (${escapeHtml(String(changed.length))} file${changed.length === 1 ? "" : "s"})</button>`
     : "";
-  const review = ["done", "failed", "cancelled"].includes(status)
-    ? `<div class="fa-app-approval-actions">${renderReviewButton(String(value.runId || value.id || ""))}</div>` : "";
-  return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}" data-run-id="${escapeAttr(value.runId || value.id || "")}">
+  const review = ["done", "failed", "cancelled"].includes(status) && showTraces
+    ? renderReviewButton(runId)
+    : "";
+  const footer = revert || review || routedLine
+    ? `<div class="fa-app-turn-footer">${revert}${review}${routedLine}</div>`
+    : "";
+  const followUps = isLast && status === "done" && simpleLabels
+    ? `<div class="fa-app-followups">${followUpChipsForTurn(value, hasPreview).map((chip) =>
+        `<button type="button" class="fa-app-followup-chip" data-action="starter-prompt" data-prompt="${escapeAttr(chip)}">${escapeHtml(chip)}</button>`,
+      ).join("")}</div>`
+    : "";
+  const stepsHtml = renderSteps(Array.isArray(value.steps) ? value.steps : [], {
+    active,
+    simpleLabels,
+  });
+
+  return `<article class="fa-app-turn fa-app-turn--${escapeAttr(status)}" data-run-id="${escapeAttr(runId)}">
     <p class="fa-app-turn-prompt">${escapeHtml(value.prompt || "")}</p>
-    ${notes}${notices}${answer}${routedLine}${reason}${statusLine}${renderSteps(Array.isArray(value.steps) ? value.steps : [])}${approvals}${extend}${revert}${review}
+    <div class="fa-app-assistant-row">
+      <img class="fa-app-avatar" src="/faraday/assets/media/faraday-mark-32.png" alt="" aria-hidden="true">
+      <div class="fa-app-assistant-body">
+        ${notes}${notices}${stepsHtml}${answer}${reason}${approvals}${extend}${statusLine}${footer}${followUps}
+      </div>
+    </div>
   </article>`;
+}
+
+export function renderComposerBox({
+  project = {},
+  turns = [],
+  draft = "",
+  busy = false,
+  listening = false,
+  routeChoice = "auto",
+  attachedImages = [],
+  contextItems = [],
+  contextMenuOpen = false,
+  contextEntryMode = "",
+  contextEntryValue = "",
+  contextPickerOpen = false,
+  contextPickerFiles = [],
+  contextPickerQuery = "",
+  contextPickerSelected = 0,
+  contextMention = false,
+  until = "",
+  untilOpen = false,
+  experienceLevel = "know_a_little",
+  showTechnical = false,
+  hasProject = true,
+} = {}) {
+  const flags = uiLevelFlags(experienceLevel, showTechnical);
+  const selectedRoute = project?.private === true
+    ? "private"
+    : ROUTE_CHOICES.has(routeChoice)
+      ? routeChoice
+      : "auto";
+  const routeOptions = ROUTE_OPTIONS.map(([value, label, title]) =>
+    `<option value="${value}" title="${escapeAttr(title)}"${selectedRoute === value ? " selected" : ""}>${label}</option>`,
+  ).join("");
+  const rows = Array.isArray(turns) ? turns : [];
+  const locked = busy && !listening;
+  const question = busy && listening ? pendingQuestion(rows) : null;
+  const placeholder = question
+    ? "Answer in your own words"
+    : listening && busy ? "Add a note while Faraday works" : "Describe what to build or ask a question";
+  const sendLabel = question ? "Answer" : listening && busy ? "Send note" : "Send";
+
+  const attachmentChips = (Array.isArray(attachedImages) ? attachedImages : []).map((item) =>
+    `<span class="fa-app-attachment-chip">
+      <span>${escapeHtml(String(item?.name || item?.path || "Image"))}</span>
+      <button type="button" data-action="remove-attachment" data-path="${escapeAttr(String(item?.path || ""))}" aria-label="Remove attached image">×</button>
+    </span>`,
+  ).join("");
+  const contextChips = (Array.isArray(contextItems) ? contextItems : []).map((item, index) => {
+    const type = String(item?.type || "context");
+    const value = type === "file" || type === "project"
+      ? String(item?.path || "")
+      : type === "link" ? String(item?.url || "") : String(item?.text || "");
+    const label = type === "file" || type === "project"
+      ? String(item?.path || "").split("/").pop() || String(item?.path || "")
+      : value;
+    return `<span class="fa-app-attachment-chip fa-app-context-chip">
+      <span>${escapeHtml(label)}</span>
+      <button type="button" data-action="remove-context-item" data-index="${index}" aria-label="Remove context item">×</button>
+    </span>`;
+  }).join("");
+
+  const contextMenu = contextMenuOpen
+    ? `<div class="fa-app-context-menu" role="menu" aria-label="Add context">
+        <button type="button" data-action="attach-image" role="menuitem">${icon("eye")} Attach image</button>
+        <button type="button" data-action="context-upload" role="menuitem">${icon("paperclip")} Upload a file</button>
+        ${hasProject ? `<button type="button" data-action="context-pick" role="menuitem">${icon("folder")} Pick a project file</button>` : ""}
+        <button type="button" data-action="context-link" role="menuitem">${icon("link")} Paste a link</button>
+        <button type="button" data-action="context-note" role="menuitem">${icon("file-lines")} Write a note</button>
+      </div>`
+    : "";
+  const contextEntry = contextEntryMode === "link" || contextEntryMode === "note"
+    ? `<div class="fa-app-context-entry">
+        ${contextEntryMode === "link"
+          ? `<label for="context-entry-value">Paste a link</label><input id="context-entry-value" type="url" value="${escapeAttr(contextEntryValue)}" placeholder="https://example.com">`
+          : `<label for="context-entry-value">Write a note</label><textarea id="context-entry-value" rows="3" maxlength="4000">${escapeHtml(contextEntryValue)}</textarea>`}
+        <div class="fa-app-approval-actions">
+          <button type="button" class="fa-app-secondary" data-action="context-entry-add">Add</button>
+          <button type="button" class="fa-app-secondary" data-action="context-entry-cancel">Cancel</button>
+        </div>
+      </div>`
+    : "";
+  const contextPicker = contextPickerOpen || contextMention
+    ? `<div class="fa-app-context-picker" role="listbox" aria-label="Project files">
+        ${contextPickerOpen ? `<label class="fw-sr-only" for="context-file-search">Search project files</label><input id="context-file-search" type="search" value="${escapeAttr(contextPickerQuery)}" placeholder="Search project files">` : ""}
+        ${Array.isArray(contextPickerFiles) && contextPickerFiles.length
+          ? contextPickerFiles.map((path, index) =>
+              `<button type="button" role="option" aria-selected="${index === contextPickerSelected}" class="fa-app-context-file${index === contextPickerSelected ? " is-active" : ""}" data-action="context-file-pick" data-path="${escapeAttr(path)}">${escapeHtml(path)}</button>`,
+            ).join("")
+          : '<p class="fa-app-context-empty">No matching project files.</p>'}
+        ${contextPickerOpen ? '<button type="button" data-action="context-entry-cancel">Close</button>' : ""}
+      </div>`
+    : "";
+
+  const routeSelect = flags.showRoutePicker
+    ? `<label class="fw-sr-only" for="build-route">How Faraday should answer</label>
+       <select id="build-route" class="fa-app-pill-select" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>`
+    : "";
+
+  const untilControl = !busy && hasProject && (flags.showUntilLoop || experienceLevel !== "never_coded")
+    ? `<details class="fa-app-advanced fa-app-until"${untilOpen || until ? " open" : ""}>
+        <summary>Keep going until a check passes</summary>
+        <label class="fw-sr-only" for="build-until">Command that must pass</label>
+        <input id="build-until" name="until" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="A command, for example: pytest -q" value="${escapeAttr(until)}">
+      </details>`
+    : "";
+
+  return `<div class="fa-app-composer-wrap">
+    <form class="fa-app-composer" data-action="build-send">
+      <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
+      <textarea id="build-prompt" name="prompt" rows="2" maxlength="16000" placeholder="${placeholder}"${locked ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
+      ${attachmentChips ? `<div class="fa-app-attachment-chips">${attachmentChips}</div>` : ""}
+      ${contextChips ? `<div class="fa-app-attachment-chips">${contextChips}</div>` : ""}
+      ${contextEntry}${contextPicker}
+      ${untilControl}
+      <div class="fa-app-composer-row">
+        <div class="fa-app-composer-left">
+          <button type="button" class="fa-app-plus-btn" data-action="add-context" aria-label="Add context or image" title="Add file, image, link, or note"${busy ? " disabled" : ""}>${icon("plus")}</button>
+          ${contextMenu}
+          <input type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.sh,.sql,.log,.pdf" data-action="context-file" hidden>
+          <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
+          ${routeSelect}
+        </div>
+        <div class="fa-app-composer-right">
+          <a class="fa-icon-btn" href="/faraday/live.html" title="Voice & live camera" aria-label="Open Live Voice">${icon("mic")}</a>
+          ${busy ? '<button type="button" class="fa-app-secondary" data-action="build-stop">Stop</button>' : ""}
+          <button type="submit" class="fa-app-primary fa-app-send-circle" data-action="build-send"${locked ? " disabled" : ""}>${sendLabel}</button>
+        </div>
+      </div>
+    </form>
+    <p class="fa-app-composer-note">Enter sends · Shift+Enter adds a line</p>
+  </div>`;
 }
 
 export function renderBuildPanel({
@@ -554,80 +731,40 @@ export function renderBuildPanel({
   contextMention = false,
   until = "",
   untilOpen = false,
+  experienceLevel = "know_a_little",
+  showTechnical = false,
+  hasPreview = false,
 } = {}) {
   const name = String(project?.name || project?.path || "this project");
-  const selectedRoute = project?.private === true
-    ? "private"
-    : ROUTE_CHOICES.has(routeChoice)
-      ? routeChoice
-      : "auto";
-  const routeOptions = ROUTE_OPTIONS.map(([value, label, title]) =>
-    `<option value="${value}" title="${escapeAttr(title)}"${selectedRoute === value ? " selected" : ""}>${label}</option>`
-  ).join("");
+  const normalizedLevel = normalizeExperience(experienceLevel);
+  const flags = uiLevelFlags(normalizedLevel, showTechnical);
   const rows = Array.isArray(turns) ? turns : [];
-  // A run that has started takes notes and answers; one that is starting takes nothing yet.
-  const locked = busy && !listening;
-  const question = busy && listening ? pendingQuestion(rows) : null;
-  const placeholder = question
-    ? "Answer in your own words"
-    : listening && busy ? "Add a note while Faraday works" : "Tell Faraday what to build";
-  const sendLabel = question ? "Answer" : listening && busy ? "Send note" : "Send";
-  const starterChips = [
-    "Build a clean website for this project",
-    "Explain what is in this folder",
-    "Show what models you made",
-    "Check tests and fix any errors",
-  ].map((prompt) => `<button type="button" class="fa-app-starter-chip" data-action="starter-prompt" data-prompt="${escapeAttr(prompt)}">${escapeHtml(prompt)}</button>`).join("");
-  const conversation = rows.length
-    ? rows.map(renderTurn).join("")
-    : `<div class="fa-app-turn-empty-wrap"><p class="fa-app-turn-empty">Tell Faraday what you would like to build.</p><div class="fa-app-starter-chips">${starterChips}</div></div>`;
-  const attachmentChips = (Array.isArray(attachedImages) ? attachedImages : []).map((item) =>
-    `<span class="fa-app-attachment-chip">
-      <span>${escapeHtml(String(item?.name || item?.path || "Image"))}</span>
-      <button type="button" data-action="remove-attachment" data-path="${escapeAttr(String(item?.path || ""))}" aria-label="Remove attached image">×</button>
-    </span>`
+  const starterItems = starterPromptsForLevel(normalizedLevel, name);
+  const starterCards = starterItems.map((item) =>
+    `<button type="button" class="fa-starter-card" data-action="starter-prompt" data-prompt="${escapeAttr(item.prompt)}">
+      <strong>${icon(item.icon || "sparkles")} ${escapeHtml(item.label)}</strong>
+      <span>${escapeHtml(item.prompt)}</span>
+    </button>`,
   ).join("");
-  const contextChips = (Array.isArray(contextItems) ? contextItems : []).map((item, index) => {
-    const type = String(item?.type || "context");
-    const value = type === "file" || type === "project"
-      ? String(item?.path || "")
-      : type === "link" ? String(item?.url || "") : String(item?.text || "");
-    const label = type === "file" || type === "project"
-      ? String(item?.path || "").split("/").pop() || String(item?.path || "")
-      : value;
-    return `<span class="fa-app-attachment-chip fa-app-context-chip">
-      <span>${escapeHtml(label)}</span>
-      <button type="button" data-action="remove-context-item" data-index="${index}" aria-label="Remove context item">×</button>
-    </span>`;
-  }).join("");
-  const contextMenu = contextMenuOpen
-    ? `<div class="fa-app-context-menu" role="menu" aria-label="Add context">
-        <button type="button" data-action="context-upload" role="menuitem">Upload a file</button>
-        <button type="button" data-action="context-pick" role="menuitem">Pick a project file</button>
-        <button type="button" data-action="context-link" role="menuitem">Paste a link</button>
-        <button type="button" data-action="context-note" role="menuitem">Write a note</button>
-      </div>`
-    : "";
-  const contextEntry = contextEntryMode === "link" || contextEntryMode === "note"
-    ? `<div class="fa-app-context-entry">
-        ${contextEntryMode === "link"
-          ? `<label for="context-entry-value">Paste a link</label><input id="context-entry-value" type="url" value="${escapeAttr(contextEntryValue)}" placeholder="https://example.com">`
-          : `<label for="context-entry-value">Write a note</label><textarea id="context-entry-value" rows="3" maxlength="4000">${escapeHtml(contextEntryValue)}</textarea>`}
-        <button type="button" class="fa-app-secondary" data-action="context-entry-add">Add</button>
-        <button type="button" class="fa-app-secondary" data-action="context-entry-cancel">Cancel</button>
-      </div>`
-    : "";
-  const contextPicker = contextPickerOpen || contextMention
-    ? `<div class="fa-app-context-picker" role="listbox" aria-label="Project files">
-        ${contextPickerOpen ? `<label class="fw-sr-only" for="context-file-search">Search project files</label><input id="context-file-search" type="search" value="${escapeAttr(contextPickerQuery)}" placeholder="Search project files">` : ""}
-        ${Array.isArray(contextPickerFiles) && contextPickerFiles.length
-          ? contextPickerFiles.map((path, index) =>
-              `<button type="button" role="option" aria-selected="${index === contextPickerSelected}" class="fa-app-context-file${index === contextPickerSelected ? " is-active" : ""}" data-action="context-file-pick" data-path="${escapeAttr(path)}">${escapeHtml(path)}</button>`
-            ).join("")
-          : '<p class="fa-app-context-empty">No matching project files.</p>'}
-        ${contextPickerOpen ? '<button type="button" data-action="context-entry-cancel">Close</button>' : ""}
-      </div>`
-    : "";
+
+  const conversation = rows.length
+    ? rows.map((turn, idx) =>
+        renderTurn(turn, {
+          simpleLabels: normalizedLevel === "never_coded" && !showTechnical,
+          showTraces: flags.showTraces || normalizedLevel !== "never_coded",
+          hasPreview,
+          isLast: idx === rows.length - 1,
+        }),
+      ).join("")
+    : `<div class="fa-hero-wrap">
+        <div class="fa-hero-head">
+          <img class="fa-hero-emblem" src="/faraday/assets/media/faraday-mark-180.png" alt="">
+          <h1 class="fa-app-chat-title">What should we build in ${escapeHtml(name)}?</h1>
+          <p>Describe what you want in plain words — Faraday handles the files and shows a live preview.</p>
+        </div>
+        <div class="fa-starter-grid">${starterCards}</div>
+      </div>`;
+
   const seen = new Set();
   for (const item of rows) {
     for (const value of Array.isArray(asObject(item).approvals) ? asObject(item).approvals : []) {
@@ -636,40 +773,41 @@ export function renderBuildPanel({
   }
   const extra = (Array.isArray(approvals) ? approvals : [])
     .filter((value) => !seen.has(String(asObject(value).id || asObject(value).approval_id || "")))
-    .map(renderApprovalCard)
+    .map((approval) =>
+      renderApprovalCard(approval, "", {
+        simpleLabels: normalizedLevel === "never_coded" && !showTechnical,
+        collapseTech: flags.simpleLabels,
+      }),
+    )
     .join("");
   const errorHtml = error ? `<p class="fa-app-build-error" role="alert">${escapeHtml(error)}</p>` : "";
+
   return `<div class="fa-app-chat">
-    <h1 class="fa-app-chat-title">What should we build in ${escapeHtml(name)}?</h1>
     <div class="fa-app-conversation" aria-live="polite">${conversation}${extra}</div>
     ${errorHtml}
-    <form class="fa-app-composer" data-action="build-send">
-      <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
-      <textarea id="build-prompt" name="prompt" rows="3" maxlength="16000" placeholder="${placeholder}"${locked ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
-      ${attachmentChips ? `<div class="fa-app-attachment-chips">${attachmentChips}</div>` : ""}
-      ${contextChips ? `<div class="fa-app-attachment-chips">${contextChips}</div>` : ""}
-      <div class="fa-app-context">
-        <button type="button" class="fa-app-secondary fa-app-context-button" data-action="add-context"${busy ? " disabled" : ""}>Add context</button>
-        ${contextMenu}
-        <input type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.sh,.sql,.log,.pdf" data-action="context-file" hidden>
-        ${contextEntry}
-        ${contextPicker}
-      </div>
-      ${busy ? "" : `<details class="fa-app-advanced fa-app-until"${untilOpen || until ? " open" : ""}>
-        <summary>Keep going until a check passes</summary>
-        <label class="fw-sr-only" for="build-until">Command that must pass</label>
-        <input id="build-until" name="until" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="A command, for example: pytest -q" value="${escapeAttr(until)}">
-      </details>`}
-      <div class="fa-app-composer-row">
-        <label class="fw-sr-only" for="build-route">How Faraday should answer</label>
-        <select id="build-route" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>
-        <button type="button" class="fa-app-secondary fa-app-attach-button" data-action="attach-image"${busy ? " disabled" : ""}>Attach image</button>
-        <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
-        <button type="submit" class="fa-app-primary" data-action="build-send"${locked ? " disabled" : ""}>${sendLabel}</button>
-        ${busy ? '<button type="button" class="fa-app-secondary" data-action="build-stop">Stop</button>' : ""}
-      </div>
-      <p class="fa-app-composer-note">Enter sends · Shift+Enter adds a line.</p>
-    </form>
+    ${renderComposerBox({
+      project,
+      turns,
+      draft,
+      busy,
+      listening,
+      routeChoice,
+      attachedImages,
+      contextItems,
+      contextMenuOpen,
+      contextEntryMode,
+      contextEntryValue,
+      contextPickerOpen,
+      contextPickerFiles,
+      contextPickerQuery,
+      contextPickerSelected,
+      contextMention,
+      until,
+      untilOpen,
+      experienceLevel: normalizedLevel,
+      showTechnical,
+      hasProject: true,
+    })}
   </div>`;
 }
 
@@ -680,15 +818,14 @@ export function friendlyRunError(error) {
   if (lowered.includes("already owns this workspace")) {
     return "Faraday is still working on this project. Wait for it to finish, or press Stop.";
   }
-
   if (lowered.includes("gpu") && (lowered.includes("allowance") || lowered.includes("budget"))) {
-    return "Today's computer time is used up. You can add more time from the Dashboard.";
+    return "Today's computer time is used up. You can add more time from Usage in Settings.";
   }
   if (lowered.includes("no model is configured")) {
-    return "Faraday has no AI model to use yet. Start Ollama and install a model, or connect a hosted one, then try again.";
+    return "Faraday has no AI model to use yet. Start Ollama or connect a free assistant in Connections, then try again.";
   }
   if (lowered.includes("outside the configured roots")) {
-    return "Faraday is not allowed to open this folder. Add it under Projects first.";
+    return "Faraday is not allowed to open this folder. Add it under Projects (Add project) first.";
   }
   if (lowered.includes("bubblewrap")) return text;
   if (lowered.includes("too hot") || lowered.includes("thermal")) {
@@ -833,8 +970,6 @@ export function mergeRunApprovals(turns, approvals, runId = "") {
   return rows;
 }
 
-// Re-attaching to a project's newest run must add to the conversation the person already has, not
-// replace it (returning from the Dashboard tab wiped multi-turn history, found by review 2026-11-28).
 export function mergeReattachedTurn(turns, turn) {
   const existing = Array.isArray(turns) ? turns : [];
   if (!existing.length) return [turn];

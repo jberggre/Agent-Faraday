@@ -26,6 +26,7 @@ test("composer renders image attach controls and attachment chips", () => {
   const html = renderBuildPanel({
     project: { name: "Project", path: "/work/project" },
     attachedImages: [{ name: "shot.png", path: ".faraday_attachments/shot.png" }],
+    contextMenuOpen: true,
   });
   assert.match(html, /type="file" accept="image\/png,image\/jpeg,image\/webp" data-action="attach-file"/);
   assert.match(html, /data-action="attach-image"/);

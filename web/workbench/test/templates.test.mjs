@@ -12,6 +12,6 @@ test("the template chips offer an empty start plus three starters and mark the c
 });
 
 test("the start screen asks for the name first and offers the starting points below it", () => {
-  const html = renderShell({ route: { tab: "build", project: "" }, newTemplate: "python" });
+  const html = renderShell({ route: { tab: "build", project: "" }, activeModal: "import", newTemplate: "python" });
   assert.ok(html.indexOf("new-project-name") > -1 && html.indexOf("new-project-name") < html.indexOf("fa-app-templates"));
 });

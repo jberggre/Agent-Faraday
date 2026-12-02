@@ -1022,4 +1022,12 @@ export class LiveApp {
   }
 }
 
-if (typeof document !== "undefined" && document.querySelector("#live-face")) new LiveApp();
+if (typeof document !== "undefined") {
+  try {
+    const ui = JSON.parse(globalThis.localStorage?.getItem("faraday.app.ui.v1") || "{}");
+    if (ui?.theme) document.documentElement.dataset.theme = String(ui.theme);
+  } catch {
+    // Default nebula-dark theme stays active when storage is unavailable.
+  }
+  if (document.querySelector("#live-face")) new LiveApp();
+}

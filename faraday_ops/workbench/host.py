@@ -68,6 +68,7 @@ STATIC_TYPES = {
     ".webp": "image/webp",
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
 }
 
 _OWNER_ONLY_HTML = """<!doctype html>

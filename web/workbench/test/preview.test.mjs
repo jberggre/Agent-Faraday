@@ -12,7 +12,7 @@ test("the preview frame is sandboxed to scripts only and never gets the App's or
 });
 
 test("the preview says what is missing instead of showing an empty frame", () => {
-  assert.match(renderPreview(null, false), /Open a project/);
+  assert.match(renderPreview(null, false), /Start building a website or app/);
   assert.match(renderPreview(null, true), /Loading/);
   assert.match(renderPreview({ found: false }, true), /No web page yet/);
   assert.match(renderPreview({ error: "The preview is unavailable: x" }, true), /unavailable/);
@@ -22,8 +22,8 @@ test("the preview says what is missing instead of showing an empty frame", () =>
 
 test("the side panel switches between Changes and Preview", () => {
   const route = { tab: "build", project: "/work/p" };
-  const changes = renderShell({ route, sideTab: "changes" });
-  const preview = renderShell({ route, sideTab: "preview", preview: { found: false } });
+  const changes = renderShell({ route, sideTab: "changes", drawerOpen: true });
+  const preview = renderShell({ route, sideTab: "preview", drawerOpen: true, preview: { found: false } });
   assert.match(changes, /data-side="preview"/);
   assert.doesNotMatch(changes, /<iframe class="fa-app-preview"/);
   assert.match(preview, /No web page yet/);

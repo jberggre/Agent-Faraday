@@ -53,12 +53,23 @@ ASK_UNCHANGED = (
 )
 
 
+# Measured 2026-12-02: "**Changes made in `app.css`:** 1. Changed `font-weight: 700` → 600" from a run with no tool call.
+_REPORTED = re.compile(
+    r"(?im)^\W{0,8}(?:changes? made|files? (?:changed|edited|updated)|(?:\d+\.|[-*])\s*(?:\*\*[^*\n]{0,40}\*\*:?\s*)?"
+    r"(?:changed|replaced|updated|added|removed|renamed|fixed|created|wrote|edited|modified)\b)"
+)
+
+
 def claimed_changes(text: str) -> list[str]:
-    """File names an answer says this run changed, in the first person and the past."""
+    """File names an answer says this run changed: in the first person and the past, or as a list of changes made."""
+    text = str(text or "")
     found: list[str] = []
-    for said in _CHANGED.finditer(str(text or "")):
-        for name in _NAME.findall(said.group(0)):
-            if name not in found and not name.startswith(("/", "~")):
+    spans = [said.group(0) for said in _CHANGED.finditer(text)]
+    if _REPORTED.search(text):
+        spans.append(text)  # a report of changes: any file it names is claimed
+    for span in spans:
+        for name in _NAME.findall(span):
+            if name not in found and not name.startswith(("/", "~")) and not re.fullmatch(r"[\d.]+", name):
                 found.append(name)
     return found
 

@@ -1,0 +1,348 @@
+/** Connections Hub view: AI assistants, memory sharing, tools, and optional developer/MCP panels. */
+
+import { escapeAttr, escapeHtml } from "../ui.js";
+import { renderMarket } from "./market.js";
+
+/**
+ * Catalog of AI coding assistants and local/free model providers surfaced in Connections.
+ * @type {ReadonlyArray<Readonly<{
+ *   id: string,
+ *   name: string,
+ *   summary: string,
+ *   addonId?: string,
+ *   freeTier: boolean,
+ *   backendGap?: boolean,
+ *   gapBadge?: string,
+ *   setupPrompt?: string,
+ * }>>}
+ */
+export const AI_ASSISTANTS = Object.freeze([
+  Object.freeze({
+    id: "claude",
+    name: "Claude Code",
+    summary: "CLI & plugin sync",
+    addonId: "connector:claude",
+    freeTier: false,
+  }),
+  Object.freeze({
+    id: "gemini",
+    name: "Gemini CLI",
+    summary: "Free tier with Google AI Studio",
+    addonId: "connector:gemini",
+    freeTier: true,
+    setupPrompt: "Help me set up the free Gemini CLI provider with Google AI Studio.",
+  }),
+  Object.freeze({
+    id: "antigravity",
+    name: "Antigravity",
+    summary: "Multi-model Google AI Pro pool",
+    addonId: "connector:antigravity",
+    freeTier: true,
+    setupPrompt: "Help me check and set up Antigravity so I can use free multi-model capacity.",
+  }),
+  Object.freeze({
+    id: "opencode",
+    name: "OpenCode Free",
+    summary: "Zero-cost cloud models (Zen / MiMo)",
+    addonId: "connector:opencode",
+    freeTier: true,
+    setupPrompt: "Help me set up OpenCode Free with zero-cost cloud models.",
+  }),
+  Object.freeze({
+    id: "copilot",
+    name: "GitHub Copilot",
+    summary: "GitHub coding assistant",
+    addonId: "connector:copilot",
+    freeTier: false,
+  }),
+  Object.freeze({
+    id: "qwen",
+    name: "Qwen Code",
+    summary: "OpenRouter free tier",
+    addonId: "connector:qwen",
+    freeTier: true,
+    setupPrompt: "Help me set up Qwen Code using the OpenRouter free tier.",
+  }),
+  Object.freeze({
+    id: "hermes",
+    name: "Hermes Agent",
+    summary: "Local fallback skill agent",
+    addonId: "connector:hermes",
+    freeTier: true,
+    setupPrompt: "Help me check and configure Hermes Agent as a local fallback skill agent.",
+  }),
+  Object.freeze({
+    id: "ollama",
+    name: "Ollama Local",
+    summary: "Private models on your GPU",
+    addonId: "local",
+    freeTier: true,
+    setupPrompt: "Help me set up Ollama Local so I can run private models on my GPU.",
+  }),
+  Object.freeze({
+    id: "codex",
+    name: "OpenAI Codex",
+    summary: "Shared AGENTS.md memory export ready; CLI runner coming soon",
+    freeTier: false,
+    backendGap: true,
+    gapBadge: "Memory export only",
+  }),
+  Object.freeze({
+    id: "grok",
+    name: "Grok",
+    summary: "Connector planned — not yet wired on backend",
+    freeTier: false,
+    backendGap: true,
+    gapBadge: "Planned",
+  }),
+]);
+
+/**
+ * Tab definitions for the Connections Hub navigation bar.
+ * @type {ReadonlyArray<readonly [string, string]>}
+ */
+export const CONNECTIONS_TABS = Object.freeze([
+  ["assistants", "AI Assistants"],
+  ["tools", "Apps & Tools"],
+  ["developer", "Developer & MCP"],
+]);
+
+const STATUS_TONES = Object.freeze({
+  Connected: "ok",
+  "Free ready": "free",
+  "Needs sign-in": "warn",
+  "Coming soon": "muted",
+  "Not set up": "muted",
+});
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function escapeRegex(text) {
+  return String(text || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesAssistantText(text, assistant) {
+  const value = String(text || "");
+  if (!value) return false;
+  return new RegExp(`\\b${escapeRegex(assistant.id)}\\b`, "i").test(value);
+}
+
+function findMatchingAddon(addonsItems, assistant) {
+  if (!assistant.addonId) return null;
+  const targetAddonId = assistant.addonId.toLowerCase();
+  const targetId = assistant.id.toLowerCase();
+  return asArray(addonsItems).find((item) => {
+    const id = String(item?.id || "").toLowerCase();
+    return Boolean(id) && (id === targetAddonId || id === targetId);
+  }) || null;
+}
+
+function findMatchingEntry(entries, assistant, labelKey = "label") {
+  const targetAddonId = String(assistant.addonId || "").toLowerCase();
+  const targetId = assistant.id.toLowerCase();
+  return asArray(entries).find((entry) => {
+    const entryId = String(entry?.id || "").toLowerCase();
+    const addonId = String(entry?.addon_id || entry?.addonId || "").toLowerCase();
+    if (entryId && (entryId === targetId || (targetAddonId && entryId === targetAddonId))) return true;
+    if (addonId && targetAddonId && addonId === targetAddonId) return true;
+    return matchesAssistantText(entry?.[labelKey], assistant);
+  }) || null;
+}
+
+function deriveAssistantState(assistant, addonsItems, needs, steps) {
+  if (assistant.backendGap) {
+    return {
+      status: "Coming soon",
+      tone: STATUS_TONES["Coming soon"],
+      detail: "",
+    };
+  }
+
+  const addon = findMatchingAddon(addonsItems, assistant);
+  const need = findMatchingEntry(needs, assistant, "label");
+  const step = findMatchingEntry(steps, assistant, "label");
+  const addonState = String(addon?.state || "").toLowerCase();
+
+  if (addonState === "on" || addonState === "built_in" || addon?.connected === true || step?.done === true) {
+    return {
+      status: "Connected",
+      tone: STATUS_TONES.Connected,
+      detail: String(addon?.summary || step?.label || ""),
+    };
+  }
+
+  if (addonState === "needs_you" || need) {
+    return {
+      status: "Needs sign-in",
+      tone: STATUS_TONES["Needs sign-in"],
+      detail: String(need?.how || need?.label || addon?.summary || ""),
+    };
+  }
+
+  if (assistant.freeTier) {
+    return {
+      status: "Free ready",
+      tone: STATUS_TONES["Free ready"],
+      detail: String((!step?.done && step?.hint) || addon?.summary || ""),
+    };
+  }
+
+  return {
+    status: "Not set up",
+    tone: STATUS_TONES["Not set up"],
+    detail: String((!step?.done && step?.hint) || addon?.summary || ""),
+  };
+}
+
+function renderMemoryCard(memorySyncNotice) {
+  const noticeText = typeof memorySyncNotice === "string"
+    ? memorySyncNotice.trim()
+    : String(memorySyncNotice?.message || memorySyncNotice?.text || "").trim();
+  const noticeHtml = noticeText
+    ? `<p class="fa-connections-sync-status" role="status">${escapeHtml(noticeText)}</p>`
+    : "";
+
+  return `<article class="fa-connections-memory-card">
+    <div class="fa-connections-memory-copy">
+      <h2>Memory &amp; style sharing</h2>
+      <p>Faraday shares your <code>USER.md</code> and <code>MEMORY.md</code> preferences safely with connected assistants (such as Claude and Codex) without overwriting their own notes.</p>
+      ${noticeHtml}
+    </div>
+    <div class="fa-connections-memory-actions">
+      <button type="button" class="fa-connections-btn fa-connections-btn--primary" data-action="sync-memory-export">Sync memory &amp; style now</button>
+    </div>
+  </article>`;
+}
+
+function renderAssistantActions(assistant, status) {
+  if (assistant.backendGap) {
+    const badge = assistant.gapBadge || "Planned";
+    return `<span class="fa-connections-gap-badge">${escapeHtml(badge)}</span>`;
+  }
+
+  const addonAttr = assistant.addonId ? ` data-addon-id="${escapeAttr(assistant.addonId)}"` : "";
+  const isConnected = status === "Connected";
+  const primaryLabel = isConnected ? "Manage" : "Connect";
+  const primaryClass = isConnected ? "fa-connections-btn" : "fa-connections-btn fa-connections-btn--primary";
+  const primaryButton = `<button type="button" class="${primaryClass}" data-action="open-addon-tab"${addonAttr}>${primaryLabel}</button>`;
+
+  if (!isConnected && assistant.freeTier && assistant.setupPrompt) {
+    return `${primaryButton}<button type="button" class="fa-connections-btn fa-connections-btn--quiet" data-action="starter-prompt" data-prompt="${escapeAttr(assistant.setupPrompt)}">Ask Faraday</button>`;
+  }
+
+  return primaryButton;
+}
+
+function renderAssistantCard(assistant, addonsItems, needs, steps) {
+  const { status, tone, detail } = deriveAssistantState(assistant, addonsItems, needs, steps);
+  const freeBadge = assistant.freeTier
+    ? '<span class="fa-connections-tier-badge">Free tier</span>'
+    : "";
+  const detailHtml = detail && detail !== assistant.summary
+    ? `<p class="fa-connections-card-detail">${escapeHtml(detail)}</p>`
+    : "";
+
+  return `<article class="fa-connections-card" data-assistant-id="${escapeAttr(assistant.id)}">
+    <div class="fa-connections-card-head">
+      <div class="fa-connections-card-title">
+        <h3>${escapeHtml(assistant.name)}</h3>
+        ${freeBadge}
+      </div>
+      <span class="fa-connections-status fa-connections-status--${escapeAttr(tone)}">${escapeHtml(status)}</span>
+    </div>
+    <p class="fa-connections-card-summary">${escapeHtml(assistant.summary)}</p>
+    ${detailHtml}
+    <div class="fa-connections-card-actions">
+      ${renderAssistantActions(assistant, status)}
+    </div>
+  </article>`;
+}
+
+function renderAssistantsPanel(state) {
+  const addonsItems = asArray(state.addonsItems);
+  const needs = asArray(state.setup?.needs);
+  const steps = asArray(state.setup?.steps);
+  const cards = AI_ASSISTANTS
+    .map((assistant) => renderAssistantCard(assistant, addonsItems, needs, steps))
+    .join("");
+
+  return `<div class="fa-connections-assistants">
+    ${renderMemoryCard(state.memorySyncNotice)}
+    <div class="fa-connections-grid">${cards}</div>
+  </div>`;
+}
+
+function renderToolsPanel() {
+  return `<div class="fa-connections-tools">
+    <div class="fa-connections-tools-intro">
+      <h2>Apps &amp; Tools</h2>
+      <p>Connect your email, calendar, files, and external services. Faraday asks before taking action.</p>
+    </div>
+    <div id="fa-app-addons"></div>
+  </div>`;
+}
+
+function renderDeveloperPanel(marketState) {
+  return `<div class="fa-connections-developer">
+    <div id="fa-app-directories"></div>
+    ${renderMarket(marketState || {})}
+    <div id="fa-app-services-mount"></div>
+  </div>`;
+}
+
+function renderTabBar(activeTab, showDevTools, isBeginner) {
+  const visibleTabs = CONNECTIONS_TABS.filter(([id]) => id !== "developer" || showDevTools);
+  const tabButtons = visibleTabs.map(([id, label]) => {
+    const selected = id === activeTab;
+    return `<button type="button" role="tab" class="fa-connections-tab${selected ? " is-active" : ""}" data-action="connections-tab" data-connections-tab="${escapeAttr(id)}" aria-selected="${selected ? "true" : "false"}">${escapeHtml(label)}</button>`;
+  }).join("");
+
+  const devToggle = isBeginner
+    ? `<button type="button" class="fa-connections-dev-toggle" data-action="toggle-dev-tools" aria-pressed="${showDevTools ? "true" : "false"}">${showDevTools ? "Hide developer tools" : "Show developer tools"}</button>`
+    : "";
+
+  return `<div class="fa-connections-bar">
+    <div class="fa-connections-tabs" role="tablist" aria-label="Connection categories">${tabButtons}</div>
+    ${devToggle}
+  </div>`;
+}
+
+/**
+ * Render the unified Connections Hub surface.
+ * @param {object} [state]
+ * @returns {string}
+ */
+export function renderConnectionsHub(state = {}) {
+  const s = state && typeof state === "object" ? state : {};
+  const showDevTools = Boolean(s.showDevTools);
+  const experienceLevel = String(s.experienceLevel ?? s.setup?.experience_level ?? "know_a_little");
+  const isBeginner = experienceLevel !== "developer";
+  const requestedTab = String(s.activeTab || "assistants");
+  const visibleIds = CONNECTIONS_TABS
+    .filter(([id]) => id !== "developer" || showDevTools)
+    .map(([id]) => id);
+  const activeTab = visibleIds.includes(requestedTab) ? requestedTab : "assistants";
+
+  let panel = "";
+  if (activeTab === "tools") {
+    panel = renderToolsPanel();
+  } else if (activeTab === "developer") {
+    panel = renderDeveloperPanel(s.marketState);
+  } else {
+    panel = renderAssistantsPanel(s);
+  }
+
+  return `<section class="fa-connections-hub" aria-label="Connections">
+    <header class="fa-connections-header">
+      <div class="fa-connections-heading">
+        <h1>Connections</h1>
+        <p class="fa-connections-subtitle">Connect your AI assistants, free models, and personal tools in one place.</p>
+      </div>
+      <button type="button" class="fa-connections-back" data-action="close-connections">Back to Build</button>
+    </header>
+    ${renderTabBar(activeTab, showDevTools, isBeginner)}
+    <div class="fa-connections-body">${panel}</div>
+  </section>`;
+}

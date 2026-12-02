@@ -572,3 +572,42 @@ def test_authorized_page_request_with_html_accept_is_unchanged(served, app_root)
         assert status == 200, path
         assert headers["content-type"].startswith("text/html"), path
         assert marker in body, path
+
+
+def test_woff2_fonts_served_with_font_mime_only_to_owner(served, app_root) -> None:
+    fonts_dir = app_root / "media" / "fonts"
+    fonts_dir.mkdir(parents=True, exist_ok=True)
+    font_bytes = b"wOF2-test-font-payload"
+    (fonts_dir / "inter-latin.woff2").write_bytes(font_bytes)
+    instance, _ = served
+
+    denied_status, _, _ = _request(instance.port, "GET", "/faraday/assets/media/fonts/inter-latin.woff2")
+    assert denied_status == 403
+
+    status, headers, body = _request(
+        instance.port,
+        "GET",
+        "/faraday/assets/media/fonts/inter-latin.woff2",
+        cookie=instance.session,
+    )
+    assert status == 200
+    assert headers["content-type"] == "font/woff2"
+    assert body == font_bytes
+
+
+def test_app_html_and_tokens_load_only_local_bundled_assets() -> None:
+    workbench = Path(__file__).resolve().parents[1] / "web" / "workbench"
+    app_html = (workbench / "app.html").read_text(encoding="utf-8")
+    app_tokens = (workbench / "app-tokens.css").read_text(encoding="utf-8")
+    assert "http://" not in app_html.lower() and "https://" not in app_html.lower()
+    assert "http://" not in app_tokens.lower() and "https://" not in app_tokens.lower()
+    for font_file in (
+        "inter-latin.woff2",
+        "inter-latin-500.woff2",
+        "inter-latin-600.woff2",
+        "inter-latin-700.woff2",
+        "jetbrains-mono-latin.woff2",
+    ):
+        assert (workbench / "media" / "fonts" / font_file).is_file(), font_file
+        assert font_file in app_tokens
+
