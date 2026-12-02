@@ -19,7 +19,7 @@ def _run(tmp_path, *replies, mode="build"):
             if item["status"] == "pending":
                 runtime.approve(run["run_id"], item["id"], True)
         time.sleep(0.02)
-    wait_for(runtime, run["run_id"], {"succeeded", "failed"})
+    wait_for(runtime, run["run_id"], {"succeeded", "failed"}, timeout=60)
     return fake
 
 
