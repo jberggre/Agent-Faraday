@@ -50,3 +50,7 @@ desktop.ini
 # The owner's goals: personal, read by the daemon, never published.
 /FARADAY-GOALS.md
 /FARADAY-GOALS.original-*.md
+
+# Local run logs and one-off briefings, not project files
+/logs/
+/request.md
