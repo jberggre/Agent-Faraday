@@ -479,6 +479,7 @@ def test_shipped_chain_is_complete_and_safe():
 
     assert report["chain"] == [
         "opencode-zen",
+        "opencode-mimo",
         "copilot",
         "gemini",
         "qwen",

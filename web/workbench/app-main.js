@@ -1356,6 +1356,9 @@ root?.addEventListener("submit", async (event) => {
       const path = el.dataset.dashSetting;
       const kind = el.dataset.dashKind;
       if (!path) continue;
+      // Only what the owner changed is sent: a field that could not be read must never be saved as blank.
+      const now = kind === "boolean" ? String(Boolean(el.checked)) : String(el.value ?? "");
+      if (now === String(el.dataset.dashWas ?? "")) continue;
       if (kind === "boolean") {
         patch[path] = Boolean(el.checked);
       } else if (kind === "integer") {
@@ -1368,11 +1371,17 @@ root?.addEventListener("submit", async (event) => {
         patch[path] = String(el.value ?? "");
       }
     }
+    if (!Object.keys(patch).length) {
+      state.dashboardData.settingsNotice = "Nothing was changed.";
+      render();
+      return;
+    }
     state.dashboardData.settingsBusy = true;
     state.dashboardData.settingsError = "";
     state.dashboardData.settingsNotice = "";
     render();
     try {
+      state.dashboardData.settingsConfirm = "";
       state.dashboardData.settingsPreview = await api.post("/workbench/settings/preview", { patch }, { timeoutMs: 30000 });
     } catch (error) {
       state.dashboardData.settingsError = requestError(error);
@@ -1619,19 +1628,26 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "starter-prompt") {
     const prompt = String(target.dataset.prompt || "");
     if (!prompt) return;
-    state.draft = prompt;
-    if (state.route.tab !== "build" || !state.route.project) {
-      const project = state.route.project || state.lastProject || state.projects[0]?.path || "";
+    const project = String(state.route.project || state.lastProject || state.projects[0]?.path || "");
+    if (!project) {
+      focusNewProject();
+      return;
+    }
+    setDraft(prompt, project);
+    if (state.route.tab !== "build" || state.route.project !== project) {
+      closeBuildRunForProject(project);
       state.route = { tab: "build", project };
+      state.lastProject = project;
       navigate(state.route);
     }
     render();
-    root.querySelector("#app-prompt")?.focus();
+    root.querySelector("#build-prompt")?.focus();
     return;
   }
   if (target.dataset.action === "dash-cancel-settings") {
     if (state.dashboardData) {
       state.dashboardData.settingsPreview = null;
+      state.dashboardData.settingsConfirm = "";
       state.dashboardData.settingsError = "";
       render();
     }
@@ -1643,7 +1659,15 @@ root?.addEventListener("click", (event) => {
     state.dashboardData.settingsBusy = true;
     state.dashboardData.settingsError = "";
     render();
-    api.post("/workbench/settings/apply", { preview_id: pid, confirm: "APPLY SETTINGS" }, { timeoutMs: 30000 })
+    // Kept as it is typed: the page is redrawn often, and a redraw must not empty the box.
+    const confirm = String(state.dashboardData.settingsConfirm || root.querySelector("#dash-settings-confirm")?.value || "").trim();
+    if (!confirm) {
+      state.dashboardData.settingsBusy = false;
+      state.dashboardData.settingsError = "Type the words shown to apply these changes.";
+      render();
+      return;
+    }
+    api.post("/workbench/settings/apply", { preview_id: pid, confirm }, { timeoutMs: 30000 })
       .then(() => loadDashboard())
       .then(() => {
         if (state.dashboardData) {
@@ -1703,6 +1727,10 @@ root?.addEventListener("click", (event) => {
 
 root?.addEventListener("input", (event) => {
   const target = event.target;
+  if (target?.id === "dash-settings-confirm" && state.dashboardData) {
+    state.dashboardData.settingsConfirm = String(target.value || "");
+    return;
+  }
   if (target?.id === "fa-market-search") {
     state.marketQuery = target.value;
     state.marketLimit = 50;

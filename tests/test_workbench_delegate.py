@@ -458,5 +458,5 @@ def test_everything_sent_along_fits_in_what_the_owner_is_shown() -> None:
     from faraday_ops.workbench import runtime
 
     shown = 12_000
-    assert f"preview.diff[:{shown:_}]" in inspect.getsource(runtime.AgentRuntime._request_approval)
+    assert f"preview.diff[:{shown:_}]" in inspect.getsource(runtime.AgentRuntime._request_approval_now)
     assert 4000 + delegate.MAX_SKILL_TEXT + 500 < shown

@@ -2040,7 +2040,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "made_things": ToolSpec(
             "made_things",
-            "List what Faraday made, newest first: designs, models, exports, listings and the review folder. Names, dates, source and absolute paths only; never file contents.",
+            "Use this when the owner asks about the models, prints, designs or previews Faraday made, where they are, or to show them or move them to review. Lists what Faraday made, newest first: designs, models, exports, listings and the review folder. Names, dates, source and absolute paths only, never file contents. If it finds nothing, say that and what it did find.",
             _schema(
                 {
                     "words": {"type": "string", "description": "Optional words to narrow the list."},
@@ -2052,7 +2052,7 @@ def _specs() -> dict[str, ToolSpec]:
         ),
         "put_for_review": ToolSpec(
             "put_for_review",
-            "Copies named made things from made_things into the owner's review folder (copies files, does not move originals).",
+            "For 'move my models to review' or 'put them on my desktop': copies named made things from made_things into the owner's review folder, one folder each (copies files, does not move originals; never overwrites). The owner approves the exact files each time. Say it copied, not moved.",
             _schema(
                 {
                     "things": {"type": "array", "items": {"type": "string"}, "description": "Exact names from made_things to copy."},

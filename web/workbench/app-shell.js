@@ -217,7 +217,8 @@ function renderSettingControl(field, value) {
   const kind = String(field?.type || field?.kind || "string");
   const label = escapeHtml(field?.label || path);
   const desc = field?.description ? `<small>${escapeHtml(field.description)}</small>` : "";
-  const attrs = `data-dash-setting="${escapeAttr(path)}" data-dash-kind="${escapeAttr(kind)}"`;
+  const shown = value === undefined || value === null ? "" : String(value);
+  const attrs = `data-dash-setting="${escapeAttr(path)}" data-dash-kind="${escapeAttr(kind)}" data-dash-was="${escapeAttr(shown)}"`;
   if (kind === "boolean") {
     return `<label class="fa-app-dash-field fa-app-dash-check">
       <input type="checkbox" ${attrs}${value === true ? " checked" : ""}>
@@ -252,9 +253,15 @@ function renderDashboardSettings(d) {
   const error = d.settingsError ? `<p class="fa-app-dash-error" role="alert">${escapeHtml(d.settingsError)}</p>` : "";
   if (d.settingsPreview) {
     const pid = String(d.settingsPreview.preview_id || "");
-    const summary = String(d.settingsPreview.summary || d.settingsPreview.diff || "Ready to apply changes.");
-    return dashCard("Review settings changes", `${notice}${error}
+    const summary = String(d.settingsPreview.diff || d.settingsPreview.summary || "Ready to apply changes.");
+    const word = String(d.settingsPreview.confirm || "APPLY SETTINGS");
+    const warnings = (Array.isArray(d.settingsPreview.warnings) ? d.settingsPreview.warnings : [])
+      .map((text) => `<p class="fa-app-dash-error" role="alert">${escapeHtml(String(text))}</p>`).join("");
+    // The owner types the word: a page or a stray click must not change how Faraday guards this computer.
+    return dashCard("Review settings changes", `${notice}${error}${warnings}
       <pre class="fa-app-diff">${escapeHtml(summary)}</pre>
+      <label class="fa-app-dash-confirm">Type <code>${escapeHtml(word)}</code> to apply
+        <input id="dash-settings-confirm" autocomplete="off" spellcheck="false" value="${escapeAttr(d.settingsConfirm || "")}"></label>
       <div class="fa-app-dash-actions">
         <button type="button" class="fa-app-primary" data-action="dash-apply-settings" data-preview-id="${escapeAttr(pid)}"${d.settingsBusy ? " disabled" : ""}>Apply changes</button>
         <button type="button" class="fa-app-secondary" data-action="dash-cancel-settings"${d.settingsBusy ? " disabled" : ""}>Cancel</button>
@@ -269,7 +276,8 @@ function renderDashboardSettings(d) {
   }
   const blocks = sections.map((sec) => {
     const fields = (Array.isArray(sec?.fields) ? sec.fields : [])
-      .map((f) => renderSettingControl(f, readSettingPath(raw, f?.path)))
+      // The service keys values by their whole dotted path; a nested lookup found nothing and left every field blank.
+      .map((f) => renderSettingControl(f, Object.hasOwn(raw || {}, String(f?.path || "")) ? raw[f.path] : readSettingPath(raw, f?.path)))
       .filter(Boolean)
       .join("");
     if (!fields) return "";
@@ -313,10 +321,9 @@ function renderDashboard(data, section, quotas, status) {
       <button type="button" class="fa-app-secondary" data-action="build-extend">Add 30 min</button>
       <button type="button" class="fa-app-secondary" data-tab="addons">Open Add-ons</button>
     </div>`;
-    const freeToolsHtml = `<p>Local Ollama models plus free cloud fallbacks (<code>opencode-zen</code>, <code>opencode-mimo</code>, <code>gemini</code>) are wired in.</p>
+    const freeToolsHtml = `<p>Helpers that may take work: see which are ready, resting or out of quota on the Add-ons page.</p>
       <div class="fa-app-dash-actions">
         <button type="button" class="fa-app-secondary" data-tab="addons">Manage Add-ons</button>
-        <button type="button" class="fa-app-secondary" data-action="starter-prompt" data-prompt="Check which free coding tools and add-ons are working right now">Check tools</button>
       </div>`;
     const quickPrompts = [
       "Build me a clean personal website",

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from faraday_ops import authwatch, offload, router, state_view
+from faraday_ops import authwatch, helper_state, offload, router, state_view
 from tests.test_offload_login import _run
 
 PY = sys.executable
@@ -282,3 +282,26 @@ def test_stopping_the_command_stops_the_helper_too(home, tmp_path):
         time.sleep(0.05)
     os.kill(pid, signal.SIGKILL)
     raise AssertionError("the helper kept running")
+
+
+GEMINI_MINUTE = (
+    "An unexpected critical error occurred: You exceeded your current quota, please check your plan and billing details.\n"
+    "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 5, "
+    "model: gemini-3-flash, description: Generate content requests per minute limit exceeded on Free Tier.\n"
+    "Please retry in 38.952570686s.\nSuggested retry after 38s. (Status: 429)"
+)
+
+
+def test_a_per_minute_limit_is_a_short_wait_not_an_empty_account(home):
+    cfg = _cfg(home)
+    assert helper_state.out_of_quota_line(_fail("a", GEMINI_MINUTE)) is None
+    offload.record_outcome(cfg, _fail("a", GEMINI_MINUTE), now=NOW)
+    health = offload.provider_health(cfg, now=NOW)
+    assert health["a"]["cooldown_s"] == 38 and not health["a"]["out_of_quota"]
+    assert "a-two" not in health
+
+
+@pytest.mark.parametrize("hint", ["Please retry in 3600s.", "retryDelayMs: 7200000", ""])
+def test_a_long_or_missing_wait_on_an_empty_account_still_rests(home, hint):
+    said = "error: You exceeded your current quota, please check your plan and billing details.\n" + hint
+    assert helper_state.out_of_quota_line(_fail("a", said)) is not None

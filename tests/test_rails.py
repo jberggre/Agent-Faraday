@@ -273,7 +273,7 @@ def test_porcelain_and_numstat_parsing():
      "faraday_ops/workbench/consent.py", "faraday_ops/workbench/gitsafe.py", "faraday_ops/workbench/runtime.py",
      "faraday_ops/workbench/tools.py", "faraday_ops/workbench/tools_base.py", "faraday_ops/workbench/tools_web.py",
      "faraday_ops/workbench/argshape.py", "faraday_ops/workbench/driver.py", "faraday_ops/workbench/egress_proxy.py",
-     "faraday_ops/workbench/egress_rules.py", "faraday_ops/workbench/egress_keys.py", "faraday_ops/workbench/egress_run.py", "faraday_ops/workbench/host.py", "faraday_ops/control/server.py",
+     "faraday_ops/workbench/egress_rules.py", "faraday_ops/workbench/egress_keys.py", "faraday_ops/workbench/egress_run.py", "faraday_ops/workbench/host.py", "faraday_ops/workbench/made.py", "faraday_ops/control/server.py",
      "faraday_ops/childenv.py", "faraday_ops/outbox.py", "faraday_ops/outbox_grants.py", "faraday_ops/connectors.py",
      "faraday_ops/improve/trial.py", "faraday_ops/improve/checks.py", "faraday_ops/improve/apply.py",
      "faraday_ops/improve/store.py", "faraday_ops/workbench/screen_tools.py"],

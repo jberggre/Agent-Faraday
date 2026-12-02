@@ -89,6 +89,8 @@ def things(cfg: dict, words: str | None = None, limit: int = 20) -> tuple[list[d
                 continue
             if _is_secret(f.name):
                 continue
+            if f.name == "index.json":
+                continue  # the catalogue record, not a thing
             name = f.stem
             groups.setdefault(name, []).append(f)
         for name, files in sorted(groups.items()):
@@ -214,7 +216,11 @@ def things(cfg: dict, words: str | None = None, limit: int = 20) -> tuple[list[d
 
 def made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     words = args.get("words")
-    limit = args.get("limit", 20)
+    words = words if isinstance(words, str) else None
+    try:
+        limit = max(1, int(args.get("limit", 20)))
+    except (TypeError, ValueError):
+        raise ToolError("limit must be a whole number") from None
 
     items, total = things(ctx.cfg, words=words, limit=limit)
 
@@ -289,12 +295,20 @@ def _plan_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, 
         raise ToolError("each thing name must be non-empty")
 
     dest_root = _check_review_folder(ctx.cfg)
-    by_name = {item["name"]: item for item in _all_things(ctx.cfg)}
-    missing = [n for n in names if n not in by_name]
-    if missing:
-        raise ToolError(f"{', '.join(missing)} is not one of the things Faraday made")
-
-    selected = [by_name[n] for n in names]
+    everything = _all_things(ctx.cfg)
+    selected = []
+    for wanted in names:
+        # "exports/roach" names one of two things both called "roach"; a bare name must be the only one.
+        source, _, bare = wanted.rpartition("/") if "/" in wanted else ("", "", wanted)
+        found = [item for item in everything if item["name"] == bare and (not source or item["source"] == source)]
+        if not found:
+            raise ToolError(f"{wanted} is not one of the things Faraday made")
+        # What is already in the review folder is the copy, not another thing of that name.
+        found = [item for item in found if item["source"] != "review"] or found
+        if len(found) > 1:
+            where = ", ".join(f"{item['source']}/{bare}" for item in found)
+            raise ToolError(f"more than one thing is called {bare}: name one of {where}")
+        selected.append(found[0])
     total_bytes = 0
     for item in selected:
         for f in item["files"]:

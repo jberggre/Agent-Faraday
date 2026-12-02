@@ -43,6 +43,8 @@ def out_of_quota_line(result: dict[str, Any]) -> str | None:
     stdout = str(result.get("stdout") or "").strip()
     if len(stdout) <= SHORT_STDOUT and not lines:
         lines = stdout.splitlines()[-TAIL_LINES:]
+    if _soon(str(result.get("stderr") or "") + "\n" + stdout):
+        return None  # a limit per minute, or one the provider says lifts shortly: a wait, not an empty account
     for line in lines:
         if not _OUT_RE.search(line):
             continue
@@ -55,6 +57,21 @@ def out_of_quota_line(result: dict[str, Any]) -> str | None:
         said = re.sub(r"\s*\(Request ID:[^)]*\)\s*$", "", said, flags=re.IGNORECASE)
         return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", said).strip()[:120]
     return None
+
+
+_PER_SHORT = re.compile(r"\bper (?:minute|second)\b|\brequests? per min", re.IGNORECASE)
+_RETRY_S = re.compile(r"retry (?:in|after)\s+(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+_RETRY_MS = re.compile(r"retryDelayMs[\"']?\s*[:=]\s*(\d+)", re.IGNORECASE)
+
+
+def _soon(text: str) -> bool:
+    """Does the provider say this lifts within the hour? Measured 2026-12-01: Gemini's 5-a-minute limit says
+    "You exceeded your current quota" too, with "retry in 38s"."""
+    tail = text[-8_000:]
+    if _PER_SHORT.search(tail):
+        return True
+    waits = [float(m) for m in _RETRY_S.findall(tail)] + [float(m) / 1000 for m in _RETRY_MS.findall(tail)]
+    return bool(waits) and max(waits) < HINT_MAX_S
 
 
 def rest_s(said: str) -> float:

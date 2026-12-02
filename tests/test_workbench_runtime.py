@@ -1328,3 +1328,36 @@ def test_a_how_to_question_is_not_limited_to_the_workspace(tmp_path: Path) -> No
     told = " ".join(str(m["content"]) for m in fake.calls[0]["messages"] if m["role"] == "system")
     assert "how-to or general question is answered from what you know" in told
     assert "never call it blocked" in told and "Only claims about this project" in told
+
+
+def test_a_build_run_is_told_to_build_not_to_interview_and_a_plan_run_is_not(tmp_path: Path) -> None:
+    runtime, fake, workspace, _store, _bus = make_runtime(
+        tmp_path, [ModelReply(text="ok")], approval_timeout_s=1
+    )
+    started = runtime.start(RunRequest("build me my own website", str(workspace)))
+    wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    system = fake.calls[0]["messages"][0]["content"]
+    assert "build it now" in system and "YOUR NAME" in system and "fs_read and fs_list" in system
+    runtime2, fake2, workspace2, _s, _b = make_runtime(tmp_path / "two", [ModelReply(text="ok")])
+    plan = runtime2.start(RunRequest("how would you build a site", str(workspace2), mode="plan"))
+    wait_for(runtime2, plan["run_id"], {"succeeded", "failed"})
+    assert "build it now" not in fake2.calls[0]["messages"][0]["content"]
+
+
+def test_a_build_run_that_asks_whether_to_go_ahead_is_told_to_write_the_files(tmp_path: Path) -> None:
+    runtime, fake, workspace, _store, _bus = make_runtime(
+        tmp_path,
+        [
+            ModelReply(text="Here is my plan. Shall I go ahead and build this now?"),
+            ModelReply(tool_calls=[{"name": "fs_write", "arguments": {"path": "index.html", "content": "<h1>YOUR NAME</h1>\n"}}]),
+            ModelReply(text="Built index.html with placeholders."),
+        ],
+    )
+    started = runtime.start(RunRequest("build me my own website", str(workspace)))
+    first = wait_for(runtime, started["run_id"], {"awaiting_approval", "succeeded", "failed"})
+    assert first["run"]["status"] == "awaiting_approval"  # it went to write, not to a final answer
+    runtime.approve(started["run_id"], first["approvals"][0]["id"], True)
+    done = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert done["run"]["status"] == "succeeded"
+    assert (workspace / "index.html").exists()
+    assert any("Do not ask me to go ahead" in str(m["content"]) for m in fake.calls[1]["messages"])

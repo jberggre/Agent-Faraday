@@ -80,6 +80,29 @@ HOW_TO_RULE = (
     "placeholder, such as ssh USER@ADDRESS, and say how to find it. Only claims about this project "
     "or this machine's current state need evidence. Write plain text, not LaTeX."
 )
+# Measured 2026-12-01 (on the page, run-8e1): asked to "build me my own website", the local model answered
+# with seven questions about the owner's name, bio and colours and wrote nothing; the owner has to ask again.
+BUILD_RULE = (
+    "When asked to make something (a website, a page, an app, a script) and details are missing, "
+    "build it now. Do not end your turn with a list of questions. Use clearly marked placeholders for "
+    "what only the owner knows (their name, bio, links: write them as YOUR NAME, you@example.com) and "
+    "never invent facts about a person. Choose the design yourself, write the files with the tools, "
+    "and in the report say what you assumed and what to replace. Ask with ask_owner only for a "
+    "decision that cannot be undone or cannot be made safely. To read a file or list a folder use "
+    "fs_read and fs_list, not a shell command."
+)
+BUILD_NUDGE = (
+    "Do not ask me to go ahead: the owner already did. Write the files now with fs_write, using the "
+    "marked placeholders and the design you chose, then report what you assumed."
+)
+
+
+def ends_by_asking(text: str) -> bool:
+    """Does this answer end by asking whether to go on or for details?"""
+    tail = text.strip()[-300:]
+    return tail.endswith("?") or "shall i go ahead" in tail.lower()
+
+
 # A run that only reads for this many steps in a row is told to write something
 # or hand work off. Measured 2026-11-28: three runs on a 52k-token model made 34
 # steps in 30 minutes, 39 file reads and no write, because every step re-read
@@ -1630,6 +1653,8 @@ class AgentRuntime:
             run_id=control.run_id,
             project=control.project,
             private=bool(getattr(control.resolution, "private", False)),
+            # A run another run started has no owner at the page to approve a copy.
+            attended=not request.parent_run_id,
         )
         registry = self.registry_factory()
         from . import screen_tools
@@ -1732,6 +1757,7 @@ class AgentRuntime:
             "you did not verify against the code. If you could not verify something, say so in one "
             "line instead of asserting it. Prefer a search to reading a whole large file.",
             HOW_TO_RULE,
+            *([BUILD_RULE] if control.request.mode == "build" else []),
         ]
         if screen_available:
             system.append(
@@ -1749,6 +1775,11 @@ class AgentRuntime:
             "something, say \"I can't see that\" and name why; never guess or say you verified what you did "
             "not check. `todo_write` is your private checklist for this run, not the owner's to-do list: "
             "the owner's list is `owner_queue` and the goals."
+        )
+        system.append(
+            "Models, prints, designs and previews Faraday itself made are not in this project: ask `made_things` "
+            "(say \"I find none\" and what it does list when nothing matches), and use `put_for_review` to copy them to "
+            "the owner's review folder; \"move\" means copy. Look with a tool before saying you cannot find or do something."
         )
         system.append(
             "Delegate long read-only research or a second opinion on a diff with need=[]; "
@@ -1846,6 +1877,8 @@ class AgentRuntime:
         asked_look = False
         used_tool = False
         asked_unused = False
+        asked_unchanged = False
+        told_to_build = False  # it has been told once not to end on a question before writing anything
         window_scale = 1.0
         explore_nudges = 0
         explored = 0
@@ -2117,6 +2150,17 @@ class AgentRuntime:
                             }
                         )
                         continue
+                    if (
+                        not told_to_build
+                        and request.mode == "build"
+                        and not writes
+                        and not control.questions
+                        and ends_by_asking(reply.text)
+                    ):
+                        told_to_build = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": BUILD_NUDGE})
+                        continue
                     if not promised and promises.made(reply.text):
                         promised = True
                         messages.append({"role": "assistant", "content": reply.text})
@@ -2126,6 +2170,11 @@ class AgentRuntime:
                         asked_look = True
                         messages.append({"role": "assistant", "content": reply.text})
                         messages.append({"role": "user", "content": promises.GAVE_UP_ASK})
+                        continue
+                    if not asked_unchanged and self._claims_unchanged(control, reply.text):
+                        asked_unchanged = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": claims_mod.ASK_UNCHANGED})
                         continue
                     if not asked_unused and (unused := self._unused(control)):
                         asked_unused = True
@@ -3407,6 +3456,8 @@ class AgentRuntime:
         if status in ("succeeded", "failed") and text:
             with contextlib.suppress(OSError, ValueError):
                 text = text.rstrip() + self._made_up(control)
+                if status == "succeeded" and self._claims_unchanged(control, text):
+                    text = text.rstrip() + claims_mod.unchanged_warning()
                 if status == "succeeded" and (unused := self._unused(control)):
                     text = text.rstrip() + unused_mod.warning(unused)
         if status == "succeeded" and control.project is not None:
@@ -3487,6 +3538,14 @@ class AgentRuntime:
         if control.sources_chars < invented_mod.MAX_SEEN:
             control.sources.append(str(result.output or ""))
             control.sources_chars += len(control.sources[-1])
+
+    @staticmethod
+    def _claims_unchanged(control: _Control, text: str) -> bool:
+        """It says it changed files, and nothing that changes files has run (a helper may have: that counts)."""
+        if control.request.mode != "build" or not claims_mod.claimed_changes(text):
+            return False
+        changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create"}
+        return not any(ok and tool in changers for tool, _target, ok in control.activity)
 
     @staticmethod
     def _unused(control: _Control) -> list[str]:

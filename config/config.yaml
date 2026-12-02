@@ -186,6 +186,12 @@ offload:
       burn_window_hours: 48
       burn_min_remaining_pct: 25
       sweep_task: "review"
+    # One free allowance behind all three: measured 2026-12-01, "Free usage limit reached" hit both models at once.
+    opencode_free:
+      label: "OpenCode free models"
+      providers: ["opencode", "opencode-zen", "opencode-mimo"]
+      cadence: "daily"
+      unit: "requests"
     antigravity_claude:
       label: "Google AI Pro — Antigravity Claude Pool"
       providers: ["claude", "antigravity-sonnet", "antigravity-opus"]
@@ -375,8 +381,8 @@ offload:
       produces_code: true
       strengths: ["implement"]
       notes: >-
-        Measured 2026-12-01: `opencode run -m opencode/mimo-v2.6-flash-free --pure --format json`
-        replied at $0.00 cost with zero data retention; second free Zen model when deepseek-v4.1-flash-free is busy.
+        Measured 2026-12-01: `opencode run -m opencode/mimo-v2.6-flash-free --pure` replied. Cost and how long
+        prompts are kept: not measured here (zero_retention follows OpenCode's own word for Zen models).
     - name: "opencode"
       mode: "batch"           # `opencode run "<prompt>"` prints the reply and exits
       handoff: "brief"
@@ -1084,6 +1090,8 @@ workbench:
   # Folder for "New project" on a fresh install: created on first use, prepended
   # to the workspace roots. Empty disables it and keeps the roots-only behaviour.
   projects_home: "~/Faraday Projects"
+  # Where put_for_review copies the models and previews you ask for (one folder each, never overwritten).
+  review_folder: "~/Desktop/Review_Models"
   runtime:
     # provider: ollama (models.local_ollama_host + the roster model) or openai,
     # any OpenAI-compatible /v1 server: llama.cpp, vLLM, LM Studio, OpenRouter.

@@ -226,3 +226,28 @@ def test_the_review_folder_must_sit_in_an_existing_folder_and_not_inside_what_fa
 
 def test_the_default_review_folder_is_review_models_on_the_desktop():
     assert made.review_folder({}) == Path("~/Desktop/Review_Models").expanduser()
+
+
+def test_the_designs_catalogue_file_is_not_a_made_thing(world):
+    # Found in the first drive: designs/index.json (the record of the designs) was listed and copied as a thing "index".
+    _seed(world)
+    _file(world.data / "designs" / "index.json", "{}", 1)
+    assert "index" not in [i["name"] for i in _call(world, "made_things").data["items"]]
+    assert "not one of the things" in (_call(world, "put_for_review", things=["index"]).error).lower()
+
+
+def test_two_things_with_one_name_must_be_told_apart(world):
+    _seed(world)
+    _file(world.exports / "models" / "roach.stl", "SOLID-OTHER-ROACH", 1)
+    vague = _call(world, "put_for_review", things=["roach"])
+    assert "more than one thing is called roach" in (vague.output + vague.error) and not (world.review / "roach").exists()
+    exact = _call(world, "put_for_review", things=["models/roach"])
+    assert exact.ok and (world.review / "roach" / "roach.scad").exists()
+    assert not (world.review / "roach" / "roach.stl").read_text() == "SOLID-OTHER-ROACH"
+
+
+@pytest.mark.parametrize("limit", ["many", None, [], -3])
+def test_an_odd_limit_is_refused_or_bounded(world, limit):
+    _seed(world)
+    result = _call(world, "made_things", limit=limit)
+    assert (not result.ok and "whole number" in result.error) or len(result.data["items"]) >= 1
