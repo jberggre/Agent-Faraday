@@ -23,6 +23,24 @@ def _load_cycle(cfg: dict[str, Any], kind: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _candidates_suffix(evidence: dict[str, Any]) -> str:
+    """Return a candidates suffix for ready/failed rows, or empty string."""
+    candidates = evidence.get("candidates")
+    if not isinstance(candidates, list) or len(candidates) <= 1:
+        return ""
+    n_total = len(candidates)
+    kept = [c for c in candidates if c.get("kept") is True]
+    if kept:
+        k = kept[0].get("n", "?")
+        return f" (kept candidate {k} of {n_total})"
+    parts = []
+    for entry in candidates:
+        reason = str(entry.get("reason", "no reason"))[:80]
+        n = entry.get("n", "?")
+        parts.append(f"candidate {n}: {reason}")
+    return f" ({n_total} candidates tried: " + "; ".join(parts) + ")"
+
+
 def _number(value: Any) -> str:
     if isinstance(value, bool):
         return str(value).lower()
@@ -57,6 +75,7 @@ def report(
                 improved.append(
                     f"- {title}: measure { _number(before) } -> { _number(after) }; "
                     f"test `{named or 'trial measure'}`."
+                    f"{_candidates_suffix(evidence)}"
                 )
             elif evidence.get("failed_before") is True and evidence.get("passed_after") is True:
                 improved.append(
@@ -66,7 +85,7 @@ def report(
             why = str((row.get("history") or [{}])[-1].get("why") or "reason unavailable")[:180]
             test = str(evidence.get("test") or "")
             suffix = f"; named test `{test}`" if test else ""
-            failed.append(f"- {title}: {why}{suffix}.")
+            failed.append(f"- {title}: {why}{suffix}.{_candidates_suffix(evidence)}")
         if row.get("state") in {"blocked", "needs_owner"} or (
             row.get("kind") == "needs_owner"
             and row.get("state") not in {"declined", "never", "applied"}

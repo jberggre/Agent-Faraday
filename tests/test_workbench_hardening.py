@@ -600,7 +600,7 @@ def test_subagent_tool_calls_go_through_the_session_check(tmp_path: Path, monkey
 
 
 def test_web_search_parses_results_and_unwraps_redirects(tmp_path: Path, monkeypatch) -> None:
-    from faraday_ops.workbench import tools as tools_mod
+    from faraday_ops.workbench import tools_web
 
     page = (
         b'<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa">'
@@ -622,7 +622,7 @@ def test_web_search_parses_results_and_unwraps_redirects(tmp_path: Path, monkeyp
             assert "q=hello+world" in request.full_url
             return _Resp()
 
-    monkeypatch.setattr(tools_mod, "_opener", lambda allow_private: _Opener())
+    monkeypatch.setattr(tools_web, "_opener", lambda allow_private: _Opener())
     result = ToolRegistry().call("web_search", {"query": "hello world"}, _ctx(_ws(tmp_path)))
     assert result.ok, result.error
     assert result.data["results"] == [{"title": "Example A", "url": "https://example.org/a"}]

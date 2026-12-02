@@ -48,3 +48,12 @@ def test_pyproject_toml_is_valid_and_declares_package_data() -> None:
     data = tomllib.loads((resources.checkout_root() / "pyproject.toml").read_text(encoding="utf-8"))
     pkg_data = data["tool"]["setuptools"]["package-data"]["faraday_ops"]
     assert "site_templates/**/*" in pkg_data
+    assert "_bundled/**/*" in pkg_data
+
+
+def test_stage_bundled_copies_all_known_assets(tmp_path: Path) -> None:
+    staged = resources.stage_bundled(tmp_path / "_bundled")
+    for asset in resources.KNOWN_ASSETS:
+        assert (staged / asset).is_dir()
+    assert (staged / "web" / "workbench" / "app.html").is_file()
+    assert (staged / "config" / "agents.yaml").is_file()

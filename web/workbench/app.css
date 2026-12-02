@@ -15,7 +15,8 @@
 .fa-app-tab:hover { color: var(--fw-text); }
 .fa-app-tab.is-active { background: var(--fw-panel); color: var(--fw-text); box-shadow: 0 0 0 1px var(--fw-line); }
 .fa-app-project-title { min-width: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.fa-app-quotas { margin-left: auto; max-width: 55%; overflow: hidden; color: var(--fw-muted); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+.fa-app-brand { font-size: 0.9375rem; font-weight: 700; letter-spacing: 0.02em; color: var(--fw-accent-light); }
+.fa-app-quotas { margin-left: auto; max-width: 55%; overflow: hidden; padding: 4px 10px; border: 1px solid var(--fw-line); border-radius: 999px; background: var(--fw-panel-strong); color: var(--fw-muted); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
 .fa-app-status { grid-row: 2; padding: 6px 16px; border-bottom: 1px solid var(--fw-line); color: var(--fw-muted); font-size: 0.75rem; }
 .fa-app-shell:has(.fa-app-quotas) .fa-app-status { display: none; }
 .fa-app-error { grid-row: 3; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--fw-line); color: var(--fw-bad); background: var(--fw-panel-strong); font-size: 0.875rem; }
@@ -49,7 +50,7 @@
 .fa-app-project-row { position: relative; display: flex; align-items: center; margin: 1px 0; }
 .fa-app-project { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; }
 .fa-app-project:hover { background: color-mix(in srgb, var(--fw-text) 6%, transparent); }
-.fa-app-project.is-active { background: color-mix(in srgb, var(--fw-accent) 14%, transparent); }
+.fa-app-project.is-active { background: color-mix(in srgb, var(--fw-accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--fw-accent); }
 .fa-app-project-name { flex: 1; min-width: 0; overflow: hidden; font-size: 0.875rem; text-overflow: ellipsis; white-space: nowrap; }
 .fa-app-project-missing { color: var(--fw-warn); font-size: 0.6875rem; }
 .fa-app-project-remove { position: absolute; right: 4px; padding: 3px 8px; border: 0; border-radius: 8px; background: var(--fw-panel-strong); color: var(--fw-muted); font-size: 0.6875rem; cursor: pointer; opacity: 0; transition: opacity 0.12s; }
@@ -369,3 +370,171 @@ a.fa-app-tab { display: inline-flex; align-items: center; text-decoration: none;
 .fa-app-setup-folder-btn { text-align: left; overflow-wrap: anywhere; word-break: break-word; }
 .fa-app-setup-folder-actions, .fa-app-setup-nav { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .fa-app-setup-test-words { margin: 0; font-size: 0.875rem; color: var(--fw-bad); overflow-wrap: anywhere; }
+
+/* Beginner-friendly starter chips and interactive dashboard settings */
+.fa-app-turn-empty-wrap {
+  display: grid;
+  gap: 14px;
+  margin: auto;
+  justify-items: center;
+  max-width: 620px;
+}
+
+.fa-app-starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.fa-app-dash-card .fa-app-starter-chips {
+  justify-content: flex-start;
+}
+
+.fa-app-starter-chip {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--fw-line);
+  background: var(--fw-panel);
+  color: var(--fw-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.fa-app-starter-chip:hover {
+  border-color: var(--fw-accent);
+  background: color-mix(in srgb, var(--fw-accent) 10%, var(--fw-panel));
+}
+
+.fa-app-dash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fa-app-dash-settings {
+  display: grid;
+  gap: 14px;
+}
+
+.fa-app-dash-fieldset {
+  border: 1px solid var(--fw-line);
+  border-radius: var(--fw-radius);
+  padding: 12px 14px;
+  display: grid;
+  gap: 12px;
+  background: var(--fw-panel);
+}
+
+.fa-app-dash-fieldset legend {
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--fw-accent-light);
+  padding: 0 6px;
+}
+
+.fa-app-dash-field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+
+.fa-app-dash-field small {
+  display: block;
+  color: var(--fw-muted);
+  font-size: 0.75rem;
+}
+
+.fa-app-dash-field select,
+.fa-app-dash-field input[type="text"],
+.fa-app-dash-field input[type="number"] {
+  width: 100%;
+  max-width: 360px;
+  padding: 8px 10px;
+  border: 1px solid var(--fw-line);
+  border-radius: 10px;
+  background: var(--fw-bg);
+  color: var(--fw-text);
+  font-size: 0.875rem;
+}
+
+.fa-app-dash-check {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.fa-app-dash-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  accent-color: var(--fw-accent);
+  cursor: pointer;
+}
+
+.fa-app-dash-notice {
+  color: var(--fw-ok);
+  font-weight: 500;
+  font-size: 0.875rem;
+}
+
+.fa-app-dash-error {
+  color: var(--fw-bad);
+  font-weight: 500;
+  font-size: 0.875rem;
+}
+
+.fa-app-dash-runs {
+  display: grid;
+  gap: 8px;
+}
+
+.fa-app-dash-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+
+.fa-app-dash-run-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fw-text);
+}
+
+.fa-app-dash-open {
+  padding: 2px 8px;
+  border: 1px solid var(--fw-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fw-accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.fa-app-dash-open:hover {
+  border-color: var(--fw-accent);
+}
+
+.fa-app-pill {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--fw-line);
+  background: var(--fw-bg);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.fa-app-pill--ok { color: var(--fw-ok); }
+.fa-app-pill--bad { color: var(--fw-bad); }
+.fa-app-pill--warn { color: var(--fw-warn); }
+.fa-app-pill--muted { color: var(--fw-muted); }

@@ -22,3 +22,19 @@ test("no sandbox is said, and a decided card is short", () => {
   assert.match(card({ kind: "shell", sandbox: "off" }), /No sandbox/);
   assert.doesNotMatch(card({ status: "approved", diff: "long text" }), /long text/);
 });
+
+test("a card for a run that waits for the owner says so, for a question too", () => {
+  const note = "Faraday is paused here and has let go of the graphics card. It does nothing until you answer, and will wait up to 4 hours.";
+  assert.match(card({ kind: "write", tool: "fs_write", waiting: true, waiting_note: note }), /paused here and has let go of the graphics card/);
+  assert.match(card({ kind: "question", target: "Which colour?", waiting_note: note }), /will wait up to 4 hours/);
+  assert.doesNotMatch(card({ kind: "write", tool: "fs_write" }), /paused here/);
+});
+
+test("an approval that ran out still shows what was proposed", () => {
+  const html = card({ kind: "write", tool: "fs_write", status: "expired", proposed: { diff: "+ <h1>my page</h1>" } });
+  assert.match(html, /What Faraday was about to do/);
+  assert.match(html, /&lt;h1&gt;my page/);
+  assert.match(card({ kind: "write", status: "expired", proposed: { arguments: { content: "whole page" } } }), /whole page/);
+  assert.doesNotMatch(card({ kind: "write", status: "approved", proposed: { diff: "x" } }), /About to do|about to do/);
+  assert.doesNotMatch(card({ kind: "write", status: "expired" }), /about to do/);
+});

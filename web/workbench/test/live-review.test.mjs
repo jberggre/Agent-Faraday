@@ -76,3 +76,14 @@ test("voices that arrive late are still found", () => {
   voices = [{ localService: true }];
   assert.equal(voice.setEnabled(true), true);
 });
+
+test("a command held to named sites says which, as text", () => {
+  assert.deepEqual(approvalWarnings({ kind: "shell", network: true, sites: ["pypi.org", "<b>x</b>"] }), ["Uses the network, only pypi.org, <b>x</b>"]);
+  assert.deepEqual(approvalWarnings({ kind: "shell", network: true, sites: [] }), ["Uses the network"]);
+  assert.deepEqual(approvalWarnings({ kind: "shell", sites: ["pypi.org"] }), []);
+});
+
+test("a command that borrows a key says whose and where", () => {
+  const warnings = approvalWarnings({ kind: "shell", network: true, sites: ["a.com"], keys: ["your key EXAMPLE_KEY for a.com (GET)"] });
+  assert.deepEqual(warnings, ["Uses the network, only a.com", "Uses your key EXAMPLE_KEY for a.com (GET)"]);
+});

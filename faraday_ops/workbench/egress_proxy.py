@@ -1,11 +1,11 @@
 """Host-side AF_UNIX CONNECT egress proxy with byte, time, and SNI enforcement.
 
-Nothing uses this module yet; it is step 2 of the egress proxy design.
+`egress_run` starts one per networked command when site limits are on.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import errno
 import ipaddress
@@ -14,12 +14,14 @@ from pathlib import Path
 import re
 import selectors
 import socket
+import ssl
 import stat
 import threading
 import time
 from typing import Any
 import unicodedata
 
+from faraday_ops.workbench import egress_keys
 from faraday_ops.workbench.egress_rules import (
     EgressError,
     Policy,
@@ -373,6 +375,8 @@ class EgressProxy:
         log: LogFn | None = None,
         resolve: ResolveFn = socket.getaddrinfo,
         connect: ConnectFn | None = None,
+        keys: Mapping[str, egress_keys.Key] | None = None,
+        tls: ssl.SSLContext | None = None,
     ) -> None:
         _validate_limits(limits)
         self._run_id = run_id
@@ -382,6 +386,9 @@ class EgressProxy:
         self._log = log
         self._resolve = resolve
         self._connect: ConnectFn = connect if connect is not None else _default_connect
+
+        self._keys = dict(keys or {})
+        self._tls = tls
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -571,6 +578,7 @@ class EgressProxy:
         bytes_in: int,
         bytes_out: int,
         start_t: float,
+        key: str = "",
     ) -> None:
         if self._log is None:
             return
@@ -583,6 +591,7 @@ class EgressProxy:
             "bytes_in": bytes_in,
             "bytes_out": bytes_out,
             "ms": round((time.monotonic() - start_t) * 1000.0, 3),
+            **({"key": key} if key else {}),  # the secret's name, never its value
         }
         try:
             self._log(entry)
@@ -674,6 +683,7 @@ class EgressProxy:
         upstream_sock: socket.socket | None = None
         tunnel_acquired = False
         counted = False
+        key_name = ""
 
         def refuse(status_line: str, why: str) -> None:
             nonlocal counted, tunnel_acquired
@@ -694,6 +704,15 @@ class EgressProxy:
                     "408 Request Timeout" if status == 408 else "400 Bad Request",
                     reason,
                 )
+                return
+
+            if self._keys and not head.startswith(b"CONNECT "):
+                decision, reason, log_host, bytes_in, bytes_out = self._serve_keyed(
+                    client_sock, head, remainder, refuse
+                )
+                log_port = 443 if log_host else 0
+                if decision == "allow":
+                    key_name = self._keys[log_host].secret
                 return
 
             status, parse_reason, raw_host, port = _parse_connect_head(head)
@@ -783,9 +802,125 @@ class EgressProxy:
                 bytes_in=bytes_in,
                 bytes_out=bytes_out,
                 start_t=start_t,
+                key=key_name,
             )
             with self._lock:
                 self._threads.discard(current)
+
+    def _serve_keyed(
+        self, client_sock: socket.socket, head: bytes, remainder: bytes, refuse: Callable[[str, str], None]
+    ) -> tuple[str, str, str, int, int]:
+        """One plain request for a site with a key: sent on over https with the key added."""
+
+        def no(status_line: str, why: str, host: str = "") -> tuple[str, str, str, int, int]:
+            refuse(status_line, why)
+            return "deny", why, host, 0, 0
+
+        try:
+            asked = egress_keys.request(head, self._keys)
+        except egress_keys.BadRequest as exc:
+            return no(exc.status, exc.reason)
+        host = asked.key.host
+        allowed, why = self._policy.allows(host, 443)
+        if not allowed:
+            return no("403 Forbidden", why, host)
+        if asked.body_bytes > self._limits.bytes_each or len(remainder) > asked.body_bytes:
+            return no("413 Content Too Large", "the request's body does not fit its length or the limit", host)
+        if not self._try_acquire_tunnel():
+            return no("503 Service Unavailable", "too many open tunnels", host)
+        upstream: socket.socket | None = None
+        sent = got = 0
+        deadline = time.monotonic() + self._limits.total_s
+
+        def wait(sock: socket.socket) -> None:
+            left = min(self._limits.idle_s, deadline - time.monotonic())
+            if left <= 0 or self._stopped:
+                raise TimeoutError
+            sock.settimeout(left)
+
+        try:
+            try:
+                addrs = addresses(host, 443, resolve=self._resolve)
+            except EgressError as exc:
+                return no("502 Bad Gateway" if str(exc) in _DNS_UNREACHABLE_REASONS else "403 Forbidden", str(exc), host)
+            plain, why = self._connect_upstream(addrs, 443)
+            if plain is None:
+                return no("502 Bad Gateway", why, host)
+            upstream = plain
+            try:
+                wait(plain)
+                context = self._tls if self._tls is not None else ssl.create_default_context()
+                upstream = context.wrap_socket(plain, server_hostname=host)
+            except (OSError, ValueError):  # an SSLError is an OSError; its text may quote the certificate
+                return no("502 Bad Gateway", "the site could not be reached securely", host)
+            self._unregister_socket(plain)
+            if not self._register_socket(upstream):
+                return no("502 Bad Gateway", "proxy stopped", host)
+            body_left = asked.body_bytes
+            try:
+                wait(upstream)
+                upstream.sendall(asked.head)
+                chunk = remainder
+                while body_left > 0:
+                    if not chunk:
+                        wait(client_sock)
+                        chunk = client_sock.recv(min(body_left, _COPY_CHUNK_BYTES))
+                        if not chunk:
+                            return "deny", "client disconnected", host, got, sent
+                    wait(upstream)
+                    upstream.sendall(chunk)
+                    body_left -= len(chunk)
+                    sent += len(chunk)
+                    if not self._count(0, len(chunk)):
+                        return "deny", "bytes_all limit", host, got, sent
+                    chunk = b""
+                scrub = egress_keys.Scrub(asked.key)
+                ending = "allow", "", host
+                top: bytes | None = b""
+                while True:
+                    wait(upstream)
+                    chunk = upstream.recv(_COPY_CHUNK_BYTES)
+                    if top is not None:  # the answer's head is read whole before any of it is passed on
+                        top += chunk
+                        if chunk and b"\r\n\r\n" not in top:
+                            if len(top) > _COPY_CHUNK_BYTES:
+                                refuse("502 Bad Gateway", "the site's answer could not be read")
+                                return "allow", "answer head too large", host, len(top), sent
+                            continue
+                        if egress_keys.packed(top.split(b"\r\n\r\n", 1)[0]):
+                            refuse("502 Bad Gateway", "the site answered compressed, so it could not be checked for the key")
+                            return "allow", "compressed answer", host, len(top), sent
+                        chunk, top, ended = top, None, not chunk
+                        if ended:
+                            client_sock.sendall(scrub.feed(chunk, end=True))
+                            return *ending, len(chunk), sent
+                    out = scrub.feed(chunk, end=not chunk)
+                    got += len(chunk)
+                    if not self._count(len(chunk), 0) or got > self._limits.bytes_each:
+                        ending = "allow", "bytes limit", host
+                        break
+                    if out:
+                        wait(client_sock)
+                        client_sock.sendall(out)
+                    if not chunk:
+                        break
+                return *ending, got, sent
+            except TimeoutError:
+                return "allow", "timed out", host, got, sent
+            except OSError:
+                return "allow", "connection ended", host, got, sent
+        finally:
+            self._release_tunnel()
+            if upstream is not None:
+                self._unregister_socket(upstream)
+                _shutdown_and_close(upstream)
+
+    def _count(self, bytes_in: int, bytes_out: int) -> bool:
+        """Add to the run's totals; False once they are used up."""
+        with self._lock:
+            self._bytes_in += bytes_in
+            self._bytes_out += bytes_out
+            return self._bytes_in + self._bytes_out <= self._limits.bytes_all
 
     def _connect_upstream(self, addrs: list[str], port: int) -> tuple[socket.socket | None, str]:
         last_err: OSError | None = None

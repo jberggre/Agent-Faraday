@@ -620,7 +620,9 @@ def _permission_text(approval: dict[str, Any], target: str) -> str:
     parts = [target]
     warnings = []
     if approval.get("network"):
-        warnings.append("uses the network")
+        sites = [str(site) for site in approval.get("sites") or []]
+        warnings.append(f"uses the network, only {', '.join(sites)}" if sites else "uses the network")
+    warnings += [f"uses {key}" for key in approval.get("keys") or []]
     if approval.get("kind") == "shell" and (
         approval.get("sandbox") == "off" or approval.get("sandbox_note")
     ):

@@ -11,28 +11,20 @@ from __future__ import annotations
 import contextlib
 import difflib
 import hashlib
-import html.parser
-import http.client
-import ipaddress
 import json
 import os
 import re
 import shlex
 import shutil
-import socket
 import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import tomllib
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -43,236 +35,32 @@ from .. import offload as offload_mod
 from .. import paths
 from .. import session as session_mod
 from . import documents
+from . import egress_run
 from . import gitsafe
 from . import sandbox as sandbox_mod
 from .checkpoint import CheckpointError
 from .procs import MAX_PROCS, ProcessTable, ProcError, stop_process_group
-
-MAX_OUTPUT = 16_000
-PRIVATE_DENIED_TOOLS = frozenset(
-    {"delegate", "web_fetch", "web_search", "mcp_call", "memory_note"}
+from .tools_base import (  # noqa: F401 - also the names other modules import from here
+    _bounded,
+    _bounded_data,
+    _bounded_ends,
+    _fail,
+    MAX_OUTPUT,
+    PRIVATE_DENIED_TOOLS,
+    protected_reason,
+    _schema,
+    ToolContext,
+    ToolError,
+    ToolPreview,
+    ToolResult,
+    ToolSpec,
 )
+from .tools_web import _web_fetch, _web_search
+
 MAX_FILE_BYTES = 1_000_000
 MAX_SEARCH_RESULTS = 100
 SEARCH_SKIP = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
 SAFE_ENV_NAMES = ("PATH", "LANG", "LC_ALL", "TERM", "TZ")
-
-
-class ToolError(RuntimeError):
-    """A tool refused its request; the message is safe to show the owner."""
-
-
-@dataclass(frozen=True)
-class ToolContext:
-    workspace: Path
-    session: session_mod.Session
-    timeout_s: float = 60.0
-    max_output: int = MAX_OUTPUT
-    cancel: threading.Event | None = None
-    agent: str = ""
-    mcp: Any = None
-    # What this run has read, by path: the content hash it saw. A write to an
-    # existing file the run has not read, or that changed since, is refused.
-    reads: dict[str, str] = field(default_factory=dict)
-    todos: list[dict[str, str]] = field(default_factory=list)
-    # Set by the runtime: run a read-only sub-agent and return its answer.
-    spawn: Callable[..., str] | None = None
-    # off | read-only | workspace-write; see faraday_ops.workbench.sandbox.
-    sandbox: str = "off"
-    # The runtime's config, for tools that read Faraday's own registries.
-    cfg: dict[str, Any] = field(default_factory=dict)
-    store: Any = None
-    # Background processes this run started; created on first use, killed at run end.
-    procs: ProcessTable | None = None
-    # Relative paths that were declined in this run (first write into a new
-    # directory named like the workspace). Checked before writing.
-    declined: set[str] = field(default_factory=set)
-    # Checkpoint store and run id for pre-write snapshots; None/"" when disabled.
-    checkpoints: Any = None
-    run_id: str = ""
-    # The project a conversation's worktree belongs to; None when the tools work in the project itself.
-    project: Path | None = None
-    delegate_count: int = 0
-    # Set on a private turn: the restricted tool list is enforced again here so
-    # a stale or repaired call cannot reopen a network path.
-    private: bool = False
-    subagent: bool = False
-
-    def __post_init__(self) -> None:
-        root = Path(self.workspace).expanduser()
-        try:
-            resolved = root.resolve(strict=True)
-        except OSError as exc:
-            raise ToolError(f"workspace is not available: {root}: {exc}") from exc
-        if not resolved.is_dir():
-            raise ToolError(f"workspace is not a directory: {resolved}")
-        object.__setattr__(self, "workspace", resolved)
-        object.__setattr__(self, "timeout_s", max(1.0, float(self.timeout_s)))
-        object.__setattr__(self, "max_output", max(1000, int(self.max_output)))
-
-    def resolve(
-        self,
-        value: str | os.PathLike[str] | None = ".",
-        *,
-        must_exist: bool = False,
-        write: bool = False,
-    ) -> Path:
-        """Resolve one relative path, refusing traversal and symlink escapes.
-
-        With `write`, paths git or Python would later execute from on the
-        owner's side (`.git` at any depth, a virtualenv, `*.pth`,
-        `pyvenv.cfg`) are refused: they may be read, never changed.
-        """
-        text = str(value if value is not None else ".").strip()
-        if not text or "\x00" in text:
-            raise ToolError("path must be a non-empty relative path")
-        candidate = Path(text)
-        if candidate.is_absolute():
-            # Models are told the workspace's absolute path and use it. An
-            # absolute path inside the workspace is the same file; anything
-            # else is still refused.
-            try:
-                candidate = candidate.relative_to(self.workspace)
-            except ValueError:
-                raise ToolError("absolute paths are refused") from None
-            if not candidate.parts:
-                candidate = Path(".")
-            text = str(candidate)
-        if any(part in ("..", ".") for part in candidate.parts):
-            raise ToolError("path traversal is refused")
-        target = self.workspace / candidate
-        try:
-            resolved = target.resolve(strict=must_exist)
-        except FileNotFoundError:
-            if must_exist:
-                raise ToolError(f"no such file: {candidate}") from None
-            try:
-                parent = target.parent.resolve(strict=True)
-            except OSError as exc:
-                raise ToolError(f"parent is not available: {candidate}") from exc
-            resolved = parent / target.name
-        except OSError as exc:
-            raise ToolError(f"cannot resolve {candidate}: {exc}") from exc
-        if not resolved.is_relative_to(self.workspace):
-            raise ToolError("path escapes the workspace")
-        if must_exist and not resolved.exists():
-            raise ToolError(f"no such file: {candidate}")
-        if write:
-            why = protected_reason(self.workspace, resolved)
-            if why:
-                raise ToolError(f"{candidate} is protected: {why}")
-        return resolved
-
-
-def protected_reason(workspace: Path, path: Path) -> str:
-    """Why a write to `path` would plant code the owner's side runs, or ''."""
-    relative = path.relative_to(workspace)
-    if ".git" in relative.parts:
-        return "git runs programs named in .git on the owner's side"
-    if path.name == "pyvenv.cfg" or path.suffix == ".pth":
-        return "Python runs .pth files and virtualenv config on the owner's side"
-    for parent in path.parents:
-        if parent == workspace or not parent.is_relative_to(workspace):
-            break
-        if (parent / "pyvenv.cfg").is_file():
-            return f"{parent.relative_to(workspace)} is a virtualenv"
-    return ""
-
-
-@dataclass(frozen=True)
-class ToolResult:
-    ok: bool
-    output: str = ""
-    error: str = ""
-    exit_code: int | None = None
-    duration_ms: int = 0
-    truncated: bool = False
-    data: dict[str, Any] = field(default_factory=dict)
-    # An image the model should see next turn: {"mime", "b64"}. Never serialised
-    # into events or data; the runtime turns it into a user message.
-    image: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        payload = {
-            "ok": self.ok,
-            "output": self.output,
-            "error": self.error,
-            "exit_code": self.exit_code,
-            "duration_ms": self.duration_ms,
-            "truncated": self.truncated,
-        }
-        if self.data:
-            payload["data"] = self.data
-        return payload
-
-
-@dataclass(frozen=True)
-class ToolPreview:
-    action: str
-    target: str
-    diff: str = ""
-    command: tuple[str, ...] = ()
-    reason: str = ""
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "action": self.action,
-            "target": self.target,
-            "diff": self.diff,
-            "command": list(self.command),
-            "reason": self.reason,
-        }
-
-
-@dataclass(frozen=True)
-class ToolSpec:
-    name: str
-    description: str
-    schema: dict[str, Any]
-    kind: str
-    handler: Callable[[ToolContext, dict[str, Any]], ToolResult]
-
-
-def _bounded(text: str, limit: int) -> tuple[str, bool]:
-    raw = str(text or "")
-    if len(raw) <= limit:
-        return raw, False
-    return raw[:limit] + "\n… output truncated …\n", True
-
-
-def _bounded_ends(text: str, limit: int) -> tuple[str, bool]:
-    """Keep the start and, mostly, the end: what went wrong with a command is in its last lines."""
-    raw = str(text or "")
-    if len(raw) <= limit:
-        return raw, False
-    marker = "\n… output truncated …\n"
-    room = max(2, limit - len(marker))
-    head = room * 3 // 10
-    return f"{raw[:head]}{marker}{raw[-(room - head):]}", True
-
-
-def _bounded_data(data: dict[str, Any], limit: int) -> dict[str, Any]:
-    if not data:
-        return {}
-    raw = json.dumps(data, default=str)
-    if len(raw) <= limit:
-        return data
-    return {"truncated": True, "bytes": len(raw), "preview": raw[:limit]}
-
-
-def _fail(message: str, *, code: int | None = None) -> ToolResult:
-    return ToolResult(False, error=message, exit_code=code)
-
-
-def _schema(
-    properties: dict[str, Any], required: tuple[str, ...] = ()
-) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": list(required),
-        "additionalProperties": False,
-    }
 
 
 def _preview_diff(path: Path, before: str, after: str) -> str:
@@ -823,162 +611,6 @@ def _todo_write(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output=rendered, data={"todos": todos})
 
 
-WEB_FETCH_BYTES = 400_000
-
-
-class _TextOnly(html.parser.HTMLParser):
-    SKIP = {"script", "style", "noscript", "svg", "head"}
-    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article", "pre"}
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self._skip = 0
-
-    def handle_starttag(self, tag, attrs):
-        del attrs
-        if tag in self.SKIP:
-            self._skip += 1
-        elif tag in self.BLOCK:
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag):
-        if tag in self.SKIP and self._skip:
-            self._skip -= 1
-        elif tag in self.BLOCK:
-            self.parts.append("\n")
-
-    def handle_data(self, data):
-        if not self._skip:
-            self.parts.append(data)
-
-
-def _public_host(url: str, allow_private: bool) -> str:
-    """'' when the URL may be fetched; otherwise why not.
-
-    Every address the host resolves to must be public: loopback, private,
-    link-local (cloud metadata), CGNAT, multicast and reserved ranges are
-    refused, so a fetch cannot reach the owner's own services.
-    """
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return "url must be http(s)"
-    if allow_private:
-        return ""
-    try:
-        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, proto=socket.IPPROTO_TCP)
-    except OSError as exc:
-        return f"cannot resolve {parsed.hostname}: {exc}"
-    for info in infos:
-        address = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        if _private(address):
-            return f"{parsed.hostname} resolves to a private address ({address}); refused"
-    return ""
-
-
-def _private(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    mapped = getattr(address, "ipv4_mapped", None)
-    if mapped is not None:
-        address = mapped
-    return (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_multicast
-        or address.is_reserved
-        or address.is_unspecified
-        or address in ipaddress.ip_network("100.64.0.0/10")
-    )
-
-
-def _check_peer(sock: socket.socket | None, host: str) -> None:
-    """Refuse a connection whose peer is private, whatever DNS said earlier.
-
-    `_public_host` resolves the name once; the connection resolves it again.
-    A rebinding name can answer public first and loopback second, so the
-    address actually connected to is checked too.
-    """
-    if sock is None:
-        raise OSError("no socket after connect")
-    peer = sock.getpeername()[0]
-    address = ipaddress.ip_address(str(peer).split("%", 1)[0])
-    if _private(address):
-        sock.close()
-        raise OSError(f"{host} connected to a private address ({address}); refused")
-
-
-class _PeerCheckedHTTP(http.client.HTTPConnection):
-    def connect(self) -> None:
-        super().connect()
-        _check_peer(self.sock, self.host)
-
-
-class _PeerCheckedHTTPS(http.client.HTTPSConnection):
-    def connect(self) -> None:
-        super().connect()
-        _check_peer(self.sock, self.host)
-
-
-class _PeerCheckedHTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req):
-        return self.do_open(_PeerCheckedHTTP, req)
-
-
-class _PeerCheckedHTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        return self.do_open(_PeerCheckedHTTPS, req, context=self._context)
-
-
-class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    def __init__(self, allow_private: bool) -> None:
-        super().__init__()
-        self.allow_private = allow_private
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        why = _public_host(newurl, self.allow_private)
-        if why:
-            raise urllib.error.URLError(f"redirect refused: {why}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def _web_fetch(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    url = str(args.get("url") or "").strip()
-    allow_private = bool(
-        ((ctx.cfg.get("workbench") or {}).get("runtime") or {}).get("web_fetch_allow_private")
-    )
-    why = _public_host(url, allow_private)
-    if why:
-        return _fail(why)
-    opener = _opener(allow_private)
-    request = urllib.request.Request(url, headers={"User-Agent": "faraday-workbench/1"})
-    try:
-        with opener.open(request, timeout=min(ctx.timeout_s, 30.0)) as response:
-            raw = response.read(WEB_FETCH_BYTES + 1)
-            kind = response.headers.get("Content-Type", "")
-            charset = response.headers.get_content_charset() or "utf-8"
-            final_url = response.geturl()
-    except (OSError, ValueError) as exc:
-        return _fail(f"fetch failed: {exc}")
-    clipped = len(raw) > WEB_FETCH_BYTES
-    try:
-        body = raw[:WEB_FETCH_BYTES].decode(charset, errors="replace")
-    except LookupError:
-        body = raw[:WEB_FETCH_BYTES].decode("utf-8", errors="replace")
-    if "html" in kind:
-        parser = _TextOnly()
-        parser.feed(body)
-        body = "".join(parser.parts)
-        body = re.sub(r"[ \t]+", " ", body)
-        body = re.sub(r"\n\s*\n+", "\n\n", body).strip()
-    bounded, truncated = _bounded(body, ctx.max_output)
-    return ToolResult(
-        True,
-        output=bounded,
-        truncated=truncated or clipped,
-        data={"url": url, "final_url": final_url, "content_type": kind},
-    )
-
-
 def _site_target(ctx: ToolContext, args: dict[str, Any]) -> tuple[str, Path, int]:
     name = str(args.get("name") or "").strip()
     if not name:
@@ -1380,10 +1012,12 @@ def _shell_env(ctx: ToolContext) -> dict[str, str]:
     return env
 
 
-def _run_argv(ctx: ToolContext, argv: Sequence[str], *, network: bool = False) -> ToolResult:
+def _run_argv(
+    ctx: ToolContext, argv: Sequence[str], *, network: bool = False, proxy: Path | None = None
+) -> ToolResult:
     scan = ctx.sandbox == "workspace-write"
     before = sandbox_mod.planted_entries(ctx.workspace) if scan else set()
-    result = _run_argv_unscanned(ctx, argv, network=network)
+    result = _run_argv_unscanned(ctx, argv, network=network, proxy=proxy)
     if not scan:
         return result
     from . import convtree
@@ -1438,11 +1072,11 @@ def _quarantine(ctx: ToolContext, found: set[Path]) -> list[str]:
 
 
 def _run_argv_unscanned(
-    ctx: ToolContext, argv: Sequence[str], *, network: bool = False
+    ctx: ToolContext, argv: Sequence[str], *, network: bool = False, proxy: Path | None = None
 ) -> ToolResult:
     started = time.perf_counter()
     try:
-        argv = sandbox_mod.wrap(argv, ctx.workspace, ctx.sandbox, network=network)
+        argv = sandbox_mod.wrap(argv, ctx.workspace, ctx.sandbox, network=network, proxy=proxy)
     except ValueError as exc:
         return ToolResult(False, error=str(exc))
     if ctx.cancel is not None and ctx.cancel.is_set():
@@ -1591,7 +1225,17 @@ def _shell_run(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     denied = session_mod.denied_reason(joined)
     if denied is not None:
         return _fail(denied.reason)
-    return _run_argv(ctx, argv, network=bool(args.get("network")))
+    try:
+        with egress_run.during(egress_run.for_call(ctx.cfg, "shell_run", args), ctx.run_id, ctx.cfg) as limited:
+            if limited is None:
+                return _run_argv(ctx, argv, network=bool(args.get("network")))
+            result = _run_argv(ctx, argv, network=True, proxy=limited.socket)
+    except ValueError as exc:
+        return _fail(str(exc))
+    note = limited.note()  # after it is closed, so the last connection is in it
+    return replace(
+        result, output=f"{result.output}{note}", data={**result.data, "network": limited.seen[:50]}
+    ) if limited.seen else result
 
 
 # A repository's own config can name programs git runs (fsmonitor, hooks,
@@ -1814,6 +1458,18 @@ def _test_run(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return _run_argv(ctx, command(ctx))
 
 
+def _mcp_find(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from .. import connectors
+
+    words = args.get("words")
+    if not isinstance(words, str) or not words.strip():
+        raise ToolError("words must say what the tool should do, for example: create an issue")
+    found = connectors.find_tools(words)
+    if found:
+        return ToolResult(True, output="Call one with mcp_call (tool and arguments):\n" + "\n".join(found))
+    return ToolResult(True, output="Nothing matches. Connected: " + "; ".join(connectors.prompt_lines()))
+
+
 def _mcp_call(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if ctx.mcp is None:
         return _fail(
@@ -1838,63 +1494,6 @@ def _mcp_call(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         if payload.get("success")
         else str(result.get("text") or "MCP tool failed")[:4000],
         data={"server": payload.get("server"), "tool": payload.get("tool")},
-    )
-
-
-def _opener(allow_private: bool) -> urllib.request.OpenerDirector:
-    handlers: list[urllib.request.BaseHandler] = [_CheckedRedirects(allow_private)]
-    if not allow_private:
-        # No environment proxy (its address is the peer) and every connection,
-        # redirects included, checks the address it actually reached.
-        handlers += [
-            urllib.request.ProxyHandler({}),
-            _PeerCheckedHTTPHandler(),
-            _PeerCheckedHTTPSHandler(),
-        ]
-    return urllib.request.build_opener(*handlers)
-
-
-SEARCH_URL = "https://html.duckduckgo.com/html/?q="
-_RESULT = re.compile(
-    r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', re.S
-)
-
-
-def _search_target(href: str) -> str:
-    """DuckDuckGo wraps results in /l/?uddg=<url>; return the real address."""
-    parsed = urllib.parse.urlparse(href if "//" in href else "https://x" + href)
-    wrapped = urllib.parse.parse_qs(parsed.query).get("uddg")
-    return wrapped[0] if wrapped else href
-
-
-def _web_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    query = str(args.get("query") or "").strip()
-    if not query:
-        return _fail("query is required")
-    limit = max(1, min(int(args.get("limit") or 8), 20))
-    request = urllib.request.Request(
-        SEARCH_URL + urllib.parse.quote_plus(query),
-        headers={"User-Agent": "faraday-workbench/1"},
-    )
-    try:
-        with _opener(False).open(request, timeout=min(ctx.timeout_s, 30.0)) as response:
-            body = response.read(WEB_FETCH_BYTES).decode("utf-8", errors="replace")
-    except (OSError, ValueError) as exc:
-        return _fail(f"search failed: {exc}")
-    rows = []
-    for href, title in _RESULT.findall(body):
-        url = _search_target(html.unescape(href))
-        if not url.startswith(("http://", "https://")):
-            continue
-        rows.append((re.sub(r"<[^>]+>", "", html.unescape(title)).strip(), url))
-        if len(rows) >= limit:
-            break
-    if not rows:
-        return _fail("search returned no results")
-    return ToolResult(
-        True,
-        output="\n".join(f"{n}. {t}\n   {u}" for n, (t, u) in enumerate(rows, 1)),
-        data={"query": query, "results": [{"title": t, "url": u} for t, u in rows]},
     )
 
 
@@ -2079,6 +1678,24 @@ def _owner_queue(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output="\n".join(lines))
 
 
+def _made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from . import made as made_mod
+
+    return made_mod.made_things(ctx, args)
+
+
+def _put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from . import made as made_mod
+
+    return made_mod.put_for_review(ctx, args)
+
+
+def _preview_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
+    from . import made as made_mod
+
+    return made_mod.preview_put_for_review(ctx, args)
+
+
 def _journal_tail(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from .. import journal
 
@@ -2189,8 +1806,20 @@ def _proc_start(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if denied is not None:
         return _fail(denied.reason)
     try:
-        wrapped = sandbox_mod.wrap(argv, ctx.workspace, ctx.sandbox, network=bool(args.get("network")))
-        pid = _procs(ctx).start(wrapped, ctx.workspace, _shell_env(ctx))
+        found = egress_run.for_call(ctx.cfg, "proc_start", args)
+        limited = egress_run.start(found, ctx.run_id, ctx.cfg) if found is not None else None
+        try:
+            wrapped = sandbox_mod.wrap(
+                argv, ctx.workspace, ctx.sandbox, network=bool(args.get("network")),
+                proxy=limited.socket if limited is not None else None,
+            )
+            pid = _procs(ctx).start(
+                wrapped, ctx.workspace, _shell_env(ctx), on_end=limited.close if limited is not None else None
+            )
+        except BaseException:
+            if limited is not None:
+                limited.close()
+            raise
     except (ValueError, ProcError) as exc:
         return _fail(str(exc))
     return ToolResult(True, output=f"started {pid}", data={"id": pid})
@@ -2408,6 +2037,30 @@ def _specs() -> dict[str, ToolSpec]:
             _schema({}),
             "read",
             _owner_queue,
+        ),
+        "made_things": ToolSpec(
+            "made_things",
+            "List what Faraday made, newest first: designs, models, exports, listings and the review folder. Names, dates, source and absolute paths only; never file contents.",
+            _schema(
+                {
+                    "words": {"type": "string", "description": "Optional words to narrow the list."},
+                    "limit": {"type": "integer", "description": "Maximum items to return (default 20, at most 50)."},
+                },
+            ),
+            "read",
+            _made_things,
+        ),
+        "put_for_review": ToolSpec(
+            "put_for_review",
+            "Copies named made things from made_things into the owner's review folder (copies files, does not move originals).",
+            _schema(
+                {
+                    "things": {"type": "array", "items": {"type": "string"}, "description": "Exact names from made_things to copy."},
+                },
+                ("things",),
+            ),
+            "write",
+            _put_for_review,
         ),
         "journal_tail": ToolSpec(
             "journal_tail",
@@ -2659,6 +2312,13 @@ def _specs() -> dict[str, ToolSpec]:
             "shell",
             _test_run,
         ),
+        "mcp_find": ToolSpec(
+            "mcp_find",
+            "Find a connected service's tool by words: what it should do, or its service.",
+            _schema({"words": {"type": "string"}}, ("words",)),
+            "read",
+            _mcp_find,
+        ),
         "mcp_call": ToolSpec(
             "mcp_call",
             "Call a registered local MCP tool when available.",
@@ -2790,6 +2450,8 @@ class ToolRegistry:
                     target,
                     reason="commitment_add would add this line to the private commitments ledger",
                 )
+            if name == "put_for_review":
+                return _preview_put_for_review(ctx, args)
             if name == "fs_write":
                 path, before, after = _write_preview(ctx, args)
             elif name == "fs_multi_edit":
@@ -2810,6 +2472,10 @@ class ToolRegistry:
             )
             network = bool(args.get("network")) and name in ("shell_run", "proc_start")
             where = sandbox_mod.describe(ctx.sandbox, network)
+            if (found := egress_run.for_call(ctx.cfg, name, args)) is not None:
+                if ctx.sandbox == "off":
+                    raise ToolError("site limits need the sandbox, which is off, so this command gets no network")
+                where = f"sandbox: {ctx.sandbox}, network on: only {found.words()}"
             return ToolPreview(
                 "shell",
                 argv[2] if argv[:2] == ["bash", "-c"] else shlex.join(argv),
@@ -2913,6 +2579,24 @@ class ToolRegistry:
             and (not spec.name.startswith("screen_") or (private and screen_available))
             and not (private and (spec.name in PRIVATE_DENIED_TOOLS or spec.kind == "network"))
         ]
+        if egress_run.enabled(cfg):
+            lent = egress_run.keyed_sites(cfg)
+            about = "With network: the only sites the command may reach, such as pypi.org." + (
+                f" For {', '.join(lent[:10])} ask for http://… (plain http) and the owner's key is added on the way; "
+                "never put a key in a command." if lent else ""
+            )
+            for item in defs:
+                if item["function"]["name"] in egress_run.TOOLS:
+                    schema = item["function"]["parameters"]
+                    item["function"]["parameters"] = {
+                        **schema,
+                        "properties": {
+                            **schema["properties"],
+                            "sites": {
+                                "type": "array", "items": {"type": "string"}, "description": about,
+                            },
+                        },
+                    }
         # Place delegate at index 0 so smaller orchestrators see the build workhorse before fs_write.
         defs.sort(key=lambda item: 0 if item["function"]["name"] == "delegate" else 1)
         return defs

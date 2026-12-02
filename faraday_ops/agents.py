@@ -19,10 +19,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import resources as resources_mod
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ROSTER = REPO_ROOT / "config" / "agents.yaml"
-SHOP_ROSTER = REPO_ROOT / "config" / "agents.shop.yaml"
-SKILLS_DIR = REPO_ROOT / "skills"
+try:
+    _CONFIG_DIR = resources_mod.asset_dir("config")
+except FileNotFoundError:
+    _CONFIG_DIR = REPO_ROOT / "config"
+try:
+    SKILLS_DIR = resources_mod.asset_dir("skills")
+except FileNotFoundError:
+    SKILLS_DIR = REPO_ROOT / "skills"
+DEFAULT_ROSTER = _CONFIG_DIR / "agents.yaml"
+SHOP_ROSTER = _CONFIG_DIR / "agents.shop.yaml"
 SHOP_SKILLS_DIR = REPO_ROOT / "shop_pack" / "skills"
 
 OWNER = "owner"

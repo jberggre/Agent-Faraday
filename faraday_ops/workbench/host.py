@@ -41,10 +41,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import connectors as connectors_mod
 from .. import paths
+from .. import resources as _resources
 from .uploads import body_limit
 from ..app_launcher import APP_PATH
 
-APP_ROOT = Path(__file__).resolve().parents[2] / "web" / "workbench"
+try:
+    APP_ROOT = _resources.asset_dir("web/workbench")
+except FileNotFoundError:
+    APP_ROOT = Path(__file__).resolve().parents[2] / "web" / "workbench"
 API_PREFIX = "/admin/api/faraday"
 UPSTREAM_PREFIX = "/v1"
 APP_PREFIX = "/faraday"

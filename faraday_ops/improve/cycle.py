@@ -15,7 +15,8 @@ from .. import autonomy as autonomy_mod
 from .. import config as config_mod
 from .. import paths
 from .. import seats as seats_mod
-from . import apply as apply_mod, change as change_mod, checks as checks_mod, plan_stage, research_stage
+from . import apply as apply_mod, candidates as candidates_mod, change as change_mod, checks as checks_mod
+from . import plan_stage, research_stage
 from . import lessons as lessons_mod, scan as improve_scan_mod, store as store_mod
 from . import trial as trial_mod
 
@@ -362,6 +363,85 @@ def cycle(
             raise research_stage.StageCheckpoint("cycle GPU budget reached")
         return str(reply)
 
+    def make_candidate(
+        item: dict[str, Any], plan_value: dict[str, Any], project: Path, base: str, number: int, wanted: int,
+        tried: list[trial_mod.TrialResult],
+    ) -> dict[str, Any]:
+        """One candidate fix: up to two attempts, each judged by trial.run on its own clean copy of `base`.
+
+        It sees only the plan and its own failed attempt, never another candidate. Returns the last trial and
+        its result (None when nothing reached the judge), how long it took, and why it stopped, if a limit did.
+        """
+        began = time.monotonic()
+        trial_result = None
+        trial = None
+        diff = ""
+        stopped = ""
+        spent = 0.0
+        for attempt in range(2):
+            if checkpoint_reason():
+                stopped = "trial checkpointed by cycle budget"
+                break
+            failure_context = (
+                {"reason": trial_result.reason, "tail": _tail(trial_result)}
+                if attempt and trial_result is not None
+                else None
+            )
+            try:
+                diff = (proposal_runner or change_mod.propose)(
+                    cfg,
+                    plan_value,
+                    project=project,
+                    base=base,
+                    attempt=attempt + 1,
+                    failure=failure_context,
+                    private=bool(item["local_only"]),
+                    seat=str((item.get("evidence") or {}).get("seat") or ""),
+                    ask=measured_ask,
+                    timeout_s=limits["stage_seconds"],
+                    token_cap=int(limits["stage_tokens"]),
+                    **({"candidate": number, "candidates": wanted} if wanted > 1 else {}),
+                )
+            except research_stage.StageCheckpoint as exc:
+                stopped = str(exc)
+                break
+            except Exception as exc:  # noqa: BLE001 - one opportunity never ends the cycle
+                trial_result = trial_mod._result(time.monotonic(), f"{exc}"[:500])
+                continue
+            diff = str(diff or "")
+            trial = trial_mod.Trial(
+                project=project,
+                base=base,
+                diff=diff,
+                measure=tuple(plan_value.get("measure", {}).get("argv") or ()),
+                better=str(plan_value.get("measure", {}).get("direction") or ""),
+                checks=tuple(tuple(command) for command in plan_value.get("checks") or ()),
+                frozen=checks_mod.frozen(
+                    [plan_value.get("measure", {}).get("argv") or (), *(plan_value.get("checks") or ())]
+                ),
+            )
+            try:
+                trial_result = trial_runner(
+                    trial,
+                    timeout_s=min(
+                        limits["stage_seconds"],
+                        float(config_mod.get(cfg, "improve", "trial_timeout_s", default=300.0)),
+                    ),
+                )
+            except Exception as exc:  # a judge that breaks loses this candidate only
+                if wanted == 1:
+                    raise
+                trial_result = trial_mod._result(time.monotonic(), f"the judge failed: {type(exc).__name__}: {exc}"[:500])
+            tried.append(trial_result)
+            spent += float(getattr(trial_result, "seconds", 0.0) or 0.0)
+            cost["seconds"] += float(getattr(trial_result, "seconds", 0.0) or 0.0)
+            if trial_result.ok:
+                break
+        return {
+            "n": number, "trial": trial, "result": trial_result, "diff": diff, "stopped": stopped,
+            "seconds": max(spent, time.monotonic() - began),
+        }
+
     while True:
         reason = checkpoint_reason()
         if reason:
@@ -516,102 +596,80 @@ def cycle(
             )
             continue
         plan_value = (item.get("evidence") or {}).get("plan") or {}
-        trial_result = None
+        wanted = candidates_mod.wanted(cfg)
         tried: list[trial_mod.TrialResult] = []
-        stopped = False
-        for attempt in range(2):
-            if checkpoint_reason():
-                stopped = True
-                unlooked.append(
-                    {"id": item["id"], "project": item["project"], "reason": "trial checkpointed by cycle budget"}
-                )
+        made: list[dict[str, Any]] = []  # a candidate that was made and judged, in order
+        notes: dict[int, str] = {}  # why a candidate was never judged
+        stopped = ""
+        for number in range(1, wanted + 1):
+            if number > 1:
+                # A later candidate starts only when no limit is reached and the time left would hold
+                # one as long as the slowest so far.
+                left = limits["max_seconds"] - (time.monotonic() - started)
+                slowest = max(row["seconds"] for row in made) if made else 0.0
+                why = checkpoint_reason() or ("not enough time left in the cycle" if left < slowest else "")
+                if why:
+                    notes.update({later: f"not started: {why}" for later in range(number, wanted + 1)})
+                    break
+            row = make_candidate(item, plan_value, project, base, number, wanted, tried)
+            if row["result"] is not None:
+                made.append(row)
+            else:
+                notes[number] = f"nothing was judged: {row['stopped']}"
+            if row["stopped"]:
+                stopped = row["stopped"]
+                notes.update({later: f"not started: {stopped}" for later in range(number + 1, wanted + 1)})
                 break
-            failure_context = (
-                {"reason": trial_result.reason, "tail": _tail(trial_result)}
-                if attempt and trial_result is not None
-                else None
+        best = candidates_mod.choose(made)
+        winner = made[best] if best is not None else None
+        log = candidates_mod.entries(made, best, wanted, notes)
+        trial_result = winner["result"] if winner else (made[-1]["result"] if made else None)
+        if winner:
+            stopped = ""  # what was kept stands; a stop only ended the later candidates
+            evidence = {
+                **trial_result.evidence(),
+                "base": base,
+                "plan": plan_value,
+                "seat": (item.get("evidence") or {}).get("seat", ""),
+                "risk": plan_value.get("risk", ""),
+            }
+            if wanted > 1:
+                evidence["candidates"] = log
+            improve_store.advance(
+                item["id"], "tested", "trial.run measured improvement with checks passing",
+                evidence=evidence, worker=worker,
             )
+            # The whole diff goes into the card: evidence is bounded and would cut it.
             try:
-                diff = (proposal_runner or change_mod.propose)(
-                    cfg,
-                    plan_value,
-                    project=project,
-                    base=base,
-                    attempt=attempt + 1,
-                    failure=failure_context,
-                    private=bool(item["local_only"]),
-                    seat=str((item.get("evidence") or {}).get("seat") or ""),
-                    ask=measured_ask,
-                    timeout_s=limits["stage_seconds"],
-                    token_cap=int(limits["stage_tokens"]),
-                )
-            except research_stage.StageCheckpoint as exc:
-                stopped = True
-                unlooked.append({"id": item["id"], "project": item["project"], "reason": str(exc)})
-                break
-            except Exception as exc:  # noqa: BLE001 - one opportunity never ends the cycle
-                trial_result = trial_mod._result(time.monotonic(), f"{exc}"[:500])
-                continue
-            diff = str(diff or "")
-            trial = trial_mod.Trial(
-                project=project,
-                base=base,
-                diff=diff,
-                measure=tuple(plan_value.get("measure", {}).get("argv") or ()),
-                better=str(plan_value.get("measure", {}).get("direction") or ""),
-                checks=tuple(tuple(command) for command in plan_value.get("checks") or ()),
-                frozen=checks_mod.frozen(
-                    [plan_value.get("measure", {}).get("argv") or (), *(plan_value.get("checks") or ())]
-                ),
-            )
-            trial_result = trial_runner(
-                trial,
-                timeout_s=min(
-                    limits["stage_seconds"],
-                    float(config_mod.get(cfg, "improve", "trial_timeout_s", default=300.0)),
-                ),
-            )
-            tried.append(trial_result)
-            cost["seconds"] += float(getattr(trial_result, "seconds", 0.0) or 0.0)
-            if trial_result.ok:
-                evidence = {
-                    **trial_result.evidence(),
-                    "base": base,
-                    "plan": plan_value,
-                    "seat": (item.get("evidence") or {}).get("seat", ""),
-                    "risk": plan_value.get("risk", ""),
-                }
-                improve_store.advance(
-                    item["id"], "tested", "trial.run measured improvement with checks passing",
-                    evidence=evidence, worker=worker,
-                )
-                # The whole diff goes into the card: evidence is bounded and would cut it.
-                try:
-                    attach(improve_store, item["id"], trial, trial_result)
-                    completed += 1
-                except ValueError as exc:
-                    if improve_store.get(item["id"])["state"] == "tested" and improve_store.get(item["id"]).get("card"):
-                        unlooked.append({"id": item["id"], "project": item["project"], "reason": str(exc)})
-                    else:
-                        failures.append(improve_store.advance(item["id"], "failed", str(exc)[:500]))
-                break
+                attach(improve_store, item["id"], winner["trial"], trial_result)
+                completed += 1
+            except ValueError as exc:
+                if improve_store.get(item["id"])["state"] == "tested" and improve_store.get(item["id"]).get("card"):
+                    unlooked.append({"id": item["id"], "project": item["project"], "reason": str(exc)})
+                else:
+                    failures.append(improve_store.advance(item["id"], "failed", str(exc)[:500]))
+        elif stopped:
+            unlooked.append({"id": item["id"], "project": item["project"], "reason": stopped})
         else:
             failure = getattr(trial_result, "reason", "trial failed") if trial_result else "no diff proposed"
+            failed_evidence: dict[str, Any] = {"trial_failure": str(failure)[:500]}
+            if wanted > 1:
+                failed_evidence["candidates"] = log
             failures.append(
                 improve_store.advance(
-                    item["id"], "failed", str(failure)[:500],
-                    evidence={"trial_failure": str(failure)[:500]}, worker=worker,
+                    item["id"], "failed", str(failure)[:500], evidence=failed_evidence, worker=worker,
                 )
             )
         measured = [done for done in tried if lessons_mod.verdict(done.reason)]
         # Stopped part way: the next cycle tries again, and what it measures counts once.
         if measured and not stopped:
-            first = measured[0].reason if len(measured) > 1 else ""
+            final = trial_result if trial_result in measured else measured[-1]
+            first = measured[0].reason if len(measured) > 1 and measured[0] is not final else ""
             remember(
-                lambda: lesson_store.record(item, plan_value, measured[-1], first_failure=first, now=moment), ""
+                lambda: lesson_store.record(item, plan_value, final, first_failure=first, now=moment), ""
             )
             shown = (item.get("evidence") or {}).get("lessons") or []
-            remember(lambda: lesson_store.mark_shown(shown, ok=measured[-1].ok), None)
+            remember(lambda: lesson_store.mark_shown(shown, ok=final.ok), None)
 
     if kind == "weekly":
         # One bounded research request per configured project and fixed Faraday area,

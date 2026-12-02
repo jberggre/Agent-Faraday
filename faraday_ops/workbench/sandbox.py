@@ -132,6 +132,87 @@ def _launcher() -> list[str]:
     return [str(python), "-I", "-S", "-c", _LANDLOCK_LAUNCHER]
 
 
+# Runs inside the sandbox before the command, which has a network of its own with nothing in it: listen on
+# that network's loopback, hand every connection to the proxy's socket, then become the command.
+PROXY_SOCKET = "/run/faraday-egress/proxy.sock"
+_FORWARDER = """\
+# faraday-egress-forward
+import os, signal, socket, sys, threading, time
+SOCK, MAX = sys.argv[1], 64
+listener = socket.socket()
+listener.bind(("127.0.0.1", 0))
+listener.listen(64)
+where = "http://127.0.0.1:%d" % listener.getsockname()[1]
+def copy(a, b):
+    try:
+        while True:
+            data = a.recv(65536)
+            if not data:
+                break
+            b.sendall(data)
+    except OSError:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+def serve(client, places):
+    try:
+        with client, socket.socket(socket.AF_UNIX) as up:
+            up.connect(SOCK)
+            back = threading.Thread(target=copy, args=(up, client), daemon=True)
+            back.start()
+            copy(client, up)
+            back.join()
+    except OSError:
+        pass
+    finally:
+        places.release()
+pid = os.fork()
+if pid == 0:
+    if os.fork():  # not the command's child: a command may wait for its own; the sandbox's end ends it
+        os._exit(0)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    null = os.open("/dev/null", os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    places = threading.BoundedSemaphore(MAX)
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            time.sleep(0.1)
+            continue
+        if not places.acquire(blocking=False):
+            client.close()
+            continue
+        try:
+            threading.Thread(target=serve, args=(client, places), daemon=True).start()
+        except RuntimeError:
+            client.close()
+            places.release()
+os.waitpid(pid, 0)
+listener.close()
+for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
+    os.environ[name] = where
+os.environ["NODE_USE_ENV_PROXY"] = "1"  # newer Node reads the variables above only when told to
+os.environ["NO_PROXY"] = os.environ["no_proxy"] = "localhost,127.0.0.1"
+try:
+    os.execvp(sys.argv[2], sys.argv[2:])
+except OSError as exc:
+    sys.stderr.write("faraday sandbox: %s: %s\\n" % (sys.argv[2], exc.strerror))
+    sys.exit(127)
+"""
+
+
+def _forwarder() -> list[str]:
+    python = Path(sys.executable).resolve()
+    if not python.is_file():
+        raise ValueError("the proxy's forwarder needs a Python that is not here")
+    return [str(python), "-I", "-S", "-c", _FORWARDER, PROXY_SOCKET]
+
+
 def describe(mode: str, network: bool = False) -> str:
     if mode == "off":
         return "no sandbox"
@@ -302,18 +383,31 @@ def _worktree_metadata_binds(workspace: Path) -> list[str]:
     return result
 
 
-def wrap(argv: Sequence[str], workspace: Path, mode: str, *, network: bool = False) -> list[str]:
-    """The argv that runs `argv` inside the sandbox (unchanged when off)."""
+def wrap(
+    argv: Sequence[str], workspace: Path, mode: str, *, network: bool = False, proxy: Path | None = None
+) -> list[str]:
+    """The argv that runs `argv` inside the sandbox (unchanged when off).
+
+    `proxy` is an egress proxy's socket: a networked command then has no network but that socket. A socket
+    that is not there is an error; it never means the host's network instead.
+    """
     if mode not in MODES:
         raise ValueError(f"sandbox mode must be one of {', '.join(MODES)}")
     if mode == "off":
+        if network and proxy is not None:
+            raise ValueError("the proxy needs the sandbox, which is off")
         return list(argv)
     workspace = workspace.resolve()
     if workspace == Path("/") or Path.home().resolve().is_relative_to(workspace):
         raise ValueError(f"refusing to sandbox {workspace}: the workspace may not be / or contain the home directory")
     binary = shutil.which("bwrap") or "bwrap"
     command = [binary, "--die-with-parent", "--new-session", "--unshare-all"]
-    if network:
+    if network and proxy is not None:
+        if not proxy.is_socket():
+            raise ValueError("the proxy's socket is not there, so this command gets no network")
+        if proxy.resolve().is_relative_to(workspace):
+            raise ValueError("the proxy's socket must be outside the workspace, where a command could replace it")
+    elif network:
         command.append("--share-net")
         command += _resolver_binds()
     for path in SYSTEM_RO:
@@ -334,7 +428,11 @@ def wrap(argv: Sequence[str], workspace: Path, mode: str, *, network: bool = Fal
     for protected in _protected_dirs(workspace):
         command += ["--ro-bind", str(protected), str(protected)]
     command += _worktree_metadata_binds(workspace)
+    if network and proxy is not None:
+        command += ["--perms", "0755", "--dir", "/run/faraday-egress", "--ro-bind", str(proxy), PROXY_SOCKET]
     command += ["--chdir", str(workspace), "--"]
-    if network:
+    if network and proxy is not None:
+        command += _forwarder()
+    elif network:
         command += _launcher()
     return command + list(argv)

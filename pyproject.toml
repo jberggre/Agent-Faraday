@@ -35,9 +35,9 @@ version = { attr = "faraday_ops.__version__" }
 [tool.setuptools.packages.find]
 include = ["faraday_ops*", "ui*"]
 
-# The site scaffold's templates are data, not modules.
+# The site scaffold's templates and staged runtime assets are data, not modules.
 [tool.setuptools.package-data]
-faraday_ops = ["site_templates/**/*"]
+faraday_ops = ["site_templates/**/*", "_bundled/**/*"]
 
 [tool.ruff]
 # Ruff's default rules plus the codes this tree already annotates with a reason:

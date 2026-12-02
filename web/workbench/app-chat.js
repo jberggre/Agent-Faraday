@@ -377,8 +377,10 @@ function renderQuestionCard(value, id, runId) {
     `<button type="button" class="fa-app-secondary" data-action="build-answer" data-answer="${escapeAttr(String(choice))}" ${ids}>${escapeHtml(String(choice))}</button>`
   ).join("");
   const settled = status === "answered" && value.answer ? `You answered: ${String(value.answer)}` : "Not answered";
+  const waitNote = pending && value.waiting_note ? `<p class="fa-app-approval-target">${escapeHtml(String(value.waiting_note))}</p>` : "";
   return `<section class="fa-app-approval${pending ? "" : " is-decided"}" ${ids} data-status="${escapeAttr(status)}">
     <p class="fa-app-approval-question">${escapeHtml(String(value.target || "Faraday has a question"))}</p>
+    ${waitNote}
     ${pending
       ? `<div class="fa-app-approval-actions">${buttons}<button type="button" class="fa-app-secondary" data-action="build-skip" ${ids}>Let Faraday decide</button></div>`
       : `<p class="fa-app-approval-status">${escapeHtml(settled)}</p>`}
@@ -389,7 +391,9 @@ function renderQuestionCard(value, id, runId) {
 export function approvalWarnings(approval) {
   const value = asObject(approval);
   const warnings = [];
-  if (value.network) warnings.push("Uses the network");
+  const sites = (Array.isArray(value.sites) ? value.sites : []).map(String).filter(Boolean);
+  if (value.network) warnings.push(sites.length ? `Uses the network, only ${sites.join(", ")}` : "Uses the network");
+  for (const key of Array.isArray(value.keys) ? value.keys : []) warnings.push(`Uses ${key}`);
   const shell = value.kind === "shell" || value.tool === "shell_run" || value.tool === "test_run";
   if (shell && (value.sandbox === "off" || value.sandbox_note)) warnings.push("No sandbox");
   return warnings;
@@ -403,10 +407,20 @@ function approvalDetail(value) {
   const why = String(value.reason || preview.reason || "");
   return [
     ...approvalWarnings(value).map((text) => `<p class="fa-app-approval-warning">${escapeHtml(text)}</p>`),
+    value.waiting_note ? `<p class="fa-app-approval-target">${escapeHtml(String(value.waiting_note))}</p>` : "",
     why ? `<p class="fa-app-approval-target">${escapeHtml(why)}</p>` : "",
     command && command !== String(value.target || "") ? `<pre class="fa-app-approval-detail">${escapeHtml(command)}</pre>` : "",
     diff ? `<pre class="fa-app-approval-detail">${escapeHtml(diff)}</pre>` : "",
   ].join("");
+}
+
+/** An approval that ran out keeps what was proposed: the owner can still read it, and copy it. */
+function keptProposal(value) {
+  const proposed = asObject(value.proposed);
+  const args = asObject(proposed.arguments);
+  const text = String(proposed.diff || args.content || args.text || value.diff || "");
+  if (!text) return "";
+  return `<details class="fa-app-approval-kept"><summary>What Faraday was about to do (kept, nothing was changed)</summary><pre class="fa-app-approval-detail">${escapeHtml(text)}</pre></details>`;
 }
 
 export function renderApprovalCard(approval, runIdOverride = "") {
@@ -448,6 +462,7 @@ export function renderApprovalCard(approval, runIdOverride = "") {
     ${target ? `<p class="fa-app-approval-target">${escapeHtml(target)}</p>` : ""}
     ${pending ? approvalDetail(value) : ""}
     ${actions}
+    ${status === "expired" ? keptProposal(value) : ""}
   </section>`;
 }
 
@@ -557,9 +572,15 @@ export function renderBuildPanel({
     ? "Answer in your own words"
     : listening && busy ? "Add a note while Faraday works" : "Tell Faraday what to build";
   const sendLabel = question ? "Answer" : listening && busy ? "Send note" : "Send";
+  const starterChips = [
+    "Build a clean website for this project",
+    "Explain what is in this folder",
+    "Show what models you made",
+    "Check tests and fix any errors",
+  ].map((prompt) => `<button type="button" class="fa-app-starter-chip" data-action="starter-prompt" data-prompt="${escapeAttr(prompt)}">${escapeHtml(prompt)}</button>`).join("");
   const conversation = rows.length
     ? rows.map(renderTurn).join("")
-    : '<p class="fa-app-turn-empty">Tell Faraday what you would like to build.</p>';
+    : `<div class="fa-app-turn-empty-wrap"><p class="fa-app-turn-empty">Tell Faraday what you would like to build.</p><div class="fa-app-starter-chips">${starterChips}</div></div>`;
   const attachmentChips = (Array.isArray(attachedImages) ? attachedImages : []).map((item) =>
     `<span class="fa-app-attachment-chip">
       <span>${escapeHtml(String(item?.name || item?.path || "Image"))}</span>

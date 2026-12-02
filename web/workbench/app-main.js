@@ -342,15 +342,21 @@ async function loadQuotas() {
 }
 
 async function loadDashboard() {
-  const [bootstrap, plugins, settings] = await Promise.all([
+  const [bootstrap, plugins, settings, settingsSchema] = await Promise.all([
     api.get("/workbench/bootstrap").catch(() => null),
     api.get("/workbench/plugins").catch(() => null),
     api.get("/workbench/settings").catch(() => null),
+    api.get("/workbench/settings/schema").catch(() => null),
   ]);
   state.dashboardData = {
     bootstrap,
     plugins: Array.isArray(plugins?.plugins) ? plugins.plugins : [],
     settings,
+    settingsSchema,
+    settingsPreview: null,
+    settingsNotice: "",
+    settingsError: "",
+    settingsBusy: false,
   };
   render();
 }
@@ -1342,6 +1348,40 @@ root?.addEventListener("submit", async (event) => {
     }
     return;
   }
+  if (form?.dataset.action === "dash-save-settings") {
+    event.preventDefault();
+    if (!state.dashboardData || state.dashboardData.settingsBusy) return;
+    const patch = {};
+    for (const el of form.querySelectorAll("[data-dash-setting]")) {
+      const path = el.dataset.dashSetting;
+      const kind = el.dataset.dashKind;
+      if (!path) continue;
+      if (kind === "boolean") {
+        patch[path] = Boolean(el.checked);
+      } else if (kind === "integer") {
+        const n = Number.parseInt(el.value, 10);
+        if (Number.isFinite(n)) patch[path] = n;
+      } else if (kind === "number") {
+        const n = Number.parseFloat(el.value);
+        if (Number.isFinite(n)) patch[path] = n;
+      } else {
+        patch[path] = String(el.value ?? "");
+      }
+    }
+    state.dashboardData.settingsBusy = true;
+    state.dashboardData.settingsError = "";
+    state.dashboardData.settingsNotice = "";
+    render();
+    try {
+      state.dashboardData.settingsPreview = await api.post("/workbench/settings/preview", { patch }, { timeoutMs: 30000 });
+    } catch (error) {
+      state.dashboardData.settingsError = requestError(error);
+    } finally {
+      if (state.dashboardData) state.dashboardData.settingsBusy = false;
+      render();
+    }
+    return;
+  }
   if (form?.dataset.action !== "create-project") return;
   event.preventDefault();
   if (state.creating) return;
@@ -1379,7 +1419,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-tab], [data-dash-section], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
   if (target.dataset.dashSection) {
     state.dashboardSection = target.dataset.dashSection;
@@ -1574,6 +1614,50 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "build-extend") {
     void extendAndRetry(target.dataset.runId || "");
+    return;
+  }
+  if (target.dataset.action === "starter-prompt") {
+    const prompt = String(target.dataset.prompt || "");
+    if (!prompt) return;
+    state.draft = prompt;
+    if (state.route.tab !== "build" || !state.route.project) {
+      const project = state.route.project || state.lastProject || state.projects[0]?.path || "";
+      state.route = { tab: "build", project };
+      navigate(state.route);
+    }
+    render();
+    root.querySelector("#app-prompt")?.focus();
+    return;
+  }
+  if (target.dataset.action === "dash-cancel-settings") {
+    if (state.dashboardData) {
+      state.dashboardData.settingsPreview = null;
+      state.dashboardData.settingsError = "";
+      render();
+    }
+    return;
+  }
+  if (target.dataset.action === "dash-apply-settings") {
+    const pid = String(target.dataset.previewId || "");
+    if (!state.dashboardData || state.dashboardData.settingsBusy || !pid) return;
+    state.dashboardData.settingsBusy = true;
+    state.dashboardData.settingsError = "";
+    render();
+    api.post("/workbench/settings/apply", { preview_id: pid, confirm: "APPLY SETTINGS" }, { timeoutMs: 30000 })
+      .then(() => loadDashboard())
+      .then(() => {
+        if (state.dashboardData) {
+          state.dashboardData.settingsNotice = "Settings saved.";
+          render();
+        }
+      })
+      .catch((error) => {
+        if (state.dashboardData) {
+          state.dashboardData.settingsError = requestError(error);
+          state.dashboardData.settingsBusy = false;
+          render();
+        }
+      });
     return;
   }
   if (target.dataset.action === "build-stop") {

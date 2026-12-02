@@ -4,7 +4,9 @@ import { escapeHtml, fmtTime, statusBadge } from "../ui.js";
 // network and whether it runs outside the sandbox.
 function approvalBadges(approval) {
   const badges = [];
-  if (approval?.network) badges.push("network on");
+  const sites = (Array.isArray(approval?.sites) ? approval.sites : []).map(String).filter(Boolean);
+  if (approval?.network) badges.push(sites.length ? `network: only ${sites.join(", ")}` : "network on");
+  for (const key of Array.isArray(approval?.keys) ? approval.keys : []) badges.push(`uses ${key}`);
   const unsandboxed = approval?.sandbox === "off" || Boolean(approval?.sandbox_note);
   if (unsandboxed && (approval?.kind === "shell" || approval?.tool === "shell_run" || approval?.tool === "test_run")) {
     badges.push("no sandbox");

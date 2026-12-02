@@ -13,10 +13,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from . import resources as _resources
 from .optional import pack
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG = REPO_ROOT / "config" / "config.yaml"
+try:
+    DEFAULT_CONFIG = _resources.default_config_file()
+except FileNotFoundError:
+    DEFAULT_CONFIG = REPO_ROOT / "config" / "config.yaml"
 DATA_DIR_ENV = "FARADAY_DATA_DIR"
 
 _shop_site = pack("shop_site")

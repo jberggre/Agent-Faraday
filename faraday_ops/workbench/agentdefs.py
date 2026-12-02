@@ -28,6 +28,7 @@ NOT_FOR_SUBAGENTS = {
     "proc_read",
     "proc_stop",
     "mcp_call",
+    "mcp_find",
     "mail_draft",
     "screen_look",
     "screen_focus",

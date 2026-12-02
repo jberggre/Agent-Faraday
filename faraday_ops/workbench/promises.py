@@ -27,3 +27,39 @@ def made(text: str) -> bool:
     value = str(text or "").replace("’", "'")
     value = re.sub(r"```.*?```", " ", value, flags=re.S)
     return any(not _OFFER.search(value[: match.start()].rsplit("\n", 1)[-1]) for match in _MADE.finditer(value))
+
+
+GAVE_UP_ASK = (
+    "You said you cannot do or find that, without looking first. "
+    "Use a tool to look (such as made_things, fs_list, or fs_search) before answering, "
+    "or explain what you checked."
+)
+
+_GAVE_UP = re.compile(
+    r"(?:"
+    r"\bI\s+(?:can't|cannot|can not|couldn't|could not)\s+"
+    r"(?:move|find|see|do\s+that|list|access|open|read|copy|get|show)\b"
+    r"|\bI(?:'m|\s+am)\s+unable\s+to\b"
+    r"|\bI\s+(?:don't|do not)\s+have\s+(?:access|a\s+way)\b"
+    r"|\bthere\s+is\s+no\s+way\s+(?:for\s+me\s+)?to\b"
+    r")",
+    re.I,
+)
+_LOOKED_ALREADY = re.compile(
+    r"\bI\s+(?:looked|ran\s+the\s+search|searched|checked|found)\b",
+    re.I,
+)
+_REAL_REFUSAL = re.compile(
+    r"\b(?:passwords?|api\s*keys?|keys?|secrets?|tokens?|credentials?|repository\s+history)\b",
+    re.I,
+)
+
+
+def gave_up(text: str) -> bool:
+    """Return True when a short reply claims it cannot do/find something without having looked."""
+    value = str(text or "").replace("’", "'").strip()
+    if not value or len(value) > 1000:
+        return False
+    if _LOOKED_ALREADY.search(value) or _REAL_REFUSAL.search(value):
+        return False
+    return bool(_GAVE_UP.search(value))

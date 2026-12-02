@@ -202,6 +202,85 @@ function dashList(items, empty) {
     : `<p class="fa-app-dash-empty">${escapeHtml(empty)}</p>`;
 }
 
+function readSettingPath(obj, dotPath) {
+  let cur = obj;
+  for (const part of String(dotPath || "").split(".")) {
+    if (!cur || typeof cur !== "object") return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+function renderSettingControl(field, value) {
+  const path = String(field?.path || "");
+  if (!path || SECRET_KEY.test(path)) return "";
+  const kind = String(field?.type || field?.kind || "string");
+  const label = escapeHtml(field?.label || path);
+  const desc = field?.description ? `<small>${escapeHtml(field.description)}</small>` : "";
+  const attrs = `data-dash-setting="${escapeAttr(path)}" data-dash-kind="${escapeAttr(kind)}"`;
+  if (kind === "boolean") {
+    return `<label class="fa-app-dash-field fa-app-dash-check">
+      <input type="checkbox" ${attrs}${value === true ? " checked" : ""}>
+      <span><strong>${label}</strong>${desc}</span>
+    </label>`;
+  }
+  if (kind === "enum") {
+    const opts = (Array.isArray(field?.options) ? field.options : []).map((opt) =>
+      `<option value="${escapeAttr(opt)}"${String(value ?? "") === String(opt) ? " selected" : ""}>${escapeHtml(opt)}</option>`
+    ).join("");
+    return `<label class="fa-app-dash-field">
+      <span><strong>${label}</strong>${desc}</span>
+      <select ${attrs}>${opts}</select>
+    </label>`;
+  }
+  if (kind === "list") return "";
+  const inputType = kind === "integer" || kind === "number" ? "number" : "text";
+  return `<label class="fa-app-dash-field">
+    <span><strong>${label}</strong>${desc}</span>
+    <input type="${inputType}" ${attrs} value="${escapeAttr(value ?? "")}">
+  </label>`;
+}
+
+function renderDashboardSettings(d) {
+  const raw = d.settings && typeof d.settings === "object" ? (d.settings.settings ?? d.settings.values ?? d.settings) : {};
+  const sections = Array.isArray(d.settingsSchema?.sections)
+    ? d.settingsSchema.sections
+    : Array.isArray(d.settingsSchema?.schema)
+      ? d.settingsSchema.schema
+      : [];
+  const notice = d.settingsNotice ? `<p class="fa-app-dash-notice" role="status">${escapeHtml(d.settingsNotice)}</p>` : "";
+  const error = d.settingsError ? `<p class="fa-app-dash-error" role="alert">${escapeHtml(d.settingsError)}</p>` : "";
+  if (d.settingsPreview) {
+    const pid = String(d.settingsPreview.preview_id || "");
+    const summary = String(d.settingsPreview.summary || d.settingsPreview.diff || "Ready to apply changes.");
+    return dashCard("Review settings changes", `${notice}${error}
+      <pre class="fa-app-diff">${escapeHtml(summary)}</pre>
+      <div class="fa-app-dash-actions">
+        <button type="button" class="fa-app-primary" data-action="dash-apply-settings" data-preview-id="${escapeAttr(pid)}"${d.settingsBusy ? " disabled" : ""}>Apply changes</button>
+        <button type="button" class="fa-app-secondary" data-action="dash-cancel-settings"${d.settingsBusy ? " disabled" : ""}>Cancel</button>
+      </div>`);
+  }
+  if (!sections.length) {
+    const rows = Object.entries(raw || {})
+      .filter(([key, value]) => !SECRET_KEY.test(key) && ["string", "number", "boolean"].includes(typeof value))
+      .slice(0, 40)
+      .map(([key, value]) => `${escapeHtml(key)} <small>${escapeHtml(String(value))}</small>`);
+    return dashCard("Settings", dashList(rows, "No settings to show."));
+  }
+  const blocks = sections.map((sec) => {
+    const fields = (Array.isArray(sec?.fields) ? sec.fields : [])
+      .map((f) => renderSettingControl(f, readSettingPath(raw, f?.path)))
+      .filter(Boolean)
+      .join("");
+    if (!fields) return "";
+    return `<fieldset class="fa-app-dash-fieldset"><legend>${escapeHtml(sec?.title || sec?.name || "General")}</legend>${fields}</fieldset>`;
+  }).filter(Boolean).join("");
+  return dashCard("Settings", `${notice}${error}<form class="fa-app-dash-settings" data-action="dash-save-settings">${blocks}
+    <div class="fa-app-dash-actions">
+      <button type="submit" class="fa-app-primary"${d.settingsBusy ? " disabled" : ""}>${d.settingsBusy ? "Checking…" : "Save changes"}</button>
+    </div></form>`);
+}
+
 /** Native Dashboard: calm summary cards, no nested page. Only what was measured is shown. */
 function renderDashboard(data, section, quotas, status) {
   const active = DASH_SECTIONS.some(([id]) => id === section) ? section : "overview";
@@ -213,12 +292,7 @@ function renderDashboard(data, section, quotas, status) {
   if (!d) {
     panel = '<p class="fa-app-dash-empty">Loading the dashboard…</p>';
   } else if (active === "settings") {
-    const raw = d.settings && typeof d.settings === "object" ? (d.settings.settings ?? d.settings.values ?? d.settings) : {};
-    const rows = Object.entries(raw || {})
-      .filter(([key, value]) => !SECRET_KEY.test(key) && ["string", "number", "boolean"].includes(typeof value))
-      .slice(0, 40)
-      .map(([key, value]) => `${escapeHtml(key)} <small>${escapeHtml(String(value))}</small>`);
-    panel = dashCard("Settings", dashList(rows, "No settings to show."));
+    panel = renderDashboardSettings(d);
   } else {
     const counts = d.bootstrap?.counts || {};
     const gpu = status && typeof status === "object" ? status : null;
@@ -226,13 +300,40 @@ function renderDashboard(data, section, quotas, status) {
     if (d.bootstrap?.version) services.push(`Control <small>v${escapeHtml(d.bootstrap.version)}</small>`);
     if (gpu && Number.isFinite(Number(gpu.remaining))) services.push(`Computer time <small>${escapeHtml(Math.round(Number(gpu.remaining)))} min left</small>`);
     const approvals = Number(counts.open_approvals);
+    const recentRuns = Array.isArray(d.bootstrap?.recent_runs) ? d.bootstrap.recent_runs : [];
+    const runRows = recentRuns.slice(0, 5).map((run) => {
+      const st = String(run?.status || "unknown");
+      const tone = st === "succeeded" ? "ok" : st === "failed" ? "bad" : st === "waiting" ? "warn" : "muted";
+      const label = String(run?.prompt || run?.workspace || run?.id || "Run").slice(0, 56);
+      const ws = String(run?.workspace || "");
+      const openBtn = ws ? `<button type="button" class="fa-app-dash-open" data-project-path="${escapeAttr(ws)}">Open</button>` : "";
+      return `<div class="fa-app-dash-run"><span class="fa-app-pill fa-app-pill--${tone}">${escapeHtml(st)}</span><span class="fa-app-dash-run-text">${escapeHtml(label)}</span>${openBtn}</div>`;
+    });
+    const sysActions = `<div class="fa-app-dash-actions">
+      <button type="button" class="fa-app-secondary" data-action="build-extend">Add 30 min</button>
+      <button type="button" class="fa-app-secondary" data-tab="addons">Open Add-ons</button>
+    </div>`;
+    const freeToolsHtml = `<p>Local Ollama models plus free cloud fallbacks (<code>opencode-zen</code>, <code>opencode-mimo</code>, <code>gemini</code>) are wired in.</p>
+      <div class="fa-app-dash-actions">
+        <button type="button" class="fa-app-secondary" data-tab="addons">Manage Add-ons</button>
+        <button type="button" class="fa-app-secondary" data-action="starter-prompt" data-prompt="Check which free coding tools and add-ons are working right now">Check tools</button>
+      </div>`;
+    const quickPrompts = [
+      "Build me a clean personal website",
+      "Show me what models or prints you made",
+      "Check what free coding tools and add-ons are ready",
+      "Find what needs my attention and explain it",
+    ].map((p) => `<button type="button" class="fa-app-starter-chip" data-action="starter-prompt" data-prompt="${escapeAttr(p)}">${escapeHtml(p)}</button>`).join("");
     panel = `<div class="fa-app-dash-grid">
-      ${dashCard("System & services", dashList(services, "Nothing reported yet."))}
+      ${dashCard("System & services", dashList(services, "Nothing reported yet.") + sysActions)}
       ${dashCard("Quotas & spend", dashList([...quotaParts(quotas), ...allowanceParts(quotas)].map(escapeHtml), "No measured quotas yet."))}
       ${dashCard("Needs you", Number.isFinite(approvals) && approvals > 0
-        ? `<p><strong>${approvals}</strong> ${approvals === 1 ? "approval is" : "approvals are"} waiting.</p>`
+        ? `<p><strong>${approvals}</strong> ${approvals === 1 ? "approval is" : "approvals are"} waiting.</p><div class="fa-app-dash-actions"><button type="button" class="fa-app-primary" data-tab="build">Review in Build</button></div>`
         : '<p class="fa-app-dash-empty">Nothing is waiting for you.</p>')}
       ${dashCard("Activity", `<p>${escapeHtml(Number(counts.runs) || 0)} runs · ${escapeHtml(Number(counts.conversations) || 0)} conversations</p>`)}
+      ${dashCard("Recent runs", runRows.length ? `<div class="fa-app-dash-runs">${runRows.join("")}</div>` : '<p class="fa-app-dash-empty">No recent runs yet.</p>')}
+      ${dashCard("Free coding assistants", freeToolsHtml)}
+      ${dashCard("Quick actions — ask Faraday", `<div class="fa-app-starter-chips">${quickPrompts}</div>`)}
     </div><div id="fa-app-lessons"></div>`;
   }
   return `<section class="fa-app-dashboard-native" aria-label="Dashboard">${nav}${panel}<div id="fa-app-dashboard-mount"></div></section>`;
@@ -442,6 +543,7 @@ export function renderShell({
       </div>`;
   return `<div class="fa-app-shell">
     <header class="fa-app-topbar">
+      <span class="fa-app-brand" aria-hidden="true">Faraday</span>
       <nav class="fa-app-tabs" aria-label="App sections">
         <button type="button" class="fa-app-tab${tab === "build" ? " is-active" : ""}" data-tab="build"${tab === "build" ? ' aria-current="page"' : ""}>Build</button>
         <button type="button" class="fa-app-tab${tab === "dashboard" ? " is-active" : ""}" data-tab="dashboard"${tab === "dashboard" ? ' aria-current="page"' : ""}>Dashboard</button>

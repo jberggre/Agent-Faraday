@@ -176,7 +176,7 @@ offload:
   # Distinct backends first: a fan-out takes the first `max_parallel` installed
   # entries, and both gemini providers share a 5-requests/minute free-tier limit,
   # so `gemini-alt` is a rotation fallback rather than a concurrent worker.
-  chain: ["opencode-zen", "copilot", "gemini", "qwen", "gemini-alt", "opencode", "antigravity", "faraday-moe"]
+  chain: ["opencode-zen", "opencode-mimo", "copilot", "gemini", "qwen", "gemini-alt", "opencode", "antigravity", "faraday-moe"]
   pools:
     copilot:
       label: "GitHub Copilot CLI (monthly requests/credits)"
@@ -360,6 +360,23 @@ offload:
         Measured 2026-11-29: `opencode run -m opencode/deepseek-v4.1-flash-free --pure --format json`
         replied in 1.87s at $0.00 cost with zero data retention (according to Zen docs).
         Preferred first workhorse for bounded coding/tests to conserve GPU and paid tokens.
+    - name: "opencode-mimo"
+      mode: "batch"
+      handoff: "brief"
+      command: ["opencode", "run", "--print-logs", "--log-level", "ERROR", "-m", "opencode/mimo-v2.6-flash-free", "--pure", "--format", "json", "{instruction}"]
+      give_up_on: ['^timestamp=\S+ level=ERROR .*small=false.*[Ff]ree usage limit reached']
+      family: "opencode"
+      tier: "free_cloud"
+      json_stdout: "opencode"
+      zero_retention: true
+      read_only: false
+      install: ["npm", "install", "-g", "opencode-ai"]
+      timeout_s: 300
+      produces_code: true
+      strengths: ["implement"]
+      notes: >-
+        Measured 2026-12-01: `opencode run -m opencode/mimo-v2.6-flash-free --pure --format json`
+        replied at $0.00 cost with zero data retention; second free Zen model when deepseek-v4.1-flash-free is busy.
     - name: "opencode"
       mode: "batch"           # `opencode run "<prompt>"` prints the reply and exits
       handoff: "brief"
@@ -1055,6 +1072,15 @@ voice:
   google: false
 
 workbench:
+  # keys lends a key from your secrets file to one site, added outside the sandbox; you are asked each time, and the
+  # command asks for http://api.example.com/... to use it. keys: {api.example.com: {secret: EXAMPLE_API_KEY,
+  # header: Authorization, format: "Bearer {key}", methods: [GET], paths: ["/v1/"]}}
+  # Site limits: with enabled true, a sandboxed command that asks for the network reaches only the sites it names
+  # (shown to you before you say yes) and the ones listed here, over https. sites: ["pypi.org", "*.example.com"]
+  egress:
+    enabled: false
+    sites: []
+    keys: {}
   # Folder for "New project" on a fresh install: created on first use, prepended
   # to the workspace roots. Empty disables it and keeps the roots-only behaviour.
   projects_home: "~/Faraday Projects"
@@ -1084,6 +1110,10 @@ workbench:
       enabled: true
     runtime_s: 1800
     approval_timeout_s: 120
+    # A run you started in the App waits this long (seconds) for your answer to an approval or a
+    # question, with the graphics card given back and its run time not counting. Other runs use
+    # approval_timeout_s.
+    owner_wait_s: 14400
     modes:
       plan:
         max_steps: 30

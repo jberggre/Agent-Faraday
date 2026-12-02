@@ -755,7 +755,9 @@ def remove(
 # -- turning one on -----------------------------------------------------------
 
 TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-MAX_TOOLS_SHOWN = 40
+MAX_TOOLS_KEPT = 300  # of one service
+LISTED = 24  # more tools than this and a run looks for one by words
+FOUND = 12
 
 
 def state_path() -> Path:
@@ -847,6 +849,21 @@ def active(environ: dict[str, str] | None = None) -> list[Connector]:
     ]
 
 
+def shown_tools(connector: Any, found: list[dict[str, Any]]) -> list[str]:
+    """Names only, and only plain ones: this text is put in front of the model."""
+    shown = []
+    for tool in found:
+        name = str(tool.get("remote") or "")
+        schema = tool.get("input_schema")
+        fields = schema.get("properties") if isinstance(schema, dict) else None
+        if TOOL_NAME.fullmatch(name):
+            plain = [str(f) for f in (fields if isinstance(fields, dict) else {}) if TOOL_NAME.fullmatch(str(f))][:12]
+            shown.append(f"{connector.id}.{name}({', '.join(plain)})")
+        if len(shown) >= MAX_TOOLS_KEPT:
+            break
+    return shown
+
+
 def enable(connector_id: str, manager: Any) -> dict[str, Any]:
     """Start it once, list its tools, and only then leave it on."""
     connector = get(connector_id)
@@ -867,14 +884,7 @@ def enable(connector_id: str, manager: Any) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - whatever a program does wrong, it stays off
         disable(connector.id)
         raise ConnectorError(f"it did not start: {getattr(exc, 'message', exc)}"[:500]) from None
-    shown = []
-    for tool in found[:MAX_TOOLS_SHOWN]:
-        name = str(tool.get("remote") or "")
-        fields = (tool.get("input_schema") or {}).get("properties") or {}
-        # Names only, and only plain ones: this text is put in front of the model.
-        if TOOL_NAME.fullmatch(name):
-            plain = [str(f) for f in fields if TOOL_NAME.fullmatch(str(f))][:12]
-            shown.append(f"{connector.id}.{name}({', '.join(plain)})")
+    shown = shown_tools(connector, found)
     with _OWNER_LOCK:
         state = _state()
         state[connector.id] = {"pin": _pin(connector), "tools": shown}
@@ -892,7 +902,43 @@ def disable(connector_id: str) -> dict[str, Any]:
 
 
 def prompt_lines() -> list[str]:
-    """The connected services' tools, for a run that may use them."""
+    """The connected services' tools, or the services when there are too many tools to name."""
+    by_service = _tools_by_service()
+    if sum(map(len, by_service.values())) <= LISTED:
+        return [line for lines in by_service.values() for line in lines]
+    return [
+        line
+        for service, lines in by_service.items()
+        for line in (lines if len(lines) <= 3 else [f"{service} ({len(lines)} tools)"])
+    ]
+
+
+def _tools_by_service() -> dict[str, list[str]]:
     state = _state()
-    lines = [tool for row in active() for tool in state.get(row.id, {}).get("tools", [])]
-    return [str(line) for line in lines[: MAX_TOOLS_SHOWN * 2]]
+    return {row.id: [str(line) for line in state.get(row.id, {}).get("tools", [])] for row in active()}
+
+
+def needs_search() -> bool:
+    return sum(map(len, _tools_by_service().values())) > LISTED
+
+
+def _words(text: str) -> list[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text[:400])
+    return [word for word in re.split(r"[^a-z0-9]+", spaced.lower()) if len(word) > 1]
+
+
+def find_tools(words: str) -> list[str]:
+    """The tools whose service, name and argument names match most of the words, best first."""
+    wanted = set(_words(words))
+    scored = []
+    for lines in _tools_by_service().values():
+        for line in lines:
+            name, _, arguments = line.partition("(")
+            own, given = _words(name), _words(arguments)
+            score = sum(
+                3 if word in own else 1 if word in given else 2 if any(word in part for part in own if len(word) > 3) else 0
+                for word in wanted
+            )
+            if score:
+                scored.append((-score, len(own), line))
+    return [line for _score, _length, line in sorted(scored)[:FOUND]]

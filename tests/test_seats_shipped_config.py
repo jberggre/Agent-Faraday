@@ -1,6 +1,8 @@
 """The shipped seats block resolves the way its comments say."""
 from __future__ import annotations
 
+import pytest
+
 from faraday_ops import config as config_mod
 from faraday_ops import seats
 
@@ -9,9 +11,9 @@ def _cfg():
     return config_mod.load()
 
 
-def test_auto_and_fast_use_the_dispatcher():
-    for route in ("auto", "fast"):
-        result = seats.resolve(_cfg(), route=route, prompt="rename the button")
+def test_fast_and_small_talk_use_the_dispatcher():
+    for route, prompt in (("auto", "hello there"), ("fast", "rename the button")):
+        result = seats.resolve(_cfg(), route=route, prompt=prompt)
         assert result.seat == "dispatcher" and result.chat_spec["model"] == "gemma4:12b"
 
 
@@ -51,3 +53,40 @@ def test_private_is_loopback_with_no_delegate_helpers():
 def test_a_blocked_helper_is_never_offered():
     result = seats.resolve(_cfg(), route="auto", prompt="x")
     assert "freebuff" not in result.delegate_providers
+
+
+# Measured 2026-12-01: the owner's "build me my own website" and "move my models" both went to the 12B dispatcher.
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "build me my own website. make it professional and model it after famous developers personal websites for themselves",
+        "Can we have all models that are ready for my review be moved over to the \"review_models\" page on my desktop.",
+        "make it better", "fix the login bug", "my tests fail, make them pass", "rename getUser to fetch_user everywhere",
+        "add a dark mode", "Please create a page for my bakery", "can you change the colour to blue?",
+        "the total in my cart is wrong when something is on sale",
+        "I want a small shop page with three products and a contact form on it, in the style of the page we have now",
+    ],
+)
+def test_work_goes_to_the_builder(prompt):
+    assert seats.resolve(_cfg(), route="auto", prompt=prompt, mode="build").seat == "builder"
+
+
+@pytest.mark.parametrize(
+    "prompt", ["hi", "thanks!", "what time is it?", "what does this project do?", "who are you", "how do I ssh into this computer?"]
+)
+def test_small_talk_and_short_questions_stay_quick(prompt):
+    assert seats.resolve(_cfg(), route="auto", prompt=prompt, mode="build").seat == "dispatcher"
+
+
+@pytest.mark.parametrize("prompt", ["what is the best way to fix this?", "why does the build fail?", "how would you make it faster?"])
+def test_a_question_about_the_code_gets_the_builder_too(prompt):
+    assert seats.resolve(_cfg(), route="auto", prompt=prompt, mode="build").seat == "builder"
+
+
+def test_the_owners_own_choice_of_speed_still_wins():
+    assert seats.resolve(_cfg(), route="fast", prompt="build me a website", mode="build").seat == "dispatcher"
+
+
+def test_private_work_goes_to_the_local_builder():
+    found = seats.resolve(_cfg(), route="private", prompt="build me a website", mode="build")
+    assert found.seat == "builder" and found.private

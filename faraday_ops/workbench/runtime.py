@@ -44,6 +44,7 @@ from . import claims as claims_mod
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
 from . import convtree
+from . import egress_run
 from . import failure as failure_mod
 from . import invented as invented_mod
 from . import pace as pace_mod
@@ -361,6 +362,8 @@ class _Control:
     # The owner started it and is waiting; any other run goes after such a one on the GPU.
     front: bool = False
     paused_s: float = 0.0
+    # Time spent waiting for the owner to answer; not counted as the run's own.
+    waited_s: float = 0.0
     yields: int = 0
     lease_pending: bool = False  # it started behind the owner's run and has no lease yet
     # What this run was given or read, and the pages it wrote: to name details nobody gave it.
@@ -486,6 +489,7 @@ class AgentRuntime:
         max_steps: int | None = None,
         runtime_s: float | None = None,
         approval_timeout_s: float | None = None,
+        owner_wait_s: float | None = None,
         gpu_sampler: Callable[[], budget_mod.GpuSample] | None = None,
         gpu_record: Callable[..., dict[str, Any]] | None = None,
         gpu_sample_s: float | None = None,
@@ -509,6 +513,10 @@ class AgentRuntime:
         self._modes = section.get("modes") if isinstance(section.get("modes"), dict) else {}
         self.approval_timeout_s = max(
             0.1, float(approval_timeout_s or section.get("approval_timeout_s", 120.0))
+        )
+        # How long a run the owner started in the App waits for an answer before it gives up.
+        self.owner_wait_s = max(
+            0.1, float(owner_wait_s or section.get("owner_wait_s", 4 * 3600.0))
         )
         self.tool_timeout_s = max(1.0, float(section.get("tool_timeout_s", 60.0)))
         self.max_output = max(1000, int(section.get("max_output", 16_000)))
@@ -1108,6 +1116,19 @@ class AgentRuntime:
                     "reason": str(preview.get("reason") or ""),
                     "sandbox": str(payload.get("sandbox") or ""),
                     "sandbox_note": str(payload.get("sandbox_note") or ""),
+                    **(
+                        {"waiting": True, "waiting_note": str(payload.get("waiting_note") or "")}
+                        if payload.get("waiting") else {}
+                    ),
+                    **({"proposed": payload["proposed"]} if isinstance(payload.get("proposed"), dict) else {}),
+                    **(
+                        {
+                            "sites": [str(s) for s in payload.get("sites") or []],
+                            "sites_new": [str(s) for s in payload.get("sites_new") or []],
+                            **({"keys": [str(k) for k in payload["keys"]]} if payload.get("keys") else {}),
+                        }
+                        if payload.get("sites") else {}
+                    ),
                 }
             )
             if item["kind"] == "screen" and item["status"] == "pending":
@@ -1655,7 +1676,9 @@ class AgentRuntime:
             self.cfg, private=private, screen_available=screen_available
         )
         if self.mcp is None:
-            tool_definitions = [d for d in tool_definitions if d["function"]["name"] != "mcp_call"]
+            tool_definitions = [d for d in tool_definitions if d["function"]["name"] not in ("mcp_call", "mcp_find")]
+        elif not connectors_mod.needs_search():
+            tool_definitions = [d for d in tool_definitions if d["function"]["name"] != "mcp_find"]
         tool_names = {
             str((d.get("function") or {}).get("name") or "") for d in tool_definitions
         }
@@ -1767,6 +1790,8 @@ class AgentRuntime:
             system.append(
                 "Services the owner connected. Use mcp_call with `tool` and `arguments`; the owner sees "
                 "and approves each call first: " + "; ".join(services)
+                + (". Where only a number of tools is given, use mcp_find with words to get a tool's name and arguments."
+                   if "mcp_find" in tool_names else "")
             )
         trusted = trust_mod.trusted(self._home(control), self.store)
         follow = bool(instructions) and trusted
@@ -1818,6 +1843,8 @@ class AgentRuntime:
         ]
         completion_nudges = 0
         promised = False  # it has been asked once to keep a promise
+        asked_look = False
+        used_tool = False
         asked_unused = False
         window_scale = 1.0
         explore_nudges = 0
@@ -2041,6 +2068,7 @@ class AgentRuntime:
                     # Only stalls in a row count: a model that announces a step in
                     # text and then does it has not run out of chances.
                     completion_nudges = 0
+                    used_tool = True
                     if made_progress(calls, writes):
                         explored = 0
                     else:
@@ -2093,6 +2121,11 @@ class AgentRuntime:
                         promised = True
                         messages.append({"role": "assistant", "content": reply.text})
                         messages.append({"role": "user", "content": promises.ASK})
+                        continue
+                    if not asked_look and not used_tool and promises.gave_up(reply.text):
+                        asked_look = True
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": promises.GAVE_UP_ASK})
                         continue
                     if not asked_unused and (unused := self._unused(control)):
                         asked_unused = True
@@ -2371,6 +2404,11 @@ class AgentRuntime:
             result = ToolResult(False, error=f"{type(exc).__name__}: {exc}")
             self._publish_tool(control, name, args, result, None)
             return result
+        if name == "web_search" and ctx.refused.get("web_search"):
+            # Already refused in this run: say so again, with no approval for a call that cannot answer.
+            result = ToolResult(False, error=ctx.refused["web_search"])
+            self._publish_tool(control, name, args, result, preview)
+            return result
         if spec.kind == "delegate":
             from . import delegate as delegate_mod
 
@@ -2511,7 +2549,122 @@ class AgentRuntime:
             return None
         return result
 
+    def _approval_wait(self, control: _Control, kind: str) -> tuple[float, bool]:
+        """How long to wait for an answer, and whether the run is waiting for its owner rather than timing out.
+
+        Only a run the owner started in the App waits long; a screen approval keeps its two minutes, and every
+        other run (driver, headless, chat) keeps the short limit.
+        """
+        if kind == "screen":
+            return min(self.approval_timeout_s, 120.0), False
+        if control.front:
+            return self.owner_wait_s, True
+        return self.approval_timeout_s, False
+
+    @staticmethod
+    def _waiting_note(seconds: float) -> str:
+        if seconds >= 5400:
+            span = f"{seconds / 3600:g} hours"
+        elif seconds >= 90:
+            span = f"{seconds / 60:.0f} minutes"
+        else:
+            span = f"{seconds:.0f} seconds"
+        return (
+            "Faraday is paused here and has let go of the graphics card. It does nothing until you "
+            f"answer, and will wait up to {span}."
+        )
+
+    def _waiting_for_owner(self, control: _Control, kind: str, call: Callable[[], Any], cancelled: Any) -> Any:
+        """Run one wait for the owner. A waiting run gives the GPU up, and the wait is not its run time."""
+        if not self._approval_wait(control, kind)[1]:
+            return call()
+        gave = bool(control.lease_token)
+        monitor = control.monitor
+        if gave:
+            token = control.lease_token
+            control.lease_token = ""
+            if monitor is not None:
+                monitor.hold = True
+            self._release_lease(token)
+        began = time.monotonic()
+        try:
+            result = call()
+            if gave and not control.cancel.is_set() and not control.finished:
+                self._take_gpu_back(control, began)
+            if control.cancel.is_set() and not control.finished:
+                self._finish(control, "cancelled", control.cancel_reason)
+                return cancelled
+            return result
+        finally:
+            if gave and monitor is not None:
+                monitor.hold = False
+            waited = time.monotonic() - began
+            control.waited_s += waited
+            control.started += waited
+
+    def _take_gpu_back(self, control: _Control, began: float) -> None:
+        """After an answer: the card again, but not while another run the owner started has it."""
+        announced = False
+        while not control.cancel.is_set():
+            if not sprint_mod.front_held(self._gpu_lease_path, ""):
+                try:
+                    lease = sprint_mod.acquire(
+                        self._gpu_lease_path, sprint_mod.INTERACTIVE, pid=os.getpid(),
+                        ttl_s=max(300.0, control.runtime_s + self.approval_timeout_s + 60.0),
+                        interactive=True, front=True,
+                    )
+                except OSError:
+                    lease = {}
+                if lease.get("ok") and lease.get("token"):
+                    with self._lock:
+                        if not self._gpu_token:
+                            self._gpu_token = str(lease["token"])
+                    control.lease_token = str(lease["token"])
+                    with contextlib.suppress(StoreError):
+                        waited = control.waited_s + time.monotonic() - began
+                        self.bus.publish(control.run_id, "run.resumed", {"waited_s": round(waited, 1)})
+                    return
+            if not announced:
+                announced = True
+                with contextlib.suppress(StoreError):
+                    self.bus.publish(control.run_id, "run.paused", {"reason": "another run of yours has the graphics card"})
+            control.cancel.wait(0.25)
+
+    @staticmethod
+    def _proposal(name: str, args: dict[str, Any], preview: ToolPreview) -> dict[str, Any]:
+        return {
+            "tool": name,
+            "target": preview.target,
+            "diff": preview.diff[:200_000],
+            "arguments": _bounded_json(args, 200_000),
+        }
+
+    def _keep_proposal(self, approval_id: str, name: str, args: dict[str, Any], preview: ToolPreview) -> None:
+        """An approval that ran out keeps what was proposed, in full, in the run's record."""
+        proposed = self._proposal(name, args, preview)
+        with self.store.transaction() as connection:
+            row = connection.execute("SELECT payload FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+            if row is None:
+                return
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            payload["proposed"] = proposed
+            connection.execute(
+                "UPDATE approvals SET payload = ? WHERE id = ?", (json.dumps(payload, default=str), approval_id)
+            )
+
     def _ask_owner(
+        self, control: _Control, name: str, args: dict[str, Any], preview: ToolPreview
+    ) -> ToolResult | None:
+        return self._waiting_for_owner(
+            control, "question", lambda: self._ask_owner_now(control, name, args, preview), None
+        )
+
+    def _ask_owner_now(
         self, control: _Control, name: str, args: dict[str, Any], preview: ToolPreview
     ) -> ToolResult | None:
         """Put one question to the owner and wait; silence never ends the run."""
@@ -2537,9 +2690,12 @@ class AgentRuntime:
         control.questions += 1
         approval_id = f"ap-{secrets.token_hex(8)}"
         runtime_left = control.started + (control.runtime_s or self.runtime_s) - time.monotonic()
-        timeout = max(0.0, min(self.approval_timeout_s, runtime_left))
+        timeout, waiting = self._approval_wait(control, "question")
+        if not waiting:
+            timeout = max(0.0, min(timeout, runtime_left))
         expires = (datetime.now(UTC) + timedelta(seconds=timeout)).isoformat()
         arguments = {"question": question, "choices": choices}
+        waits = {"waiting": True, "waiting_note": self._waiting_note(timeout)} if waiting else {}
         with self.store.transaction() as connection:
             connection.execute(
                 "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) VALUES (?, ?, 'question', ?, ?, 'pending', ?, ?)",
@@ -2547,7 +2703,7 @@ class AgentRuntime:
                     approval_id,
                     control.run_id,
                     question,
-                    json.dumps({"tool": name, "arguments": arguments}),
+                    json.dumps({"tool": name, "arguments": arguments, **waits}),
                     _now(),
                     expires,
                 ),
@@ -2569,6 +2725,7 @@ class AgentRuntime:
                 "target": question,
                 "arguments": arguments,
                 "expires_at": expires,
+                **waits,
             },
         )
         deadline = time.monotonic() + timeout
@@ -2606,7 +2763,40 @@ class AgentRuntime:
             )
         )
 
+    def _site_limits(self, name: str, args: dict[str, Any], sandbox: str) -> dict[str, Any]:
+        """The only sites a networked command would reach, and which of them the owner has not listed."""
+        if sandbox == "off":
+            return {}
+        try:
+            found = egress_run.for_call(self.cfg, name, args)
+        except ValueError:
+            return {}
+        if found is None:
+            return {}
+        keys = {"keys": [key.words() for key in found.keys]} if found.keys else {}
+        return {"sites": [*found.new, *found.listed], "sites_new": list(found.new), **keys}
+
     def _request_approval(
+        self,
+        control: _Control,
+        name: str,
+        args: dict[str, Any],
+        preview: ToolPreview,
+        sandbox: str = "off",
+        *,
+        kind: str | None = None,
+        screen_preview: dict[str, Any] | None = None,
+    ) -> str:
+        return self._waiting_for_owner(
+            control,
+            kind or preview.action,
+            lambda: self._request_approval_now(
+                control, name, args, preview, sandbox, kind=kind, screen_preview=screen_preview
+            ),
+            "cancelled",
+        )
+
+    def _request_approval_now(
         self,
         control: _Control,
         name: str,
@@ -2619,7 +2809,8 @@ class AgentRuntime:
     ) -> str:
         approval_kind = kind or preview.action
         approval_id = f"ap-{secrets.token_hex(8)}"
-        timeout = min(self.approval_timeout_s, 120.0) if approval_kind == "screen" else self.approval_timeout_s
+        timeout, waiting = self._approval_wait(control, approval_kind)
+        waits = {"waiting": True, "waiting_note": self._waiting_note(timeout)} if waiting else {}
         expires = datetime.now(UTC) + timedelta(seconds=timeout)
         preview_payload = {**preview.as_dict(), "diff": preview.diff[:12_000]}
         # The owner (and any automated approver) must see that this call
@@ -2647,6 +2838,10 @@ class AgentRuntime:
             "network": network,
             "sandbox": sandbox,
             "sandbox_note": control.sandbox_note,
+            **self._site_limits(name, args, sandbox),
+            **waits,
+            # A long wait can end in a restart: what was proposed is on the record from the start.
+            **({"proposed": self._proposal(name, args, preview)} if waiting else {}),
         }
         if approval_kind == "screen" and screen_preview is not None:
             payload["screen"] = {
@@ -2693,6 +2888,8 @@ class AgentRuntime:
                 "network": network,
                 "sandbox": sandbox,
                 "sandbox_note": control.sandbox_note,
+                **self._site_limits(name, args, sandbox),
+                **waits,
                 **(
                     {
                         "whole_window": bool(screen_preview.get("whole_window")),
@@ -2707,7 +2904,8 @@ class AgentRuntime:
         now = time.monotonic()
         approval_deadline = now + timeout
         runtime_s = control.runtime_s or self.runtime_s
-        runtime_deadline = control.started + runtime_s
+        # A run waiting for its owner is not using its own time, so the runtime limit does not cut the wait.
+        runtime_deadline = float("inf") if waiting else control.started + runtime_s
         deadline = min(approval_deadline, runtime_deadline)
         while not control.approval_event.wait(0.1):
             if control.budget_blocked:
@@ -2737,6 +2935,11 @@ class AgentRuntime:
                     )
                     return "runtime"
                 reason = "approval_expired: owner did not approve in time"
+                if approval_kind != "screen":
+                    self._keep_proposal(approval_id, name, args, preview)
+                    reason += (
+                        f"; what it was about to do to {preview.target} is kept in this run's record"
+                    )
                 if control.budget_wait:
                     reason += "; run `faraday gpu extend` to add minutes"
                 self._finish(
@@ -3263,6 +3466,9 @@ class AgentRuntime:
             " fs_read returns the text of a Word, Excel, PDF, notebook or SQLite file; use that."
             if re.search(r"pdf|excel|xlsx?|docx?|word|notebook|ipynb|sqlite", tool, re.I) else ""
         )
+        near = connectors_mod.find_tools(tool)[:3]
+        if near:
+            hint += f" The nearest: {'; '.join(near)}."
         return f"there is no connected tool called {tool[:80]!r}.{hint}"
 
     @staticmethod

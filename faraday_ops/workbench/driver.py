@@ -112,6 +112,12 @@ def drive(
             # The approval's own record is authoritative. Its event is published a
             # moment after the row exists, and a poll in that gap used to see no
             # `network` flag and grant a shell_run that had asked for the network.
+            elif (
+                approve == "sandboxed" and approval.get("kind") == "shell" and approval.get("sites")
+                and not approval.get("sites_new")
+            ):
+                # Its only network is the sites the owner listed in config; the proxy holds it to them.
+                runtime.approve(run_id, approval["id"], True)
             elif approval.get("network") or approval.get("kind") == "network":
                 refused.append(f"network: {tool}")
                 runtime.approve(run_id, approval["id"], "skip")

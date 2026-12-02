@@ -22,6 +22,16 @@ IMAGE_HINT = re.compile(r"\.(?:png|jpe?g|gif|webp|bmp|tiff?)(?:$|[^a-z0-9])", re
 DEEP_WORDS = ("architecture", "refactor across", "design")
 LONG_PROMPT = 4000
 SHORT_PROMPT = 120
+# Words that ask for something to be made or put right. Length says nothing about that: "build me my own website" is
+# short, and went to the quick model (measured 2026-12-01).
+WORK = re.compile(
+    r"\b(?:build|make|made|create|write|add|fix|change|update|implement|refactor|rename|remove|delete|replace|move|copy|"
+    r"convert|redesign|restyle|improve|optimi[sz]e|set ?up|install|generate|design|draw|render|port|rewrite|finish|"
+    r"continue|test|tests|debug|broken|breaks|bug|bugs|fail|fails|failing|failed|wrong|error|errors|crash\w*|"
+    r"want|need|put|turn|give me|show me|find|look for|check|review|inspect|compare|"
+    r"moved|copied|renamed|built|fixed|added|changed|created|removed)\b",
+    re.IGNORECASE,
+)
 PRIVATE_TOOLS = frozenset({"delegate", "web_fetch", "web_search", "mcp_call", "memory_note"})
 
 
@@ -81,7 +91,7 @@ def _sees_image(prompt: str, image_hint: bool) -> bool:
 
 
 def _ordered_seats(
-    section: dict[str, Any], route: str, prompt: str, *, vision: bool = False
+    section: dict[str, Any], route: str, prompt: str, *, vision: bool = False, mode: str = "build"
 ) -> list[str]:
     presets = section.get("presets") or {}
     seats = section.get("seats") or {}
@@ -99,11 +109,15 @@ def _ordered_seats(
         ordered = ["vision", *ordered]
     elif vision and "vision" in ordered:
         ordered = ["vision", *[item for item in ordered if item != "vision"]]
-    if route != "auto" or not ordered or vision:
+    if route not in ("auto", "private") or not ordered or vision:
         return ordered
     lowered = str(prompt).lower()
+    short = len(prompt.strip()) <= SHORT_PROMPT
+    work = mode == "build" and (not short or WORK.search(prompt) is not None)
+    if route == "private":
+        return sorted(ordered, key=lambda name: 0 if work and "builder" in name.lower() else 1)
     deep = any(word in lowered for word in DEEP_WORDS) or len(prompt) >= LONG_PROMPT
-    fast = not deep and len(prompt.strip()) <= SHORT_PROMPT
+    fast = not deep and short and not work
     if deep:
         def rank(name: str) -> int:
             low = name.lower()
@@ -116,6 +130,9 @@ def _ordered_seats(
             if "quick" in lowered or "fast" in lowered:
                 return 0
             return 1 if "dispatcher" in lowered else 2
+    elif work:
+        def rank(name: str) -> int:
+            return 0 if "builder" in name.lower() else 1
     else:
         return ordered
     return sorted(ordered, key=rank)  # stable: unmatched seats keep their configured order
@@ -235,7 +252,7 @@ def resolve(
     # A forced-private turn (keyword, flagged project, locked session) uses the private preset's
     # seats whatever the selector says, so it lands on a seat meant for private work.
     order_route = "private" if private else ("auto" if only_off_gpu else route)
-    for seat_name in _ordered_seats(section, order_route, prompt, vision=vision):
+    for seat_name in _ordered_seats(section, order_route, prompt, vision=vision, mode=policy["_mode"]):
         seat = seats.get(seat_name) or {}
         members = seat.get("chat") or [] if isinstance(seat, dict) else []
         usable: list[dict[str, Any]] = []

@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 MAX_PROCS = 4
@@ -131,9 +131,13 @@ class ProcessTable:
     def __init__(self) -> None:
         self._procs: dict[str, _Proc] = {}
         self._count = 0
+        self._ends: dict[str, Callable[[], None]] = {}
         self._lock = threading.Lock()
 
-    def start(self, argv: Sequence[str], cwd: Path, env: dict[str, str]) -> str:
+    def start(
+        self, argv: Sequence[str], cwd: Path, env: dict[str, str], *, on_end: Callable[[], None] | None = None
+    ) -> str:
+        """`on_end` is called once the process has ended, and again when everything is stopped."""
         with self._lock:
             live = sum(1 for p in self._procs.values() if p.process.poll() is None)
             if live >= MAX_PROCS:
@@ -153,6 +157,15 @@ class ProcessTable:
             self._count += 1
             pid = f"p{self._count}"
             self._procs[pid] = _Proc(process)
+            if on_end is not None:
+                self._ends[pid] = on_end
+
+                def ended() -> None:
+                    process.wait()
+                    with contextlib.suppress(Exception):
+                        on_end()
+
+                threading.Thread(target=ended, daemon=True, name=f"proc-end-{pid}").start()
             return pid
 
     def _get(self, pid: str) -> _Proc:
@@ -186,3 +199,6 @@ class ProcessTable:
         for pid in list(self._procs):
             with contextlib.suppress(Exception):
                 self.stop(pid)
+        for on_end in list(self._ends.values()):
+            with contextlib.suppress(Exception):
+                on_end()

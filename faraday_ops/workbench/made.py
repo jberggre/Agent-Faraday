@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .. import config
+from ..exports import resolve_exports_dir
+from .tools_base import ToolContext, ToolError, ToolPreview, ToolResult
+
+
+MAX_COPY_BYTES = 100 * 1024 * 1024
+
+
+def review_folder(cfg: dict) -> Path:
+    return Path(cfg.get("workbench", {}).get("review_folder", "~/Desktop/Review_Models")).expanduser()
+
+
+def roots(cfg: dict) -> list[Path]:
+    data_dir = config.data_dir(cfg)
+    exports_dir = resolve_exports_dir()
+    return [
+        data_dir / "designs",
+        data_dir / "models",
+        exports_dir / "models",
+        exports_dir / "listings",
+        review_folder(cfg),
+    ]
+
+
+# Patterns that look like secrets or hidden files
+_SECRET_RE = re.compile(r"^\.|^(?:\.env|id_rsa)$|token|\.pem$|\.key$", re.IGNORECASE)
+
+# General words that should be ignored when filtering
+_IGNORE_WORDS = {"models", "prints", "all", "the", "my", "your", "made", "make", "list", "show", "get", "give", "find", "search", "everything", "every", "thing", "things", "some", "any", "these", "those", "this", "that", "you", "he", "she", "it", "we", "they", "him", "her", "us", "them", "his", "its", "our", "their"}
+
+
+def _is_secret(name: str) -> bool:
+    """Return True if the filename looks like a secret or hidden file."""
+    return bool(_SECRET_RE.search(name))
+
+
+def _collect_files(folder: Path) -> list[Path]:
+    """Collect regular files in *folder*, skipping symlinks and secrets.
+
+    Uses lstat so symlinks are detected without following them.
+    """
+    result: list[Path] = []
+    if not folder.is_dir():
+        return result
+    for entry in folder.iterdir():
+        try:
+            entry.lstat()
+        except OSError:
+            continue
+        # Skip symlinks entirely (don't follow)
+        if os.path.islink(str(entry)):
+            continue
+        if not os.path.isfile(str(entry)):
+            continue
+        if _is_secret(entry.name):
+            continue
+        result.append(entry)
+    return result
+
+
+def things(cfg: dict, words: str | None = None, limit: int = 20) -> tuple[list[dict[str, Any]], int]:
+    """Return (items, total) where *total* is the count before limiting."""
+    all_things: list[dict[str, Any]] = []
+    data_dir = config.data_dir(cfg)
+    exports_dir = resolve_exports_dir()
+    review_dir = review_folder(cfg)
+
+    # 1. designs: files grouped by name without extension
+    designs_dir = data_dir / "designs"
+    if designs_dir.is_dir():
+        groups: dict[str, list[Path]] = {}
+        for f in designs_dir.iterdir():
+            try:
+                f.lstat()
+            except OSError:
+                continue
+            if os.path.islink(str(f)):
+                continue
+            if not f.is_file():
+                continue
+            if _is_secret(f.name):
+                continue
+            name = f.stem
+            groups.setdefault(name, []).append(f)
+        for name, files in sorted(groups.items()):
+            mtime = max(f.stat().st_mtime for f in files)
+            all_things.append({
+                "name": name,
+                "when": datetime.fromtimestamp(mtime).isoformat(),
+                "source": "designs",
+                "files": [{"path": str(f.absolute())} for f in files]
+            })
+
+    # 2. models: one thing per folder in data_dir/models/<name>/
+    models_dir = data_dir / "models"
+    if models_dir.is_dir():
+        for folder in sorted(models_dir.iterdir(), key=lambda p: p.name):
+            try:
+                folder.lstat()
+            except OSError:
+                continue
+            if os.path.islink(str(folder)):
+                continue
+            if not folder.is_dir():
+                continue
+            if _is_secret(folder.name):
+                continue
+            files = _collect_files(folder)
+            if files:
+                mtime = max(f.stat().st_mtime for f in files)
+                all_things.append({
+                    "name": folder.name,
+                    "when": datetime.fromtimestamp(mtime).isoformat(),
+                    "source": "models",
+                    "files": [{"path": str(f)} for f in files]
+                })
+
+    # 3. exports/models: *.stl with previews/<name>.png
+    exports_models = exports_dir / "models"
+    if exports_models.is_dir():
+        for stl in sorted(exports_models.glob("*.stl"), key=lambda p: p.name):
+            if os.path.islink(str(stl)):
+                continue
+            if _is_secret(stl.name):
+                continue
+            name = stl.stem
+            preview = exports_models / "previews" / f"{name}.png"
+            files_list = [stl.absolute()]
+            if preview.exists() and not os.path.islink(str(preview)):
+                files_list.append(preview.absolute())
+            mtime = stl.stat().st_mtime
+            all_things.append({
+                "name": name,
+                "when": datetime.fromtimestamp(mtime).isoformat(),
+                "source": "exports",
+                "files": [{"path": str(f)} for f in files_list]
+            })
+
+    # 4. exports/listings: one thing per file
+    listings_dir = exports_dir / "listings"
+    if listings_dir.is_dir():
+        for f in sorted(listings_dir.iterdir(), key=lambda p: p.name):
+            try:
+                f.lstat()
+            except OSError:
+                continue
+            if os.path.islink(str(f)):
+                continue
+            if not f.is_file():
+                continue
+            if _is_secret(f.name):
+                continue
+            mtime = f.stat().st_mtime
+            all_things.append({
+                "name": f.stem,
+                "when": datetime.fromtimestamp(mtime).isoformat(),
+                "source": "exports",
+                "files": [{"path": str(f.absolute())}]
+            })
+
+    # 5. review folder: one thing per folder
+    if review_dir.is_dir():
+        for folder in sorted(review_dir.iterdir(), key=lambda p: p.name):
+            try:
+                folder.lstat()
+            except OSError:
+                continue
+            if os.path.islink(str(folder)):
+                continue
+            if not folder.is_dir():
+                continue
+            if _is_secret(folder.name):
+                continue
+            files = _collect_files(folder)
+            if files:
+                mtime = max(f.stat().st_mtime for f in files)
+                all_things.append({
+                    "name": folder.name,
+                    "when": datetime.fromtimestamp(mtime).isoformat(),
+                    "source": "review",
+                    "files": [{"path": str(f)} for f in files]
+                })
+
+    # Sort newest first (by when string which is ISO format)
+    all_things.sort(key=lambda x: x["when"], reverse=True)
+
+    total = len(all_things)
+
+    # Filter by words
+    if words and words.strip():
+        search_terms = [w.lower() for w in words.split() if w.lower() not in _IGNORE_WORDS]
+        if search_terms:
+            filtered = []
+            for t in all_things:
+                if any(term in t["name"].lower() for term in search_terms):
+                    filtered.append(t)
+            all_things = filtered
+
+    # Apply limit (after word filter)
+    capped = min(limit, 50)
+    items = all_things[:capped]
+
+    return items, total
+
+
+def made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    words = args.get("words")
+    limit = args.get("limit", 20)
+
+    items, total = things(ctx.cfg, words=words, limit=limit)
+
+    output_parts: list[str] = []
+
+    if not items:
+        if words and words.strip():
+            # Word filter matched nothing — say so and list what exists
+            _, total_all = things(ctx.cfg, words=None, limit=50)
+            if total_all > 0:
+                full_items, _ = things(ctx.cfg, words=None, limit=5)
+                examples = ", ".join(i["name"] for i in full_items)
+                output_parts.append(f"Nothing found matching '{words}'.")
+                output_parts.append(f"Available things include: {examples}")
+            else:
+                output_parts.append("Nothing found — nothing has been made yet.")
+        else:
+            # No words, nothing at all — list the places looked in
+            data_dir = config.data_dir(ctx.cfg)
+            exports_dir = resolve_exports_dir()
+            review_dir = review_folder(ctx.cfg)
+            output_parts.append("Nothing found — nothing has been made yet.")
+            output_parts.append(f"Looked in: designs ({data_dir / 'designs'}), models ({data_dir / 'models'}), "
+                                f"exports/models ({exports_dir / 'models'}), exports/listings ({exports_dir / 'listings'}), "
+                                f"review ({review_dir})")
+    else:
+        # Say how many were left out
+        if total > len(items):
+            output_parts.append(f"{total - len(items)} more")
+
+        for item in items:
+            output_parts.append(f"{item['name']} ({item['when']}) from {item['source']}")
+            for f in item["files"]:
+                output_parts.append(f"  - {f['path']}")
+
+    return ToolResult(True, output="\n".join(output_parts), data={"items": items, "total": total})
+
+
+def _all_things(cfg: dict) -> list[dict[str, Any]]:
+    """Return every made thing without capping."""
+    items, _ = things(cfg, words=None, limit=10_000)
+    return items
+
+
+def _check_review_folder(cfg: dict) -> Path:
+    dest = review_folder(cfg)
+    parent = dest.parent
+    if not parent.is_dir():
+        raise ToolError(f"review folder parent does not exist: {parent}")
+    data_dir = config.data_dir(cfg).resolve()
+    exports_dir = resolve_exports_dir().resolve()
+    resolved_dest = dest.resolve() if dest.exists() else (parent.resolve() / dest.name)
+    for forbidden in (data_dir / "designs", data_dir / "models", exports_dir / "models", exports_dir / "listings"):
+        if resolved_dest == forbidden or resolved_dest.is_relative_to(forbidden):
+            raise ToolError(f"review folder cannot sit inside what Faraday made: {dest}")
+    return dest
+
+
+def _plan_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, list[dict[str, Any]], list[str]]:
+    if ctx.private:
+        raise ToolError("put_for_review is refused in a private run")
+    if not ctx.attended:
+        raise ToolError("put_for_review is refused in an unattended run")
+    if ctx.subagent:
+        raise ToolError("put_for_review is refused in a subagent run")
+
+    raw_things = args.get("things")
+    if not isinstance(raw_things, list) or not raw_things:
+        raise ToolError("things must be a non-empty list of names from made_things")
+    names = [str(n or "").strip() for n in raw_things]
+    if any(not n for n in names):
+        raise ToolError("each thing name must be non-empty")
+
+    dest_root = _check_review_folder(ctx.cfg)
+    by_name = {item["name"]: item for item in _all_things(ctx.cfg)}
+    missing = [n for n in names if n not in by_name]
+    if missing:
+        raise ToolError(f"{', '.join(missing)} is not one of the things Faraday made")
+
+    selected = [by_name[n] for n in names]
+    total_bytes = 0
+    for item in selected:
+        for f in item["files"]:
+            try:
+                total_bytes += Path(f["path"]).stat().st_size
+            except OSError:
+                pass
+    if total_bytes > MAX_COPY_BYTES:
+        raise ToolError(f"copy is too big ({total_bytes} bytes > {MAX_COPY_BYTES} limit)")
+    return dest_root, selected, names
+
+
+def preview_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
+    dest_root, selected, _ = _plan_put_for_review(ctx, args)
+    target = str(dest_root / selected[0]["name"]) if len(selected) == 1 else str(dest_root)
+    lines: list[str] = []
+    for item in selected:
+        dest_dir = dest_root / item["name"]
+        for f in item["files"]:
+            src = Path(f["path"])
+            lines.append(f"{src.name} -> {dest_dir / src.name}")
+    return ToolPreview(
+        "write",
+        target,
+        "\n".join(lines),
+        reason="Copy made things to the review folder (copies files, does not move originals).",
+    )
+
+
+def put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    dest_root, selected, _ = _plan_put_for_review(ctx, args)
+    dest_root.mkdir(exist_ok=True)
+    copied: list[str] = []
+    skipped: list[str] = []
+    for item in selected:
+        name = item["name"]
+        dest_dir = dest_root / name
+        if item["source"] == "review" or dest_dir.exists():
+            skipped.append(f"{name} is already in {dest_dir}")
+            continue
+        dest_dir.mkdir()
+        for f in item["files"]:
+            src = Path(f["path"])
+            if src.is_file() and not src.is_symlink():
+                shutil.copy2(src, dest_dir / src.name)
+        copied.append(f"{name} -> {dest_dir}")
+    parts: list[str] = []
+    if copied:
+        parts.append("Copied (not moved):\n" + "\n".join(f"  - {c}" for c in copied))
+    if skipped:
+        parts.append("Skipped:\n" + "\n".join(f"  - {s}" for s in skipped))
+    return ToolResult(True, output="\n".join(parts), data={"copied": copied, "skipped": skipped})
