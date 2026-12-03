@@ -42,21 +42,26 @@ def _name(provider: str) -> str:
     return str(provider or "").strip().lower()
 
 
-def granted(cfg: dict[str, Any], workspace: str, provider: str) -> bool:
+def _entry(provider: str, mode: str) -> str:
+    return provider if mode == "ask" else f"{mode}:{provider}"
+
+
+def granted(cfg: dict[str, Any], workspace: str, provider: str, mode: str = "ask") -> bool:
     provider = _name(provider)
     if provider in NEVER_REMEMBERED or not workspace:
         return False
-    return provider in _load(cfg).get(_key(workspace), [])
+    return _entry(provider, mode) in _load(cfg).get(_key(workspace), [])
 
 
-def grant(cfg: dict[str, Any], workspace: str, provider: str) -> None:
+def grant(cfg: dict[str, Any], workspace: str, provider: str, mode: str = "ask") -> None:
     provider = _name(provider)
     if provider in NEVER_REMEMBERED or not workspace or not provider:
         return
     data = _load(cfg)
     names = data.setdefault(_key(workspace), [])
-    if provider not in names:
-        names.append(provider)
+    entry = _entry(provider, mode)
+    if entry not in names:
+        names.append(entry)
         target = path(cfg)
         target.parent.mkdir(parents=True, exist_ok=True)
         memoryfiles.write_private(target, json.dumps(data, indent=2, sort_keys=True) + "\n")

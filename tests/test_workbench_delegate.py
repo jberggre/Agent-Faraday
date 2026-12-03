@@ -117,7 +117,7 @@ def test_failed_provider_falls_back_and_records_attempts(
     )
     calls: list[tuple[str, str, str]] = []
 
-    def run(_cfg: dict[str, Any], name: str, prompt: str, *, cwd: str) -> dict[str, Any]:
+    def run(_cfg: dict[str, Any], name: str, prompt: str, *, cwd: str, **_kw: Any) -> dict[str, Any]:
         calls.append((name, prompt, cwd))
         return next(reports)
 
@@ -146,7 +146,7 @@ def test_all_provider_failures_are_reported(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(
         delegate.offload_mod,
         "run",
-        lambda _cfg, name, _prompt, *, cwd: {
+        lambda _cfg, name, _prompt, *, cwd, **_kw: {
             "ok": False,
             "reason": f"{name} unavailable",
             "stdout": "",
@@ -215,7 +215,7 @@ def test_ordinary_prompt_reaches_offload_unchanged(
     monkeypatch.setattr(
         delegate.offload_mod,
         "run",
-        lambda _cfg, _name, actual, *, cwd: seen.append(actual)
+        lambda _cfg, _name, actual, *, cwd, **_kw: seen.append(actual)
         or {"ok": True, "stdout": "done", "reason": ""},
     )
     result = ToolRegistry().call("delegate", {"prompt": prompt}, _context(tmp_path))
@@ -279,7 +279,7 @@ def test_skill_guidance_requires_owner_mark_provider_match_and_non_private_run(
     monkeypatch.setattr(
         delegate.offload_mod,
         "run",
-        lambda _cfg, _name, prompt, *, cwd: outgoing.append(prompt)
+        lambda _cfg, _name, prompt, *, cwd, **_kw: outgoing.append(prompt)
         or {"ok": True, "stdout": "done", "reason": ""},
     )
     result = ToolRegistry().call("delegate", {"prompt": "Prepare a briefing."}, ctx)
@@ -383,7 +383,7 @@ def test_runtime_returns_delegated_text_to_fake_model(
     monkeypatch.setattr(
         delegate.offload_mod,
         "run",
-        lambda _cfg, _name, _prompt, *, cwd: {
+        lambda _cfg, _name, _prompt, *, cwd, **_kw: {
             "ok": True,
             "stdout": "delegated evidence",
             "reason": "",
@@ -457,6 +457,6 @@ def test_everything_sent_along_fits_in_what_the_owner_is_shown() -> None:
 
     from faraday_ops.workbench import runtime
 
-    shown = 12_000
+    shown = 16_000
     assert f"preview.diff[:{shown:_}]" in inspect.getsource(runtime.AgentRuntime._request_approval_now)
-    assert 4000 + delegate.MAX_SKILL_TEXT + 500 < shown
+    assert 8000 + delegate.MAX_SKILL_TEXT + 500 < shown

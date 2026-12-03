@@ -127,6 +127,47 @@ class _Proc:
                     self.dropped += len(old)
 
 
+class BoundedCapture:
+    """Reads a child's output on a thread and keeps only the first head_bytes and the last tail_bytes."""
+
+    def __init__(self, stream, *, head_bytes: int = 1 << 20, tail_bytes: int = 1 << 20) -> None:
+        self._stream = stream
+        self._head_limit = head_bytes
+        self._tail_limit = tail_bytes
+        self._head = bytearray()
+        self._tail: deque[bytes] = deque()
+        self._tail_size = 0
+        self._total = 0
+        self._thread = threading.Thread(target=self._pump, daemon=True)
+        self._thread.start()
+
+    def _pump(self) -> None:
+        stream = self._stream
+        while True:
+            chunk = stream.read1(65536) if hasattr(stream, 'read1') else stream.read(65536)
+            if not chunk:
+                return
+            self._total += len(chunk)
+            room = self._head_limit - len(self._head)
+            if room > 0:
+                self._head += chunk[:room]
+                chunk = chunk[room:]
+            if chunk:
+                self._tail.append(chunk)
+                self._tail_size += len(chunk)
+                while self._tail_size - len(self._tail[0]) >= self._tail_limit:
+                    self._tail_size -= len(self._tail.popleft())
+
+    def wait(self, timeout: float) -> bool:
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
+    def result(self) -> tuple[bytes, int]:
+        tail = b''.join(self._tail)[-self._tail_limit:]
+        data = bytes(self._head) + tail
+        return data, self._total - len(data)
+
+
 class ProcessTable:
     def __init__(self) -> None:
         self._procs: dict[str, _Proc] = {}

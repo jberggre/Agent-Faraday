@@ -86,3 +86,14 @@ def test_antigravity_asks_every_time_even_with_a_grant_on_file(tmp_path):
 def test_an_explicit_all_still_means_all(tmp_path):
     runtime, _ = _drive(_cfg(tmp_path, auto_approve="all"), _approval("ask:antigravity"))
     assert runtime.approved == [("ap1", True)]
+
+
+def test_a_read_only_grant_does_not_cover_writing(tmp_path):
+    cfg = _cfg(tmp_path)
+    consent.grant(cfg, "/work/a", "copilot")
+    assert consent.granted(cfg, "/work/a", "copilot")
+    assert consent.granted(cfg, "/work/a", "copilot", "ask")
+    assert not consent.granted(cfg, "/work/a", "copilot", "build")
+    consent.grant(cfg, "/work/a", "copilot", "build")
+    assert consent.granted(cfg, "/work/a", "copilot", "build")
+    assert not consent.granted(cfg, "/work/b", "copilot", "build")

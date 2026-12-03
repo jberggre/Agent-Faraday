@@ -155,3 +155,22 @@ def test_the_hub_stays_on_this_computer_unless_network_is_named() -> None:
             assert state["hub"]["url"].startswith("http://127.0.0.1:"), scope
         finally:
             devices.stop_hub()
+
+
+def test_the_hub_token_is_not_sent_when_no_hub_was_started_here(monkeypatch) -> None:
+    from faraday_ops.node import hub as hub_mod
+
+    seen: list[str | None] = []
+
+    def fake_urlopen(request, timeout=None):
+        seen.append(request.get_header("Authorization"))
+        raise hub_mod.URLError("refused")
+
+    monkeypatch.setattr(hub_mod, "urlopen", fake_urlopen)
+    monkeypatch.setattr(identity, "read_token", lambda: "secret-owner-token")
+    monkeypatch.setattr(devices, "_hub", None)
+
+    state = devices.status()
+
+    assert not any(seen), seen
+    assert state["hub"]["running"] is False

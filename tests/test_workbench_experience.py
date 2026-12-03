@@ -101,7 +101,7 @@ def test_delegate_prompt_includes_available_experience_level(
     monkeypatch.setattr("faraday_ops.workbench.consent.granted", lambda *_args: True)
     monkeypatch.setattr(
         "faraday_ops.workbench.tools.offload_mod.run",
-        lambda _cfg, _name, prompt, *, cwd: (
+        lambda _cfg, _name, prompt, *, cwd, **_kw: (
             prompts.append((prompt, cwd)) or {"ok": True, "stdout": "done"}
         ),
     )

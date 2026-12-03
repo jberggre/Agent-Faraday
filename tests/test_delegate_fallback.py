@@ -34,11 +34,11 @@ def _go(tmp_path, monkeypatch, reports):
     ctx = _context(tmp_path, cfg)
     monkeypatch.setattr(delegate, "choose", lambda **_k: ["one", "two"])
     for name in ("one", "two"):
-        consent.grant(cfg, str(ctx.workspace.resolve()), name)
+        consent.grant(cfg, str(ctx.workspace.resolve()), name, "build")
     calls: list[str] = []
     answers = iter(reports)
 
-    def run(_cfg: dict[str, Any], _name: str, prompt: str, *, cwd: str) -> dict[str, Any]:
+    def run(_cfg: dict[str, Any], _name: str, prompt: str, *, cwd: str, **_kw: Any) -> dict[str, Any]:
         calls.append(prompt)
         return next(answers)
 

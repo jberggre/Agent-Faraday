@@ -39,7 +39,7 @@ from . import egress_run
 from . import gitsafe
 from . import sandbox as sandbox_mod
 from .checkpoint import CheckpointError
-from .procs import MAX_PROCS, ProcessTable, ProcError, stop_process_group
+from .procs import MAX_PROCS, BoundedCapture, ProcessTable, ProcError, stop_process_group
 from .tools_base import (  # noqa: F401 - also the names other modules import from here
     _bounded,
     _bounded_data,
@@ -229,6 +229,12 @@ def _fs_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 
     def _search_file(file_path: Path) -> list[str]:
         """Search a single file and return matching lines in standard format."""
+        try:
+            mode = os.lstat(file_path).st_mode
+        except OSError:
+            return []
+        if not stat.S_ISREG(mode):
+            return []
         if file_path.is_symlink() or file_path.stat().st_size > MAX_FILE_BYTES:
             return []
         try:
@@ -260,6 +266,12 @@ def _fs_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         names[:] = [name for name in names if name not in SEARCH_SKIP]
         for name in files:
             path = Path(directory) / name
+            try:
+                mode = os.lstat(path).st_mode
+            except OSError:
+                continue
+            if not stat.S_ISREG(mode):
+                continue
             if path.is_symlink() or path.stat().st_size > MAX_FILE_BYTES:
                 continue
             try:
@@ -805,6 +817,20 @@ def _private_refusal(ctx: ToolContext, name: str, args: dict[str, Any]) -> str:
     return ""
 
 
+def _delegate_task_text(ctx: ToolContext, prompt: str) -> str:
+    """Apply the owner-experience-level prefix to a delegate prompt."""
+    preferences = getattr(ctx, "preferences", None)
+    if callable(preferences):
+        preferences = preferences()
+    if not isinstance(preferences, dict) or not preferences.get("experience_level"):
+        store = getattr(ctx, "store", None)
+        preferences = store.preferences() if callable(getattr(store, "preferences", None)) else {}
+    experience_level = preferences.get("experience_level")
+    if experience_level:
+        return f"Owner experience level: {experience_level}.\n\n{prompt}"
+    return prompt
+
+
 def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     from . import delegate
 
@@ -831,11 +857,12 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
         if "write" in need
         else "answers only; cannot change files"
     )
+    prompt = _delegate_task_text(ctx, prompt)
+    ctx.previewed['delegate'] = target
     return ToolPreview(
         action="delegate",
         target=target,
-        diff=f"{prompt[:4000]}\n{warning}"
-        + (f"\n\n{skill_text}" if skill_text else ""),
+        diff=(f"{prompt}\n\n{skill_text}" if skill_text else prompt) + f"\n{warning}",
         command=(first,),
         reason=(
             f"the prompt leaves this machine for {first}; if it fails it may also go to "
@@ -898,15 +925,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if refused:
         raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
-    preferences = getattr(ctx, "preferences", None)
-    if callable(preferences):
-        preferences = preferences()
-    if not isinstance(preferences, dict) or not preferences.get("experience_level"):
-        store = getattr(ctx, "store", None)
-        preferences = store.preferences() if callable(getattr(store, "preferences", None)) else {}
-    experience_level = preferences.get("experience_level")
-    if experience_level:
-        prompt = f"Owner experience level: {experience_level}.\n\n{prompt}"
+    prompt = _delegate_task_text(ctx, prompt)
     importance = _delegate_importance(args)
     section = _delegate_config(ctx)
     try:
@@ -922,12 +941,15 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         cfg=ctx.cfg, need=need, provider=provider, task=task,
         private=getattr(ctx, "private", False), importance=importance,
     )[:3]
+    approved = ctx.previewed.pop('delegate', '')
+    if approved and names and approved != f"{'build' if 'write' in need else 'ask'}:{names[0]}":
+        return ToolResult(False, error='the helper changed; ask again')
     # The approval covers the first helper. A fallback only gets the prompt when the
     # owner has already allowed that helper in this project (Antigravity never counts).
     from . import consent as consent_mod
 
     names = names[:1] + [
-        name for name in names[1:] if consent_mod.granted(ctx.cfg, str((ctx.project or ctx.workspace).resolve()), name)
+        name for name in names[1:] if consent_mod.granted(ctx.cfg, str((ctx.project or ctx.workspace).resolve()), name, 'build' if 'write' in need else 'ask')
     ]
     object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
     run_cfg = _delegate_run_cfg(ctx)
@@ -945,7 +967,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         )
         task_text = f"{prompt}\n\n{_leftover_note(left)}" if left else prompt
         outgoing = f"{task_text}\n\n{skill_text}" if skill_text else task_text
-        report = offload_mod.run(run_cfg, name, outgoing, cwd=str(ctx.workspace))
+        report = offload_mod.run(run_cfg, name, outgoing, cwd=str(ctx.workspace), cancel=ctx.cancel)
         ok = bool(report.get("ok"))
         reason = str(report.get("reason") or "").replace("\r", " ").replace("\n", " ")[:500]
         attempts.append({"provider": name, "ok": ok, "reason": reason})
@@ -1019,6 +1041,10 @@ def _quick_help(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             f"no quick-help helper is ready; skipped: {parts}"
         )
 
+    approved = ctx.previewed.pop('quick_help', '')
+    if approved and names and approved != f'ask:{names[0]}':
+        return ToolResult(False, error='the helper changed; ask again')
+
     # Filter by consent (same pattern as _delegate)
     workspace_key = str((ctx.project or ctx.workspace).resolve())
     names = names[:1] + [
@@ -1045,6 +1071,7 @@ def _quick_help(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
                 run_cfg, name, question,
                 cwd=folder,
                 timeout_s=timeout_s,
+                cancel=ctx.cancel,
             )
             ok = bool(report.get("ok"))
             reason = str(report.get("reason") or "failed")
@@ -1096,6 +1123,7 @@ def _quick_help_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
 
     first = names[0]
     others = names[1:3]
+    ctx.previewed['quick_help'] = f'ask:{first}'
     return ToolPreview(
         action="delegate",
         target=f"ask:{first}",
@@ -1198,6 +1226,16 @@ def _quarantine(ctx: ToolContext, found: set[Path]) -> list[str]:
     return moved
 
 
+def _capture_text(capture: BoundedCapture) -> str:
+    """What a command printed, kept to its head and tail; says how much was dropped from the middle."""
+    capture.wait(2.0)
+    data, dropped = capture.result()
+    text = data.decode("utf-8", errors="replace")
+    if dropped:
+        text = f"[output cut: {dropped} bytes dropped from the middle]\n{text}"
+    return text
+
+
 def _run_argv_unscanned(
     ctx: ToolContext, argv: Sequence[str], *, network: bool = False, proxy: Path | None = None
 ) -> ToolResult:
@@ -1216,7 +1254,6 @@ def _run_argv_unscanned(
             cwd=ctx.workspace,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
             stdin=subprocess.DEVNULL,
             env=_shell_env(ctx),
             start_new_session=True,
@@ -1227,16 +1264,14 @@ def _run_argv_unscanned(
             error=f"command failed to start: {exc}",
             duration_ms=int((time.perf_counter() - started) * 1000),
         )
+    capture = BoundedCapture(process.stdout)
     deadline = time.monotonic() + ctx.timeout_s
-    output = ""
     while True:
         if ctx.cancel is not None and ctx.cancel.is_set():
             stop_process_group(process)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                output, _ = process.communicate(timeout=1.0)
             return ToolResult(
                 False,
-                output=output or "",
+                output=_capture_text(capture),
                 error="cancelled",
                 duration_ms=int((time.perf_counter() - started) * 1000),
                 data={"cancelled": True},
@@ -1244,20 +1279,18 @@ def _run_argv_unscanned(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             stop_process_group(process)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                output, _ = process.communicate(timeout=1.0)
             return ToolResult(
                 False,
-                output=output or "",
+                output=_capture_text(capture),
                 error=f"command exceeded {ctx.timeout_s:g}s",
                 duration_ms=int((time.perf_counter() - started) * 1000),
             )
         try:
-            output, _ = process.communicate(timeout=min(0.2, remaining))
+            process.wait(timeout=min(0.2, remaining))
             break
         except subprocess.TimeoutExpired:
             continue
-    combined = output or ""
+    combined = _capture_text(capture)
     bounded, truncated = _bounded_ends(combined, ctx.max_output)
     return ToolResult(
         process.returncode == 0,

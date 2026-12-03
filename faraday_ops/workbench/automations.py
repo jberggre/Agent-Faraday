@@ -33,6 +33,7 @@ AUTOMATION_TTL_S = 90.0
 CALENDAR_TIERS = ("daily_light", "weekly_heavy", "cron")
 EDITABLE_FIELDS = {"name", "description", "enabled", "cadence"}
 MAX_HISTORY = 50
+PROTECTED_NAMES = frozenset({"control", "site"})
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -300,6 +301,7 @@ class AutomationService:
                 unit_dir=self.unit_dir,
                 user_dir=self.user_dir,
                 runner=self._runner,
+                only={pending.name},
             )
         except Exception as exc:
             self._audit(
@@ -453,6 +455,12 @@ class AutomationService:
         name = str(body.get("name") or "").strip()
         if not name:
             raise WorkbenchError(400, "missing_name", "name is required")
+        if name in PROTECTED_NAMES:
+            raise WorkbenchError(
+                400,
+                "protected_automation",
+                f"{name} is the App or its site; restart it from a terminal",
+            )
         specs = self._load()
         current = units.find(specs, name)
         if current is None:

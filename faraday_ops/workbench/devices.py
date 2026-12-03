@@ -84,18 +84,9 @@ def _rows() -> tuple[str, list[dict[str, Any]], str]:
         hub = _hub
     if hub is not None:
         return _local_url(), list(hub.hub.nodes()), ""
-    token = identity.read_token()
-    if not token:
-        return "", [], "no hub token on this computer yet"
-    problem = ""
-    for candidate in _probe_urls():
-        try:
-            rows = hub_mod.HubClient(candidate, token, timeout=PROBE_TIMEOUT_S).nodes()
-        except hub_mod.HubError as exc:
-            problem = str(exc)
-        else:
-            return candidate, rows, ""
-    return "", [], problem
+    # The owner token goes only to a hub this App started: probing the network with it
+    # would hand the token to whatever answers on that port.
+    return "", [], "no hub has been started from this App yet"
 
 
 def _device_row(row: dict[str, Any]) -> dict[str, Any] | None:

@@ -34,6 +34,9 @@ MAX_BODY = 40 * 1024 * 1024
 READ_TIMEOUT_S = 15
 MAX_JOBS = 200
 MAX_WAIT_S = 30.0
+DEFAULT_JOB_TIMEOUT_S = 60.0
+MAX_JOB_TIMEOUT_S = 900.0
+MAX_RESULT_BYTES = 1024 * 1024
 JOB_KINDS = ("ping", "deploy", "sites", "stop")
 
 
@@ -51,6 +54,8 @@ class Job:
     result: dict[str, Any] | None = None
     error: str = ""
     created_at: str = field(default_factory=identity.now)
+    timeout_s: float = DEFAULT_JOB_TIMEOUT_S
+    started: float = 0.0  # clock reading when it was enqueued, then when it was claimed
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -68,12 +73,25 @@ class Job:
 class Hub:
     """Jobs, the node registry and the long-poll handshake, without a socket."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Any = None) -> None:
+        self._clock = clock or time.monotonic
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._jobs: dict[str, Job] = {}
         self._order: list[str] = []
         self._nodes: dict[str, dict[str, Any]] = {}
+
+    def _expire(self) -> None:
+        """Fail a job that outlived its timeout; the caller holds the lock."""
+        now = self._clock()
+        for job in self._jobs.values():
+            if job.state in {"pending", "running"} and now - job.started > job.timeout_s:
+                job.error = (
+                    "timed out before a node took it" if job.state == "pending" else "timed out while running"
+                )
+                job.state = "failed"
+                job.payload = {}
+                job.result = None
 
     # -- registry ------------------------------------------------------
     @staticmethod
@@ -90,6 +108,9 @@ class Hub:
     def register(self, payload: dict[str, Any]) -> dict[str, Any]:
         name = identity.clean_name(payload.get("name"), identity.default_node_name())
         node_id = self.node_id_for(payload)
+        capabilities = payload.get("capabilities") or []
+        if not isinstance(capabilities, list):
+            raise HubError("capabilities must be a list")
         record = {
             "node_id": node_id,
             "name": name,
@@ -99,7 +120,7 @@ class Hub:
             "python": str(payload.get("python") or ""),
             "hostname": str(payload.get("hostname") or ""),
             "address": str(payload.get("address") or ""),
-            "capabilities": list(payload.get("capabilities") or []),
+            "capabilities": [str(item) for item in capabilities],
             "first_seen": identity.now(),
             "last_seen": identity.now(),
             "online": True,
@@ -130,7 +151,9 @@ class Hub:
             pass
 
     # -- jobs ----------------------------------------------------------
-    def enqueue(self, node: str, kind: str, payload: dict[str, Any] | None = None) -> Job:
+    def enqueue(
+        self, node: str, kind: str, payload: dict[str, Any] | None = None, *, timeout_s: float | None = None
+    ) -> Job:
         wanted = identity.clean_name(node)
         if not wanted:
             raise HubError("a node name is required")
@@ -140,7 +163,15 @@ class Hub:
             if wanted not in self._nodes:
                 known = ", ".join(sorted(self._nodes)) or "none"
                 raise HubError(f"no node named {wanted!r} has registered; known: {known}")
-            job = Job(id=f"job-{uuid.uuid4().hex[:12]}", node=wanted, kind=kind, payload=dict(payload or {}))
+            limit = DEFAULT_JOB_TIMEOUT_S if timeout_s is None else max(1.0, min(float(timeout_s), MAX_JOB_TIMEOUT_S))
+            job = Job(
+                id=f"job-{uuid.uuid4().hex[:12]}",
+                node=wanted,
+                kind=kind,
+                payload=dict(payload or {}),
+                timeout_s=limit,
+                started=self._clock(),
+            )
             self._jobs[job.id] = job
             self._order.append(job.id)
             while len(self._order) > MAX_JOBS:
@@ -154,11 +185,15 @@ class Hub:
         deadline = time.monotonic() + max(0.0, min(float(wait), MAX_WAIT_S))
         with self._cond:
             while True:
+                self._expire()
                 for job_id in self._order:
                     job = self._jobs.get(job_id)
                     if job and job.node == wanted and job.state == "pending":
                         job.state = "running"
-                        return job.as_dict()
+                        job.started = self._clock()
+                        claimed = job.as_dict()
+                        job.payload = {}  # the node has it; the hub need not keep a copy
+                        return claimed
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
@@ -169,6 +204,8 @@ class Hub:
             job = self._jobs.get(job_id)
             if job is None:
                 raise HubError(f"unknown job {job_id!r}")
+            if ok and result is not None and len(json.dumps(result, default=str)) > MAX_RESULT_BYTES:
+                ok, result, error = False, None, "the result was too large (over 1 MB)"
             job.state = "done" if ok else "failed"
             job.result = result if ok else None
             job.error = "" if ok else (error or "the node reported a failure")
@@ -179,6 +216,7 @@ class Hub:
         deadline = time.monotonic() + max(0.0, min(float(timeout), MAX_WAIT_S))
         with self._cond:
             while True:
+                self._expire()
                 job = self._jobs.get(job_id)
                 if job is None:
                     raise HubError(f"unknown job {job_id!r}")
@@ -231,7 +269,9 @@ class _Handler(BaseHTTPRequestHandler):
         given = value.strip()
         if not given:
             return None
-        if self.server.token and secrets.compare_digest(given, self.server.token):
+        if self.server.token and secrets.compare_digest(
+            given.encode("utf-8", "replace"), self.server.token.encode("utf-8", "replace")
+        ):
             return ("owner", "")
         node_id = self.server.node_for_token(given)
         return ("node", node_id) if node_id else None
@@ -349,10 +389,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "node_id": node_id, "token": token})
                 return
             if path == "/node/enqueue":
+                raw_timeout = body.get("timeout_s")
                 job = self.server.hub.enqueue(
                     str(body.get("node") or ""),
                     str(body.get("kind") or ""),
                     body.get("payload") if isinstance(body.get("payload"), dict) else {},
+                    timeout_s=float(raw_timeout) if isinstance(raw_timeout, (int, float)) else None,
                 )
                 self._send(200, {"ok": True, "job": job.as_dict()})
                 return
@@ -435,12 +477,23 @@ class HubClient:
         return dict(self._call("GET", "/node/whoami"))
 
     def run(self, node: str, kind: str, payload: dict[str, Any] | None = None, *, timeout: float = 45.0) -> dict[str, Any]:
-        queued = self._call("POST", "/node/enqueue", {"node": node, "kind": kind, "payload": payload or {}})
+        queued = self._call(
+            "POST",
+            "/node/enqueue",
+            {"node": node, "kind": kind, "payload": payload or {}, "timeout_s": timeout},
+        )
         job_id = str((queued.get("job") or {}).get("id") or "")
         if not job_id:
             raise HubError("the hub did not return a job id")
-        waited = self._call("GET", f"/node/results/{job_id}?wait={int(timeout)}", timeout=timeout + 10)
-        job = waited.get("job") or {}
+        deadline = time.monotonic() + timeout
+        job: dict[str, Any] = {}
+        while True:
+            # The hub holds a wait for at most MAX_WAIT_S, so a long job is waited for in rounds.
+            round_s = max(1, int(min(MAX_WAIT_S, deadline - time.monotonic())))
+            waited = self._call("GET", f"/node/results/{job_id}?wait={round_s}", timeout=round_s + 10)
+            job = waited.get("job") or {}
+            if job.get("state") in {"done", "failed"} or time.monotonic() >= deadline:
+                break
         if job.get("state") != "done":
             raise HubError(job.get("error") or f"{kind} did not finish ({job.get('state')})")
         return dict(job.get("result") or {})

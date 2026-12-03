@@ -22,6 +22,12 @@ PLANNABLE = frozenset({"write", "shell"})
 MAX_ITEMS = 60
 MAX_TARGET = 500
 
+# Tool names that are covered by a plan item of the given kind.
+COVERED_TOOLS = {
+    "write": frozenset({"fs_write", "fs_patch", "fs_edit", "fs_multi_edit"}),
+    "shell": frozenset({"shell_run", "test_run"}),
+}
+
 INSTRUCTION = (
     "This is a plan run: change nothing. End your answer with every approval the build will "
     "need, in one block, one per line, exactly as the build will ask for it:\n"
@@ -117,8 +123,8 @@ def agreed(
     return frozenset(chosen)
 
 
-def covers(agreed_items: frozenset[tuple[str, str]], kind: str, target: str, *, network: bool) -> bool:
+def covers(agreed_items: frozenset[tuple[str, str]], kind: str, target: str, *, network: bool, tool: str) -> bool:
     """True when this exact request was approved with the plan."""
-    if network or kind not in PLANNABLE:
+    if network or kind not in PLANNABLE or tool not in COVERED_TOOLS.get(kind, frozenset()):
         return False
     return (kind, target) in agreed_items

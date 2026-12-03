@@ -1431,8 +1431,43 @@ def test_plan_approvals_never_cover_the_network_or_other_kinds() -> None:
     from faraday_ops.workbench import planned
 
     agreed = frozenset({("shell", "npm install"), ("write", "a.txt")})
-    assert planned.covers(agreed, "shell", "npm install", network=False)
-    assert not planned.covers(agreed, "shell", "npm install", network=True)
-    assert not planned.covers(agreed, "shell", "npm install --force", network=False)
-    assert not planned.covers(frozenset({("network", "https://x")}), "network", "https://x", network=False)
-    assert not planned.covers(frozenset({("screen", "w")}), "screen", "w", network=False)
+    assert planned.covers(agreed, "shell", "npm install", network=False, tool="shell_run")
+    assert not planned.covers(agreed, "shell", "npm install", network=True, tool="shell_run")
+    assert not planned.covers(agreed, "shell", "npm install --force", network=False, tool="shell_run")
+    assert not planned.covers(frozenset({("network", "https://x")}), "network", "https://x", network=False, tool="shell_run")
+    assert not planned.covers(frozenset({("screen", "w")}), "screen", "w", network=False, tool="shell_run")
+
+
+def test_a_planned_shell_command_covers_only_the_shell_tools() -> None:
+    from faraday_ops.workbench import planned
+
+    agreed = frozenset({('shell', 'ls'), ('write', 'made.txt')})
+    assert planned.covers(agreed, 'shell', 'ls', network=False, tool='shell_run')
+    assert planned.covers(agreed, 'shell', 'ls', network=False, tool='test_run')
+    assert not planned.covers(agreed, 'shell', 'ls', network=False, tool='site_create')
+    for tool in ('fs_write', 'fs_patch', 'fs_edit', 'fs_multi_edit'):
+        assert planned.covers(agreed, 'write', 'made.txt', network=False, tool=tool)
+    for tool in ('git_commit', 'site_create', 'commitment_add', 'delegate'):
+        assert not planned.covers(agreed, 'write', 'made.txt', network=False, tool=tool)
+
+
+def test_a_plan_approval_for_a_file_does_not_cover_a_git_commit_of_it(tmp_path: Path) -> None:
+    runtime, workspace, _bus, plan_id = _plan_then_build(
+        tmp_path,
+        [
+            ModelReply(tool_calls=[{'name': 'git_commit', 'arguments': {'message': 'm', 'paths': ['made.txt']}}]),
+            ModelReply(text='done'),
+        ],
+    )
+    started = runtime.start(
+        RunRequest.from_body(
+            {
+                'prompt': 'carry out the plan',
+                'workspace': str(workspace),
+                'approved_plan': {'run_id': plan_id, 'items': [{'kind': 'write', 'target': 'made.txt'}]},
+            }
+        )
+    )
+    waiting = wait_for(runtime, started['run_id'], {'awaiting_approval', 'succeeded', 'failed'})
+    assert waiting['run']['status'] == 'awaiting_approval'
+    assert any(a['target'] == 'made.txt' and a['status'] == 'pending' for a in waiting['approvals'])

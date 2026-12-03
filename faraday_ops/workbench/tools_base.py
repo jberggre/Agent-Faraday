@@ -56,6 +56,8 @@ class ToolContext:
     delegate_count: int = 0
     # Tools that will not answer again in this run, and why (web_search after a robot check).
     refused: dict[str, str] = field(default_factory=dict)
+    # What was previewed for delegate/quick_help so we can detect changes.
+    previewed: dict[str, str] = field(default_factory=dict)
     # Set on a private turn: the restricted tool list is enforced again here so
     # a stale or repaired call cannot reopen a network path.
     private: bool = False

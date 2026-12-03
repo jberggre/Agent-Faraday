@@ -232,3 +232,21 @@ def test_an_idle_connection_is_dropped_after_the_read_timeout(tmp_path: Path, mo
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_a_non_ascii_authorization_header_is_a_401_not_a_dropped_connection(tmp_path: Path) -> None:
+    server, socket_path, _token_path, thread = _start(tmp_path)
+    try:
+        raw = b"GET /v1/snapshot HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \xc3\xa9\r\nConnection: close\r\n\r\n"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            sock.connect(str(socket_path))
+            sock.sendall(raw)
+            reply = b""
+            while chunk := sock.recv(4096):
+                reply += chunk
+        assert reply.startswith(b"HTTP/1.1 401"), reply[:80]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

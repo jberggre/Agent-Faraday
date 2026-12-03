@@ -1519,7 +1519,8 @@ class ControlHandler(BaseHTTPRequestHandler):
     def _authorized(self) -> bool:
         expected = f"Bearer {self.server.token}"
         supplied = self.headers.get("Authorization", "")
-        return hmac.compare_digest(supplied, expected)
+        # Bytes, not text: compare_digest raises on a non-ASCII str, which dropped the connection.
+        return hmac.compare_digest(supplied.encode("utf-8", "replace"), expected.encode("utf-8", "replace"))
 
     def _stream_chat(self, body: dict[str, Any]) -> None:
         """Run one chat turn as newline-delimited JSON events.

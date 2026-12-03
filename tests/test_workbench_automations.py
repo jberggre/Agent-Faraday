@@ -383,3 +383,62 @@ def test_history_is_read_only_and_reports_malformed_rows(tmp_path: Path):
     payload = unavailable.history("ticker")
     assert payload["available"] is False
     assert "No journal files" in payload["detail"]
+
+
+def test_apply_restarts_only_the_edited_job(tmp_path: Path):
+    automation, path, system, _analyze = service(tmp_path)
+    preview = automation.preview(
+        {
+            "name": "ticker",
+            "cadence": {"tier": "cron", "on_calendar": "Mon *-*-* 04:15:00"},
+        }
+    )
+    system.calls.clear()
+    automation.apply({"preview_id": preview["preview_id"], "confirm": CONFIRM_APPLY})
+    acted = [
+        argv[-1]
+        for argv in system.calls
+        if len(argv) >= 2 and argv[-2] in ("start", "restart", "enable", "disable")
+    ]
+    assert acted
+    assert all(u.startswith("faraday-ticker") for u in acted)
+    # The other daemons must NOT be touched — only the edited job's units get
+    # restarted/enabled/disabled.
+    for unit in acted:
+        assert "daily-refresh" not in unit, f"unexpected unit {unit}"
+        assert "always" not in unit, f"unexpected unit {unit}"
+
+
+def test_the_apps_own_service_cannot_be_edited_here(tmp_path: Path):
+    # Build a declaration that includes a daemon named 'control' (continuous)
+    specs = units.load(tmp_path / "daemons.json")
+    control_spec = units.parse_daemon(
+        {
+            "name": "control",
+            "command": ["/bin/true"],
+            "cadence": {"tier": "continuous"},
+        }
+    )
+    specs.append(control_spec)
+    units.save(specs, tmp_path / "daemons.json")
+
+    automation, _path, _system, _analyze = service(tmp_path)
+    with pytest.raises(WorkbenchError) as exc_info:
+        automation.preview({"name": "control", "description": "x"})
+    assert "terminal" in str(exc_info.value).lower()
+
+    # Same guard for 'site'
+    site_spec = units.parse_daemon(
+        {
+            "name": "site",
+            "command": ["/bin/true"],
+            "cadence": {"tier": "continuous"},
+        }
+    )
+    specs.append(site_spec)
+    units.save(specs, tmp_path / "daemons.json")
+
+    automation2, _path2, _system2, _analyze2 = service(tmp_path)
+    with pytest.raises(WorkbenchError) as exc_info:
+        automation2.preview({"name": "site", "description": "x"})
+    assert "terminal" in str(exc_info.value).lower()

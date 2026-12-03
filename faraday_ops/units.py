@@ -122,7 +122,10 @@ def _text(value: Any, label: str, default: str = "") -> str:
         return default
     if not isinstance(value, str):
         raise UnitError(f"{label} must be a string")
-    return value.strip()
+    text = value.strip()
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise UnitError(f"{label} must be a single line with no control characters")
+    return text
 
 
 def _command(value: Any, label: str) -> tuple[str, ...]:

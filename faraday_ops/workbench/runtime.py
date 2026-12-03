@@ -3020,7 +3020,7 @@ class AgentRuntime:
         timeout, waiting = self._approval_wait(control, approval_kind)
         waits = {"waiting": True, "waiting_note": self._waiting_note(timeout)} if waiting else {}
         expires = datetime.now(UTC) + timedelta(seconds=timeout)
-        preview_payload = {**preview.as_dict(), "diff": preview.diff[:12_000]}
+        preview_payload = {**preview.as_dict(), "diff": preview.diff[:16_000]}
         # The owner (and any automated approver) must see that this call
         # leaves the sandbox's empty network namespace, and whether it runs
         # in a sandbox at all.
@@ -3060,7 +3060,7 @@ class AgentRuntime:
         # The owner approved this exact request with the plan, so it is recorded
         # and goes ahead without stopping. Anything else still asks.
         trusted = planned_mod.covers(
-            getattr(control, "planned", frozenset()), approval_kind, preview.target, network=network
+            getattr(control, "planned", frozenset()), approval_kind, preview.target, network=network, tool=name
         )
         status = "approved" if trusted else "pending"
         with self.store.transaction() as connection:
@@ -3111,7 +3111,7 @@ class AgentRuntime:
                 "tool": name,
                 "kind": approval_kind,
                 "target": preview.target,
-                "diff": preview.diff[:12_000],
+                "diff": preview.diff[:16_000],
                 "command": list(preview.command),
                 "expires_at": expires.isoformat(),
                 "arguments": arguments,

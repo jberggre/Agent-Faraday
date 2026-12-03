@@ -592,6 +592,9 @@ def _desktop_action(
 
 
 PROCESSING_SUFFIX = ".processing"
+STALE_SPOOL_S = 300
+SEEN_NAME = "commands_seen.json"
+SEEN_KEEP = 500
 
 
 def _claim_spool(target: Path, processing: Path) -> None:
@@ -666,12 +669,24 @@ def consume_commands(
     if distrust:
         return {"ok": False, "processed": 0, "results": [], "reason": distrust, "untrusted": True}
     try:
-        if not processing.is_file():
+        leftover = processing.is_file()
+        if leftover and time.time() - processing.stat().st_mtime > STALE_SPOOL_S:
+            # A spool a crash left behind is old news: running it now could repeat
+            # /approve or /click long after the owner sent them.
+            processing.unlink()
+            return {"ok": True, "processed": 0, "results": [], "dropped_stale": True}
+        if not leftover:
             _claim_spool(target, processing)
         raw = processing.read_text(encoding="utf-8")
     except OSError as exc:
         return {"ok": False, "processed": 0, "results": [], "reason": str(exc)}
 
+    seen_path = config_mod.data_dir(cfg) / SEEN_NAME
+    try:
+        loaded = json.loads(seen_path.read_text(encoding="utf-8"))
+        seen: list[str] = [str(item) for item in loaded] if isinstance(loaded, list) else []
+    except (OSError, ValueError):
+        seen = []
     results: list[dict[str, Any]] = []
     for line in raw.splitlines():
         line = line.strip()
@@ -683,6 +698,14 @@ def consume_commands(
             results.append({"ok": False, "reason": "unparseable command line"})
             continue
         if isinstance(record, dict):
+            update_id = record.get("update_id")
+            if update_id is not None and str(update_id) in seen:
+                results.append(
+                    {"ok": False, "reason": "update already processed", "update_id": update_id}
+                )
+                continue
+            if update_id is not None:
+                seen.append(str(update_id))
             try:
                 results.append(handle_command(cfg, record, now=now, notifier=notifier))
             except Exception as exc:  # noqa: BLE001 - one bad command must not wedge the spool
@@ -698,6 +721,8 @@ def consume_commands(
                     }
                 )
 
+    with contextlib.suppress(OSError):
+        seen_path.write_text(json.dumps(seen[-SEEN_KEEP:]), encoding="utf-8")
     log = config_mod.data_dir(cfg) / COMMANDS_LOG
     log_error = ""
     try:
