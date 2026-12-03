@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, Callable
 
 from .. import config as config_mod
 from .model import _is_hosted, effective_spec, resolve_api_key
@@ -33,13 +33,23 @@ def _runtime(cfg: dict[str, Any]) -> dict[str, Any]:
     return dict(runtime) if isinstance(runtime, dict) else {}
 
 
-def local_tags(cfg: dict[str, Any], timeout: float = PROBE_TIMEOUT) -> list[str]:
+def local_tags(
+    cfg: dict[str, Any],
+    timeout: float = PROBE_TIMEOUT,
+    *,
+    installed: Callable[[str], set[str]] | None = None,
+) -> list[str]:
     """The model names Ollama reports, or [] when it is not answering."""
     host = str(
         _section(cfg, "models", "local_ollama_host", default="http://127.0.0.1:11434")
     ).rstrip("/")
     if not host.startswith(("http://", "https://")):
         return []
+    if installed is not None:
+        try:
+            return sorted(installed(host))
+        except (OSError, ValueError, AttributeError):
+            return []
     try:
         with urllib.request.urlopen(f"{host}/api/tags", timeout=timeout) as response:
             payload = json.load(response)

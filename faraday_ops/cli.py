@@ -130,6 +130,14 @@ def _max_steps_type(value: str) -> int:
     return n
 
 
+def _tries_type(value: str) -> int:
+    """Validate --tries is a whole number of at least 1."""
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of at least 1")
+    return n
+
+
 def build_notifier(cfg: dict) -> Notifier:
     settings = config_mod.telegram_settings(cfg)
     token = os.environ.get(settings["token_env"], "")
@@ -1359,21 +1367,7 @@ def _drop_unshipped_commands(sub: argparse._SubParsersAction) -> None:
         sub._choices_actions = [a for a in sub._choices_actions if a.dest != command]
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = FaradayParser(prog="faraday_ops", description="Faraday operator duties")
-    _add_global_flags(parser, top_level=True)
-    parser.add_argument("--config", default=None, help="path to config/config.yaml")
-    _add_color_flags(parser, top_level=True)
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"faraday {__version__}",
-        help="print the faraday version and exit",
-    )
-    sub = parser.add_subparsers(dest="command")
-
-
+def add_health_parser(sub: argparse._SubParsersAction) -> None:
     ok = sub.add_parser("ok", help="after a restart: check everything, fix what it can, say what is left")
     ok.add_argument("--campaign", action="store_true", help="also start the validation campaign loop if all is good")
     ok.add_argument("--json", action="store_true", help="the result as JSON")
@@ -1398,6 +1392,8 @@ def build_parser() -> argparse.ArgumentParser:
     brief.add_argument("--send", action="store_true", help="also send it to Telegram")
     brief.add_argument("--json", action="store_true", help="persona, text and send status as JSON")
 
+
+def add_store_parser(sub: argparse._SubParsersAction) -> None:
     backup = sub.add_parser(
         "backup", help="snapshot the knowledge database or the full Faraday state"
     )
@@ -1521,6 +1517,8 @@ def build_parser() -> argparse.ArgumentParser:
     memory.add_argument("--persona", default="nebula", choices=["nebula", "buddy"])
     memory.add_argument("--limit", type=int, default=10)
 
+
+def add_learning_parser(sub: argparse._SubParsersAction) -> None:
     connect = sub.add_parser(
         "connect", help="project shared MCP servers into the other AI tools' configs"
     )
@@ -1628,6 +1626,7 @@ def build_parser() -> argparse.ArgumentParser:
     offload.add_argument("--days", type=int, default=7, help="scoreboard window (default 7)")
 
 
+def add_worker_parser(sub: argparse._SubParsersAction) -> None:
     needs = sub.add_parser("needs-owner", help="decisions waiting on the owner")
     needs.add_argument("--list", action="store_true", help="open items (the default)")
     needs.add_argument("--resolve", metavar="ID", default=None, help="close one item")
@@ -1760,6 +1759,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="cadence for cycle or report",
     )
 
+
+def add_accounts_parser(sub: argparse._SubParsersAction) -> None:
     outbox = sub.add_parser("outbox", help="review and send owner-approved mail drafts")
     outbox_sub = outbox.add_subparsers(dest="outbox_action")
     outbox.set_defaults(outbox_action="list")
@@ -1834,6 +1835,8 @@ def build_parser() -> argparse.ArgumentParser:
     accounts_cmd.add_argument("--allow-local", action="store_true", help="allow a private or loopback service address")
     accounts_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
 
+
+def add_extensions_parser(sub: argparse._SubParsersAction) -> None:
     cadence = sub.add_parser("cadence", help="the autonomous loop: cadence, break, facets")
     cadence.add_argument(
         "action", nargs="?", default="status", choices=["status", "pause", "resume", "focus", "plan"]
@@ -1930,6 +1933,8 @@ def build_parser() -> argparse.ArgumentParser:
     skills.add_argument("--dest", default="")
     skills.add_argument("--overwrite", action="store_true")
 
+
+def add_ops_parser(sub: argparse._SubParsersAction) -> None:
     sprint = sub.add_parser("sprint", help="one bounded, leased sprint")
     sprint.add_argument("--next", action="store_true", help="run the top eligible job")
     sprint.add_argument("--dry-run", action="store_true", help="show the candidates, run nothing")
@@ -1974,6 +1979,8 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--markdown", action="store_true", help="also print the table a doc can quote")
     probe.add_argument("--timeout", type=float, default=600.0)
 
+
+def add_desktop_parser(sub: argparse._SubParsersAction) -> None:
     desk = sub.add_parser("desktop", help="see and drive this desktop, inside an owner grant")
     desk.add_argument(
         "action",
@@ -2100,6 +2107,8 @@ def build_parser() -> argparse.ArgumentParser:
     site_rm = site_sub.add_parser("remove", help="stop watching a site (files are kept)")
     site_rm.add_argument("slug")
 
+
+def add_setup_parser(sub: argparse._SubParsersAction) -> None:
     models = sub.add_parser("models", help="which local models fit this machine, and what needs a hosted model")
     models_sub = models.add_subparsers(dest="models_action", required=True, metavar="ACTION")
     suggest = models_sub.add_parser("suggest", help="read this machine's hardware and recommend a local model per role")
@@ -2291,6 +2300,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+
+def add_system_parser(sub: argparse._SubParsersAction) -> None:
     unit = sub.add_parser("units", help="render daemons.json into systemd --user units")
     unit.add_argument(
         "action",
@@ -2360,6 +2371,44 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="COMMAND",
         help="command path; omit for the top-level help",
     )
+
+
+def add_plan_parser(sub: argparse._SubParsersAction) -> None:
+    """Register the plan subcommand."""
+    plan = sub.add_parser("plan", help="run a plan file task by task")
+    plan_sub = plan.add_subparsers(dest="plan_action", required=True, metavar="ACTION")
+    run = plan_sub.add_parser("run", help="run each task of a plan through the headless run, committing per task")
+    run.add_argument("plan", help="the plan file (## A1. title or ### Task 1: title headings)")
+    run.add_argument("--workspace", required=True, help="the project folder to work in")
+    run.add_argument("--until", default="", metavar="COMMAND", help="keep going until this command passes, for every task")
+    run.add_argument("--tries", type=_tries_type, default=3, help="tries per task before the plan stops (default 3)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = FaradayParser(prog="faraday_ops", description="Faraday operator duties")
+    _add_global_flags(parser, top_level=True)
+    parser.add_argument("--config", default=None, help="path to config/config.yaml")
+    _add_color_flags(parser, top_level=True)
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"faraday {__version__}",
+        help="print the faraday version and exit",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    add_health_parser(sub)
+    add_store_parser(sub)
+    add_learning_parser(sub)
+    add_worker_parser(sub)
+    add_accounts_parser(sub)
+    add_extensions_parser(sub)
+    add_ops_parser(sub)
+    add_desktop_parser(sub)
+    add_setup_parser(sub)
+    add_system_parser(sub)
+    add_plan_parser(sub)
 
     # One wiring pass, not a per-command copy: every registered command accepts
     # the verbosity flags and its colour flags after its own name as well as
@@ -4035,6 +4084,24 @@ def cmd_run(cfg: dict, args: argparse.Namespace) -> int:
     )
 
 
+def cmd_plan(cfg: dict, args: argparse.Namespace) -> int:
+    """Run a plan file task by task."""
+    from . import planrun
+
+    results = planrun.run_plan(
+        Path(args.plan),
+        Path(args.workspace),
+        until=args.until,
+        tries=args.tries,
+        runner=planrun.headless_runner(cfg),
+        commit=planrun.git_commit,
+    )
+    for result in results:
+        print(result.note or f"{result.ident} {result.title}: {result.status}")
+    last = results[-1].status if results else "ok"
+    return 0 if last == "ok" else (1 if last == "failed" else 2)
+
+
 def cmd_repl(cfg: dict, args: argparse.Namespace) -> int:
     from . import repl as repl_mod
 
@@ -4639,6 +4706,7 @@ _COMMANDS = {
     "repl": cmd_repl,
     "acp": cmd_acp,
     "run": cmd_run,
+    "plan": cmd_plan,
     "plugins": cmd_plugins,
     "doctor": cmd_doctor,
     "init": cmd_init,

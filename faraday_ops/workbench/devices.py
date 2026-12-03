@@ -71,13 +71,6 @@ def _local_url() -> str:
     return f"http://{host}:{port}"
 
 
-def _probe_urls() -> list[str]:
-    port = identity.DEFAULT_PORT
-    loopback = f"http://127.0.0.1:{port}"
-    lan = f"http://{identity.local_address()}:{port}"
-    return [loopback] if lan == loopback else [loopback, lan]
-
-
 def _rows() -> tuple[str, list[dict[str, Any]], str]:
     """The hub URL, the node rows, and the reason when the hub did not answer."""
     with _lock:

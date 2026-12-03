@@ -142,32 +142,6 @@ def edit(
     return {"ok": not report.failed, "daemon": name, "changes": changes, "apply": report.as_dict()}
 
 
-def set_cadence(
-    name: str,
-    tier: str,
-    *,
-    at: str | None = None,
-    interval: str | None = None,
-    run: bool = True,
-    unit_dir: str | Path | None = None,
-    user_dir: str | Path | None = None,
-    systemctl: tuple[str, ...] | None = None,
-) -> dict[str, Any]:
-    cadence: dict[str, str] = {"tier": tier}
-    if at:
-        cadence["at"] = at
-    if interval:
-        cadence["interval"] = interval
-    return edit(
-        name,
-        cadence=cadence,
-        run=run,
-        unit_dir=unit_dir,
-        user_dir=user_dir,
-        systemctl=systemctl,
-    )
-
-
 def action(name: str, verb: str, *, runner: Runner | None = None) -> dict[str, Any]:
     """Start, stop or restart one declared unit. `run-now` starts it once."""
     if verb in ("run-now", "run_now", "n"):
@@ -277,7 +251,3 @@ def journal_tail(cfg: dict[str, Any], limit: int = 40) -> list[dict[str, Any]]:
 
 def daemon_state(cfg: dict[str, Any]) -> dict[str, Any]:
     return daemon_mod.load_state(cfg)
-
-
-def units_path() -> Path:
-    return units_mod.paths.units_dir()

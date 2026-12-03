@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .rails import parse_numstat
+from .workbench import gitsafe
 
 USAGE = "usage: /diff [--staged] [--stat] [path]"
 BODY_LIMIT = 20_000
@@ -25,14 +26,7 @@ TIMEOUT_S = 30
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(root), *args],
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_S,
-        stdin=subprocess.DEVNULL,
-        check=False,
-    )
+    return gitsafe.run_git(root, *args, timeout=TIMEOUT_S)
 
 
 def _git_capped(

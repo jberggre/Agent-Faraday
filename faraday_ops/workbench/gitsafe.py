@@ -151,3 +151,12 @@ def run(
             # refuses it, and the hardened config above is what remains.
             command = list(argv)
     return _run(command, env, timeout)
+
+
+def run_git(root: Path | str, *args: str, timeout: float = 60.0, check: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run git in `root` through ``run()`` with the hardened options."""
+    argv = ["git", *SAFE_OPTIONS, "-C", str(root), *args]
+    done = run(argv, Path(root), timeout=timeout)
+    if check and done.returncode != 0:
+        raise subprocess.CalledProcessError(done.returncode, argv, done.stdout, done.stderr)
+    return done

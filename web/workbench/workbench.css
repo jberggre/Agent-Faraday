@@ -429,9 +429,6 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   .fw-chat { grid-template-columns: 190px minmax(0, 1fr); gap: 10px; }
 }
 @media (max-width: 700px) {
-  body.fw-workbench-active .admin-bar { align-items: flex-start; }
-  body.fw-workbench-active .admin-bar-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
-  body.fw-workbench-active .admin-bar-actions .btn { flex: 0 0 auto; }
   body.fw-workbench-active { overflow-x: hidden; }
   #faraday-view.fw-mounted { margin: 0 -20px; min-height: 100vh; }
   body.fw-standalone #faraday-view.fw-mounted { margin: 0; }
@@ -450,7 +447,7 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   .fw-page-actions { justify-content: flex-start; }
   .fw-chat { display: flex; flex-direction: column; height: calc(100vh - 178px); min-height: 0; min-width: 0; max-width: 100%; }
   .fw-chat-list { max-height: 170px; border-right: 0; border-bottom: 1px solid var(--fw-line); padding: 0 0 8px; }
-  .fw-chat-scroll, .fw-chat-pane { min-height: 0; min-width: 0; max-width: 100%; overflow-x: hidden; }
+  .fw-chat-scroll { min-height: 0; min-width: 0; max-width: 100%; overflow-x: hidden; }
   .fw-composer-row { flex-wrap: wrap; }
   .fw-field--wide { flex-basis: 100%; }
   .fw-stat-grid { grid-template-columns: 1fr 1fr; }

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import secrets
 import stat
-import tempfile
 from datetime import datetime
 from typing import Any
 
+from .. import fsutil
 from .. import paths
 
 READS = frozenset({"calendar", "tasks", "mail"})
@@ -72,26 +71,9 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.parent.chmod(0o700)
-        fd, temporary = tempfile.mkstemp(prefix=".account-", dir=path.parent)
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, separators=(",", ":"), ensure_ascii=True)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if path.is_symlink():
-                raise OSError("symlink refused")
-            os.replace(temporary, path)
-        except BaseException:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
-            raise
+        if path.is_symlink():
+            raise OSError("symlink refused")
+        fsutil.atomic_write_text(path, json.dumps(value, separators=(",", ":"), ensure_ascii=True), mode=0o600)
     except BaseException as exc:
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise

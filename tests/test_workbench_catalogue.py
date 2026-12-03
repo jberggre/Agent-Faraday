@@ -95,3 +95,19 @@ def test_a_private_run_refuses_a_hosted_pin(tmp_path: Path) -> None:
         )
     assert error.value.status == 400
     assert error.value.code == "private_hosted_refused"
+
+
+def test_local_tags_can_use_a_shared_lookup() -> None:
+    cfg = {"models": {"local_ollama_host": "http://127.0.0.1:1"}}
+
+    def installed(host):
+        return {"b:1", "a:2"}
+
+    result = catalogue.local_tags(cfg, installed=installed)
+    assert result == ["a:2", "b:1"]
+
+    def raises_os(host):
+        raise OSError("nope")
+
+    result2 = catalogue.local_tags(cfg, installed=raises_os)
+    assert result2 == []

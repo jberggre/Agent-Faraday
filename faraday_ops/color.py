@@ -131,10 +131,6 @@ def mode() -> str:
     return explicit_choice() or "auto"
 
 
-def no_color_requested() -> bool:
-    return explicit_choice() == "never" or bool(os.environ.get("NO_COLOR"))
-
-
 def forced() -> bool:
     value = os.environ.get("FORCE_COLOR", "")
     return value != "" and value != "0"

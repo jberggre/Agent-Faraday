@@ -50,6 +50,7 @@ except ImportError:  # pragma: no cover
 
 from . import config as config_mod
 from . import context_glue
+from . import fsutil
 from . import gateway_build
 from . import needs_owner
 from . import runner as runner_mod
@@ -304,10 +305,7 @@ def load_state(path: Path) -> dict[str, Any]:
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, path)
+    fsutil.atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True))
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 from . import model as model_mod
@@ -16,12 +17,30 @@ def _installed(host: str) -> set[str]:
     return {str(row.get("name")) for row in payload.get("models") or [] if isinstance(row, dict)}
 
 
-def _problem(cfg: dict[str, Any], model: Any) -> str:
+class SharedProbe:
+    """One Ollama lookup per host, shared by every check in one pass; a failure is remembered too."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, tuple[set[str] | None, BaseException | None]] = {}
+
+    def __call__(self, host: str) -> set[str]:
+        if host not in self._seen:
+            try:
+                self._seen[host] = (_installed(host), None)
+            except (OSError, ValueError, AttributeError) as exc:
+                self._seen[host] = (None, exc)
+        value, error = self._seen[host]
+        if error is not None:
+            raise error
+        return value
+
+
+def _problem(cfg: dict[str, Any], model: Any, installed: Callable[[str], set[str]]) -> str:
     """Why this model cannot answer yet; "" when nothing is known to be missing."""
     if isinstance(model, model_mod.OllamaModel):
         wanted = model.model if ":" in model.model.rsplit("/", 1)[-1] else f"{model.model}:latest"
         try:
-            names = _installed(model.host)
+            names = installed(model.host)
         except (OSError, ValueError, AttributeError):
             return f"Ollama is not answering at {model.host}. Install it from ollama.com, then start it."
         return "" if wanted in names else f"In a terminal, run: ollama pull {model.model}"
@@ -31,15 +50,18 @@ def _problem(cfg: dict[str, Any], model: Any) -> str:
     return ""
 
 
-def status(cfg: dict[str, Any]) -> tuple[bool, str]:
+def status(
+    cfg: dict[str, Any], installed: Callable[[str], set[str]] | None = None
+) -> tuple[bool, str]:
     """(ready, what to do). Any one model of the chain being ready is enough."""
+    installed = installed or _installed
     try:
         chosen = model_mod.build_model(cfg)
     except model_mod.ModelError:
         return False, "No model is chosen yet. In a terminal, run: faraday models suggest"
     problems = []
     for model in getattr(chosen, "models", [chosen]):
-        problem = _problem(cfg, model)
+        problem = _problem(cfg, model, installed)
         if not problem:
             return True, ""
         problems.append(problem)

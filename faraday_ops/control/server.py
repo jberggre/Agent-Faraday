@@ -439,6 +439,424 @@ class ControlHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         LOGGER.debug("%s - %s", self.address_string(), format % args)
 
+    _GET_ROUTES: dict[str, str] = {
+        "/v1/outbox": "_get_outbox",
+        "/v1/improve/cards": "_get_improve_cards",
+        "/v1/improve/lessons": "_get_improve_lessons",
+        "/v1/health": "_get_health",
+        "/v1/snapshot": "_get_snapshot",
+        "/v1/events": "_get_events",
+        "/v1/logs": "_get_logs",
+        "/v1/config": "_get_config",
+        "/v1/skills": "_get_skills",
+        "/v1/agents": "_get_agents",
+        "/v1/knowledge": "_get_knowledge",
+        "/v1/connectors": "_get_connectors",
+        "/v1/market": "_get_market",
+        "/v1/addons": "_get_addons",
+        "/v1/addons/directories": "_get_addons_directories",
+        "/v1/addons/support": "_get_addons_support",
+        "/v1/addons/folders": "_get_addons_folders",
+        "/v1/addons/setup": "_get_addons_setup",
+        "/v1/autonomy": "_get_autonomy",
+        "/v1/gpu": "_get_gpu",
+        "/v1/desktop": "_get_desktop",
+        "/v1/desktop/capture": "_get_desktop_capture",
+        "/v1/sessions": "_get_sessions",
+        "/v1/accounts/status": "_get_accounts_status",
+        "/v1/accounts/brief": "_get_accounts_status",
+        "/v1/accounts/list": "_get_accounts_status",
+        "/v1/google/status": "_get_google_status",
+        "/v1/google/brief": "_get_google_status",
+        "/v1/voice/status": "_get_voice_status",
+        "/v1/workbench/bootstrap": "_get_workbench_bootstrap",
+        "/v1/workbench/setup": "_get_workbench_setup",
+        "/v1/workbench/preview": "_get_workbench_preview",
+        "/v1/workbench/projects/instructions": "_get_workbench_projects_instructions",
+        "/v1/workbench/diff": "_get_workbench_diff",
+        "/v1/workbench/models": "_get_workbench_models",
+        "/v1/workbench/devices": "_get_workbench_devices",
+        "/v1/workbench/quotas": "_get_workbench_quotas",
+        "/v1/workbench/runs": "_get_workbench_runs",
+        "/v1/workbench/conversations": "_get_workbench_conversations",
+        "/v1/workbench/automations": "_get_workbench_automations",
+        "/v1/workbench/workspaces": "_get_workbench_workspaces",
+        "/v1/workbench/projects": "_get_workbench_projects",
+        "/v1/workbench/projects/files": "_get_workbench_projects_files",
+        "/v1/workbench/projects/discover": "_get_workbench_projects_discover",
+        "/v1/workbench/agents": "_get_workbench_agents",
+        "/v1/workbench/mcp": "_get_workbench_mcp",
+        "/v1/workbench/plugins": "_get_workbench_plugins",
+        "/v1/workbench/settings": "_get_workbench_settings",
+        "/v1/workbench/settings/schema": "_get_workbench_settings_schema",
+        "/v1/workbench/settings/revisions": "_get_workbench_settings_revisions",
+        "/v1/workbench/customization/roster": "_get_workbench_customization_roster",
+        "/v1/workbench/customization/skills": "_get_workbench_customization_skills",
+        "/v1/workbench/customization/revisions": "_get_workbench_customization_revisions",
+        "/v1/workbench/preferences": "_get_workbench_preferences",
+        "/v1/workbench/events": "_get_workbench_events",
+    }
+
+    def _get_outbox(self, path, query) -> None:
+        try:
+            drafts = self.server.outbox.list(
+                states=("draft", "sending", "failed", "unknown")
+            )
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "drafts": [
+                        {
+                            **draft.as_dict(),
+                            "delivered": {
+                                address: ascii_address(address)
+                                for address in (*draft.to, *draft.cc, *draft.bcc)
+                            },
+                            "digest": Outbox.digest(draft),
+                            "new_recipients": list(
+                                self.server.outbox.new_recipients(draft)
+                            ),
+                        }
+                        for draft in drafts
+                    ],
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - return a visible storage failure
+            LOGGER.warning("outbox read failed: %s", exc)
+            self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        return
+
+    def _get_improve_cards(self, path, query) -> None:
+        try:
+            store = ImproveStore(config_mod.data_dir(self.server.cfg) / "improve.db")
+            self._json(200, {"ok": True, "cards": improve_apply.cards(store)})
+        except (ImproveStoreError, OSError, ValueError) as exc:
+            LOGGER.warning("improvement card read failed: %s", exc)
+            self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        return
+
+    def _get_improve_lessons(self, path, query) -> None:
+        try:
+            store = improve_lessons.LessonStore(config_mod.data_dir(self.server.cfg) / "improve-lessons.db")
+            self._json(200, {"ok": True, "lessons": store.list()})
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            LOGGER.warning("improvement lessons read failed: %s", exc)
+            self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        return
+
+    def _get_health(self, path, query) -> None:
+        self._json(
+            200,
+            {
+                "ok": True,
+                "service": "faraday-control",
+                "version": "0.1",
+                "pid": os.getpid(),
+                "uptime_s": self.server.uptime(),
+                "snapshot_interval_s": self.server.interval,
+                "token_ok": True,
+            },
+        )
+        return
+
+    def _get_snapshot(self, path, query) -> None:
+        try:
+            payload = self.server.snapshot_fn(self.server.cfg)
+        except Exception as exc:  # noqa: BLE001 - answer instead of closing the socket
+            LOGGER.warning("control snapshot failed: %s", exc)
+            self._json(
+                500,
+                {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+            )
+            return
+        self._json(200, payload)
+        return
+
+    def _get_events(self, path, query) -> None:
+        self._events()
+        return
+
+    def _get_logs(self, path, query) -> None:
+        unit = (query.get("unit") or ["site"])[0]
+        try:
+            lines = int((query.get("lines") or ["80"])[0])
+        except ValueError:
+            lines = 80
+        self._json(200, api.logs(unit, lines=lines))
+        return
+
+    def _get_config(self, path, query) -> None:
+        self._json(200, api.config_summary(self.server.cfg))
+        return
+
+    def _get_skills(self, path, query) -> None:
+        self._json(200, api.skills())
+        return
+
+    def _get_agents(self, path, query) -> None:
+        self._json(200, api.agents_payload())
+        return
+
+    def _get_knowledge(self, path, query) -> None:
+        self._json(
+            200, api.knowledge(self.server.cfg, query=(query.get("q") or [""])[0])
+        )
+        return
+
+    def _get_connectors(self, path, query) -> None:
+        self._json(200, api.connectors())
+        return
+
+    def _get_market(self, path, query) -> None:
+        self._json(200, api.market_payload())
+        return
+
+    def _get_addons(self, path, query) -> None:
+        self._json(200, api.addons_payload(self.server.workbench))
+        return
+
+    def _get_addons_directories(self, path, query) -> None:
+        self._json(200, api.directories_search((query.get("q") or [""])[0][:200]))
+        return
+
+    def _get_addons_support(self, path, query) -> None:
+        item_id = (query.get("id") or [""])[0]
+        try:
+            self._json(200, api.addons_support(item_id))
+        except EverywhereError as exc:
+            self._json(_everywhere_status(exc), {"ok": False, "error": str(exc)})
+        return
+
+    def _get_addons_folders(self, path, query) -> None:
+        folder_path = (query.get("path") or [""])[0]
+        try:
+            self._json(200, api.addons_folders(folder_path))
+        except FolderError as exc:
+            self._json(400, {"ok": False, "error": {"code": "folder", "message": str(exc)}})
+        return
+
+    def _get_addons_setup(self, path, query) -> None:
+        item_id = (query.get("id") or [""])[0]
+        payload = api.addons_setup(item_id)
+        if payload is None:
+            self._json(
+                404,
+                {"ok": False, "error": {"code": "not_found", "message": f"unknown add-on {item_id!r}"}},
+            )
+        else:
+            self._json(200, payload)
+        return
+
+    def _get_autonomy(self, path, query) -> None:
+        self._json(200, api.autonomy_payload(self.server.cfg))
+        return
+
+    def _get_gpu(self, path, query) -> None:
+        self._json(200, api.gpu_payload(self.server.cfg))
+        return
+
+    def _get_desktop(self, path, query) -> None:
+        self._json(200, api.desktop_status(self.server.cfg))
+        return
+
+    def _get_desktop_capture(self, path, query) -> None:
+        status, payload = api.desktop_capture(self.server.cfg)
+        self._json(status, payload)
+        return
+
+    def _get_sessions(self, path, query) -> None:
+        try:
+            limit = int((query.get("limit") or ["10"])[0])
+        except ValueError:
+            limit = 10
+        self._json(200, api.sessions_payload(limit))
+        return
+
+    def _get_accounts_status(self, path, query) -> None:
+        from .. import accounts
+
+        try:
+            if path.endswith("brief"):
+                self._json(200, accounts.brief())
+            else:
+                found, problems = accounts.store.scan()
+                self._json(
+                    200,
+                    {"connected": bool(found or problems), "accounts": len(found)}
+                    if path.endswith("status")
+                    else {"accounts": found, "problems": problems},
+                )
+        except accounts.store.AccountError as exc:
+            self._json(502, {"ok": False, "error": {"code": "accounts", "message": str(exc)}})
+        return
+
+    def _get_google_status(self, path, query) -> None:
+        from .. import google_read
+
+        try:
+            self._json(200, google_read.brief() if path.endswith("brief") else google_read.status())
+        except google_read.GoogleError as exc:
+            self._json(502, {"ok": False, "error": {"code": "google", "message": str(exc)}})
+        return
+
+    def _get_voice_status(self, path, query) -> None:
+        from .. import voice, voice_google
+
+        cfg = self.server.cfg
+        google = voice_google.ready(cfg, key=voice_google.api_key(cfg))
+        self._json(200, {**voice.status(), "google_ready": google})
+        return
+
+    def _get_workbench_bootstrap(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.bootstrap)
+        return
+
+    def _get_workbench_setup(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.setup)
+        return
+
+    def _get_workbench_preview(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.preview(project))
+        return
+
+    def _get_workbench_projects_instructions(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.project_trust(project))
+        return
+
+    def _get_workbench_diff(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        file = (query.get("file") or [""])[0]
+        run = (query.get("run") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.diff(project, file, run))
+        return
+
+    def _get_workbench_models(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.models)
+        return
+
+    def _get_workbench_devices(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.devices)
+        return
+
+    def _get_workbench_quotas(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.quotas)
+        return
+
+    def _get_workbench_runs(self, path, query) -> None:
+        try:
+            limit = int((query.get("limit") or ["10"])[0])
+        except ValueError:
+            limit = 10
+        workspace = (query.get("workspace") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.runs(workspace, limit))
+        return
+
+    def _get_workbench_conversations(self, path, query) -> None:
+        try:
+            limit = int((query.get("limit") or ["30"])[0])
+        except ValueError:
+            self._json(
+                400,
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "invalid_limit",
+                        "message": "limit must be an integer",
+                    },
+                },
+            )
+            return
+        query_text = (query.get("q") or [""])[0]
+        self._workbench_call(
+            lambda: self.server.workbench.conversations(query_text, limit)
+        )
+        return
+
+    def _get_workbench_automations(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.automations)
+        return
+
+    def _get_workbench_workspaces(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.workspaces)
+        return
+
+    def _get_workbench_projects(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.projects)
+        return
+
+    def _get_workbench_projects_files(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        query_text = (query.get("q") or [""])[0]
+        try:
+            limit = int((query.get("limit") or ["50"])[0])
+        except ValueError:
+            self._json(
+                400,
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "invalid_file_search",
+                        "message": "limit must be an integer",
+                    },
+                },
+            )
+            return
+        self._workbench_call(
+            lambda: self.server.workbench.project_files(project, query_text, limit)
+        )
+        return
+
+    def _get_workbench_projects_discover(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.discover_projects)
+        return
+
+    def _get_workbench_agents(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.agents)
+        return
+
+    def _get_workbench_mcp(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.mcp_list)
+        return
+
+    def _get_workbench_plugins(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.plugins)
+        return
+
+    def _get_workbench_settings(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.settings)
+        return
+
+    def _get_workbench_settings_schema(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.settings_schema)
+        return
+
+    def _get_workbench_settings_revisions(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.settings_revisions)
+        return
+
+    def _get_workbench_customization_roster(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.customization_roster)
+        return
+
+    def _get_workbench_customization_skills(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.customization_skills)
+        return
+
+    def _get_workbench_customization_revisions(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.customization_revisions)
+        return
+
+    def _get_workbench_preferences(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.preferences)
+        return
+
+    def _get_workbench_events(self, path, query) -> None:
+        self._workbench_events(query)
+        return
+
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
@@ -449,247 +867,9 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._json(405, {"ok": False, "error": "this route only accepts POST"})
             return
         query = parse_qs(parsed.query)
-        if path == "/v1/outbox":
-            try:
-                drafts = self.server.outbox.list(
-                    states=("draft", "sending", "failed", "unknown")
-                )
-                self._json(
-                    200,
-                    {
-                        "ok": True,
-                        "drafts": [
-                            {
-                                **draft.as_dict(),
-                                "delivered": {
-                                    address: ascii_address(address)
-                                    for address in (*draft.to, *draft.cc, *draft.bcc)
-                                },
-                                "digest": Outbox.digest(draft),
-                                "new_recipients": list(
-                                    self.server.outbox.new_recipients(draft)
-                                ),
-                            }
-                            for draft in drafts
-                        ],
-                    },
-                )
-            except Exception as exc:  # noqa: BLE001 - return a visible storage failure
-                LOGGER.warning("outbox read failed: %s", exc)
-                self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-            return
-        if path == "/v1/improve/cards":
-            try:
-                store = ImproveStore(config_mod.data_dir(self.server.cfg) / "improve.db")
-                self._json(200, {"ok": True, "cards": improve_apply.cards(store)})
-            except (ImproveStoreError, OSError, ValueError) as exc:
-                LOGGER.warning("improvement card read failed: %s", exc)
-                self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-            return
-        if path == "/v1/improve/lessons":
-            try:
-                store = improve_lessons.LessonStore(config_mod.data_dir(self.server.cfg) / "improve-lessons.db")
-                self._json(200, {"ok": True, "lessons": store.list()})
-            except (sqlite3.Error, OSError, ValueError) as exc:
-                LOGGER.warning("improvement lessons read failed: %s", exc)
-                self._json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-            return
-        if path == "/v1/health":
-            self._json(
-                200,
-                {
-                    "ok": True,
-                    "service": "faraday-control",
-                    "version": "0.1",
-                    "pid": os.getpid(),
-                    "uptime_s": self.server.uptime(),
-                    "snapshot_interval_s": self.server.interval,
-                    "token_ok": True,
-                },
-            )
-            return
-        if path == "/v1/snapshot":
-            try:
-                payload = self.server.snapshot_fn(self.server.cfg)
-            except Exception as exc:  # noqa: BLE001 - answer instead of closing the socket
-                LOGGER.warning("control snapshot failed: %s", exc)
-                self._json(
-                    500,
-                    {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
-                )
-                return
-            self._json(200, payload)
-            return
-        if path == "/v1/events":
-            self._events()
-            return
-        if path == "/v1/logs":
-            unit = (query.get("unit") or ["site"])[0]
-            try:
-                lines = int((query.get("lines") or ["80"])[0])
-            except ValueError:
-                lines = 80
-            self._json(200, api.logs(unit, lines=lines))
-            return
-        if path == "/v1/config":
-            self._json(200, api.config_summary(self.server.cfg))
-            return
-        if path == "/v1/skills":
-            self._json(200, api.skills())
-            return
-        if path == "/v1/agents":
-            self._json(200, api.agents_payload())
-            return
-        if path == "/v1/knowledge":
-            self._json(
-                200, api.knowledge(self.server.cfg, query=(query.get("q") or [""])[0])
-            )
-            return
-        if path == "/v1/connectors":
-            self._json(200, api.connectors())
-            return
-        if path == "/v1/market":
-            self._json(200, api.market_payload())
-            return
-        if path == "/v1/addons":
-            self._json(200, api.addons_payload(self.server.workbench))
-            return
-        if path == "/v1/addons/directories":
-            self._json(200, api.directories_search((query.get("q") or [""])[0][:200]))
-            return
-        if path == "/v1/addons/support":
-            item_id = (query.get("id") or [""])[0]
-            try:
-                self._json(200, api.addons_support(item_id))
-            except EverywhereError as exc:
-                self._json(_everywhere_status(exc), {"ok": False, "error": str(exc)})
-            return
-        if path == "/v1/addons/folders":
-            folder_path = (query.get("path") or [""])[0]
-            try:
-                self._json(200, api.addons_folders(folder_path))
-            except FolderError as exc:
-                self._json(400, {"ok": False, "error": {"code": "folder", "message": str(exc)}})
-            return
-        if path == "/v1/addons/setup":
-            item_id = (query.get("id") or [""])[0]
-            payload = api.addons_setup(item_id)
-            if payload is None:
-                self._json(
-                    404,
-                    {"ok": False, "error": {"code": "not_found", "message": f"unknown add-on {item_id!r}"}},
-                )
-            else:
-                self._json(200, payload)
-            return
-        if path == "/v1/autonomy":
-            self._json(200, api.autonomy_payload(self.server.cfg))
-            return
-        if path == "/v1/gpu":
-            self._json(200, api.gpu_payload(self.server.cfg))
-            return
-        if path == "/v1/desktop":
-            self._json(200, api.desktop_status(self.server.cfg))
-            return
-        if path == "/v1/desktop/capture":
-            status, payload = api.desktop_capture(self.server.cfg)
-            self._json(status, payload)
-            return
-        if path == "/v1/sessions":
-            try:
-                limit = int((query.get("limit") or ["10"])[0])
-            except ValueError:
-                limit = 10
-            self._json(200, api.sessions_payload(limit))
-            return
-        if path == "/v1/workbench/bootstrap":
-            self._workbench_call(self.server.workbench.bootstrap)
-            return
-        if path in ("/v1/accounts/status", "/v1/accounts/brief", "/v1/accounts/list"):
-            from .. import accounts
-
-            try:
-                if path.endswith("brief"):
-                    self._json(200, accounts.brief())
-                else:
-                    found, problems = accounts.store.scan()
-                    self._json(
-                        200,
-                        {"connected": bool(found or problems), "accounts": len(found)}
-                        if path.endswith("status")
-                        else {"accounts": found, "problems": problems},
-                    )
-            except accounts.store.AccountError as exc:
-                self._json(502, {"ok": False, "error": {"code": "accounts", "message": str(exc)}})
-            return
-        if path in ("/v1/google/status", "/v1/google/brief"):
-            from .. import google_read
-
-            try:
-                self._json(200, google_read.brief() if path.endswith("brief") else google_read.status())
-            except google_read.GoogleError as exc:
-                self._json(502, {"ok": False, "error": {"code": "google", "message": str(exc)}})
-            return
-        if path == "/v1/voice/status":
-            from .. import voice, voice_google
-
-            cfg = self.server.cfg
-            google = voice_google.ready(cfg, key=voice_google.api_key(cfg))
-            self._json(200, {**voice.status(), "google_ready": google})
-            return
-        if path == "/v1/workbench/setup":
-            self._workbench_call(self.server.workbench.setup)
-            return
-        if path == "/v1/workbench/preview":
-            project = (query.get("project") or [""])[0]
-            self._workbench_call(lambda: self.server.workbench.preview(project))
-            return
-        if path == "/v1/workbench/projects/instructions":
-            project = (query.get("project") or [""])[0]
-            self._workbench_call(lambda: self.server.workbench.project_trust(project))
-            return
-        if path == "/v1/workbench/diff":
-            project = (query.get("project") or [""])[0]
-            file = (query.get("file") or [""])[0]
-            run = (query.get("run") or [""])[0]
-            self._workbench_call(lambda: self.server.workbench.diff(project, file, run))
-            return
-        if path == "/v1/workbench/models":
-            self._workbench_call(self.server.workbench.models)
-            return
-        if path == "/v1/workbench/devices":
-            self._workbench_call(self.server.workbench.devices)
-            return
-        if path == "/v1/workbench/quotas":
-            self._workbench_call(self.server.workbench.quotas)
-            return
-        if path == "/v1/workbench/runs":
-            try:
-                limit = int((query.get("limit") or ["10"])[0])
-            except ValueError:
-                limit = 10
-            workspace = (query.get("workspace") or [""])[0]
-            self._workbench_call(lambda: self.server.workbench.runs(workspace, limit))
-            return
-        if path == "/v1/workbench/conversations":
-            try:
-                limit = int((query.get("limit") or ["30"])[0])
-            except ValueError:
-                self._json(
-                    400,
-                    {
-                        "ok": False,
-                        "error": {
-                            "code": "invalid_limit",
-                            "message": "limit must be an integer",
-                        },
-                    },
-                )
-                return
-            query_text = (query.get("q") or [""])[0]
-            self._workbench_call(
-                lambda: self.server.workbench.conversations(query_text, limit)
-            )
+        route = self._GET_ROUTES.get(path)
+        if route is not None:
+            getattr(self, route)(path, query)
             return
         if path.startswith("/v1/workbench/conversations/"):
             rest = path[len("/v1/workbench/conversations/") :].strip("/")
@@ -709,54 +889,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return
             self._workbench_call(lambda: self.server.workbench.conversation(session_id))
             return
-        if path == "/v1/workbench/automations":
-            self._workbench_call(self.server.workbench.automations)
-            return
-        if path == "/v1/workbench/workspaces":
-            self._workbench_call(self.server.workbench.workspaces)
-            return
         if path.startswith("/v1/workbench/workspaces/"):
             workspace_id = path[len("/v1/workbench/workspaces/") :].strip("/")
             if not workspace_id or "/" in workspace_id:
                 self._json(404, {"ok": False, "error": f"unknown route {path}"})
                 return
             self._workbench_call(lambda: self.server.workbench.workspace(workspace_id))
-            return
-        if path == "/v1/workbench/projects":
-            self._workbench_call(self.server.workbench.projects)
-            return
-        if path == "/v1/workbench/projects/files":
-            project = (query.get("project") or [""])[0]
-            query_text = (query.get("q") or [""])[0]
-            try:
-                limit = int((query.get("limit") or ["50"])[0])
-            except ValueError:
-                self._json(
-                    400,
-                    {
-                        "ok": False,
-                        "error": {
-                            "code": "invalid_file_search",
-                            "message": "limit must be an integer",
-                        },
-                    },
-                )
-                return
-            self._workbench_call(
-                lambda: self.server.workbench.project_files(project, query_text, limit)
-            )
-            return
-        if path == "/v1/workbench/projects/discover":
-            self._workbench_call(self.server.workbench.discover_projects)
-            return
-        if path == "/v1/workbench/agents":
-            self._workbench_call(self.server.workbench.agents)
-            return
-        if path == "/v1/workbench/mcp":
-            self._workbench_call(self.server.workbench.mcp_list)
-            return
-        if path == "/v1/workbench/plugins":
-            self._workbench_call(self.server.workbench.plugins)
             return
         if path.startswith("/v1/workbench/plugins/"):
             rest = path[len("/v1/workbench/plugins/") :].strip("/")
@@ -771,24 +909,6 @@ class ControlHandler(BaseHTTPRequestHandler):
                 self._json(404, {"ok": False, "error": f"unknown route {path}"})
                 return
             self._workbench_call(lambda: self.server.workbench.plugin(plugin_id))
-            return
-        if path == "/v1/workbench/settings":
-            self._workbench_call(self.server.workbench.settings)
-            return
-        if path == "/v1/workbench/settings/schema":
-            self._workbench_call(self.server.workbench.settings_schema)
-            return
-        if path == "/v1/workbench/settings/revisions":
-            self._workbench_call(self.server.workbench.settings_revisions)
-            return
-        if path == "/v1/workbench/customization/roster":
-            self._workbench_call(self.server.workbench.customization_roster)
-            return
-        if path == "/v1/workbench/customization/skills":
-            self._workbench_call(self.server.workbench.customization_skills)
-            return
-        if path == "/v1/workbench/customization/revisions":
-            self._workbench_call(self.server.workbench.customization_revisions)
             return
         if path.startswith("/v1/workbench/customization/skills/"):
             rest = path[len("/v1/workbench/customization/skills/") :].strip("/")
@@ -843,12 +963,6 @@ class ControlHandler(BaseHTTPRequestHandler):
                 )
                 return
             self._json(404, {"ok": False, "error": f"unknown route {path}"})
-            return
-        if path == "/v1/workbench/preferences":
-            self._workbench_call(self.server.workbench.preferences)
-            return
-        if path == "/v1/workbench/events":
-            self._workbench_events(query)
             return
         if path.startswith("/v1/workbench/runs/"):
             rest = path[len("/v1/workbench/runs/") :]
@@ -910,6 +1024,176 @@ class ControlHandler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         self._handle_mutation()
 
+    _POST_ROUTES: dict[str, str] = {
+        "/v1/improve/apply": "_post_improve_apply",
+        "/v1/improve/undo": "_post_improve_apply",
+        "/v1/improve/decline": "_post_improve_apply",
+        "/v1/improve/never": "_post_improve_apply",
+        "/v1/improve/lessons/forget": "_post_improve_lessons_forget",
+        "/v1/outbox/edit": "_post_outbox_edit",
+        "/v1/outbox/send": "_post_outbox_edit",
+        "/v1/outbox/delete": "_post_outbox_edit",
+        "/v1/outbox/reopen": "_post_outbox_edit",
+        "/v1/connectors/install": "_post_connectors_install",
+        "/v1/connectors/add": "_post_connectors_add",
+        "/v1/connectors/remove": "_post_connectors_remove",
+        "/v1/connectors/enable": "_post_connectors_enable",
+        "/v1/connectors/disable": "_post_connectors_enable",
+        "/v1/addons/share": "_post_addons_share",
+        "/v1/addons/directories/refresh": "_post_addons_directories_refresh",
+        "/v1/addons/tools": "_post_addons_tools",
+        "/v1/addons/directories/fetch": "_post_addons_directories_fetch",
+        "/v1/addons/directories/install": "_post_addons_directories_fetch",
+        "/v1/addons/unshare": "_post_addons_unshare",
+        "/v1/addons/setup/folder": "_post_addons_setup_folder",
+        "/v1/addons/setup/test": "_post_addons_setup_test",
+        "/v1/autonomy": "_post_autonomy",
+        "/v1/gpu/extend": "_post_gpu_extend",
+        "/v1/chat/stream": "_post_chat_stream",
+    }
+
+    def _post_improve_apply(self, path, body) -> None:
+        opportunity_id = str(body.get("id") or "")
+        store = ImproveStore(config_mod.data_dir(self.server.cfg) / "improve.db")
+        row = store.get(opportunity_id)
+        card = row.get("card") if row else None
+        if not isinstance(card, dict) or not card:
+            raise BodyError(404, "no improvement card")
+        try:
+            improve_apply._verify_card(row)
+        except ValueError:
+            raise DigestMismatch("card is no longer valid") from None
+        supplied = str(body.get("digest") or "")
+        if not hmac.compare_digest(str(card.get("digest") or ""), supplied):
+            raise DigestMismatch("card digest does not match the displayed card")
+        if path == "/v1/improve/apply":
+            token = store.issue_approval(opportunity_id)
+            result = improve_apply.apply(store, opportunity_id, token)
+        elif path == "/v1/improve/undo":
+            result = improve_apply.undo(store, opportunity_id)
+        else:
+            state = "declined" if path.endswith("/decline") else "never"
+            result = store.advance(
+                opportunity_id,
+                state,
+                "owner chose not now" if state == "declined" else "owner marked never",
+            )
+        self._json(200, {"ok": True, "opportunity": result})
+        return
+
+    def _post_improve_lessons_forget(self, path, body) -> None:
+        raw_id = body.get("id")
+        if not isinstance(raw_id, str) or not raw_id:
+            raise BodyError(404, "unknown lesson id")
+        store = improve_lessons.LessonStore(config_mod.data_dir(self.server.cfg) / "improve-lessons.db")
+        if not store.forget(raw_id):
+            raise BodyError(404, "unknown lesson id")
+        self._json(200, {"ok": True})
+        return
+
+    def _post_outbox_edit(self, path, body) -> None:
+        draft_id = str(body.get("id") or "")
+        if path == "/v1/outbox/edit":
+            changes = body.get("changes")
+            if not isinstance(changes, dict):
+                changes = {
+                    key: value
+                    for key, value in body.items()
+                    if key not in {"id", "digest"}
+                }
+            draft = self.server.outbox.edit(
+                draft_id,
+                changes,
+                expected_digest=str(body.get("digest") or ""),
+            )
+        elif path == "/v1/outbox/send":
+            draft = self.server.outbox.get(draft_id)
+            if draft is None:
+                raise ValueError("unknown draft")
+            digest = str(body.get("digest") or "")
+            if not Outbox.digest_matches(draft, digest):
+                raise DigestMismatch(
+                    "draft digest does not match the displayed draft"
+                )
+            transport = outbox_transports(self.server.outbox).get(draft.account)
+            if transport is None:
+                raise ValueError("no mail transport is configured for this account")
+            draft = self.server.outbox.send(draft_id, digest, transport)
+        elif path == "/v1/outbox/delete":
+            draft = self.server.outbox.delete(draft_id)
+        else:
+            draft = self.server.outbox.reopen(draft_id)
+        self._json(
+            200,
+            {
+                "ok": True,
+                "draft": draft.as_dict(),
+                "digest": Outbox.digest(draft),
+            },
+        )
+        return
+
+    def _post_connectors_install(self, path, body) -> None:
+        self._json(200, api.connector_install(body))
+        return
+
+    def _post_connectors_add(self, path, body) -> None:
+        self._json(200, api.connector_add(body))
+        return
+
+    def _post_connectors_remove(self, path, body) -> None:
+        self._json(200, api.connector_remove(body))
+        return
+
+    def _post_connectors_enable(self, path, body) -> None:
+        on = path.endswith("/enable")
+        self._json(200, api.connector_switch(body, on, self.server.workbench.mcp))
+        return
+
+    def _post_addons_share(self, path, body) -> None:
+        self._json(200, api.addons_share(body))
+        return
+
+    def _post_addons_directories_refresh(self, path, body) -> None:
+        self._json(200, api.directories_refresh())
+        return
+
+    def _post_addons_tools(self, path, body) -> None:
+        self._json(200, api.tool_addons_payload())
+        return
+
+    def _post_addons_directories_fetch(self, path, body) -> None:
+        act = api.directory_fetch if path.endswith("/fetch") else api.directory_install
+        try:
+            self._json(200, act(body))
+        except PartsError as exc:
+            self._json(409, {"ok": False, "error": {"code": "addon_refused", "message": str(exc)}})
+        return
+
+    def _post_addons_unshare(self, path, body) -> None:
+        self._json(200, api.addons_unshare(body))
+        return
+
+    def _post_addons_setup_folder(self, path, body) -> None:
+        self._json(200, api.addons_setup_folder(body, self.server.workbench))
+        return
+
+    def _post_addons_setup_test(self, path, body) -> None:
+        self._json(200, api.addons_setup_test(body, self.server.workbench.mcp))
+        return
+
+    def _post_autonomy(self, path, body) -> None:
+        self._json(200, api.autonomy_action(self.server.cfg, body))
+        return
+
+    def _post_gpu_extend(self, path, body) -> None:
+        self._json(200, api.gpu_extend(self.server.cfg, body))
+        return
+
+    def _post_chat_stream(self, path, body) -> None:
+        self._stream_chat(body)
+        return
+
     def _handle_mutation(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
@@ -939,146 +1223,15 @@ class ControlHandler(BaseHTTPRequestHandler):
             return
         try:
             body = self._read_json()
-            if path in {
-                "/v1/improve/apply",
-                "/v1/improve/undo",
-                "/v1/improve/decline",
-                "/v1/improve/never",
-            }:
-                opportunity_id = str(body.get("id") or "")
-                store = ImproveStore(config_mod.data_dir(self.server.cfg) / "improve.db")
-                row = store.get(opportunity_id)
-                card = row.get("card") if row else None
-                if not isinstance(card, dict) or not card:
-                    raise BodyError(404, "no improvement card")
-                try:
-                    improve_apply._verify_card(row)
-                except ValueError:
-                    raise DigestMismatch("card is no longer valid") from None
-                supplied = str(body.get("digest") or "")
-                if not hmac.compare_digest(str(card.get("digest") or ""), supplied):
-                    raise DigestMismatch("card digest does not match the displayed card")
-                if path == "/v1/improve/apply":
-                    token = store.issue_approval(opportunity_id)
-                    result = improve_apply.apply(store, opportunity_id, token)
-                elif path == "/v1/improve/undo":
-                    result = improve_apply.undo(store, opportunity_id)
-                else:
-                    state = "declined" if path.endswith("/decline") else "never"
-                    result = store.advance(
-                        opportunity_id,
-                        state,
-                        "owner chose not now" if state == "declined" else "owner marked never",
-                    )
-                self._json(200, {"ok": True, "opportunity": result})
-                return
-            if path == "/v1/improve/lessons/forget":
-                raw_id = body.get("id")
-                if not isinstance(raw_id, str) or not raw_id:
-                    raise BodyError(404, "unknown lesson id")
-                store = improve_lessons.LessonStore(config_mod.data_dir(self.server.cfg) / "improve-lessons.db")
-                if not store.forget(raw_id):
-                    raise BodyError(404, "unknown lesson id")
-                self._json(200, {"ok": True})
-                return
-            if path in {
-                "/v1/outbox/edit",
-                "/v1/outbox/send",
-                "/v1/outbox/delete",
-                "/v1/outbox/reopen",
-            }:
-                draft_id = str(body.get("id") or "")
-                if path == "/v1/outbox/edit":
-                    changes = body.get("changes")
-                    if not isinstance(changes, dict):
-                        changes = {
-                            key: value
-                            for key, value in body.items()
-                            if key not in {"id", "digest"}
-                        }
-                    draft = self.server.outbox.edit(
-                        draft_id,
-                        changes,
-                        expected_digest=str(body.get("digest") or ""),
-                    )
-                elif path == "/v1/outbox/send":
-                    draft = self.server.outbox.get(draft_id)
-                    if draft is None:
-                        raise ValueError("unknown draft")
-                    digest = str(body.get("digest") or "")
-                    if not Outbox.digest_matches(draft, digest):
-                        raise DigestMismatch(
-                            "draft digest does not match the displayed draft"
-                        )
-                    transport = outbox_transports(self.server.outbox).get(draft.account)
-                    if transport is None:
-                        raise ValueError("no mail transport is configured for this account")
-                    draft = self.server.outbox.send(draft_id, digest, transport)
-                elif path == "/v1/outbox/delete":
-                    draft = self.server.outbox.delete(draft_id)
-                else:
-                    draft = self.server.outbox.reopen(draft_id)
-                self._json(
-                    200,
-                    {
-                        "ok": True,
-                        "draft": draft.as_dict(),
-                        "digest": Outbox.digest(draft),
-                    },
-                )
+            route = self._POST_ROUTES.get(path)
+            if route is not None:
+                getattr(self, route)(path, body)
                 return
             # These two answer and return: the workbench chain below has its own
             # fall-through, which would otherwise overwrite their payload.
-            if path == "/v1/connectors/install":
-                self._json(200, api.connector_install(body))
-                return
-            if path == "/v1/connectors/add":
-                self._json(200, api.connector_add(body))
-                return
-            if path == "/v1/connectors/remove":
-                self._json(200, api.connector_remove(body))
-                return
-            if path in ("/v1/connectors/enable", "/v1/connectors/disable"):
-                on = path.endswith("/enable")
-                self._json(200, api.connector_switch(body, on, self.server.workbench.mcp))
-                return
             if path.startswith("/v1/market/"):
                 action = path.removeprefix("/v1/market/")
                 self._json(200, api.market_action(action, body))
-                return
-            if path == "/v1/addons/share":
-                self._json(200, api.addons_share(body))
-                return
-            if path == "/v1/addons/directories/refresh":
-                self._json(200, api.directories_refresh())
-                return
-            if path == "/v1/addons/tools":
-                self._json(200, api.tool_addons_payload())
-                return
-            if path in ("/v1/addons/directories/fetch", "/v1/addons/directories/install"):
-                act = api.directory_fetch if path.endswith("/fetch") else api.directory_install
-                try:
-                    self._json(200, act(body))
-                except PartsError as exc:
-                    self._json(409, {"ok": False, "error": {"code": "addon_refused", "message": str(exc)}})
-                return
-            if path == "/v1/addons/unshare":
-                self._json(200, api.addons_unshare(body))
-                return
-            if path == "/v1/addons/setup/folder":
-                self._json(200, api.addons_setup_folder(body, self.server.workbench))
-                return
-            if path == "/v1/addons/setup/test":
-                self._json(200, api.addons_setup_test(body, self.server.workbench.mcp))
-                return
-            if path == "/v1/autonomy":
-                self._json(200, api.autonomy_action(self.server.cfg, body))
-                return
-            if path == "/v1/gpu/extend":
-                self._json(200, api.gpu_extend(self.server.cfg, body))
-                return
-            if path == "/v1/chat/stream":
-                self._stream_chat(body)
                 return
             if path == "/v1/workbench/preferences":
                 payload = self.server.workbench.save_preferences(body)

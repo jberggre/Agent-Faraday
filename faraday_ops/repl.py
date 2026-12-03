@@ -28,7 +28,6 @@ from . import compact as compact_mod
 from . import config as config_mod
 from . import costing as costing_mod
 from . import custom_commands as custom_commands_mod
-from . import daemon as daemon_mod
 from . import history as history_mod
 from . import hooks as hooks_mod
 from . import memoryfiles as memoryfiles_mod
@@ -1614,7 +1613,3 @@ def run(
             state.say(str(notice))
         if result["exit"]:
             return 0
-
-
-def daemon_status(cfg: dict[str, Any]) -> dict[str, Any]:
-    return daemon_mod.load_state(cfg)

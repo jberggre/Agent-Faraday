@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .. import config as config_mod
+from .. import fsutil
 from .. import paths
 from .errors import WorkbenchError
 from .store import WorkbenchStore
@@ -952,17 +953,7 @@ class SettingsService:
 
     @staticmethod
     def _atomic_write(path: Path, text: str) -> None:
-        target = Path(path)
-        temporary = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
-        mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
-        try:
-            temporary.write_text(text, encoding="utf-8")
-            os.chmod(temporary, mode)
-            os.replace(temporary, target)
-        except Exception:
-            with contextlib.suppress(OSError):
-                temporary.unlink()
-            raise
+        fsutil.atomic_write_text(path, text)
 
     def _secret_values(self, value: Any, key: str = "") -> set[str]:
         found: set[str] = set()

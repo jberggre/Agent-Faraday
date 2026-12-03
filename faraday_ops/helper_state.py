@@ -109,8 +109,7 @@ class Tree:
     def _git(self, *args: str) -> str:
         from .workbench import gitsafe
 
-        argv = ["git", *gitsafe.SAFE_OPTIONS, "-C", str(self.cwd), *args]
-        done = gitsafe.run(argv, self.cwd, timeout=GIT_TIMEOUT_S)
+        done = gitsafe.run_git(self.cwd, *args, timeout=GIT_TIMEOUT_S)
         return done.stdout if done.returncode == 0 else ""
 
     def _top(self) -> Path | None:

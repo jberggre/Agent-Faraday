@@ -41,6 +41,7 @@ from typing import Any
 import yaml
 
 from . import config as config_mod
+from . import fsutil
 from . import paths as paths_mod
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -172,19 +173,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    fsutil.atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n", mode=0o600)
 
 
 def _hash_tree(root: Path, *, exclude: frozenset[str] = frozenset({MANIFEST})) -> str:

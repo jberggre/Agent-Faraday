@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from .. import fsutil
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -859,18 +860,7 @@ class CustomizationService:
 
     @staticmethod
     def _atomic_write(path: Path, text: str) -> None:
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
-        mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
-        try:
-            temporary.write_text(text, encoding="utf-8")
-            os.chmod(temporary, mode)
-            os.replace(temporary, target)
-        except Exception:
-            with contextlib.suppress(OSError):
-                temporary.unlink()
-            raise
+        fsutil.atomic_write_text(path, text)
 
     def _diff(
         self,

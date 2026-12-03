@@ -34,8 +34,7 @@
   background: var(--fa-bg);
 }
 
-.fw-sr-only,
-.fa-sr-only {
+.fw-sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -909,8 +908,7 @@
   .fa-app-turn-routed,
   .fa-app-turn-status,
   .fa-app-turn-said,
-  .fa-app-model-sub,
-  .fa-app-hint
+  .fa-app-model-sub
 ) {
   color: var(--fa-text-secondary);
 }
@@ -1564,42 +1562,11 @@
   gap: 18px;
 }
 
-.fa-modal-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--fa-border);
-  background: var(--fa-sidebar);
-}
-
 /* Onboarding Wizard */
 .fa-wizard-steps {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.fa-wizard-step-pill {
-  padding: 4px 10px;
-  border-radius: var(--fa-radius-pill);
-  background: var(--fa-surface);
-  border: 1px solid var(--fa-border);
-  color: var(--fa-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.fa-wizard-step-pill.is-active {
-  background: var(--fa-accent-soft);
-  border-color: var(--fa-accent);
-  color: var(--fa-accent);
-}
-
-.fa-wizard-step-pill.is-done {
-  color: var(--fa-ok);
-  border-color: var(--fa-ok);
 }
 
 .fa-choice-cards {
@@ -1629,13 +1596,6 @@
 .fa-choice-card span { color: var(--fa-muted); font-size: 0.8rem; line-height: 1.45; }
 
 /* Settings Modal Split Layout */
-.fa-settings-layout {
-  display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
-  min-height: 440px;
-  flex: 1;
-  min-height: 0;
-}
 
 .fa-settings-nav {
   display: grid;
@@ -1645,20 +1605,6 @@
   border-right: 1px solid var(--fa-border);
   background: var(--fa-sidebar);
 }
-
-.fa-settings-nav-btn {
-  padding: 8px 12px;
-  border: 0;
-  border-radius: var(--fa-radius-sm);
-  background: transparent;
-  color: var(--fa-text-secondary);
-  text-align: left;
-  font-size: 0.84rem;
-  cursor: pointer;
-}
-
-.fa-settings-nav-btn:hover { background: var(--fa-surface-hover); color: var(--fa-text); }
-.fa-settings-nav-btn.is-active { background: var(--fa-accent-soft); color: var(--fa-accent); font-weight: 600; }
 
 .fa-settings-content {
   overflow-y: auto;
@@ -1674,31 +1620,11 @@
   gap: 10px;
 }
 
-.fa-theme-swatch-row {
-  display: flex;
-  gap: 6px;
-}
-
 .fa-theme-swatch {
   width: 18px;
   height: 18px;
   border-radius: 50%;
   border: 1px solid var(--fa-border-strong);
-}
-
-.fa-quota-bar-wrap {
-  display: grid;
-  gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--fa-border);
-  border-radius: var(--fa-radius-md);
-  background: var(--fa-surface);
-}
-
-.fa-quota-bar-head {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.84rem;
 }
 
 .fa-quota-track {
@@ -2036,7 +1962,6 @@
     cursor: pointer;
   }
   .fa-starter-grid { grid-template-columns: minmax(0, 1fr); }
-  .fa-settings-layout { grid-template-columns: minmax(0, 1fr); }
   .fa-settings-nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--fa-border); }
   /* The tabs run past the edge on a phone; fade the edge so it reads as "more this way". */
   .fa-settings-nav { mask-image: linear-gradient(to right, #000 82%, transparent); }
@@ -2904,7 +2829,6 @@
 
 /* Command Center and Automations pages */
 
-.fa-cmd-dashboard,
 .fa-auto-page {
   height: 100%;
   overflow-y: auto;
@@ -3111,7 +3035,6 @@
   word-break: break-word;
 }
 
-.fa-cmd-log-empty,
 .fa-auto-muted {
   margin: 0;
   color: var(--fa-muted);
@@ -3226,7 +3149,6 @@
   gap: 8px;
 }
 
-.fa-auto-create-card,
 .fa-auto-history-card {
   display: flex;
   flex-direction: column;
@@ -3251,7 +3173,6 @@
 }
 
 @media (max-width: 900px) {
-  .fa-cmd-dashboard,
   .fa-auto-page {
     padding: 18px 16px 36px;
   }
@@ -3261,189 +3182,9 @@
 }
 
 /* Command Center */
-.fa-cmd-kpi--interactive {
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-
-.fa-cmd-kpi--interactive:hover {
-  border-color: var(--fa-accent);
-  background: var(--fa-surface-hover);
-}
-
-.fa-cmd-kpi-sub {
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: var(--fa-muted);
-}
-
-.fa-cmd-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.fa-cmd-filters {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.fa-cmd-filter-btn {
-  padding: 6px 12px;
-  border-radius: var(--fa-radius-sm);
-  border: 1px solid var(--fa-border);
-  background: var(--fa-surface);
-  color: var(--fa-text-secondary);
-  font-size: 0.82rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-}
-
-.fa-cmd-filter-btn:hover {
-  background: var(--fa-surface-hover);
-  color: var(--fa-text);
-}
-
-.fa-cmd-filter-btn.is-active {
-  background: var(--fa-accent-soft);
-  border-color: var(--fa-accent);
-  color: var(--fa-accent);
-}
-
-.fa-cmd-search {
-  flex: 0 1 280px;
-  min-width: 200px;
-}
-
-.fa-cmd-search input {
-  width: 100%;
-  padding: 7px 12px;
-  border-radius: var(--fa-radius-sm);
-  border: 1px solid var(--fa-border-strong);
-  background: var(--fa-surface);
-  color: var(--fa-text);
-  font-size: 0.85rem;
-}
-
-.fa-cmd-search input:focus {
-  border-color: var(--fa-accent);
-  outline: none;
-}
-
-.fa-cmd-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 16px;
-}
-
-.fa-cmd-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border-radius: var(--fa-radius-md);
-  border: 1px solid var(--fa-border);
-  background: var(--fa-bg-elevated);
-  transition: border-color 0.14s ease;
-}
-
-.fa-cmd-card:hover {
-  border-color: var(--fa-border-strong);
-}
-
-.fa-cmd-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.fa-cmd-card-title-group {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-}
-
-.fa-cmd-card-titles {
-  min-width: 0;
-}
-
-.fa-cmd-card-titles h3 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--fa-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.fa-cmd-card-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 3px;
-  font-size: 0.78rem;
-  color: var(--fa-muted);
-}
-
-.fa-cmd-card-url-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.76rem;
-  color: var(--fa-muted);
-}
-
-.fa-cmd-url {
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--fa-surface);
-  border: 1px solid var(--fa-border);
-  color: var(--fa-text-secondary);
-  font-family: var(--fa-font-mono);
-  font-size: 0.74rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fa-cmd-updated {
-  flex: 0 0 auto;
-}
-
-.fa-cmd-card-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--fa-border);
-}
-
-.fa-cmd-error-text {
-  color: var(--fa-bad);
-  font-size: 0.76rem;
-  font-weight: 600;
-}
-
-.fa-cmd-card.is-missing {
-  border-color: color-mix(in srgb, var(--fa-bad) 45%, transparent);
-}
 
 @media (max-width: 900px) {
-  .fa-cmd-grid {
-    grid-template-columns: 1fr;
   }
-}
 
 /* Dashboard: deploying, scheduled jobs, services, helpers and usage */
 .fa-dash-nav {

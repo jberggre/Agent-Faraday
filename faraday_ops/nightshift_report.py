@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from .workbench import gitsafe
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,9 +31,7 @@ class Branch:
 
 def _git(repo: Path, *args: str) -> str | None:
     try:
-        done = subprocess.run(
-            ["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=30, check=False
-        )
+        done = gitsafe.run_git(repo, *args, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None

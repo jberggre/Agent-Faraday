@@ -409,16 +409,6 @@ def pool_status(
     return rows
 
 
-def pre_reset_sweep_candidates(
-    cfg: dict[str, Any],
-    *,
-    now: datetime | None = None,
-    path: str | os.PathLike[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Pools currently inside their pre-reset burn window with measured remaining quota."""
-    return [row for row in pool_status(cfg, now=now, path=path) if row.get("burn_active")]
-
-
 def priority_key(
     cfg: dict[str, Any],
     provider: Any,

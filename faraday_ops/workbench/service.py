@@ -8,6 +8,8 @@ import binascii
 import os
 import shutil
 import stat
+import threading
+import time
 import unicodedata
 import uuid
 from collections.abc import Callable
@@ -55,6 +57,14 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _monotonic() -> float:
+    """Monotonic clock for TTL checks on measured model status."""
+    return time.monotonic()
+
+
+MEASURED_TTL_S = 30.0
+
+
 class WorkbenchService:
     def __init__(
         self,
@@ -73,6 +83,8 @@ class WorkbenchService:
         home: str | os.PathLike[str] | None = None,
     ) -> None:
         self.cfg = cfg
+        self._measured: tuple[float, bool, str, int] | None = None
+        self._measured_lock = threading.Lock()
         self.home = (
             Path(home).expanduser().resolve() if home is not None else Path.home().resolve()
         )
@@ -194,7 +206,7 @@ class WorkbenchService:
         installable = [
             provider.name for provider in configured.values() if provider.install
         ]
-        model_ready, model_hint = modelcheck_mod.status(self.cfg)
+        model_ready, model_hint, local_models = self._measured_parts()
         steps = [
             {"id": "model", "label": "Choose a model", "done": model_ready, "hint": model_hint},
             {
@@ -252,8 +264,6 @@ class WorkbenchService:
                     "how": "Add more time from the Dashboard.",
                 }
             )
-        from . import catalogue as catalogue_mod
-
         return {
             "ok": True,
             "steps": steps,
@@ -261,8 +271,26 @@ class WorkbenchService:
             "experience_level": experience_level,
             # What Faraday measured, so Connections never shows a guessed status.
             "helpers": offload.helper_states(self.cfg),
-            "local_models": len(catalogue_mod.local_tags(self.cfg)),
+            "local_models": local_models,
         }
+
+    def _measured_parts(self) -> tuple[bool, str, int]:
+        """Return cached (ready, hint, count) or probe fresh model status."""
+        # A service built without __init__ (tests, subclasses) still gets its cache.
+        if not hasattr(self, "_measured_lock"):
+            self._measured_lock = threading.Lock()
+            self._measured = None
+        with self._measured_lock:
+            now = _monotonic()
+            if self._measured is not None and now - self._measured[0] < MEASURED_TTL_S:
+                return (self._measured[1], self._measured[2], self._measured[3])
+            probe = modelcheck_mod.SharedProbe()
+            ready, hint = modelcheck_mod.status(self.cfg, probe)
+            from . import catalogue as catalogue_mod
+
+            count = len(catalogue_mod.local_tags(self.cfg, installed=probe))
+            self._measured = (now, ready, hint, count)
+            return (ready, hint, count)
 
     def preview(self, project: str) -> dict[str, Any]:
         """The project's static page with its local files inlined; the project must be an approved folder."""

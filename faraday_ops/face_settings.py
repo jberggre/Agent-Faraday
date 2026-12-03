@@ -46,18 +46,3 @@ def get_face_setting(cfg: dict | None = None) -> FaceMode:
                 return face_val  # type: ignore[return-value]
 
     return DEFAULT_FACE
-
-
-def set_face_mode(cfg: dict, mode: FaceMode) -> None:
-    """Set the face mode in the config under ``ui.face``."""
-    if mode not in VALID_FACES:
-        raise ValueError(f"invalid face mode: {mode!r}; must be one of {sorted(VALID_FACES)}")
-
-    if "ui" not in cfg:
-        cfg["ui"] = {}
-    cfg["ui"]["face"] = mode
-
-
-def is_nebula_face(cfg: dict | None = None) -> bool:
-    """Return True if the nebula face renderer should be active."""
-    return get_face_setting(cfg) == "nebula"

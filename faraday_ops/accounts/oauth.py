@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
-import json
 import queue
 import socket
 import ssl
 import threading
 import time
 import urllib.parse
-from typing import Any
 
 MAX_BODY = 2 * 1024 * 1024
 _budget = threading.local()
@@ -166,20 +164,3 @@ def request(
                 except OSError:
                     pass
     raise NetworkError("Service could not be reached.") from last_error
-
-
-def json_request(url: str, *, token: str, allow_local: bool = False) -> dict[str, Any]:
-    status, _, body = request(
-        url,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-        allow_local=allow_local,
-    )
-    if status < 200 or status >= 300:
-        raise NetworkError(f"Service returned HTTP {status}.")
-    try:
-        value = json.loads(body.decode("utf-8"))
-    except (UnicodeError, ValueError):
-        raise NetworkError("Service returned unreadable data.") from None
-    if not isinstance(value, dict):
-        raise NetworkError("Service returned unreadable data.")
-    return value

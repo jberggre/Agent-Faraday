@@ -868,11 +868,6 @@ def latest_checkpoint() -> dict[str, Any] | None:
     return items[-1] if items else None
 
 
-def dirty_paths(root: str | os.PathLike[str] = ".") -> list[str]:
-    """Tracked-but-changed, deleted and untracked paths, as git reports them."""
-    return _dirty(Path(root).resolve())
-
-
 def skipped_changed(
     root: str | os.PathLike[str], manifest: dict[str, Any]
 ) -> list[dict[str, Any]]:
