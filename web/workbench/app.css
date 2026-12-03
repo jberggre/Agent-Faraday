@@ -95,6 +95,11 @@
   grid-template-columns: 0 minmax(0, 1fr);
 }
 
+/* Only a phone shows the scrim behind an open sidebar. */
+.fa-sidebar-scrim {
+  display: none;
+}
+
 /* Collapsible Left Sidebar */
 .fa-sidebar {
   position: relative;
@@ -898,6 +903,18 @@
   font-size: 0.78rem;
 }
 
+/* Over a wallpaper the muted grey drops below a readable contrast; use the secondary text colour. */
+.fa-app-shell[data-wallpaper]:not([data-wallpaper="off"]) :is(
+  .fa-app-turn-note,
+  .fa-app-turn-routed,
+  .fa-app-turn-status,
+  .fa-app-turn-said,
+  .fa-app-model-sub,
+  .fa-app-hint
+) {
+  color: var(--fa-text-secondary);
+}
+
 .fa-app-turn-error {
   margin: 0;
   padding: 8px 12px;
@@ -1416,9 +1433,17 @@
   background: #ffffff;
 }
 
-.fa-app-preview-frame { display: flex; flex-direction: column; flex: 1; }
-.fa-app-preview-frame[data-viewport="tablet"] .fa-app-preview { width: min(100%, 768px); margin: 0 auto; }
-.fa-app-preview-frame[data-viewport="mobile"] .fa-app-preview { width: min(100%, 390px); margin: 0 auto; }
+/* The page is laid out at --fa-preview-width and shrunk by --fa-preview-scale (preview-fit.js). */
+.fa-app-preview-frame { position: relative; flex: 1; overflow: hidden; min-height: 240px; }
+.fa-app-preview-frame .fa-app-preview {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--fa-preview-width, 100%);
+  height: calc(100% / var(--fa-preview-scale, 1));
+  transform: translateX(-50%) scale(var(--fa-preview-scale, 1));
+  transform-origin: top center;
+}
 
 .fa-app-preview-note {
   margin: 0;
@@ -1996,9 +2021,25 @@
   .fa-app-shell.is-sidebar-collapsed .fa-sidebar {
     transform: translateX(-100%);
   }
+  /* The sidebar floats over the page here, so collapsing it must not take a column. */
+  .fa-app-shell.is-sidebar-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fa-sidebar-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 31;
+    border: 0;
+    padding: 0;
+    background: var(--fa-scrim);
+    cursor: pointer;
+  }
   .fa-starter-grid { grid-template-columns: minmax(0, 1fr); }
   .fa-settings-layout { grid-template-columns: minmax(0, 1fr); }
   .fa-settings-nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--fa-border); }
+  /* The tabs run past the edge on a phone; fade the edge so it reads as "more this way". */
+  .fa-settings-nav { mask-image: linear-gradient(to right, #000 82%, transparent); }
   .fa-connections-hub { padding: 18px 16px 36px; }
   .fa-app-conversation { padding: 18px 14px 10px; }
   .fa-app-composer-wrap { padding: 6px 14px 10px; }
@@ -3602,5 +3643,136 @@
   .fa-dash-table {
     display: block;
     overflow-x: auto;
+  }
+}
+
+/* Connect an assistant: Provider, Sign in, Check */
+.fa-signin-card {
+  width: min(100%, 640px);
+}
+
+.fa-signin-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0 20px 12px;
+  list-style: none;
+}
+
+.fa-signin-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--fa-radius-md);
+  border: 1px solid var(--fa-border);
+  color: var(--fa-text-secondary);
+  font-size: 13px;
+}
+
+.fa-signin-step.is-current {
+  border-color: var(--fa-accent);
+  color: var(--fa-text);
+}
+
+.fa-signin-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--fa-radius-pill);
+  border: 1px solid var(--fa-border-strong);
+  font-size: 12px;
+}
+
+.fa-signin-step.is-current .fa-signin-step-num,
+.fa-signin-step.is-done .fa-signin-step-num {
+  background: var(--fa-accent-soft);
+  border-color: var(--fa-accent);
+  color: var(--fa-accent);
+}
+
+.fa-signin-lead {
+  margin: 0 0 12px;
+  color: var(--fa-text);
+}
+
+.fa-signin-hint {
+  margin: 0 0 12px;
+  color: var(--fa-text-secondary);
+  font-size: 13px;
+}
+
+.fa-signin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.fa-signin-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--fa-radius-md);
+  border: 1px solid var(--fa-border);
+  background: var(--fa-surface);
+  color: var(--fa-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fa-signin-choice:hover {
+  border-color: var(--fa-border-strong);
+  background: var(--fa-surface-hover);
+}
+
+.fa-signin-choice:focus-visible {
+  outline: 2px solid var(--fa-border-focus);
+  outline-offset: 2px;
+}
+
+.fa-signin-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--fa-radius-md);
+  border: 1px solid var(--fa-border);
+  background: var(--fa-bg-elevated);
+  font-family: var(--fa-font-mono);
+}
+
+.fa-signin-note {
+  margin: 12px 0 0;
+  color: var(--fa-text-secondary);
+  font-size: 13px;
+}
+
+.fa-signin-note.is-ok {
+  color: var(--fa-ok);
+}
+
+.fa-signin-foot {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.fa-connections-assistants-head {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 720px) {
+  .fa-signin-steps {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

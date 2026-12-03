@@ -15,6 +15,7 @@ import {
 } from "./views/dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
 import { renderSettingsModal, renderUsageTab } from "./components/settings-modal.js";
+import { renderSigninModal } from "./components/helper-signin.js";
 import { normalizeExperience, starterPromptsForLevel, uiLevelFlags } from "./components/experience.js";
 
 const EMPTY_ROUTE = { tab: "build", project: "" };
@@ -82,6 +83,7 @@ export function shellProps(state = {}) {
     routeChoice: state.routeChoice || "auto",
     planFirst: state.planFirstByProject?.[project] === true,
     modelCatalogue: state.modelCatalogue || [],
+    modelsError: state.modelsError || "",
     modelChoice: state.modelByProject?.[project] || "",
     providerChoice: state.providersByProject?.[project] || [],
     modelBoxOpen: Boolean(state.modelBoxOpen),
@@ -310,6 +312,7 @@ export function renderShell({
   untilOpen = false,
   planFirst = false,
   modelCatalogue = [],
+  modelsError = "",
   modelChoice = "",
   providerChoice = [],
   modelBoxOpen = false,
@@ -346,6 +349,7 @@ export function renderShell({
   automationsHistory = null,
   snapshot = null,
   snapshotError = "",
+  signin = null,
   previewViewport = "desktop",
   preview = null,
   addPath = "",
@@ -477,6 +481,7 @@ export function renderShell({
         routeChoice,
         planFirst,
         modelCatalogue,
+        modelsError,
         modelChoice,
         providerChoice,
         modelBoxOpen,
@@ -619,6 +624,8 @@ export function renderShell({
       rosterNotice,
       models,
     });
+  } else if (activeModal === "signin") {
+    modalHtml = renderSigninModal({ signin, setup });
   } else if (activeModal === "import") {
     modalHtml = renderImportModal({
       newName,
@@ -635,6 +642,7 @@ export function renderShell({
 
   return `<div class="fa-app-shell${sidebarOpen ? "" : " is-sidebar-collapsed"}${showDrawer ? " has-drawer" : ""}" data-wallpaper="${escapeAttr(wallpaper || "off")}" data-reduced-motion="${reducedMotion ? "true" : "false"}">
     <canvas class="fa-app-wallpaper" id="fa-app-wallpaper" aria-hidden="true"></canvas>
+    ${sidebarOpen ? '<button type="button" class="fa-sidebar-scrim" data-action="toggle-sidebar" aria-label="Close the menu"></button>' : ""}
     <aside class="fa-sidebar" aria-label="Sidebar">
       <div class="fa-sidebar-head">
         <button type="button" class="fa-brand-lockup" data-action="go-home" aria-label="Faraday Home">

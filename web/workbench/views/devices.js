@@ -103,16 +103,20 @@ export function renderDevicesPanel(state = {}) {
   const running = Boolean(hub.running);
   const loading = busy && !payload;
   const disabled = busy ? " disabled" : "";
+  // Bound to 127.0.0.1: nothing else can reach it, whatever the firewall says.
+  const localOnly = hub.scope === "local" || /^https?:\/\/(127\.|localhost)/.test(String(hub.url || ""));
 
   const hubPanel = running
     ? `<section class="fa-device-panel fa-device-hub">
       <div class="fa-device-panel-head">
         <span class="fa-device-dot is-online" aria-hidden="true"></span>
-        <h3>Open for devices</h3>
+        <h3>${localOnly ? "Open on this computer only" : "Open for devices"}</h3>
         <span class="fa-device-url">${escapeHtml(hub.url || "")}</span>
       </div>
-      <p>Connected devices can host websites from this computer. Anyone else on your network still needs a join code.</p>
-      <p class="fa-device-hint">Same Wi-Fi or Tailscale. If the other computer cannot reach this address, check its firewall.</p>
+      ${localOnly
+        ? '<p>Only this computer can reach it, so no other device can join yet. Close it and choose "Open for devices" to let them.</p>'
+        : `<p>Connected devices can host websites from this computer. Anyone else on your network still needs a join code.</p>
+      <p class="fa-device-hint">Same Wi-Fi or Tailscale. If the other computer cannot reach this address, check its firewall.</p>`}
       <div class="fa-device-actions">
         ${
           hub.started_here
@@ -127,7 +131,7 @@ export function renderDevicesPanel(state = {}) {
         <h3>No devices connected yet</h3>
       </div>
       <p>Open Faraday to a second computer on your Wi-Fi or Tailscale. That computer can host websites for you. It cannot read this computer or run programs.</p>
-      ${hub.problem ? `<p class="fa-device-muted">Last check: ${escapeHtml(hub.problem)}</p>` : ""}
+      ${hub.problem && !/cannot reach the hub/.test(String(hub.problem)) ? `<p class="fa-device-muted">Last check: ${escapeHtml(hub.problem)}</p>` : ""}
       <div class="fa-device-actions">
         <button type="button" class="fa-device-btn is-primary" data-action="devices-start" data-scope="network"${disabled}>Open for devices</button>
         <button type="button" class="fa-device-btn" data-action="devices-start" data-scope="local"${disabled}>Only this computer</button>

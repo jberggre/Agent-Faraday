@@ -145,6 +145,8 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/pin",
     "/v1/workbench/runs",
     "/v1/workbench/devices/start",
+    "/v1/workbench/helpers/signin",
+    "/v1/workbench/helpers/check",
     "/v1/workbench/devices/stop",
     "/v1/workbench/devices/pair",
     "/v1/workbench/devices/forget",
@@ -1124,6 +1126,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 if not name or "/" in name:
                     raise WorkbenchError(404, "not_found", f"unknown route {path}")
                 payload = self.server.workbench.run_automation(name)
+            elif path == "/v1/workbench/helpers/signin":
+                payload = self.server.workbench.signin_helper(body)
+            elif path == "/v1/workbench/helpers/check":
+                payload = self.server.workbench.check_helper(body)
             elif path == "/v1/workbench/devices/start":
                 start_body = body if isinstance(body, dict) else {}
                 try:

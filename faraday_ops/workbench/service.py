@@ -486,6 +486,26 @@ class WorkbenchService:
 
         return devices_mod.status()
 
+    def signin_helper(self, body: Any) -> dict[str, Any]:
+        """Open a terminal running one helper's own sign-in (the owner finishes it there)."""
+        from . import helper_signin
+
+        name = str(body.get("name") or "") if isinstance(body, dict) else ""
+        try:
+            return {"ok": True, **helper_signin.open_signin(self.cfg, name)}
+        except helper_signin.SigninError as exc:
+            raise WorkbenchError(400, "helper", str(exc)) from exc
+
+    def check_helper(self, body: Any) -> dict[str, Any]:
+        """Ask one helper a tiny question to confirm it is signed in and answering."""
+        from . import helper_signin
+
+        name = str(body.get("name") or "") if isinstance(body, dict) else ""
+        try:
+            return helper_signin.check(self.cfg, name)
+        except helper_signin.SigninError as exc:
+            raise WorkbenchError(400, "helper", str(exc)) from exc
+
     def start_devices(self, scope: str = "local", port: int = 0) -> dict[str, Any]:
         from . import devices as devices_mod
 

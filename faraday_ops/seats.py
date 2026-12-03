@@ -32,7 +32,7 @@ WORK = re.compile(
     r"moved|copied|renamed|built|fixed|added|changed|created|removed)\b",
     re.IGNORECASE,
 )
-PRIVATE_TOOLS = frozenset({"delegate", "web_fetch", "web_search", "mcp_call", "memory_note"})
+PRIVATE_TOOLS = frozenset({"delegate", "web_fetch", "web_search", "mcp_call", "memory_note", "quick_help"})
 
 
 @dataclass(frozen=True)

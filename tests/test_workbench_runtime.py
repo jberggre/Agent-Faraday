@@ -293,12 +293,13 @@ def test_denied_approval_fails_and_leaves_files_untouched(tmp_path: Path) -> Non
     started = runtime.start(RunRequest("write a file", str(workspace)))
     waiting = wait_for(runtime, started["run_id"], {"awaiting_approval"})
     runtime.approve(started["run_id"], waiting["approvals"][0]["id"], False)
-    payload = wait_for(runtime, started["run_id"], {"failed"})
-    assert payload["run"]["status"] == "failed"
+    # The owner chose to stop: the run is stopped, not failed, and says why in plain words.
+    payload = wait_for(runtime, started["run_id"], {"cancelled", "failed"})
+    assert payload["run"]["status"] == "cancelled"
     terminal = next(
-        event for event in payload["events"] if event["kind"] == "run.failed"
+        event for event in payload["events"] if event["kind"] == "run.cancelled"
     )
-    assert "approval_denied" in terminal["data"]["reason"]
+    assert terminal["data"]["reason"] == "you said not now"
     assert (workspace / "made.txt").read_text(encoding="utf-8") == "before\n"
 
 
@@ -536,7 +537,7 @@ def test_run_holds_the_interactive_gpu_lease_and_refuses_a_second_workspace(
     assert error.value.code == "gpu_busy"
 
     runtime.approve(started["run_id"], waiting["approvals"][0]["id"], False)
-    wait_for(runtime, started["run_id"], {"failed"})
+    wait_for(runtime, started["run_id"], {"cancelled"})
     deadline = time.monotonic() + 2.0
     while (
         sprint.read_lease(runtime._gpu_lease_path) is not None

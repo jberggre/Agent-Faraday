@@ -57,3 +57,10 @@ def test_a_read_only_task_needs_no_write_flag() -> None:
 
     for task in ("review", "research", "visual"):
         assert _delegate_args({"prompt": "look at this", "task": task})[3] == task
+
+
+def test_the_agent_is_told_when_to_use_quick_help_and_when_delegate(tmp_path: Path) -> None:
+    text = _system_prompt(tmp_path)
+    assert "`quick_help`" in text
+    assert "a fact, a web search or a short snippet" in text
+    assert "`delegate` for real work on files" in text

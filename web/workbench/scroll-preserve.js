@@ -14,6 +14,16 @@ const CONTAINERS = [
   ".fa-app-page",
   ".fw-content",
   ".fw-chat-scroll",
+  // Pages and panels that scroll on their own; each was measured jumping to the top on a poll.
+  ".fa-dash-page",
+  ".fa-auto-page",
+  ".fa-connections-hub",
+  ".fa-settings-content",
+  ".fa-app-model-menu",
+  ".fa-app-changes",
+  ".fa-modal-body",
+  ".fa-wizard-body",
+  ".fa-project-list",
   "[data-scroll-preserve]",
 ].join(",");
 

@@ -8,6 +8,7 @@ import {
   friendlyApprovalCopy,
   friendlyStepLabel,
   normalizeExperience,
+  quickHelpLabel,
   starterPromptsForLevel,
   uiLevelFlags,
 } from "./components/experience.js";
@@ -255,10 +256,18 @@ export function applyRunEvent(turns, event) {
     const next = cloneTurns(current);
     const index = targetIndex(next, runId);
     if (index < 0) return current;
+    const resultData = asObject(asObject(data.result).data);
     next[index].steps.push({
       tool: String(data.tool || ""),
       target: String(data.target || ""),
       ok: asObject(data.result).ok === true,
+      ...(data.tool === "quick_help"
+        ? {
+            provider: String(resultData.provider || ""),
+            helperKind: String(resultData.kind || ""),
+            ms: Number(resultData.duration_ms) || 0,
+          }
+        : {}),
     });
     for (const path of writtenFiles(data)) {
       if (!next[index].files.includes(path)) next[index].files.push(path);
@@ -335,6 +344,7 @@ export function pendingQuestion(turns = []) {
 function stepLabel(step, simpleLabels = false) {
   if (simpleLabels) return friendlyStepLabel(step, true);
   const tool = String(step?.tool || "");
+  if (tool === "quick_help") return quickHelpLabel(step);
   const target = String(step?.target || "");
   if (FILE_TOOLS.has(tool)) return target ? `Changed ${target}` : "Changed a file";
   if (READ_TOOLS.has(tool) || tool === "fs_read_file") return "Read a file";
@@ -567,7 +577,11 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
     if (text) routedLine = `<p class="fa-app-turn-routed">${text}</p>`;
   }
   const reasonText = String(value.reason || "").trim();
-  const terminalNote = status === "failed" ? reasonText || "Something went wrong." : note;
+  const terminalNote = status === "failed"
+    ? reasonText || "Something went wrong."
+    : status === "cancelled" && reasonText
+      ? `Stopped — ${reasonText}`
+      : note;
   const statusLine = ["done", "cancelled", "failed"].includes(status)
     ? `<p class="fa-app-turn-status">${escapeHtml(terminalNote)}</p>`
     : "";
@@ -626,6 +640,7 @@ export function renderComposerBox({
   listening = false,
   routeChoice = "auto",
   modelCatalogue = [],
+  modelsError = "",
   modelChoice = "",
   providerChoice = [],
   modelBoxOpen = false,
@@ -746,7 +761,7 @@ export function renderComposerBox({
               <div class="fa-app-model-providers">
                 ${catalogue.length
                   ? catalogue.map((provider) => `<label class="fa-app-model-provider"><input type="checkbox" data-action="toggle-provider" data-provider="${escapeAttr(String(provider.id))}"${providerOn(String(provider.id)) ? " checked" : ""}> <span>${escapeHtml(String(provider.label || provider.id))}</span>${provider.available === false ? `<em>${escapeHtml(String(provider.reason || "unavailable"))}</em>` : ""}</label>`).join("")
-                  : '<p class="fa-app-model-empty">No models are configured yet. Connect one in Settings.</p>'}
+                  : `<p class="fa-app-model-empty">${escapeHtml(modelsError || "No models are configured yet. Connect one in Settings.")}</p>`}
               </div>
               <p class="fa-app-model-head">Model</p>
               <div class="fa-app-model-list">
@@ -817,6 +832,7 @@ export function renderBuildPanel({
   approvals = [],
   routeChoice = "auto",
   modelCatalogue = [],
+  modelsError = "",
   modelChoice = "",
   providerChoice = [],
   modelBoxOpen = false,
@@ -895,6 +911,7 @@ export function renderBuildPanel({
       listening,
       routeChoice,
       modelCatalogue,
+      modelsError,
       modelChoice,
       providerChoice,
       modelBoxOpen,

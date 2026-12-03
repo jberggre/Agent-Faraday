@@ -982,6 +982,132 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(False, error=failure.error, duration_ms=duration_ms)
 
 
+def _quick_help_args(args: dict[str, Any]) -> tuple[str, str]:
+    """Validate and extract question + kind from quick-help args."""
+    from . import quick_help as qh_mod
+
+    question = args.get("question")
+    if not isinstance(question, str) or not question.strip():
+        raise ToolError("question must be a non-empty string")
+    if len(question) > 4000:
+        raise ToolError(f"question is too long ({len(question)} characters); max 4000")
+
+    kind = args.get("kind")
+    if kind not in qh_mod.KINDS:
+        raise ToolError(
+            f"kind must be one of {qh_mod.KINDS}; got {kind!r}"
+        )
+    return question, kind
+
+
+def _quick_help(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Run a quick-help request through the plan-and-try loop."""
+    from . import consent as consent_mod
+    from . import quick_help as qh_mod
+
+    question, kind = _quick_help_args(args)
+
+    # Private-refusal check first
+    refused = _private_refusal(ctx, "quick_help", args)
+    if refused:
+        raise ToolError(refused)
+
+    names, skipped = qh_mod.plan(ctx.cfg, kind)
+    if not names:
+        parts = "; ".join(f"{n}: {r}" for n, r in skipped)
+        raise ToolError(
+            f"no quick-help helper is ready; skipped: {parts}"
+        )
+
+    # Filter by consent (same pattern as _delegate)
+    workspace_key = str((ctx.project or ctx.workspace).resolve())
+    names = names[:1] + [
+        name for name in names[1:]
+        if consent_mod.granted(ctx.cfg, workspace_key, name)
+    ]
+
+    # Create a temporary folder for this run
+    folder = tempfile.mkdtemp(prefix="faraday-quickhelp-")
+    timeout_s = qh_mod.timeout_s(ctx.cfg)
+
+    started = time.perf_counter()
+    attempts: list[dict[str, Any]] = []
+    try:
+        run_cfg = {
+            **ctx.cfg,
+            "offload": {
+                **(ctx.cfg.get("offload") or {}),
+                "cwd_roots": [folder],
+            },
+        }
+        for name in names:
+            report = offload_mod.run(
+                run_cfg, name, question,
+                cwd=folder,
+                timeout_s=timeout_s,
+            )
+            ok = bool(report.get("ok"))
+            reason = str(report.get("reason") or "failed")
+            attempts.append({"provider": name, "ok": ok, "reason": reason})
+            if ok:
+                secs = max(1, int(time.perf_counter() - started))
+                output = str(report.get("stdout") or "")
+                return ToolResult(
+                    True,
+                    output=f"[answered by {name} ({kind}) in {secs} s]\n{output}",
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                    data={
+                        "provider": name,
+                        "kind": kind,
+                        "usage": report.get("usage"),
+                        "attempts": attempts,
+                        "duration_ms": int((time.perf_counter() - started) * 1000),
+                    },
+                )
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+    # All failed
+    details = "\n".join(f"{a['provider']}: {a['reason']}" for a in attempts)
+    return ToolResult(
+        False,
+        error=f"all quick-help helpers failed:\n{details}",
+        duration_ms=int((time.perf_counter() - started) * 1000),
+    )
+
+
+def _quick_help_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
+    """Build a preview for quick_help showing which helper will be asked."""
+    from . import quick_help as qh_mod
+
+    question, kind = _quick_help_args(args)
+
+    # Private-refusal check first (same order as _quick_help)
+    refused = _private_refusal(ctx, "quick_help", args)
+    if refused:
+        raise ToolError(refused)
+
+    names, skipped = qh_mod.plan(ctx.cfg, kind)
+    if not names:
+        parts = "; ".join(f"{n}: {r}" for n, r in skipped)
+        raise ToolError(
+            f"no quick-help helper is ready; skipped: {parts}"
+        )
+
+    first = names[0]
+    others = names[1:3]
+    return ToolPreview(
+        action="delegate",
+        target=f"ask:{first}",
+        diff=question[:4000] + "\nanswers only; cannot change files",
+        command=(first,),
+        reason=(
+            f"the question leaves this machine for {first}; if it fails it may also go to "
+            f"{', '.join(others) or 'no one else'}, but only helpers you have already allowed in this project"
+        ),
+    )
+
+
 def _argv(args: dict[str, Any]) -> list[str]:
     if args.get("shell") is True:
         raise ToolError("shell=True is refused; provide argv")
@@ -2250,6 +2376,19 @@ def _specs() -> dict[str, ToolSpec]:
             "delegate",
             _delegate,
         ),
+        "quick_help": ToolSpec(
+            "quick_help",
+            "Ask a fast outside helper a quick question, a web search or for a short code snippet; it cannot see or change your files. For real work on files use `delegate`.",
+            _schema(
+                {
+                    "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+                    "kind": {"type": "string", "enum": ["answer", "search", "code"]},
+                },
+                ("question", "kind"),
+            ),
+            "delegate",
+            _quick_help,
+        ),
         "fs_patch": ToolSpec(
             "fs_patch",
             "Replace one occurrence in a workspace file (whitespace-tolerant). Read the file first.",
@@ -2433,6 +2572,8 @@ class ToolRegistry:
         if not isinstance(args, dict):
             raise ToolError("tool arguments must be an object")
         if spec.kind == "delegate":
+            if name == "quick_help":
+                return _quick_help_preview(ctx, args)
             return _delegate_preview(ctx, args)
         if spec.kind == "write":
             if name == "git_commit":

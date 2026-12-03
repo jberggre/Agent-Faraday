@@ -136,9 +136,36 @@ export function friendlyStepLabel(step, simple = true) {
     if (simple) return "Saved a checkpoint";
     return target ? `Committed ${target}` : "Made a commit";
   }
+  if (tool === "quick_help") return quickHelpLabel(step);
   if (simple) return "Worked on your project";
   if (tool) return target ? `${tool}: ${target}` : tool;
   return "Took an action";
+}
+
+/**
+ * Formats a quick_help step into a plain-English label.
+ * @param {{ tool?: string, ok?: boolean, provider?: string, helperKind?: string, ms?: number }} step
+ * @returns {string}
+ */
+export function quickHelpLabel(step) {
+  const value = step && typeof step === "object" ? step : {};
+  const ok = value.ok === true;
+  const provider = String(value.provider ?? "").trim();
+  const helperKind = String(value.helperKind ?? "").trim();
+  const ms = Number(value.ms) || 0;
+  const seconds = Math.max(1, Math.round(ms / 1000));
+
+  // Capitalise the first word of the provider name.
+  let displayName = "a helper";
+  if (provider) {
+    const firstWord = provider.split(/[\s-]+/)[0];
+    displayName = firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
+  }
+
+  if (ok) {
+    return `Asked ${displayName} (${helperKind}) · ${seconds} s`;
+  }
+  return "Asked an outside helper, no answer";
 }
 
 /**

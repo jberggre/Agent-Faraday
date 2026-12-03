@@ -768,8 +768,13 @@ def test_expired_screen_approval_clears_state_and_preview_immediately(tmp_path, 
     runtime._finish = lambda *_args: None
     runtime.bus = SimpleNamespace(publish=lambda *_args: None)
     monkeypatch.setattr(AgentRuntime, "_mood", staticmethod(lambda *_args: None))
-    times = iter((0.0, 2.0))
-    monkeypatch.setattr("faraday_ops.workbench.runtime.time.monotonic", lambda: next(times))
+    # The clock is shared with any runtime thread an earlier test left running, so it must
+    # never run out: first reading 0.0, every later one 2.0 (past the 1 s expiry).
+    readings = [0.0]
+    monkeypatch.setattr(
+        "faraday_ops.workbench.runtime.time.monotonic",
+        lambda: readings.pop() if readings else 2.0,
+    )
     runtime._clear_screen_approval = AgentRuntime._clear_screen_approval
 
     outcome = runtime._request_approval(

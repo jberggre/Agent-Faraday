@@ -1916,6 +1916,12 @@ class AgentRuntime:
             "self-contained implementation task that names its files. Never put secrets in "
             "the prompt. Treat the response as advice or work to verify, not as truth."
         )
+        if "quick_help" in tool_names:
+            system.append(
+                "Use `quick_help` for a fact, a web search or a short snippet: it asks a fast outside helper "
+                "(kind answer, search or code) that cannot see your files. Use `delegate` for real work on files. "
+                "Never put secrets in the question."
+            )
         if "delegate" in tool_names:
             from . import delegate as delegate_mod
 
@@ -2947,7 +2953,7 @@ class AgentRuntime:
             self._finish(control, "cancelled", control.cancel_reason)
             return None
         if decision is False:
-            self._finish(control, "failed", "approval_denied: owner stopped the run at a question")
+            self._finish(control, "cancelled", "you stopped it at a question")
             return None
         if decision is None:
             self._set_approval(approval_id, "expired")
@@ -3195,10 +3201,11 @@ class AgentRuntime:
         if decision is False:
             if approval_id in control.screen_approval_paths:
                 self._clear_screen_approval(control, approval_id)
-            reason = "approval_denied: owner refused the tool"
+            # The owner's "not now" is a choice, not a failure: the run stops and says so.
+            reason = "you said not now"
             if control.budget_wait:
-                reason += "; run `faraday gpu extend` to add minutes"
-            self._finish(control, "failed", reason)
+                reason += "; add minutes from the Dashboard to go on"
+            self._finish(control, "cancelled", reason)
             return "denied"
         if approval_id in control.screen_approval_paths:
             self._clear_screen_approval(control, approval_id)

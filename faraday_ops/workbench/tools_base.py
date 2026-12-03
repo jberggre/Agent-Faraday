@@ -15,7 +15,7 @@ from .procs import ProcessTable
 
 MAX_OUTPUT = 16_000
 PRIVATE_DENIED_TOOLS = frozenset(
-    {"delegate", "web_fetch", "web_search", "mcp_call", "mcp_find", "memory_note"}
+    {"delegate", "web_fetch", "web_search", "mcp_call", "mcp_find", "memory_note", "quick_help"}
 )
 
 

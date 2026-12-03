@@ -70,3 +70,23 @@ test("nearBottom is true only within the threshold", () => {
   assert.equal(nearBottom(node("chat", { top: 600, height: 900, viewport: 300 })), true);
   assert.equal(nearBottom(node("chat", { top: 100, height: 900, viewport: 300 })), false);
 });
+
+// Every page area that scrolls on its own, as measured by the UI testers on 2026-12-03.
+for (const scroller of [
+  "fa-dash-page",
+  "fa-auto-page",
+  "fa-connections-hub",
+  "fa-settings-content",
+  "fa-app-model-menu",
+  "fa-app-changes",
+  "fa-modal-body",
+  "fa-wizard-body",
+  "fa-project-list",
+]) {
+  test(`a background refresh keeps ${scroller} where the reader left it`, () => {
+    const saved = captureScroll(root([node(scroller, { top: 600, height: 3000, viewport: 500 })]));
+    const after = node(scroller, { top: 0, height: 3000, viewport: 500 });
+    restoreScroll(root([after]), saved);
+    assert.equal(after.scrollTop, 600);
+  });
+}

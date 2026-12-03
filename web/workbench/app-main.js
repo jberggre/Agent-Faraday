@@ -28,6 +28,7 @@ import {
 } from "./app-chat.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
 import { captureScroll, restoreScroll } from "./scroll-preserve.js";
+import { fitPreviewFrames } from "./preview-fit.js";
 import { findMark, focusMark, latest, once } from "./latest.js";
 
 const diffTurn = latest();
@@ -170,8 +171,11 @@ const state = {
   automationsHistory: null,
   snapshot: null,
   snapshotError: "",
+  // The Connect-an-assistant window: { step, id, opened, result, busy, error }.
+  signin: null,
   drawerOpen: false,
-  sidebarOpen: savedUi.sidebarOpen,
+  // A phone opens on the page itself; the menu is one tap away.
+  sidebarOpen: savedUi.sidebarOpen && !Boolean(globalThis.matchMedia?.("(max-width: 720px)")?.matches),
   activeModal: "",
   settingsTab: "general",
   wizardStep: 1,
@@ -276,10 +280,20 @@ const tutor = new MascotTutor({
   },
 });
 
+// A tip sits over real controls, so it steps aside on its own after a while.
+const TIP_VISIBLE_MS = 20000;
+let tipTimer = 0;
+
 function showTutorTip(tipId) {
   if (!state.tutorEnabled || !tipId) return;
   if (state.dismissedTips.includes(tipId)) return;
   state.activeTutorTip = tipId;
+  globalThis.clearTimeout?.(tipTimer);
+  tipTimer = globalThis.setTimeout?.(() => {
+    if (state.activeTutorTip !== tipId) return;
+    state.activeTutorTip = "";
+    render();
+  }, TIP_VISIBLE_MS);
 }
 
 function dismissTutorTip(tipId) {
@@ -348,7 +362,8 @@ function render() {
   if (previousUntil) state.untilOpen = Boolean(previousUntil.open);
 
   const savedFocus = captureFocus();
-  const scrollRoute = `${state.route.tab}:${state.route.project || ""}`;
+  // A new page, project, Dashboard section or Connections tab opens at its top.
+  const scrollRoute = `${state.route.tab}:${state.route.project || ""}:${state.route.section || ""}:${state.connectionsTab || ""}`;
   const savedScroll = state.scrollRoute === scrollRoute ? captureScroll(root) : [];
   state.scrollRoute = scrollRoute;
   root.innerHTML = renderShell(shellProps({
@@ -421,6 +436,7 @@ function render() {
     errorLine.hidden = errors.length === 0;
   }
   restoreScroll(root, savedScroll, { defaultBottom: ".fa-app-conversation" });
+  fitPreviewFrames(root);
   if (state.pendingFocusNewProject) {
     state.pendingFocusNewProject = false;
     root.querySelector("#new-project-name")?.focus();
@@ -838,7 +854,42 @@ function openDashboard(section) {
   if (!navigate({ tab: "dashboard", project: "", section })) loadDashboardSection(section);
 }
 
+// The owner signs in inside the helper's own program; Faraday only opens the terminal.
+async function openHelperSignin(name) {
+  if (!name || state.signin?.busy) return;
+  state.signin = { ...state.signin, busy: true, error: "" };
+  render();
+  try {
+    const payload = await api.post("/workbench/helpers/signin", { name });
+    state.signin = { ...state.signin, busy: false, opened: payload };
+  } catch (error) {
+    state.signin = { ...state.signin, busy: false, error: requestError(error) };
+  }
+  render();
+}
+
+// One tiny question confirms the helper answers; a reply also clears its "needs sign-in" mark.
+async function checkHelper(name) {
+  if (!name || state.signin?.busy) return;
+  state.signin = { ...state.signin, busy: true, result: null };
+  render();
+  try {
+    const payload = await api.post("/workbench/helpers/check", { name }, { timeoutMs: 150000 });
+    state.signin = { ...state.signin, busy: false, result: payload };
+  } catch (error) {
+    state.signin = { ...state.signin, busy: false, result: { ok: false, reason: requestError(error) } };
+  }
+  void loadSetup();
+  render();
+}
+
+// On a phone the sidebar floats over the page, so it closes once a place is chosen.
+function onPhone() {
+  return Boolean(globalThis.matchMedia?.("(max-width: 720px)")?.matches);
+}
+
 function navigate(route) {
+  if (onPhone()) state.sidebarOpen = false;
   const hash = appRouteHash(route);
   if (globalThis.location.hash === hash) {
     state.route = parseAppRoute(hash);
@@ -1482,8 +1533,11 @@ async function loadModels() {
   try {
     const payload = await api.get("/workbench/models");
     state.modelCatalogue = Array.isArray(payload?.providers) ? payload.providers : [];
+    state.modelsError = "";
   } catch (error) {
-    state.errors.chat = `Could not read the models: ${requestError(error)}`;
+    // The picker can live without its list (Auto still works), so this is not a red error.
+    state.modelsError = "Faraday could not list the models right now. Auto still works.";
+    globalThis.console?.warn?.("models:", requestError(error));
   } finally {
     state.modelsLoading = false;
     render();
@@ -2231,7 +2285,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -2389,9 +2443,47 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "sync-memory-export") {
     state.memorySync = true;
-    state.memorySyncNotice = "Style & memory sharing preference saved. Run `faraday memory --export` or share skills from Apps & Tools.";
+    // Writing into another assistant's instruction files is the owner's own step in a terminal.
+    state.memorySyncNotice = "Run `faraday memory --export claude-home` in a terminal to share with Claude, or `--export codex-home` for Codex. Add `--dry-run` first to see what would change.";
     saveUiPrefs(state);
     render();
+    return;
+  }
+  if (target.dataset.action === "signin-open") {
+    const id = target.dataset.assistant || "";
+    state.signin = { step: id ? 2 : 1, id, opened: null, result: null, busy: false, error: "" };
+    state.activeModal = "signin";
+    void loadSetup();
+    render();
+    return;
+  }
+  if (target.dataset.action === "signin-pick") {
+    state.signin = { ...(state.signin || {}), step: 2, id: target.dataset.assistant || "", opened: null, result: null, error: "" };
+    render();
+    return;
+  }
+  if (target.dataset.action === "signin-back") {
+    const step = Math.max(1, (Number(state.signin?.step) || 2) - 1);
+    state.signin = { ...(state.signin || {}), step, ...(step === 1 ? { id: "" } : {}), error: "" };
+    render();
+    return;
+  }
+  if (target.dataset.action === "signin-next") {
+    state.signin = { ...(state.signin || {}), step: 3, result: null };
+    void loadSetup();
+    render();
+    return;
+  }
+  if (target.dataset.action === "signin-refresh") {
+    void loadSetup();
+    return;
+  }
+  if (target.dataset.action === "signin-terminal") {
+    void openHelperSignin(target.dataset.helper || "");
+    return;
+  }
+  if (target.dataset.action === "signin-check") {
+    void checkHelper(target.dataset.helper || "");
     return;
   }
   if (target.dataset.action === "open-addon-tab") {
@@ -2507,6 +2599,10 @@ root?.addEventListener("click", (event) => {
     state.onboardingDone = true;
     saveUiPrefs(state);
     showTutorTip("welcome_done");
+    // "Open in Workspace" means the building screen, wherever the wizard was opened from.
+    if (target.dataset.action === "wizard-finish" && state.route.tab !== "build") {
+      navigate({ tab: "build", project: state.lastProject || "" });
+    }
     render();
     return;
   }
@@ -2911,6 +3007,8 @@ async function removeProject(path) {
   }
   render();
 }
+
+globalThis.addEventListener?.("resize", () => fitPreviewFrames(root));
 
 globalThis.addEventListener?.("hashchange", () => {
   state.route = parseAppRoute(globalThis.location?.hash || "");

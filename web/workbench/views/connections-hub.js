@@ -255,11 +255,11 @@ function renderMemoryCard(memorySyncNotice) {
   return `<article class="fa-connections-memory-card">
     <div class="fa-connections-memory-copy">
       <h2>Memory &amp; style sharing</h2>
-      <p>Copies your <code>USER.md</code> and <code>MEMORY.md</code> preferences to assistants that read them, without overwriting their own notes. Nothing is shared until you press the button.</p>
+      <p>Copies your <code>USER.md</code> and <code>MEMORY.md</code> preferences to assistants that read them, without overwriting their own notes. Nothing is shared until you run <code>faraday memory --export claude-home</code> (or <code>codex-home</code>) in a terminal.</p>
       ${noticeHtml}
     </div>
     <div class="fa-connections-memory-actions">
-      <button type="button" class="fa-connections-btn fa-connections-btn--primary" data-action="sync-memory-export">Sync memory &amp; style now</button>
+      <button type="button" class="fa-connections-btn fa-connections-btn--primary" data-action="sync-memory-export">Show me how</button>
     </div>
   </article>`;
 }
@@ -274,7 +274,10 @@ function renderAssistantActions(assistant, status) {
   const isConnected = status === "Connected" || status === "Ready";
   const primaryLabel = isConnected ? "Manage" : "Connect";
   const primaryClass = isConnected ? "fa-connections-btn" : "fa-connections-btn fa-connections-btn--primary";
-  const primaryButton = `<button type="button" class="${primaryClass}" data-action="open-addon-tab"${addonAttr}>${primaryLabel}</button>`;
+  // Assistants Faraday can measure sign in through their own program (components/helper-signin.js).
+  const primaryButton = assistant.helpers || assistant.localModels
+    ? `<button type="button" class="${primaryClass}" data-action="signin-open" data-assistant="${escapeAttr(assistant.id)}">${primaryLabel}</button>`
+    : `<button type="button" class="${primaryClass}" data-action="open-addon-tab"${addonAttr}>${primaryLabel}</button>`;
 
   if (!isConnected && assistant.freeTier && assistant.setupPrompt) {
     return `${primaryButton}<button type="button" class="fa-connections-btn fa-connections-btn--quiet" data-action="starter-prompt" data-prompt="${escapeAttr(assistant.setupPrompt)}">Ask Faraday</button>`;
@@ -317,6 +320,9 @@ function renderAssistantsPanel(state) {
     .join("");
 
   return `<div class="fa-connections-assistants">
+    <div class="fa-connections-assistants-head">
+      <button type="button" class="fa-connections-btn fa-connections-btn--primary" data-action="signin-open">Add an assistant</button>
+    </div>
     ${renderMemoryCard(state.memorySyncNotice)}
     <div class="fa-connections-grid">${cards}</div>
   </div>`;

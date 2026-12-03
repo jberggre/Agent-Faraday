@@ -1113,7 +1113,15 @@ def helper_states(cfg: dict[str, Any]) -> list[dict[str, Any]]:
         binary = shutil.which(provider.binary)
         state, reason = _helper_state(provider, binary, health.get(provider.name, {}))
         rows.append(
-            {"name": provider.name, "state": state, "reason": reason, "installed": binary is not None}
+            {
+                "name": provider.name,
+                "state": state,
+                "reason": reason,
+                "installed": binary is not None,
+                # What signing in means for this helper: its own program, run once by the owner.
+                "command": provider.binary,
+                "hint": getattr(provider, "login_hint", "") or "",
+            }
         )
     return rows
 
