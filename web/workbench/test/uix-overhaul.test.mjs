@@ -168,8 +168,8 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
   assert.doesNotMatch(s3, /<script>bad<\/script>/);
 });
 
-test("Settings modal covers all 5 tabs, 5 themes, secret redaction, and typed safety confirmation", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "appearance", "tutor", "usage", "safety"]);
+test("Settings modal covers all 6 tabs, 5 themes, secret redaction, and typed safety confirmation", () => {
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "team", "appearance", "tutor", "usage", "safety"]);
   assert.deepEqual(THEMES.map((t) => t.id), ["nebula-dark", "nebula-light", "obsidian", "slate", "system"]);
 
   const appearance = renderSettingsModal({ settingsTab: "appearance", theme: "obsidian", wallpaper: "nebula", reducedMotion: true });

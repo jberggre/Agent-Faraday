@@ -1055,6 +1055,10 @@ seats:
     # Measured 2026-11-30 through this adapter: parallel tool calls then a correct answer, and 4 of 4 hand-overs
     # from another model. Google says free-tier prompts may be used to improve its products.
     google-flash-lite: {provider: openai, base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.5-flash-lite", api_key_env: "GEMINI_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
+    # Paid, opt-in. DeepSeek's own API (the model DeepAI Code runs): $0.15-0.30 in, $0.60-1.20 out
+    # per million tokens (docs 2026-12-02). Needs DEEPSEEK_API_KEY in ~/.config/faraday/secrets.env and
+    # spend.monthly_cap_usd below. Tool calling not yet probed here, so build runs skip it until measured.
+    deepseek-flash: {provider: openai, base_url: "https://api.deepseek.com", model: "deepseek-flash", api_key_env: "DEEPSEEK_API_KEY", free_tier: false, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
     # Opt-in: these send prompts and files to a hosted free tier that may keep them. To use one, add
     # "chat:free-cloud-nemotron", "chat:free-cloud-gemma4" or "chat:google-flash-lite" to a seat's chat list below.
     # Additional free OpenAI-compatible tiers (activate by setting the key in ~/.config/faraday/secrets.env and probing tools_measured):
@@ -1131,6 +1135,12 @@ workbench:
     enabled: true             # expose the delegate tool to workbench runs
     max_per_run: 6            # limit external assistant calls within one run
     auto_approve: ask         # ask: unattended runs delegate only to helpers you already allowed in that project; read_only; all
+
+# Prices for paid providers, USD per million tokens (peak rates, so the ledger never
+# under-counts). Nothing spends until you set spend.monthly_cap_usd yourself.
+spend:
+  prices:
+    deepseek-flash: {input: 0.30, output: 1.20, cache_read: 0.006}
 
 # Hosted models are off until you set a cap and prices (nothing here spends by
 # default). Example, not active; prices are USD per million tokens:

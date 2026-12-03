@@ -104,17 +104,26 @@ export function saveRouteChoice(projectPath, choice, storage) {
   }
 }
 
-export function buildRunRequest({ prompt, workspace, sessionId, route, worktree, until } = {}) {
+export function buildRunRequest({ prompt, workspace, sessionId, route, worktree, until, planFirst, approvedPlan, model, providers } = {}) {
+  const chosenModel = String(model || "").trim();
+  const allowed = Array.isArray(providers)
+    ? providers.map((name) => String(name || "").trim()).filter(Boolean)
+    : [];
   return {
     prompt: String(prompt || ""),
     workspace: String(workspace || ""),
     agent: "builder",
-    mode: "build",
+    // A plan changes nothing and lists the approvals it needs; the build that
+    // follows carries the ones the owner ticked.
+    mode: planFirst === true && !approvedPlan ? "plan" : "build",
     perms: "smart",
     session_id: String(sessionId || ""),
     route: ROUTE_CHOICES.has(route) ? route : "auto",
     worktree: ["commit", "off"].includes(worktree) ? worktree : "ask",
     ...(String(until || "").trim() ? { until: String(until).trim() } : {}),
+    ...(approvedPlan ? { approved_plan: approvedPlan } : {}),
+    ...(chosenModel ? { model: chosenModel } : {}),
+    ...(allowed.length ? { providers: allowed } : {}),
   };
 }
 
@@ -301,6 +310,7 @@ export function applyRunEvent(turns, event) {
     const streamed = String(next[index].text || "");
     if (report && (!streamed || report.length < REPORT_LIMIT || streamed.length < report.length)) next[index].text = report;
     if (data.session_id && !next[index].sessionId) next[index].sessionId = String(data.session_id);
+    if (Array.isArray(data.planned)) next[index].planned = normalizePlanned(data.planned);
     return next;
   }
 
@@ -477,16 +487,45 @@ export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
   const target = String(value.target || "");
   const status = String(value.status || "pending");
   const pending = status === "pending";
-  const allowLabel = String(value.kind || "") === "gpu" ? "Add time" : "Allow";
+  const kind = String(value.kind || "");
+  const allowLabel = kind === "gpu" ? "Add time" : "Allow";
   const actions = pending
     ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button></div>`
-    : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}</p>`;
+    : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}${
+        value.auto === true && status === "approved" ? " — in the plan you approved" : ""
+      }</p>`;
   return `<section class="fa-app-approval${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
     <p class="fa-app-approval-question">${escapeHtml(approvalText(value, simpleLabels))}</p>
     ${target && !simpleLabels ? `<p class="fa-app-approval-target">${escapeHtml(target)}</p>` : ""}
     ${pending ? approvalDetail(value, collapseTech) : ""}
     ${actions}
     ${status === "expired" ? keptProposal(value) : ""}
+  </section>`;
+}
+
+function normalizePlanned(items) {
+  return items
+    .map((item) => asObject(item))
+    .filter((item) => ["write", "shell"].includes(String(item.kind || "")) && String(item.target || ""))
+    .map((item) => ({ kind: String(item.kind), target: String(item.target) }));
+}
+
+// The approvals a plan asked for, each ticked, and one button that starts the
+// build with the ones still ticked. Anything else the build needs will ask.
+export function renderPlanApprovals(turn, runId) {
+  const value = asObject(turn);
+  const items = Array.isArray(value.planned) ? value.planned : [];
+  if (value.planBuilt) {
+    return `<p class="fa-app-approval-status">Building with the approvals you gave this plan</p>`;
+  }
+  const rows = items.map((item, index) => `<li><label><input type="checkbox" data-plan-item="${index}" checked> <span class="fa-app-plan-kind">${item.kind === "shell" ? "Run" : "Change"}</span> <code>${escapeHtml(item.target)}</code></label></li>`).join("");
+  const intro = items.length
+    ? "This plan needs these approvals. Untick any you do not want; anything else it needs will ask."
+    : "This plan listed no approvals. Anything the build needs will ask.";
+  return `<section class="fa-app-approval fa-app-plan-approvals" data-plan-run="${escapeAttr(runId)}">
+    <p>${escapeHtml(intro)}</p>
+    ${rows ? `<ul class="fa-app-plan-list">${rows}</ul>` : ""}
+    <div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="plan-build" data-run-id="${escapeAttr(runId)}">${items.length ? "Approve and build" : "Build it"}</button></div>
   </section>`;
 }
 
@@ -562,6 +601,7 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
         `<button type="button" class="fa-app-followup-chip" data-action="starter-prompt" data-prompt="${escapeAttr(chip)}">${escapeHtml(chip)}</button>`,
       ).join("")}</div>`
     : "";
+  const planCard = status === "done" && Array.isArray(value.planned) ? renderPlanApprovals(value, runId) : "";
   const stepsHtml = renderSteps(Array.isArray(value.steps) ? value.steps : [], {
     active,
     simpleLabels,
@@ -572,7 +612,7 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
     <div class="fa-app-assistant-row">
       <img class="fa-app-avatar" src="/faraday/assets/media/faraday-mark-32.png" alt="" aria-hidden="true">
       <div class="fa-app-assistant-body">
-        ${notes}${notices}${stepsHtml}${answer}${reason}${approvals}${extend}${statusLine}${footer}${followUps}
+        ${notes}${notices}${stepsHtml}${answer}${reason}${approvals}${planCard}${extend}${statusLine}${footer}${followUps}
       </div>
     </div>
   </article>`;
@@ -585,6 +625,10 @@ export function renderComposerBox({
   busy = false,
   listening = false,
   routeChoice = "auto",
+  modelCatalogue = [],
+  modelChoice = "",
+  providerChoice = [],
+  modelBoxOpen = false,
   attachedImages = [],
   contextItems = [],
   contextMenuOpen = false,
@@ -597,6 +641,7 @@ export function renderComposerBox({
   contextMention = false,
   until = "",
   untilOpen = false,
+  planFirst = false,
   experienceLevel = "know_a_little",
   showTechnical = false,
   hasProject = true,
@@ -670,9 +715,59 @@ export function renderComposerBox({
       </div>`
     : "";
 
+  const catalogue = Array.isArray(modelCatalogue)
+    ? modelCatalogue.filter((item) => item && Array.isArray(item.models))
+    : [];
+  const chosenModel = String(modelChoice || "");
+  const chosenEntry = catalogue.flatMap((item) => item.models).find((item) => String(item.id) === chosenModel);
+  const allowedProviders = Array.isArray(providerChoice) ? providerChoice.map(String) : [];
+  const providerOn = (id) => allowedProviders.length === 0 || allowedProviders.includes(id);
+  const chosenProvider = chosenEntry
+    ? String(chosenEntry.provider || String(chosenEntry.id || "").split(":")[0])
+    : "";
+  const pickerLabel = chosenEntry
+    ? `${chosenProvider === "ollama" ? "This computer" : chosenProvider} · ${String(chosenEntry.model)}`
+    : "Auto";
+  const offCount = catalogue.filter((provider) => !providerOn(String(provider.id))).length;
+  const pickerSub = chosenModel
+    ? "chosen for this project"
+    : offCount
+      ? `${offCount} provider${offCount === 1 ? "" : "s"} off for this project`
+      : "the front desk picks";
+  const modelPicker = hasProject
+    ? `<div class="fa-app-models">
+        <button type="button" class="fa-app-model-btn" data-action="model-box" aria-expanded="${modelBoxOpen ? "true" : "false"}">
+          <span class="fa-app-model-name">${icon("sparkles")} ${escapeHtml(pickerLabel)}</span>
+          <span class="fa-app-model-sub">${escapeHtml(pickerSub)}</span>
+        </button>
+        ${modelBoxOpen
+          ? `<div class="fa-app-model-menu" role="dialog" aria-label="Models and providers">
+              <p class="fa-app-model-head">Providers for this project</p>
+              <div class="fa-app-model-providers">
+                ${catalogue.length
+                  ? catalogue.map((provider) => `<label class="fa-app-model-provider"><input type="checkbox" data-action="toggle-provider" data-provider="${escapeAttr(String(provider.id))}"${providerOn(String(provider.id)) ? " checked" : ""}> <span>${escapeHtml(String(provider.label || provider.id))}</span>${provider.available === false ? `<em>${escapeHtml(String(provider.reason || "unavailable"))}</em>` : ""}</label>`).join("")
+                  : '<p class="fa-app-model-empty">No models are configured yet. Connect one in Settings.</p>'}
+              </div>
+              <p class="fa-app-model-head">Model</p>
+              <div class="fa-app-model-list">
+                <label class="fa-app-model-row"><input type="radio" name="build-model" data-action="pick-model" value=""${chosenModel ? "" : " checked"}> <span>Auto</span><em>the front desk / routing agent decides</em></label>
+                ${catalogue.map((provider) => provider.models.map((model) => {
+                  const usable = provider.available !== false && model.available !== false && providerOn(String(provider.id));
+                  return `<label class="fa-app-model-row${usable ? "" : " is-off"}"><input type="radio" name="build-model" data-action="pick-model" value="${escapeAttr(String(model.id))}"${String(model.id) === chosenModel ? " checked" : ""}${usable ? "" : " disabled"}> <span>${escapeHtml(String(model.label || model.model))}</span><em>${escapeHtml(String(provider.label || provider.id))}${model.reason ? ` — ${escapeHtml(String(model.reason))}` : ""}</em></label>`;
+                }).join("")).join("")}
+              </div>
+            </div>`
+          : ""}
+      </div>`
+    : "";
+
   const routeSelect = flags.showRoutePicker
     ? `<label class="fw-sr-only" for="build-route">How Faraday should answer</label>
        <select id="build-route" class="fa-app-pill-select" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>`
+    : "";
+
+  const planControl = !busy && hasProject
+    ? `<label class="fa-app-plan-first" title="Faraday plans without changing anything and lists every file and command it will need, so you approve them at once."><input type="checkbox" data-action="toggle-plan-first"${planFirst ? " checked" : ""}> Plan first</label>`
     : "";
 
   const untilControl = !busy && hasProject && (flags.showUntilLoop || experienceLevel !== "never_coded")
@@ -698,6 +793,8 @@ export function renderComposerBox({
           <input type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.sh,.sql,.log,.pdf" data-action="context-file" hidden>
           <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
           ${routeSelect}
+          ${modelPicker}
+          ${planControl}
         </div>
         <div class="fa-app-composer-right">
           <a class="fa-icon-btn" href="/faraday/live.html" title="Voice & live camera" aria-label="Open Live Voice">${icon("mic")}</a>
@@ -719,6 +816,10 @@ export function renderBuildPanel({
   error = "",
   approvals = [],
   routeChoice = "auto",
+  modelCatalogue = [],
+  modelChoice = "",
+  providerChoice = [],
+  modelBoxOpen = false,
   attachedImages = [],
   contextItems = [],
   contextMenuOpen = false,
@@ -731,6 +832,7 @@ export function renderBuildPanel({
   contextMention = false,
   until = "",
   untilOpen = false,
+  planFirst = false,
   experienceLevel = "know_a_little",
   showTechnical = false,
   hasPreview = false,
@@ -792,6 +894,11 @@ export function renderBuildPanel({
       busy,
       listening,
       routeChoice,
+      modelCatalogue,
+      modelChoice,
+      providerChoice,
+      modelBoxOpen,
+      planFirst,
       attachedImages,
       contextItems,
       contextMenuOpen,

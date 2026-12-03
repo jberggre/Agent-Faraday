@@ -141,6 +141,10 @@ def _ordered_seats(
 def _fallbacks(cfg: dict[str, Any], section: dict[str, Any], spec: dict[str, Any]) -> str:
     """Why this chat provider cannot be used, or '' when it can."""
     runtime = _runtime(cfg)
+    allowed = section.get("_allowed")
+    provider = str(effective_spec(cfg, spec).get("provider") or "ollama").strip().lower()
+    if allowed is not None and provider not in allowed:
+        return "provider is switched off for this project"
     hosted = _is_hosted(effective_spec(cfg, spec), runtime)
     if hosted and section.get("_private"):
         return "hosted provider is not allowed in a private run"
@@ -225,6 +229,7 @@ def resolve(
     image_hint: bool = False,
     mode: str = "build",
     only_off_gpu: bool = False,
+    allowed_providers: Any = (),
 ) -> Resolution:
     """Pick the first usable seat in the route's preset, with reasons for skips."""
     route = str(route or "auto").strip().lower()
@@ -241,6 +246,10 @@ def resolve(
         "_private": private,
         "_mode": str(mode).strip().lower(),
         "_only_off_gpu": bool(only_off_gpu and not private),
+        "_allowed": frozenset(
+            str(name).strip().lower() for name in allowed_providers or () if str(name).strip()
+        )
+        or None,
     }
     providers = section.get("chat_providers")
     providers = providers if isinstance(providers, dict) else {}

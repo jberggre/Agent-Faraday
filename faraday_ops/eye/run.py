@@ -19,6 +19,7 @@ import contextlib
 import importlib
 import json
 import os
+import select
 import shutil
 import signal
 import sys
@@ -223,6 +224,80 @@ def pid_alive(pid: int) -> bool:
 # -- the loop ------------------------------------------------------------------
 
 
+def _carry_field_state(old: Any, new: Any) -> Any:
+    """Preserve animation timing, ripples, and phase easing across field resizes."""
+    for attr in (
+        "t",
+        "_ripples",
+        "_sat_names",
+        "_sat_overlay",
+        "_phase",
+        "_target_phase",
+        "_from_params",
+        "_target_params",
+        "_ease_progress",
+    ):
+        if hasattr(old, attr) and hasattr(new, attr):
+            setattr(new, attr, getattr(old, attr))
+    return new
+
+
+def _wait_with_pump(
+    duration: float,
+    backend: Backend,
+    stop: threading.Event,
+    clock: Callable[[], float],
+    cur_size: tuple[int, int] | None,
+    was_visible: bool,
+) -> None:
+    """Sleep up to `duration` while waking promptly on backend window events."""
+    pump = getattr(backend, "pump", None)
+    if not callable(pump):
+        if duration > 0:
+            stop.wait(duration)
+        return
+    if duration <= 0:
+        with contextlib.suppress(Exception):
+            pump()
+        return
+    fileno_fn = getattr(backend, "fileno", None)
+    fd: int | None = None
+    if callable(fileno_fn):
+        with contextlib.suppress(Exception):
+            got = fileno_fn()
+            if isinstance(got, int) and got >= 0:
+                fd = got
+    deadline = clock() + duration
+    size_fn = getattr(backend, "size", None)
+    vis_fn = getattr(backend, "visible", None)
+    while not stop.is_set():
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        slice_s = min(0.02 if fd is not None else 0.012, remaining)
+        if fd is not None:
+            try:
+                select.select([fd], [], [], slice_s)
+            except (OSError, ValueError):
+                stop.wait(min(0.012, remaining))
+        else:
+            stop.wait(slice_s)
+        if stop.is_set():
+            break
+        moved = False
+        with contextlib.suppress(Exception):
+            moved = bool(pump())
+        if moved:
+            if callable(size_fn) and cur_size is not None:
+                with contextlib.suppress(Exception):
+                    if size_fn() != cur_size:
+                        return
+            if callable(vis_fn):
+                with contextlib.suppress(Exception):
+                    if bool(vis_fn()) != was_visible:
+                        return
+
+
 def loop(
     backend: Backend,
     board: MoodBoard,
@@ -246,7 +321,6 @@ def loop(
 
     `costs`, when given, collects each animated frame's step + cells + draw time
     in seconds (for `--stats`)."""
-    wait = sleep or stop.wait
     period = 1.0 / fps
     logged: set[str] = set()
 
@@ -266,15 +340,27 @@ def loop(
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 survived("satellite source", exc)
 
+    def wait_slice(duration: float, cur_size: tuple[int, int] | None, vis_state: bool) -> None:
+        if sleep is not None:
+            sleep(duration)
+        else:
+            _wait_with_pump(duration, backend, stop, clock, cur_size, vis_state)
+
     last = clock()
     shown = ""
     persona_shown = ""  # the persona the console asked for, once it has asked
+    last_settled: tuple[str, int, int, str] | None = None
     was_visible = False
     drawn = ticks = 0
     while not stop.is_set() and (max_frames is None or ticks < max_frames):
         ticks += 1
-        if parent_alive is not None and not parent_alive():
-            break
+        if parent_alive is not None:
+            try:
+                if not parent_alive():
+                    break
+            except Exception as exc:  # noqa: BLE001
+                survived("parent", exc)
+                break
         try:
             listener.poll()
         except Exception as exc:  # noqa: BLE001 - a bad pulse must not end the eye
@@ -288,7 +374,9 @@ def loop(
         if size is not None and make_field is not None:
             cols, rows = size()
             if (cols, rows) != (field.cols, field.rows):
+                prev = field
                 field = make_field(cols, rows, persona=persona_shown) if persona_shown else make_field(cols, rows)
+                _carry_field_state(prev, field)
                 shown = ""  # a new field has to be drawn again
         mood = board.current()
         now = clock()
@@ -304,23 +392,33 @@ def loop(
             if shown and mood != "sleeping" and not reduced_motion:
                 field.ripple()
             shown = mood
-        visible = backend.visible()
+        try:
+            visible = bool(backend.visible())
+        except Exception as exc:  # noqa: BLE001
+            survived("visibility", exc)
+            visible = False
+        cur_size = (field.cols, field.rows)
         if reduced_motion:
-            # One still frame per mood change (or when the eye reappears).
-            if changed or (visible and not was_visible):
+            # One still frame per settled mood/size/persona (or redraw without stepping on focus gain).
+            settled_key = (persona_shown, field.cols, field.rows, mood)
+            needs_settle = settled_key != last_settled
+            if needs_settle or (visible and not was_visible):
                 set_satellites()
                 try:
-                    for _ in range(SETTLE_STEPS):
-                        field.step(0.016)
+                    if needs_settle:
+                        for _ in range(SETTLE_STEPS):
+                            field.step(0.016)
+                        last_settled = settled_key
                     if visible:
                         backend.draw(*_frame(field, brightness))
                         drawn += 1
                 except Exception as exc:  # noqa: BLE001 - skip the frame, keep the eye
                     survived("frame", exc)
             was_visible = visible
-            wait(IDLE_POLL_S)
+            wait_slice(IDLE_POLL_S, cur_size, visible)
             continue
         began = time.perf_counter()
+        set_satellites()
         try:
             field.step(dt)
             if visible:
@@ -330,10 +428,13 @@ def loop(
                     costs.append(time.perf_counter() - began)
         except Exception as exc:  # noqa: BLE001 - skip the frame, keep the eye
             survived("frame", exc)
-        set_satellites()
         was_visible = visible
         # The frame's own cost comes out of the period, so `fps` is what is drawn.
-        wait(max(0.0, period - (time.perf_counter() - began)) if visible else IDLE_POLL_S)
+        wait_slice(
+            max(0.0, period - (time.perf_counter() - began)) if visible else IDLE_POLL_S,
+            cur_size,
+            visible,
+        )
     return drawn
 
 

@@ -77,7 +77,7 @@ test("Connections hub renders AI Assistants, Apps & Tools mount, and progressive
 });
 
 test("Settings modal opens natively with no iframe for usage and safety", () => {
-  const html = renderShell({ route: { tab: "dashboard", project: "" } });
+  const html = renderShell({ activeModal: "settings", settingsTab: "usage" });
   assert.match(html, /fa-settings-modal/);
   assert.ok(!html.includes("<iframe"));
   assert.match(html, /id="fa-app-lessons"/);
@@ -89,13 +89,12 @@ test("Settings modal renders Usage stats, allowances, and redacts secret keys in
     plugins: [{ id: "<b>x</b>", status: "ok" }],
     settings: { theme: "calm", api_token: "hunter2" },
   };
-  const route = { tab: "dashboard", project: "" };
-  const usage = renderShell({ route, dashboardData, quotas: { ok: true, spend: { usd: 1, cap: 5 } } });
+  const usage = renderShell({ activeModal: "settings", settingsTab: "usage", dashboardData, quotas: { ok: true, spend: { usd: 1, cap: 5 } } });
   assert.match(usage, /Quotas &amp; computer time/);
   assert.match(usage, /3 runs · 4 conversations/);
   assert.match(usage, /\$1\.00 of \$5\.00 this month/);
 
-  const safety = renderShell({ route, dashboardData, dashboardSection: "settings" });
+  const safety = renderShell({ activeModal: "settings", settingsTab: "safety", dashboardData });
   assert.match(safety, /theme/);
   assert.ok(!safety.includes("hunter2"));
 });
@@ -337,4 +336,48 @@ test("allowances are rendered inside Settings Usage, not leaked into the topbar 
     quotas: { ...quotas, allowance: { ok: false, reason: "off", rows: [] } },
   });
   assert.doesNotMatch(off, /Copilot/);
+});
+
+test("the automations route round-trips through appRouteHash and parseAppRoute", () => {
+  assert.deepEqual(parseAppRoute("#/automations"), { tab: "automations", project: "" });
+  assert.equal(appRouteHash({ tab: "automations" }), "#/automations");
+  assert.deepEqual(parseAppRoute(appRouteHash({ tab: "automations" })), { tab: "automations", project: "" });
+});
+
+test("the Automations button is active on that tab and the page shows the list", () => {
+  const rows = [{ name: "daily-reflection", unit: "faraday-daily-reflection", description: "d", enabled: true, cadence: { tier: "daily_light", at: "06:30" } }];
+  const on = renderShell({ route: { tab: "automations", project: "" }, automationsData: { rows } });
+  assert.match(on, /class="fa-sidebar-nav-btn is-active" data-action="open-automations"/);
+  assert.match(on, /class="fa-auto-page"/);
+  assert.match(on, /daily-reflection/);
+  const off = renderShell({ route: { tab: "build", project: "" } });
+  assert.match(off, /class="fa-sidebar-nav-btn" data-action="open-automations"/);
+  assert.doesNotMatch(off, /class="fa-auto-page"/);
+});
+
+test("the Automations page shows why the list could not be read", () => {
+  const html = renderShell({ route: { tab: "automations", project: "" }, automationsError: "Faraday is not answering" });
+  assert.match(html, /Faraday is not answering/);
+  assert.match(html, /data-action="app-automation-refresh"/);
+});
+
+test("the dashboard route shows the Command Center, not Settings", () => {
+  const html = renderShell({ route: { tab: "dashboard", project: "" }, projects: [{ path: "/p/shop", name: "Shop", exists: true }] });
+  assert.match(html, /class="fa-cmd-dashboard"/);
+  assert.doesNotMatch(html, /fa-settings-modal/);
+  assert.match(html, /Shop/);
+  assert.match(html, /class="fa-sidebar-nav-btn is-active" data-action="open-dashboard"/);
+});
+
+test("Settings is still reachable from the Command Center", () => {
+  const route = { tab: "dashboard", project: "" };
+  assert.match(renderShell({ route }), /data-action="open-settings"/);
+  const open = renderShell({ route, activeModal: "settings" });
+  assert.match(open, /fa-settings-modal/);
+  assert.match(open, /class="fa-cmd-dashboard"/);
+});
+
+test("the Command Center shows the same time left as the sidebar", () => {
+  const html = renderShell({ route: { tab: "dashboard", project: "" }, status: { remaining: 90 } });
+  assert.ok(html.includes(`>${formatRemaining(90)}</strong>`));
 });

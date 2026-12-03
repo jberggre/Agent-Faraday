@@ -82,6 +82,8 @@ READ_ROUTES = {
     "/v1/workbench/projects/instructions",
     "/v1/workbench/diff",
     "/v1/workbench/setup",
+    "/v1/workbench/models",
+    "/v1/workbench/devices",
     "/v1/voice/status",
     "/v1/google/status",
     "/v1/google/brief",
@@ -142,6 +144,14 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/trust",
     "/v1/workbench/projects/pin",
     "/v1/workbench/runs",
+    "/v1/workbench/devices/start",
+    "/v1/workbench/devices/stop",
+    "/v1/workbench/devices/pair",
+    "/v1/workbench/devices/forget",
+    "/v1/workbench/devices/ping",
+    "/v1/workbench/devices/sites",
+    "/v1/workbench/devices/stop-site",
+    "/v1/workbench/devices/publish",
     "/v1/workbench/automations/validate",
     "/v1/workbench/automations/preview",
     "/v1/workbench/automations/apply",
@@ -642,6 +652,12 @@ class ControlHandler(BaseHTTPRequestHandler):
             run = (query.get("run") or [""])[0]
             self._workbench_call(lambda: self.server.workbench.diff(project, file, run))
             return
+        if path == "/v1/workbench/models":
+            self._workbench_call(self.server.workbench.models)
+            return
+        if path == "/v1/workbench/devices":
+            self._workbench_call(self.server.workbench.devices)
+            return
         if path == "/v1/workbench/quotas":
             self._workbench_call(self.server.workbench.quotas)
             return
@@ -1108,6 +1124,40 @@ class ControlHandler(BaseHTTPRequestHandler):
                 if not name or "/" in name:
                     raise WorkbenchError(404, "not_found", f"unknown route {path}")
                 payload = self.server.workbench.run_automation(name)
+            elif path == "/v1/workbench/devices/start":
+                start_body = body if isinstance(body, dict) else {}
+                try:
+                    device_port = int(start_body.get("port") or 0)
+                except (TypeError, ValueError):
+                    device_port = 0
+                payload = self.server.workbench.start_devices(
+                    str(start_body.get("scope") or ""), device_port
+                )
+            elif path == "/v1/workbench/devices/stop":
+                payload = self.server.workbench.stop_devices()
+            elif path == "/v1/workbench/devices/pair":
+                payload = self.server.workbench.pair_device(
+                    body.get("name") if isinstance(body, dict) else ""
+                )
+            elif path == "/v1/workbench/devices/forget":
+                payload = self.server.workbench.forget_device(
+                    body.get("name") if isinstance(body, dict) else ""
+                )
+            elif path == "/v1/workbench/devices/ping":
+                payload = self.server.workbench.ping_device(
+                    body.get("name") if isinstance(body, dict) else ""
+                )
+            elif path == "/v1/workbench/devices/sites":
+                payload = self.server.workbench.device_sites(
+                    body.get("name") if isinstance(body, dict) else ""
+                )
+            elif path == "/v1/workbench/devices/stop-site":
+                payload = self.server.workbench.stop_device_site(
+                    body.get("name") if isinstance(body, dict) else "",
+                    body.get("site") if isinstance(body, dict) else "",
+                )
+            elif path == "/v1/workbench/devices/publish":
+                payload = self.server.workbench.publish_device(body)
             elif path == "/v1/workbench/runs":
                 payload = self.server.workbench.start_run(body)
             elif path == "/v1/workbench/agents/run":

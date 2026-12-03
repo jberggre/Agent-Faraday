@@ -36,10 +36,12 @@ from .. import paths
 from .. import session as session_mod
 from .. import seats
 from .. import sprint as sprint_mod
+from . import catalogue
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
 from .checkpoint import CheckpointError, CheckpointStore
 from . import argshape
+from . import planned as planned_mod
 from . import claims as claims_mod
 from . import agentdefs as agentdefs_mod
 from . import context as context_mod
@@ -66,6 +68,7 @@ from .model import (
     _is_hosted,
     build_model,
     effective_spec,
+    resolve_api_key,
 )
 from .store import StoreError, WorkbenchStore, _now
 from .tools import ToolContext, ToolError, ToolPreview, ToolRegistry, ToolResult, vision_enabled
@@ -177,6 +180,15 @@ class RunRequest:
     worktree: str = ""
     # A command the owner typed: the run is done when it passes.
     until: str = ""
+    # The owner allowed ordinary changes (files, commands) for this run from
+    # the start, so Faraday plans once instead of asking again at every step.
+    # The plan run whose approvals the owner agreed to, and the items they ticked.
+    plan_run_id: str = ""
+    plan_items: tuple[tuple[str, str], ...] = ()
+    # One model the owner aimed this run at (a catalogue id), or "" to route.
+    model: str = ""
+    # Providers switched on for this project; empty means every provider may answer.
+    providers: tuple[str, ...] = ()
 
     @classmethod
     def from_body(cls, body: Any) -> RunRequest:
@@ -209,6 +221,16 @@ class RunRequest:
         route = str(body.get("route") or "auto").strip().lower()
         if route not in seats.ROUTES:
             route = "auto"
+        raw_providers = body.get("providers")
+        providers = ()
+        if isinstance(raw_providers, list):
+            providers = tuple(
+                dict.fromkeys(
+                    str(item).strip().lower()
+                    for item in raw_providers
+                    if str(item).strip()
+                )
+            )[:8]
         return cls(
             prompt=prompt,
             workspace=workspace,
@@ -219,6 +241,9 @@ class RunRequest:
             parent_run_id=str(body.get("parent_run_id") or "").strip(),
             route=route,
             until=body["until"].strip() if isinstance(body.get("until"), str) else "",
+            **_approved_plan(body.get("approved_plan")),
+            model=str(body.get("model") or "").strip()[:120],
+            providers=providers,
             worktree=body.get("worktree") if body.get("worktree") in ("ask", "commit", "off") else "",
         )
 
@@ -231,6 +256,20 @@ MAX_QUESTIONS = 5  # questions one run may put to the owner
 MAX_STEERS = 20
 MAX_OWNER_TEXT = 4000
 _ALERT_REASONS = ("budget", "gpu", "thermal", "policy_refused")
+
+
+def _approved_plan(raw: Any) -> dict[str, Any]:
+    """The plan approvals a build request carries; checked against the plan at start."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        raise WorkbenchError(400, "invalid_plan", "approved_plan needs a run_id and items")
+    items = tuple(
+        (str(row.get("kind") or ""), str(row.get("target") or ""))
+        for row in raw["items"][: planned_mod.MAX_ITEMS]
+        if isinstance(row, dict)
+    )
+    return {"plan_run_id": str(raw.get("run_id") or "").strip(), "plan_items": items}
 
 
 def _only_a_service(decision: Any, command: str) -> bool:
@@ -383,6 +422,9 @@ class _Control:
     approval_event: threading.Event = field(default_factory=threading.Event)
     approval_decision: bool | str | None = None
     approval_id: str = ""
+    # Exact (kind, target) requests the owner approved with the plan. Only
+    # file changes and commands without the network can be here.
+    planned: frozenset[tuple[str, str]] = frozenset()
     # The owner's reply to a pending question, and how many were asked.
     answer_text: str = ""
     questions: int = 0
@@ -593,6 +635,22 @@ class AgentRuntime:
         self.store.reconcile_orphans(os.getpid())
 
     # -- lifecycle ---------------------------------------------------------
+    @staticmethod
+    def _agreed_plan(request: RunRequest, workspace: Path) -> frozenset[tuple[str, str]]:
+        """The exact approvals the owner gave with a plan, or none."""
+        if not request.plan_run_id and not request.plan_items:
+            return frozenset()
+        if request.mode != "build":
+            raise WorkbenchError(400, "invalid_plan", "plan approvals are for the build that follows a plan")
+        try:
+            return planned_mod.agreed(
+                request.plan_run_id,
+                str(workspace),
+                [{"kind": kind, "target": target} for kind, target in request.plan_items],
+            )
+        except planned_mod.PlanError as exc:
+            raise WorkbenchError(400, "invalid_plan", str(exc)) from exc
+
     def _allow_until(self, request: RunRequest) -> None:
         if not request.until:
             return
@@ -663,6 +721,7 @@ class AgentRuntime:
             )
         self._require_sandbox(request.mode)
         self._allow_until(request)
+        agreed_plan = self._agreed_plan(request, workspace)
         # Read the session's history and record a private decision under one lock, so two
         # starts racing on the same session cannot split private and hosted.
         with self._lock:
@@ -682,6 +741,7 @@ class AgentRuntime:
                 session_private=session_private,
                 image_hint=False,
                 mode=request.mode,
+                allowed_providers=request.providers,
             )
             if resolution.private and request.session_id:
                 self._private_sessions.add(request.session_id)
@@ -691,9 +751,51 @@ class AgentRuntime:
         def hosted(spec: dict[str, Any]) -> bool:
             return _is_hosted(effective_spec(self.cfg, {**section, **spec}), section)
 
+        # The owner can aim the run at one model; the pin replaces the seat's
+        # choice and is checked against the same private/hosted rules.
+        if request.model:
+            pinned = catalogue.pin(self.cfg, request.model)
+            if pinned is None:
+                raise WorkbenchError(
+                    400, "unknown_model", "That model is not one Faraday can use."
+                )
+            if resolution.private and hosted(pinned):
+                raise WorkbenchError(
+                    400,
+                    "private_hosted_refused",
+                    "a private run needs a model on this computer",
+                )
+            if hosted(pinned) and not resolve_api_key(
+                self.cfg, str(pinned.get("api_key_env") or "")
+            ):
+                raise WorkbenchError(
+                    400,
+                    "model_unavailable",
+                    "that model needs an API key this install does not have",
+                )
+            resolution = replace(
+                resolution,
+                chat_spec=pinned,
+                seat="pinned",
+                reason=f"pinned to {request.model}",
+            )
+            chat_spec = pinned
+        if request.providers:
+            chosen = catalogue.provider_of(self.cfg, chat_spec)
+            if chosen not in request.providers:
+                raise WorkbenchError(
+                    400,
+                    "provider_off",
+                    f"{chosen} is switched off for this project; switch it on or pick a model",
+                )
         fallbacks = [
             spec for spec in (chat_spec.get("fallbacks") or [])
-            if isinstance(spec, dict) and (not resolution.private or not hosted(spec))
+            if isinstance(spec, dict)
+            and (not resolution.private or not hosted(spec))
+            and (
+                not request.providers
+                or catalogue.provider_of(self.cfg, spec) in request.providers
+            )
         ]
         chat_spec["fallbacks"] = fallbacks
         if resolution.private and hosted(chat_spec):
@@ -736,7 +838,12 @@ class AgentRuntime:
                 why = ""
             else:
                 allowed, why, budget = self._preflight_budget()
-                if (not allowed or self._gpu_token) and not resolution.private and bool(resolution.seat):
+                if (
+                    (not allowed or self._gpu_token)
+                    and not resolution.private
+                    and not request.model
+                    and bool(resolution.seat)
+                ):
                     off_res = seats.resolve(
                         self.cfg,
                         route=request.route,
@@ -748,6 +855,7 @@ class AgentRuntime:
                         image_hint=False,
                         mode=request.mode,
                         only_off_gpu=True,
+                        allowed_providers=request.providers,
                     )
                     if off_res.seat and hosted(off_res.chat_spec):
                         resolution = off_res
@@ -894,6 +1002,7 @@ class AgentRuntime:
                 check=until_mod.Check(request.until, workspace) if request.until else None,
             )
             control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
+            control.planned = agreed_plan
             with self._lock:
                 self._controls[run_id] = control
             if hasattr(model, "on_fallback"):
@@ -1768,6 +1877,7 @@ class AgentRuntime:
             "line instead of asserting it. Prefer a search to reading a whole large file.",
             HOW_TO_RULE,
             *([BUILD_RULE] if control.request.mode == "build" else []),
+            *([planned_mod.INSTRUCTION] if control.request.mode == "plan" else []),
         ]
         if screen_available:
             system.append(
@@ -2941,19 +3051,42 @@ class AgentRuntime:
                 "text_so_far": str(screen_preview.get("text_so_far") or "")[:12_000],
                 "screen_text": str(screen_preview.get("screen_text") or "")[:12_000],
             }
+        # The owner approved this exact request with the plan, so it is recorded
+        # and goes ahead without stopping. Anything else still asks.
+        trusted = planned_mod.covers(
+            getattr(control, "planned", frozenset()), approval_kind, preview.target, network=network
+        )
+        status = "approved" if trusted else "pending"
         with self.store.transaction() as connection:
             connection.execute(
-                "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+                "INSERT INTO approvals (id, run_id, kind, target, payload, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     approval_id,
                     control.run_id,
                     approval_kind,
                     preview.target,
                     json.dumps(payload, default=str),
+                    status,
                     _now(),
                     expires.isoformat(),
                 ),
             )
+        if trusted:
+            self._set_status(control.run_id, "running")
+            self.bus.publish(
+                control.run_id,
+                "run.approval",
+                {
+                    "approval_id": approval_id,
+                    "status": "approved",
+                    "tool": name,
+                    "kind": approval_kind,
+                    "target": preview.target,
+                    "auto": True,
+                    "reason": "in the plan you approved",
+                },
+            )
+            return "approved"
         if approval_kind == "screen" and screen_preview is not None:
             control.screen_approval_paths[approval_id] = str(
                 screen_preview.get("picture_path") or ""
@@ -3505,6 +3638,15 @@ class AgentRuntime:
                     text = text.rstrip() + unused_mod.warning(unused)
         if status == "succeeded" and control.project is not None:
             text = text.rstrip() + self._where_it_is(control)
+        plan_items: list[dict[str, str]] = []
+        if status == "succeeded" and control.request.mode == "plan":
+            plan_items = planned_mod.parse(text)
+            with contextlib.suppress(OSError, planned_mod.PlanError):
+                planned_mod.save(
+                    control.run_id,
+                    str(Path(control.request.workspace).expanduser().resolve()),
+                    plan_items,
+                )
         if text:
             try:
                 try:
@@ -3542,6 +3684,7 @@ class AgentRuntime:
                     "budget": budget,
                     "steps": control.steps,
                     "usage": dict(control.usage),
+                    **({"planned": plan_items} if control.request.mode == "plan" and status == "succeeded" else {}),
                 },
             )
         try:

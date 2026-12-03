@@ -323,8 +323,8 @@ body.fw-standalone .fw-app { min-height: 100vh; }
 .fw-field { display: grid; gap: 4px; min-width: 0; }
 .fw-field span { color: var(--fw-muted); font-size: 0.6875rem; }
 .fw-field input, .fw-field select { min-height: 30px; padding: 0 8px; }
-.fw-field--wide { min-width: 180px; flex: 1; }
-.fw-composer-row { display: flex; align-items: end; gap: 8px; margin-top: 8px; }
+.fw-field--wide { min-width: 140px; flex: 1 1 140px; }
+.fw-composer-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 8px; }
 .fw-composer-note { color: var(--fw-muted); font-size: 0.6875rem; margin: 6px 0 0; }
 
 .fw-run-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
@@ -424,6 +424,9 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   .fw-inspector { position: fixed; top: 52px; right: 0; bottom: 0; width: min(300px, 82vw); z-index: 12; background: var(--fw-panel-strong); box-shadow: -16px 0 40px rgba(0,0,0,0.4); }
   .fw-app.is-inspector-hidden .fw-inspector { display: none; }
   .fw-widget-grid, .fw-page-grid, .fw-run-grid, .fw-customize-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .fw-chat { grid-template-columns: 190px minmax(0, 1fr); gap: 10px; }
 }
 @media (max-width: 700px) {
   body.fw-workbench-active .admin-bar { align-items: flex-start; }

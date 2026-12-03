@@ -2,6 +2,7 @@
 
 import { escapeAttr, escapeHtml } from "../ui.js";
 import { renderMarket } from "./market.js";
+import { renderDevicesPanel } from "./devices.js";
 
 /**
  * Catalog of AI coding assistants and local/free model providers surfaced in Connections.
@@ -104,6 +105,7 @@ export const AI_ASSISTANTS = Object.freeze([
 export const CONNECTIONS_TABS = Object.freeze([
   ["assistants", "AI Assistants"],
   ["tools", "Apps & Tools"],
+  ["devices", "Devices"],
   ["developer", "Developer & MCP"],
 ]);
 
@@ -328,6 +330,8 @@ export function renderConnectionsHub(state = {}) {
   let panel = "";
   if (activeTab === "tools") {
     panel = renderToolsPanel();
+  } else if (activeTab === "devices") {
+    panel = renderDevicesPanel(s);
   } else if (activeTab === "developer") {
     panel = renderDeveloperPanel(s.marketState);
   } else {

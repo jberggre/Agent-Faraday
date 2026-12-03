@@ -219,7 +219,12 @@ def _gtk() -> _Toolkit | None:
         gi.require_version("Gdk", "3.0")
         gi.require_version("GdkX11", "3.0")
         gi.require_version("GdkPixbuf", "2.0")
-        from gi.repository import Gdk, GdkPixbuf, GdkX11, GLib, Gtk
+        from gi.repository import Gdk
+
+        if os.environ.get("DISPLAY") and hasattr(Gdk, "set_allowed_backends"):
+            with contextlib.suppress(Exception):
+                Gdk.set_allowed_backends("x11")
+        from gi.repository import GdkPixbuf, GdkX11, GLib, Gtk
     except (ImportError, ValueError):
         return None
     finally:
@@ -583,10 +588,12 @@ class X11Underlay:
         self._term: Any = None
         self._root: Any = None
         self._win: Any = None
+        self._layout: Any = None
         self._image: Any = None
         self._xid = 0
         self._stacking: list[int] = []  # _NET_CLIENT_LIST_STACKING, bottom to top
         self._cloaked = False  # the eye's bounding shape is empty (nothing shown)
+        self._dirty_redraw = False
         self._argb = False  # the window has an alpha channel: the desktop shows through
         self._backdrop = 0.0  # opacity of the dark layer under the art (set by the eye from its settings)
         self._painter: FramePainter | None = None
@@ -641,6 +648,7 @@ class X11Underlay:
             else:
                 self._painter.paint(glyphs, colours, width, height, out=buffer)
                 self._blitter.put()
+                self._dirty_redraw = False
                 self._pump_gtk()
                 return
         frame = self._painter.paint(glyphs, colours, w, h)
@@ -648,6 +656,8 @@ class X11Underlay:
             self._image.set_from_pixbuf(pixbuf_of(straight_alpha(frame)))
         else:
             self._image.set_from_pixbuf(pixbuf_of(frame))
+        self._image.queue_draw()
+        self._dirty_redraw = False
         self._pump_gtk()
 
     def set_backdrop(self, alpha: float) -> None:
@@ -711,6 +721,11 @@ class X11Underlay:
         if disp is not None:
             with contextlib.suppress(Exception):
                 disp.close()
+        self._layout = None
+        self._image = None
+        self._painter = None
+        self._xid = 0
+        self._dirty_redraw = False
         self._shown = False
 
     # -- following the terminal ----------------------------------------------
@@ -753,16 +768,22 @@ class X11Underlay:
         else:
             x, y = self._origin()
         left, right, top, bottom = self._extents
-        self.target = (
+        prev = self.target
+        target = (
             x + left,
             y + top,
             max(1, event.width - left - right),
             max(1, event.height - top - bottom),
         )
-        if self._win is not None:
-            tx, ty, tw, th = self.target
-            self._win.move(tx, ty)
-            self._win.resize(tw, th)
+        self.target = target
+        if self._win is not None and target != prev:
+            tx, ty, tw, th = target
+            if prev is None or (tx, ty) != prev[:2]:
+                self._win.move(tx, ty)
+            if prev is None or (tw, th) != prev[2:]:
+                self._win.resize(tw, th)
+                self._dirty_redraw = True
+                self._win.queue_draw()
             self._restack()
 
     def _origin(self) -> tuple[int, int]:
@@ -804,26 +825,34 @@ class X11Underlay:
         # with FARADAY_EYE_OPAQUE set, it keeps the opaque background.
         screen = win.get_screen()
         visual = screen.get_rgba_visual()
+        css = Gtk.CssProvider()
         if visual is not None and screen.is_composited() and not os.environ.get("FARADAY_EYE_OPAQUE"):
             win.set_visual(visual)
-            win.set_app_paintable(True)
+            # Keep app_paintable=False so GTK clears the RGBA surface via
+            # CAIRO_OPERATOR_SOURCE on move/resize/expose before painting children.
+            win.set_app_paintable(False)
             self._argb = True
-            css = Gtk.CssProvider()
-            css.load_from_data(b"window, layout, image { background: transparent; }")
-            Gtk.StyleContext.add_provider_for_screen(
-                screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-            )
+            css.load_from_data(b"window, layout, image { background: transparent; background-image: none; }")
             r = g = b = 0.0
+        else:
+            css.load_from_data(
+                f"window, layout, image {{ background-color: rgb({BACKGROUND[0]}, {BACKGROUND[1]}, {BACKGROUND[2]}); "
+                "background-image: none; }".encode("ascii")
+            )
         alpha = 0.0 if self._argb else 1.0
         win.override_background_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(r, g, b, alpha))
         # A Layout does not grow to its child, so a frame from before a shrink
         # never holds the window at the old size.
         layout = Gtk.Layout()
+        layout.set_app_paintable(False)
         layout.override_background_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(r, g, b, alpha))
         self._image = Gtk.Image()
+        for widget in (win, layout, self._image):
+            widget.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         layout.put(self._image, 0, 0)
         win.add(layout)
         layout.show_all()
+        self._layout = layout
         win.connect("realize", self._on_realize)
         if self.target is not None:
             x, y, w, h = self.target
@@ -832,7 +861,20 @@ class X11Underlay:
         self._win = win
 
     def _on_realize(self, win: Any) -> None:
-        self._xid = _gtk().GdkX11.X11Window.get_xid(win.get_window())  # type: ignore[union-attr]
+        tk = _gtk()
+        self._xid = tk.GdkX11.X11Window.get_xid(win.get_window())  # type: ignore[union-attr]
+        if self._disp is not None and self._xid:
+            with contextlib.suppress(Exception):
+                from Xlib import X
+
+                self._disp.create_resource_object("window", self._xid).change_attributes(
+                    bit_gravity=X.ForgetGravity
+                )
+                if self._layout is not None and self._layout.get_bin_window() is not None:
+                    bin_xid = tk.GdkX11.X11Window.get_xid(self._layout.get_bin_window())  # type: ignore[union-attr]
+                    self._disp.create_resource_object("window", bin_xid).change_attributes(
+                        bit_gravity=X.ForgetGravity
+                    )
 
     def _pass_clicks_through(self) -> None:
         """An empty input shape (XShape): pointer events go to what is below."""
@@ -892,18 +934,36 @@ class X11Underlay:
         # server must have processed the empty shape before that map arrives.
         self._disp.sync()
         self._cloaked = cloaked
+        if not cloaked and self._win is not None:
+            self._dirty_redraw = True
+            self._win.queue_draw()
 
     def _restack(self) -> None:
         """Ask the window manager to put the eye directly below the terminal,
-        unless it already is (so stacking changes never loop)."""
+        unless it already is (so stacking changes never loop).
+
+        When another window sits between the eye and the terminal, many WMs
+        (including Mutter/GNOME Shell) ignore ``Below <terminal>`` because the
+        request is ambiguous against the intervening window; raising the eye
+        ``Above`` the window immediately below the terminal in stacking order
+        places it directly beneath the terminal instead."""
         if self._disp is None or not self._xid or not self._shown or self._below_terminal():
             return
         from Xlib import X
         from Xlib.protocol import event as xevent
+
+        stacking = self._stacking
+        target_win = self.window_id
+        stack_mode = X.Below
+        if target_win in stacking:
+            term_idx = stacking.index(target_win)
+            if term_idx > 0 and stacking[term_idx - 1] != self._xid:
+                target_win = stacking[term_idx - 1]
+                stack_mode = X.Above
         message = xevent.ClientMessage(
             window=self._xid,
             client_type=self._atoms["_NET_RESTACK_WINDOW"],
-            data=(32, [_PAGER, self.window_id, X.Below, 0, 0]),
+            data=(32, [_PAGER, target_win, stack_mode, 0, 0]),
         )
         self._root.send_event(
             message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask
@@ -931,6 +991,23 @@ class X11Underlay:
         self._disp.flush()
 
     # -- events ----------------------------------------------------------------
+
+    def fileno(self) -> int | None:
+        """The X display socket file descriptor for event-driven waits."""
+        if self._disp is None:
+            return None
+        try:
+            fd = self._disp.fileno()
+        except Exception:  # noqa: BLE001
+            return None
+        return int(fd) if isinstance(fd, int) and fd >= 0 else None
+
+    def pump(self) -> bool:
+        """Process pending X11/GTK events; return True if window geometry/visibility changed."""
+        before = (self.target, self._cloaked)
+        self._pump()
+        changed = self._dirty_redraw or (self.target, self._cloaked) != before
+        return changed
 
     def _pump(self) -> None:
         if self._disp is not None:

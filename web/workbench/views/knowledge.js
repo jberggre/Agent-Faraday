@@ -142,5 +142,5 @@ export function renderKnowledge({
     "Knowledge",
     "The declared skill procedures on disk, with a validated editor, diff, typed confirmation and exact revisions.",
     skills?.at ? `read ${fmtTime(skills.at)}` : ""
-  )}<nav class="fw-inline-actions" aria-label="Website views"><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website">Website</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/store">Store</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/knowledge">Knowledge</button></nav>${content}</div>`;
+  )}<nav class="fw-inline-actions" aria-label="Website views"><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website">Website</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/store">Store</button><button type="button" class="fw-btn fw-btn--small is-active" data-action="navigate" data-hash="#/website/knowledge" aria-current="page">Knowledge</button></nav>${content}</div>`;
 }

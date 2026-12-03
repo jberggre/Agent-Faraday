@@ -50,6 +50,8 @@ export function renderNav({ activeSection = "home", activeRoute = "", preference
       }).join("")}
     </div>
     <div class="fw-nav fw-nav--foot">
+      <a class="fw-nav-link" href="/" title="Open Main App">${icon("sparkles")}<span>Main App</span></a>
+      <a class="fw-nav-link" href="/faraday/live.html" title="Open Live Voice">${icon("mic")}<span>Live Voice</span></a>
       <button type="button" class="fw-nav-link${activeSection === "customize" ? " is-active" : ""}" data-action="navigate" data-hash="#/customize" aria-current="${activeSection === "customize" ? "page" : "false"}">
         ${icon(ICONS.customize)}<span>Customize</span>
       </button>

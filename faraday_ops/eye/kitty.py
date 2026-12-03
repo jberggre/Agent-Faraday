@@ -84,7 +84,7 @@ def encode_frame(
     exactly that many cells. `compress` zlib-deflates the pixels (`o=z`)."""
     data = zlib.compress(rgba, 1) if compress else rgba
     payload = base64.standard_b64encode(data)
-    keys = f"a=T,f=32,s={w},v={h},i={image_id},z={GRAPHICS_Z},q=2,C=1"
+    keys = f"a=T,f=32,s={w},v={h},i={image_id},p=1,z={GRAPHICS_Z},q=2,C=1"
     if cols and rows:
         keys += f",c={cols},r={rows}"
     if compress:
@@ -237,9 +237,12 @@ class KittyImage:
     """Backend for a terminal that speaks the kitty graphics protocol. Writes to
     its own stdout, which must be a terminal."""
 
-    def __init__(self, out: BinaryIO | None = None, fd: int | None = None) -> None:
+    def __init__(
+        self, out: BinaryIO | None = None, fd: int | None = None, in_fd: int | None = None
+    ) -> None:
         self._out = out
         self._fd = fd
+        self._in_fd = in_fd
         self._open = False
         self._id = (os.getpid() & 0x7FFFFFFF) or 1
         self._cell = FALLBACK_CELL
@@ -249,6 +252,7 @@ class KittyImage:
         self._focused = True
         self._last_draw = -1e9
         self._last_frame: bytes | None = None
+        self._in_tail = b""
 
     def _stdout(self) -> tuple[BinaryIO, int]:
         if self._out is not None:
@@ -271,12 +275,22 @@ class KittyImage:
         atexit.register(self.close)
         return True
 
+    def _stdin_fd(self) -> int:
+        if self._in_fd is not None:
+            return self._in_fd
+        try:
+            return sys.stdin.fileno()
+        except Exception:
+            if self._fd is not None and self._fd >= 0:
+                return self._fd
+            raise
+
     def _quiet_input(self) -> None:
         """No echo of typed keys over the picture; Ctrl+C still stops the eye."""
         try:
             import termios
 
-            fd = sys.stdin.fileno()
+            fd = self._stdin_fd()
             saved = termios.tcgetattr(fd)
             raw = termios.tcgetattr(fd)
             raw[3] &= ~(termios.ECHO | termios.ICANON)
@@ -302,7 +316,7 @@ class KittyImage:
         try:
             import select
 
-            fd = sys.stdin.fileno()
+            fd = self._stdin_fd()
             data = b""
             while select.select([fd], [], [], 0)[0]:
                 chunk = os.read(fd, 256)
@@ -318,7 +332,14 @@ class KittyImage:
         lost focus is shown once a second rather than at the full rate."""
         if not self._open:
             return False
-        self._focused = parse_focus(self._read_input(), self._focused)
+        data = self._in_tail + self._read_input()
+        if data.endswith((b"\x1b", b"\x1b[")):
+            cut = 1 if data.endswith(b"\x1b") else 2
+            self._in_tail = data[-cut:]
+            data = data[:-cut]
+        else:
+            self._in_tail = b""
+        self._focused = parse_focus(data, self._focused)
         return self._focused or self._clock() - self._last_draw >= UNFOCUSED_PERIOD_S
 
     def draw(self, glyphs: np.ndarray, colours: np.ndarray) -> None:
@@ -328,6 +349,10 @@ class KittyImage:
         try:
             out, fd = self._stdout()
             self._last_draw = self._clock()
+            new_cell = cell_pixels(fd) if fd >= 0 else FALLBACK_CELL
+            if new_cell != self._cell:
+                self._cell = new_cell
+                self._last_frame = None
             key = glyphs.tobytes() + colours.tobytes()
             if (cols, rows) == self._grid and key == self._last_frame:
                 return  # nothing changed: the picture on screen is right
@@ -336,7 +361,7 @@ class KittyImage:
                 # New size: forget the old picture, re-read the cell size, start over.
                 if self._grid != (0, 0):
                     out.write(delete_image(self._id) + f"{ESC}[2J".encode())
-                self._cell = cell_pixels(fd) if fd >= 0 else FALLBACK_CELL
+                self._cell = new_cell
                 self._grid = (cols, rows)
             cw, ch = tile_size(cols, rows, *self._cell)
             frame = rasterise(glyphs, colours, cw, ch)

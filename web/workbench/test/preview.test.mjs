@@ -58,3 +58,43 @@ test("detected dev servers are shown without a static page", () => {
   assert.match(python, /app\.py/);
   assert.match(python, /python app\.py/);
 });
+
+const preview = { found: true, entry: "index.html", html: "<p>hi</p>", skipped: [] };
+
+test("preview size buttons mark the chosen size", () => {
+  const html = renderPreview(preview, true, { viewport: "mobile" });
+
+  assert.ok(
+    /<button[^>]*data-viewport="mobile"[^>]*aria-pressed="true"/.test(html),
+    "mobile button should have aria-pressed=true",
+  );
+  assert.ok(
+    /<button[^>]*data-viewport="desktop"[^>]*aria-pressed="false"/.test(html),
+    "desktop button should have aria-pressed=false",
+  );
+  assert.ok(
+    html.includes("data-action=\"set-viewport\""),
+    "buttons should include data-action set-viewport",
+  );
+  assert.ok(
+    /<div[^>]*class="fa-app-preview-frame"[^>]*data-viewport="mobile"/.test(html),
+    "wrapper div should carry data-viewport=mobile",
+  );
+
+  // is-active appears exactly once
+  assert.ok(html.split("is-active").length - 1 === 1, "is-active should appear exactly once");
+});
+
+test("an unknown size falls back to desktop", () => {
+  const htmlHuge = renderPreview(preview, true, { viewport: "huge" });
+  assert.ok(
+    /<div[^>]*class="fa-app-preview-frame"[^>]*data-viewport="desktop"/.test(htmlHuge),
+    "unknown size 'huge' should fall back to data-viewport=desktop",
+  );
+
+  const htmlDefault = renderPreview(preview, true);
+  assert.ok(
+    /<div[^>]*class="fa-app-preview-frame"[^>]*data-viewport="desktop"/.test(htmlDefault),
+    "no third argument should also default to data-viewport=desktop",
+  );
+});

@@ -6,7 +6,7 @@ import time
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
@@ -40,7 +40,8 @@ class ApprovalScreen(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(id="overlay-panel"):
             yield Static("APPROVAL REQUIRED", id="overlay-title")
-            yield Static(self.reason or "This action needs the owner's consent.", id="overlay-note")
+            with VerticalScroll(id="approval-scroll"):
+                yield Static(self.reason or "This action needs the owner's consent.", id="overlay-note")
             yield Static(Text(f"action  {self.action}\nrule    {self.rule or 'n/a'}", style=theme.TEXT), id="inspector-body")
             with Horizontal(id="editor-actions"):
                 yield Button("Deny (n/Esc)", id="approval-deny", classes="danger")

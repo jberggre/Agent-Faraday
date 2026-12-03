@@ -469,6 +469,102 @@ class WorkbenchService:
         except WorkspaceError as exc:
             raise WorkbenchError(404, "workspace_not_found", str(exc)) from exc
 
+    def models(self) -> dict[str, Any]:
+        """Providers and models this install can answer with, and why not."""
+        from .catalogue import catalogue
+
+        return catalogue(self.cfg)
+
+    def devices(self) -> dict[str, Any]:
+        """Other computers Faraday can use, and whether this one is open to them."""
+        from . import devices as devices_mod
+
+        return devices_mod.status()
+
+    def start_devices(self, scope: str = "local", port: int = 0) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.start_hub(scope=scope, port=port)
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(400, "device", str(exc)) from exc
+
+    def stop_devices(self) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.stop_hub()
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(400, "device", str(exc)) from exc
+
+    def pair_device(self, name: str) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.pair(name)
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(400, "device", str(exc)) from exc
+
+    def forget_device(self, name: str) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.forget(name)
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(400, "device", str(exc)) from exc
+
+    def ping_device(self, name: str) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.ping(name)
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(502, "device_offline", str(exc)) from exc
+
+    def device_sites(self, name: str) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.sites(name)
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(502, "device_offline", str(exc)) from exc
+
+    def stop_device_site(self, name: str, site: str) -> dict[str, Any]:
+        from . import devices as devices_mod
+
+        try:
+            return devices_mod.stop_site(name, site)
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(502, "device_offline", str(exc)) from exc
+
+    def publish_device(self, body: Any) -> dict[str, Any]:
+        """Publish one listed project to one connected device as a static site."""
+        from . import devices as devices_mod
+
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid", "Choose a device and a project first.")
+        device = str(body.get("device") or "")
+        project = str(body.get("project") or "")
+        site = str(body.get("site") or "")
+        if not device:
+            raise WorkbenchError(400, "invalid", "Choose the device that should host the site.")
+        known = {row["path"] for row in self.store.list_projects()}
+        if project not in known:
+            raise WorkbenchError(
+                400,
+                "unknown_project",
+                "That project is not in Faraday's list. Add it before publishing.",
+            )
+        try:
+            return devices_mod.publish(
+                Path(project),
+                device=device,
+                site=site,
+                public=body.get("public") is True,
+            )
+        except devices_mod.DeviceError as exc:
+            raise WorkbenchError(502, "device_offline", str(exc)) from exc
+
     def projects(self) -> dict[str, Any]:
         # `exists` lets a client show "folder missing" for a project that was moved or deleted.
         listed = [{**row, "exists": Path(row["path"]).is_dir()} for row in self.store.list_projects()]

@@ -693,3 +693,38 @@ def test_atlas_safe_is_on_for_pixel_backends_and_off_for_cells(monkeypatch, back
     field = _capture_field(monkeypatch, {"ui": {"face": "nebula"}}, backend)
     assert isinstance(field, FaceField)
     assert field.atlas_safe is (backend != "cells")
+
+
+def test_reduced_motion_reappearing_keeps_settled_time_and_resize_carries_t():
+    board = MoodBoard(clock=lambda: 0.0)
+    vis = iter([True, False, True, False, True])
+
+    class ToggleBackend(FakeBackend):
+        def visible(self):
+            return next(vis, True)
+
+    backend = ToggleBackend()
+    field = FaceField(30, 12, persona="nebula", atlas_safe=True)
+    eye_run.loop(
+        backend, board, FakeListener(), field,
+        fps=15, brightness=1.0, reduced_motion=True,
+        stop=threading.Event(), sleep=lambda _s: None, max_frames=5,
+    )
+    assert round(field.t, 4) == round(eye_run.SETTLE_STEPS * 0.016, 4)
+
+    sizes = iter([(30, 12), (40, 16), (40, 16)])
+    made = []
+
+    def mk(c, r, persona=None):
+        f = FaceField(c, r, persona=persona or "nebula", atlas_safe=True)
+        made.append(f)
+        return f
+
+    eye_run.loop(
+        FakeBackend(), board, FakeListener(), mk(30, 12),
+        fps=15, brightness=1.0, reduced_motion=False,
+        stop=threading.Event(), sleep=lambda _s: None,
+        clock=iter([0.0, 0.05, 0.1, 0.15]).__next__,
+        size=lambda: next(sizes), make_field=mk, max_frames=3,
+    )
+    assert len(made) == 2 and made[1].t > 0.0

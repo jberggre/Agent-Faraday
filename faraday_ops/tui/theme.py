@@ -224,6 +224,9 @@ Screen.transparent #views,
 Screen.transparent ConsoleView,
 Screen.transparent #empty-state,
 Screen.transparent #transcript,
+Screen.transparent #page-log,
+Screen.transparent DataTable,
+Screen.transparent NebulaHero,
 Screen.transparent #live-wrap,
 Screen.transparent #live,
 Screen.transparent #status {
@@ -255,6 +258,15 @@ Screen.see-through #art-panel {
     background: ansi_default;
     border-left: none;
 }
+Screen.see-through #page-log,
+Screen.see-through NebulaHero,
+Screen.see-through DataTable,
+Screen.see-through DataTable > .datatable--header,
+Screen.see-through DataTable > .datatable--odd-row,
+Screen.see-through ToolCard,
+Screen.see-through ScrollBar {
+    background: ansi_default;
+}
 #overlay-panel {
     width: 86%;
     max-width: 92;
@@ -273,6 +285,13 @@ Screen.see-through #art-panel {
 #overlay-note {
     height: auto;
     color: $muted;
+}
+#approval-scroll {
+    height: auto;
+    max-height: 1fr;
+    min-height: 2;
+    overflow-y: auto;
+    margin: 1 0;
 }
 #nav-list, #palette-list, #history-list {
     height: auto;
@@ -308,11 +327,18 @@ ApprovalScreen, CommandPalette, HistorySearch, InspectorOverlay, NavOverlay, Edi
 #editor-body {
     height: 1fr;
 }
-#editor-tree {
+#editor-sidebar {
     width: 30;
     min-width: 20;
     height: 1fr;
     border-right: solid $border;
+}
+#editor-path {
+    width: 100%;
+}
+#editor-tree {
+    width: 100%;
+    height: 1fr;
     background: $ink;
     color: $muted;
 }

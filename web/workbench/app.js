@@ -12,6 +12,7 @@ import {
   normalizePreferences,
   runStatusForApproval,
 } from "./state.js";
+import { captureScroll, restoreScroll } from "./scroll-preserve.js";
 import { Wallpaper } from "./components/wallpaper.js";
 import { renderNav } from "./components/nav.js";
 import { renderPalette, filterPalette } from "./components/command-palette.js";
@@ -244,9 +245,9 @@ function render() {
   const focusId = active && state.root.contains(active) ? active.id : "";
   const selection =
     focusId && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
-  const scroll = state.root.querySelector(".fw-chat-scroll");
-  const scrollTop = scroll ? scroll.scrollTop : 0;
-  const pinned = scroll ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 80 : false;
+  const scrollRoute = `${state.route.name}:${state.route.project || ""}`;
+  const savedScroll = state.scrollRoute === scrollRoute ? captureScroll(state.root) : [];
+  state.scrollRoute = scrollRoute;
   const section = activeSection();
   const main = state.root;
   const view = viewHtml();
@@ -289,8 +290,7 @@ function render() {
       }
     }
   }
-  const nextScroll = state.root.querySelector(".fw-chat-scroll");
-  if (nextScroll && scroll) nextScroll.scrollTop = pinned ? nextScroll.scrollHeight : scrollTop;
+  restoreScroll(state.root, savedScroll, { defaultBottom: ".fw-chat-scroll" });
   if (state.route.name === "screen") applyScreenFrame();
 }
 
@@ -387,7 +387,7 @@ function viewHtml() {
         revisions: state.knowledgeRevisions,
       });
     }
-    return renderWebsite(systemProps);
+    return renderWebsite({ ...systemProps, sub: state.route.sub });
   }
   if (state.route.name === "network") return renderNetwork(systemProps);
   if (state.route.name === "daemons") return renderDaemons(systemProps);
@@ -2334,7 +2334,7 @@ function onClick(event) {
     return;
   }
   if (action === "widget-up" || action === "widget-down") {
-    const key = target.dataset.widget;
+    const key = target.dataset.widget || target.dataset.key;
     const current = state.preferences.home_widgets;
     const index = current.indexOf(key);
     if (index >= 0) {
@@ -2697,6 +2697,10 @@ function mount() {
   let lastNarrow = globalThis.innerWidth ? globalThis.innerWidth <= 940 : false;
   globalThis.addEventListener?.("resize", () => {
     if (!state.visible || !globalThis.innerWidth) return;
+    if (state.wallpaper && state.preferences?.wallpaper !== "off") {
+      state.wallpaper.resize();
+      state.wallpaper.draw(state.wallpaper.frame);
+    }
     const narrow = globalThis.innerWidth <= 940;
     if (narrow !== lastNarrow) {
       lastNarrow = narrow;

@@ -14,7 +14,8 @@ test("empty build panel offers clickable starter prompt chips", () => {
 
 test("settings usage modal and connections hub offer actions and free assistants", () => {
   const usageHtml = renderShell({
-    route: { tab: "dashboard", project: "" },
+    activeModal: "settings",
+    settingsTab: "usage",
     status: { remaining: 42 },
     quotas: { ok: true, gpu: { remaining_minutes: 42 } },
     dashboardData: {
@@ -56,8 +57,8 @@ test("dashboard settings renders dropdowns, checkboxes, and 1-click apply previe
     },
   };
   const formHtml = renderShell({
-    route: { tab: "dashboard", project: "" },
-    dashboardSection: "settings",
+    activeModal: "settings",
+    settingsTab: "safety",
     dashboardData: baseData,
   });
   assert.match(formHtml, /<select data-dash-setting="ui\.default"/);
@@ -67,8 +68,8 @@ test("dashboard settings renders dropdowns, checkboxes, and 1-click apply previe
   assert.match(formHtml, /Save changes/);
 
   const previewHtml = renderShell({
-    route: { tab: "dashboard", project: "" },
-    dashboardSection: "settings",
+    activeModal: "settings",
+    settingsTab: "safety",
     dashboardData: {
       ...baseData,
       settingsPreview: { preview_id: "prev-123", summary: "ui.default: app -> dashboard" },
@@ -98,7 +99,7 @@ test("a starter prompt goes into the project's own draft box", () => {
 
 test("the Dashboard shows each setting's real value and sends only what was changed", () => {
   const html = renderShell({
-    route: { tab: "dashboard", project: "" }, projects: [], dashboardSection: "settings",
+    activeModal: "settings", settingsTab: "safety", projects: [],
     dashboardData: {
       settings: { values: { "models.local_ollama_host": "http://127.0.0.1:11434", "offload.enabled": true } },
       settingsSchema: { sections: [{ title: "Models", fields: [
@@ -112,4 +113,22 @@ test("the Dashboard shows each setting's real value and sends only what was chan
   const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
   assert.match(main, /if \(now === String\(el\.dataset\.dashWas \?\? ""\)\) continue;/);
   assert.match(main, /Nothing was changed\./);
+});
+
+test("landing context entry preserves links/notes, shell applies wallpaper and motion attrs, and Add button uses secondary style", () => {
+  const html = renderShell({
+    route: { tab: "build", project: "/tmp/p" },
+    projects: [{ name: "P", path: "/tmp/p" }],
+    drawerOpen: true,
+    wallpaper: "nebula",
+    reducedMotion: true,
+  });
+  assert.match(html, /class="fa-app-shell has-drawer"[^>]*data-wallpaper="nebula"[^>]*data-reduced-motion="true"/);
+  assert.match(html, /id="fa-app-wallpaper"/);
+
+  const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  const entryFn = main.slice(main.indexOf("function addContextEntry()"), main.indexOf("function settleQuestion("));
+  assert.doesNotMatch(entryFn, /if\s*\(path\)\s*addContextItem/);
+  const onboarding = readFileSync(new URL("../components/onboarding.js", import.meta.url), "utf8");
+  assert.match(onboarding, /class="fa-app-secondary fa-app-found-add"/);
 });

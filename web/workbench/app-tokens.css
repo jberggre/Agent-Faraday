@@ -103,9 +103,9 @@
   --fa-text-secondary: #334155;
   --fa-muted: #64748b;
 
-  --fa-accent: #0284c7;
-  --fa-accent-hover: #0369a1;
-  --fa-accent-soft: rgba(2, 132, 199, 0.1);
+  --fa-accent: #0369a1;
+  --fa-accent-hover: #075985;
+  --fa-accent-soft: rgba(3, 105, 161, 0.12);
   --fa-accent-ink: #ffffff;
 
   --fa-ember: #d95d16;
@@ -202,9 +202,9 @@
     --fa-text: #111827;
     --fa-text-secondary: #334155;
     --fa-muted: #64748b;
-    --fa-accent: #0284c7;
-    --fa-accent-hover: #0369a1;
-    --fa-accent-soft: rgba(2, 132, 199, 0.1);
+    --fa-accent: #0369a1;
+    --fa-accent-hover: #075985;
+    --fa-accent-soft: rgba(3, 105, 161, 0.12);
     --fa-accent-ink: #ffffff;
     --fa-ember: #d95d16;
     --fa-ember-soft: rgba(217, 93, 22, 0.11);

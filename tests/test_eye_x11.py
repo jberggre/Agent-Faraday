@@ -346,3 +346,50 @@ def test_straight_alpha_unpremultiplies_and_leaves_clear_pixels_clear():
     assert tuple(out[0, 0]) == (127, 0, 0, 200)
     assert tuple(out[0, 1]) == (30, 20, 10, 255)
     assert tuple(out[0, 2]) == (0, 0, 0, 0)
+
+
+def test_underlay_rgba_window_keeps_gtk_background_clear_enabled_and_marks_dirty_on_resize():
+    if not x11.gtk_available():
+        pytest.skip("GTK 3 is not importable here")
+    from gi.repository import Gtk
+
+    # Importable is not enough: with no display (a sandbox, CI) GTK cannot open a window.
+    if not Gtk.init_check()[0]:
+        pytest.skip("GTK cannot open a display here")
+    eye = x11.X11Underlay(0x300004)
+    eye.target = (10, 20, 300, 200)
+    try:
+        eye._make_window()
+        assert eye._win.get_app_paintable() is False
+        eye._dirty_redraw = False
+        eye._on_terminal_moved(_configure(10, 20, 420, 280))
+        assert eye._dirty_redraw is True
+        assert eye.target == (10, 20, 420, 280)
+    finally:
+        eye.close()
+
+
+def test_restack_uses_above_intervening_window_when_below_terminal_fails():
+    from Xlib import X
+
+    sent: list[tuple[int, int, int]] = []
+    root = SimpleNamespace(send_event=lambda msg, event_mask=0: sent.append(tuple(msg.data[1][:3])))
+    disp = SimpleNamespace(flush=lambda: sent.append((-1, -1, -1)))
+    eye = x11.X11Underlay(0x300004)
+    eye._disp = disp
+    eye._root = root
+    eye._xid = 0x400001
+    eye._shown = True
+    eye._atoms = {"_NET_RESTACK_WINDOW": 999}
+
+    # Another window (0x500002) sits between eye and terminal after click-back.
+    eye._stacking = [0x400001, 0x500002, 0x300004]
+    eye._restack()
+    assert sent[0] == (2, 0x500002, X.Above)
+
+    # Terminal is at the very bottom of stacking: fall back to Below terminal.
+    sent.clear()
+    eye._stacking = [0x300004, 0x400001]
+    eye._restack()
+    assert sent[0] == (2, 0x300004, X.Below)
+    eye._disp = None

@@ -83,6 +83,7 @@ export class NebulaFace {
     this.time = 0;
     this.last = 0;
     this.lastDraw = 0;
+    this.dirty = false;
     this.frameMs = FRAME_MS;
     this.scale = 1;
     this.frame = 0;
@@ -120,8 +121,18 @@ export class NebulaFace {
     return applyPaletteToPhaseParams(phase, PHASE_PARAMS[phase], this.palette, this.custom);
   }
 
+  _wakeForChange() {
+    this.dirty = true;
+    this.lastDraw = 0;
+    if (!this.frame && this.context && this.state) {
+      this.step(globalThis.performance?.now?.() || 0);
+    }
+  }
+
   setMood(mood) {
-    if (PHASE_FOR_MOOD[mood]) this.mood = mood;
+    if (!PHASE_FOR_MOOD[mood]) return;
+    this.mood = mood;
+    this._wakeForChange();
   }
 
   /** 0 to 1 from the sound being played. Zero is silence. */
@@ -134,8 +145,9 @@ export class NebulaFace {
     if (!PERSONA_ORDER.includes(persona) || persona === this.persona) return;
     this.fromPersona = this.persona;
     this.persona = persona;
-    this.morph = 0;
+    this.morph = Number.isFinite(this.frameMs) ? 0 : 1;
     attempt(() => this.storage?.setItem(STORAGE_KEY, persona));
+    this._wakeForChange();
   }
 
   /** One of the art's palettes, or "custom" with three hex colours. Anything else is ignored. */
@@ -147,17 +159,24 @@ export class NebulaFace {
       }
     }
     this.palette = id;
+    if (!Number.isFinite(this.frameMs)) {
+      this.theme = resolveAvatarTheme(this.palette, this.custom);
+    }
     attempt(() => this.storage?.setItem(PALETTE_KEY, JSON.stringify({ id, custom: this.custom })));
+    this._wakeForChange();
   }
 
   /** Show a feeling for a few seconds, then go back to what Faraday is doing. */
   express(phase) {
-    if (Object.hasOwn(PHASE_PARAMS, String(phase))) this.expression = { phase, until: this.time + EXPRESSION_MS / 1000 };
+    if (!Object.hasOwn(PHASE_PARAMS, String(phase))) return;
+    this.expression = { phase, until: this.time + EXPRESSION_MS / 1000 };
+    this._wakeForChange();
   }
 
   /** Faraday is working with another tool. */
   setCommuning(on) {
     this.communing = Boolean(on);
+    this._wakeForChange();
   }
 
   toEye(event) {
@@ -195,7 +214,12 @@ export class NebulaFace {
     this.ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
     this.canvas.width = Math.floor(this.width * this.ratio);
     this.canvas.height = Math.floor(this.height * this.ratio);
+    this.dirty = true;
     this.lastDraw = 0; // resizing clears the picture, so draw once even when standing still
+    if (this.context) {
+      if (this.state) this.paint();
+      else if (!this.frame) this.step(globalThis.performance?.now?.() || 0);
+    }
   }
 
   resume() {
@@ -227,7 +251,8 @@ export class NebulaFace {
 
   tick(now) {
     this.frame = globalThis.requestAnimationFrame?.(this.tick) || 0;
-    if (this.lastDraw && now - this.lastDraw < this.frameMs - 2) return;
+    if (!this.dirty && this.lastDraw && now - this.lastDraw < this.frameMs - 2) return;
+    this.dirty = false;
     this.lastDraw = now;
     const started = performance.now();
     this.step(now);

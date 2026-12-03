@@ -157,7 +157,7 @@ export class NodeView {
     if (this.root) this.root.hidden = true;
     attempt(() => this.storage?.removeItem?.(STORAGE_KEY));
     this.presence.stop();
-    this.applyFaceRate(NORMAL_FPS);
+    this.applyFaceRate(this.reducedMotion ? 0 : NORMAL_FPS);
   }
 
   destroy() {

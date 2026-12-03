@@ -108,14 +108,7 @@ def _load_node_tokens() -> dict[str, str]:
     return {str(k): str(v) for k, v in tokens.items() if isinstance(v, str)}
 
 
-def issue_node_token(node_id: str) -> str:
-    """A fresh token that may act only as `node_id`. Replaces (revokes) any older one."""
-    wanted = clean_name(node_id)
-    if not wanted:
-        raise ValueError("a node name is required")
-    token = secrets.token_urlsafe(32)
-    tokens = _load_node_tokens()
-    tokens[wanted] = _digest(token)
+def _save_node_tokens(tokens: dict[str, str]) -> None:
     target = node_tokens_path()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(prefix=".node-tokens-", dir=str(target.parent))
@@ -127,7 +120,29 @@ def issue_node_token(node_id: str) -> str:
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def issue_node_token(node_id: str) -> str:
+    """A fresh token that may act only as `node_id`. Replaces (revokes) any older one."""
+    wanted = clean_name(node_id)
+    if not wanted:
+        raise ValueError("a node name is required")
+    token = secrets.token_urlsafe(32)
+    tokens = _load_node_tokens()
+    tokens[wanted] = _digest(token)
+    _save_node_tokens(tokens)
     return token
+
+
+def revoke_node_token(node_id: str) -> bool:
+    """Forget a node's token. A device that still has it can no longer act."""
+    wanted = clean_name(node_id)
+    tokens = _load_node_tokens()
+    if wanted not in tokens:
+        return False
+    del tokens[wanted]
+    _save_node_tokens(tokens)
+    return True
 
 
 def node_for_token(token: str) -> str | None:
@@ -246,6 +261,7 @@ __all__ = [
     "read_token",
     "read_token_or_create",
     "registry_path",
+    "revoke_node_token",
     "save_node_config",
     "save_registry",
     "token_path",

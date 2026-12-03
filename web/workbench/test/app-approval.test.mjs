@@ -30,6 +30,19 @@ test("a card for a run that waits for the owner says so, for a question too", ()
   assert.doesNotMatch(card({ kind: "write", tool: "fs_write" }), /paused here/);
 });
 
+test("an approval card never offers to allow the rest of the run", () => {
+  for (const kind of ["write", "shell", "network", "delegate"]) {
+    const html = card({ kind, tool: "x" });
+    assert.doesNotMatch(html, /data-for-run|this run/);
+  }
+  assert.match(card({ kind: "write", tool: "fs_write", status: "approved", auto: true }), /in the plan you approved/);
+});
+
+test("a change the owner approved with the plan says so", () => {
+  assert.match(card({ kind: "write", status: "approved", auto: true }), /in the plan you approved/);
+  assert.doesNotMatch(card({ kind: "write", status: "approved" }), /in the plan you approved/);
+});
+
 test("an approval that ran out still shows what was proposed", () => {
   const html = card({ kind: "write", tool: "fs_write", status: "expired", proposed: { diff: "+ <h1>my page</h1>" } });
   assert.match(html, /What Faraday was about to do/);

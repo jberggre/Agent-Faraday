@@ -51,7 +51,7 @@ class EditorView(ModalScreen[None]):
         with Vertical(id="editor-panel"):
             yield Static(f"EDITOR  //  {self.workspace.name}", id="editor-head")
             with Horizontal(id="editor-body"):
-                with Vertical():
+                with Vertical(id="editor-sidebar"):
                     yield Input(placeholder="file path (relative)", id="editor-path")
                     yield OptionList(id="editor-tree")
                 yield TextArea("", language=None, show_line_numbers=True, id="editor-text")

@@ -201,7 +201,8 @@ class NexusDashboard(App):
     }
     #workspace { width: 1fr; height: 1fr; }
     #status {
-        height: 4;
+        height: auto;
+        min-height: 4;
         padding: 0 1;
         background: #0B132B;
         border: round #14213D;
@@ -561,11 +562,7 @@ class NexusDashboard(App):
 
     def _set_nebula(self, visible: bool, *, announce: bool = True) -> None:
         self._nebula_wanted = visible
-        self.query_one("#rail").display = visible
-        panel = self.query_one("#nebula", NebulaPanel)
-        panel.set_paused(not visible)
-        if visible:
-            panel.set_mood("listening")
+        self._fit_rail()
         if announce:
             self._chat_write(
                 Text(
@@ -573,6 +570,18 @@ class NexusDashboard(App):
                     style="#6E86A8",
                 )
             )
+
+    def _fit_rail(self, width: int | None = None) -> None:
+        w = self.size.width if width is None else width
+        show = self._nebula_wanted and w >= 100
+        self.query_one("#rail").display = show
+        panel = self.query_one("#nebula", NebulaPanel)
+        panel.set_paused(not show)
+        if show:
+            panel.set_mood("listening")
+
+    def on_resize(self, event: Any) -> None:
+        self._fit_rail(event.size.width)
 
     def action_toggle_nebula(self) -> None:
         self._set_nebula(not self._nebula_wanted)

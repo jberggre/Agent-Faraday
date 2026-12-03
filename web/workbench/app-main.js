@@ -1,4 +1,5 @@
 import { WorkbenchApi } from "./api.js";
+import { draftWithAgentModels } from "./roster-draft.js";
 import { revertTurnFlow } from "./components/revert.js";
 import { openReview } from "./components/review.js";
 import { bringCopy, dropCopy, openCopy } from "./components/copy.js";
@@ -9,6 +10,7 @@ import { ServicesView } from "./views/services.js";
 import { TrustCard } from "./views/trust.js";
 import { GUIDED_GOALS } from "./components/onboarding.js";
 import { MascotTutor } from "./components/mascot-tutor.js";
+import { Wallpaper } from "./components/wallpaper.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
 import {
   applyRunEvent,
@@ -25,6 +27,7 @@ import {
   turnFromRun,
 } from "./app-chat.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
+import { captureScroll, restoreScroll } from "./scroll-preserve.js";
 import { findMark, focusMark, latest, once } from "./latest.js";
 
 const diffTurn = latest();
@@ -34,6 +37,7 @@ const pressOnce = once();
 
 const UI_PREFS_KEY = "faraday.app.ui.v1";
 const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "system"]);
+const VALID_WALLPAPERS = new Set(["off", "nebula", "buddy", "vesper"]);
 const VALID_MASCOTS = new Set(["nebula", "buddy", "vesper"]);
 
 const BUILD_EVENT_KINDS = [
@@ -58,6 +62,8 @@ function loadUiPrefs() {
     const obj = raw && typeof raw === "object" ? raw : {};
     return {
       theme: VALID_THEMES.has(obj.theme) ? obj.theme : "nebula-dark",
+      wallpaper: VALID_WALLPAPERS.has(obj.wallpaper) ? obj.wallpaper : "off",
+      reducedMotion: Boolean(obj.reducedMotion),
       tutorEnabled: typeof obj.tutorEnabled === "boolean" ? obj.tutorEnabled : true,
       tutorMascot: VALID_MASCOTS.has(obj.tutorMascot) ? obj.tutorMascot : "nebula",
       dismissedTips: Array.isArray(obj.dismissedTips) ? obj.dismissedTips.map(String) : [],
@@ -69,6 +75,8 @@ function loadUiPrefs() {
   } catch {
     return {
       theme: "nebula-dark",
+      wallpaper: "off",
+      reducedMotion: false,
       tutorEnabled: true,
       tutorMascot: "nebula",
       dismissedTips: [],
@@ -86,6 +94,8 @@ function saveUiPrefs(state) {
       UI_PREFS_KEY,
       JSON.stringify({
         theme: state.theme,
+        wallpaper: state.wallpaper,
+        reducedMotion: state.reducedMotion,
         tutorEnabled: state.tutorEnabled,
         tutorMascot: state.tutorMascot,
         dismissedTips: state.dismissedTips,
@@ -100,15 +110,26 @@ function saveUiPrefs(state) {
   }
 }
 
-function applyThemeToDocument(theme) {
+function applyThemeToDocument(theme, wallpaper = "off", reducedMotion = false) {
   const chosen = VALID_THEMES.has(theme) ? theme : "nebula-dark";
+  const chosenWallpaper = VALID_WALLPAPERS.has(wallpaper) ? wallpaper : "off";
   if (globalThis.document?.documentElement) {
-    globalThis.document.documentElement.dataset.theme = chosen;
+    const el = globalThis.document.documentElement;
+    el.dataset.theme = chosen;
+    el.dataset.wallpaper = chosenWallpaper;
+    el.dataset.reducedMotion = reducedMotion ? "true" : "false";
   }
 }
 
 const savedUi = loadUiPrefs();
-applyThemeToDocument(savedUi.theme);
+applyThemeToDocument(savedUi.theme, savedUi.wallpaper, savedUi.reducedMotion);
+const appWallpaper = new Wallpaper(null);
+globalThis.addEventListener?.("resize", () => {
+  if (appWallpaper.canvas && appWallpaper.mode !== "off") {
+    appWallpaper.resize();
+    appWallpaper.draw(appWallpaper.frame);
+  }
+});
 
 const root = document.querySelector("#faraday-app");
 const api = new WorkbenchApi();
@@ -140,14 +161,23 @@ const state = {
   addonsItems: [],
   newTemplate: "",
   sideTab: "preview",
+  previewViewport: "desktop",
+  automationsData: null,
+  automationsLoading: false,
+  automationsBusyName: "",
+  automationsError: "",
+  automationsNotice: "",
+  automationsHistory: null,
+  dashboardFilter: "all",
+  dashboardQuery: "",
   drawerOpen: false,
   sidebarOpen: savedUi.sidebarOpen,
   activeModal: "",
   settingsTab: "general",
   wizardStep: 1,
   theme: savedUi.theme,
-  wallpaper: "off",
-  reducedMotion: false,
+  wallpaper: savedUi.wallpaper,
+  reducedMotion: savedUi.reducedMotion,
   tutorEnabled: savedUi.tutorEnabled,
   tutorMascot: savedUi.tutorMascot,
   dismissedTips: savedUi.dismissedTips,
@@ -156,6 +186,12 @@ const state = {
   showTechnical: savedUi.showTechnical,
   showDevTools: false,
   connectionsTab: "assistants",
+  devices: null,
+  devicesBusy: false,
+  devicesError: "",
+  devicesNotice: "",
+  deviceJoin: null,
+  deviceSites: {},
   memorySync: savedUi.memorySync,
   memorySyncNotice: "",
   preview: null,
@@ -182,6 +218,19 @@ const state = {
   activeCopy: null,
   activeReview: null,
   untilByProject: {},
+  planFirstByProject: {},
+  // The plan approvals the next build carries: { [project]: { run_id, items } }.
+  planBuildByProject: {},
+  modelCatalogue: [],
+  modelsLoading: false,
+  modelBoxOpen: false,
+  roster: null,
+  rosterPreview: null,
+  rosterBusy: false,
+  rosterError: "",
+  rosterNotice: "",
+  modelByProject: {},
+  providersByProject: {},
   untilOpen: false,
   treeChoice: null,
   attachedImagesByProject: {},
@@ -277,7 +326,7 @@ function setDraft(value, path = String(state.route.project || "")) {
 
 function render() {
   if (!root) return;
-  applyThemeToDocument(state.theme);
+  applyThemeToDocument(state.theme, state.wallpaper, state.reducedMotion);
   const projectPath = String(state.route.project || "");
   if (state.contextUiProject !== projectPath) {
     state.contextUiProject = projectPath;
@@ -299,6 +348,9 @@ function render() {
   if (previousUntil) state.untilOpen = Boolean(previousUntil.open);
 
   const savedFocus = captureFocus();
+  const scrollRoute = `${state.route.tab}:${state.route.project || ""}`;
+  const savedScroll = state.scrollRoute === scrollRoute ? captureScroll(root) : [];
+  state.scrollRoute = scrollRoute;
   root.innerHTML = renderShell(shellProps({
     ...state,
     draft: currentDraft(projectPath),
@@ -316,6 +368,7 @@ function render() {
       sendAlong: state.marketSendAlong,
       limit: state.marketLimit,
     },
+    models: state.modelCatalogue || [],
   }));
 
   services.attach(root.querySelector("#fa-app-services-mount"));
@@ -323,6 +376,23 @@ function render() {
   addons.attach(root.querySelector("#fa-app-addons"));
   directories.attach(root.querySelector("#fa-app-directories"));
   trust.attach(root.querySelector("#fa-app-trust"), projectPath);
+
+  const wallpaperCanvas = root.querySelector("#fa-app-wallpaper");
+  if (wallpaperCanvas) {
+    const modeChanged = appWallpaper.canvas !== wallpaperCanvas
+      || appWallpaper.mode !== state.wallpaper
+      || Boolean(appWallpaper.reducedMotion) !== Boolean(state.reducedMotion);
+    appWallpaper.canvas = wallpaperCanvas;
+    if (modeChanged) {
+      appWallpaper.setMode(state.wallpaper, { reducedMotion: state.reducedMotion });
+    } else if (state.wallpaper !== "off") {
+      appWallpaper.resize();
+      appWallpaper.draw(appWallpaper.frame);
+    }
+  } else {
+    appWallpaper.stop();
+    appWallpaper.canvas = null;
+  }
 
   const tutorMount = root.querySelector("#fa-app-tutor");
   if (tutorMount) {
@@ -350,6 +420,7 @@ function render() {
     errorLine.textContent = errors.join(" ");
     errorLine.hidden = errors.length === 0;
   }
+  restoreScroll(root, savedScroll, { defaultBottom: ".fa-app-conversation" });
   if (state.pendingFocusNewProject) {
     state.pendingFocusNewProject = false;
     root.querySelector("#new-project-name")?.focus();
@@ -680,6 +751,53 @@ async function changeMarketSendAlong(input) {
       render();
     }
     return;
+  }
+  render();
+}
+
+async function loadAutomations() {
+  if (state.automationsLoading) return;
+  state.automationsLoading = true;
+  state.automationsError = "";
+  render();
+  try {
+    state.automationsData = await api.get("/workbench/automations");
+  } catch (error) {
+    state.automationsError = `Could not read the automations: ${requestError(error)}`;
+  } finally {
+    state.automationsLoading = false;
+    render();
+  }
+}
+
+async function runAppAutomation(name) {
+  if (!name || state.automationsBusyName) return;
+  state.automationsBusyName = name;
+  state.automationsError = "";
+  state.automationsNotice = "";
+  render();
+  try {
+    await api.post(`/workbench/automations/${encodeURIComponent(name)}/run`, {});
+    state.automationsNotice = `Started ${name}.`;
+  } catch (error) {
+    state.automationsError = `Could not run ${name}: ${requestError(error)}`;
+  } finally {
+    state.automationsBusyName = "";
+    render();
+  }
+  await loadAutomations();
+  if (state.automationsHistory?.name === name) await openAppAutomationHistory(name);
+}
+
+async function openAppAutomationHistory(name) {
+  if (!name) return;
+  state.automationsHistory = { name, loading: true, error: "", data: null };
+  render();
+  try {
+    const data = await api.get(`/workbench/automations/${encodeURIComponent(name)}/history`);
+    state.automationsHistory = { name, loading: false, error: "", data };
+  } catch (error) {
+    state.automationsHistory = { name, loading: false, error: `Could not read the history: ${requestError(error)}`, data: null };
   }
   render();
 }
@@ -1106,8 +1224,8 @@ function selectProjectFile(file) {
 async function sendBuildMessage(worktree = "") {
   let path = String(state.route.project || "");
   const rawDraft = currentDraft(path).trim();
-  const attachments = path ? (state.attachedImagesByProject[path] || []) : [];
-  const contextItems = path ? (state.contextItemsByProject[path] || []) : [];
+  const attachments = state.attachedImagesByProject[path] || [];
+  const contextItems = state.contextItemsByProject[path] || [];
   const attachmentLines = attachments.map((item) => `[Attached image: ${item.path} — inspect with fs_view_image]`);
   const prompt = [rawDraft, ...attachmentLines, ...contextPromptLines(contextItems)].filter(Boolean).join("\n");
   if (!prompt) {
@@ -1119,9 +1237,18 @@ async function sendBuildMessage(worktree = "") {
     try {
       state.creating = true;
       render();
-      path = await createAndOpenProject(suggestProjectName(rawDraft));
+      const nameSeed = rawDraft || contextPromptLines(contextItems)[0] || "";
+      path = await createAndOpenProject(suggestProjectName(nameSeed));
       setDraft(rawDraft, path);
       state.landingDraft = "";
+      if (attachments.length) {
+        state.attachedImagesByProject[path] = [...attachments];
+        delete state.attachedImagesByProject[""];
+      }
+      if (contextItems.length) {
+        state.contextItemsByProject[path] = [...contextItems];
+        delete state.contextItemsByProject[""];
+      }
     } catch (error) {
       state.errors.chat = friendlyCreateError(error);
       render();
@@ -1152,6 +1279,10 @@ async function sendBuildMessage(worktree = "") {
         route: selectedRoute(path),
         worktree,
         until: state.untilByProject[path] || "",
+        planFirst: state.planFirstByProject[path] === true,
+        approvedPlan: state.planBuildByProject[path] || null,
+        model: state.modelByProject[path] || "",
+        providers: state.providersByProject[path] || [],
       }),
       { timeoutMs: 150000 },
     );
@@ -1161,6 +1292,7 @@ async function sendBuildMessage(worktree = "") {
     state.contextItemsByProject[path] = [];
     state.untilByProject[path] = "";
     state.untilOpen = false;
+    delete state.planBuildByProject[path];
     state.turnsByProject[path] = [
       ...turns,
       {
@@ -1258,8 +1390,8 @@ function addContextEntry() {
       render();
       return;
     }
-    if (path) addContextItem(path, { type: "link", url: value });
-  } else if (state.contextEntryMode === "note" && value && path) {
+    addContextItem(path, { type: "link", url: value });
+  } else if (state.contextEntryMode === "note" && value) {
     addContextItem(path, { type: "note", text: value });
   }
   state.contextEntryMode = "";
@@ -1281,6 +1413,330 @@ async function settleQuestionNow(runId, approvalId, body) {
     state.errors.chat = `Could not answer: ${requestError(error)}`;
   }
   render();
+}
+
+const MODEL_PREFS_KEY = "faraday.workbench.models.v1";
+
+function loadModelPrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MODEL_PREFS_KEY) || "{}");
+    if (saved && typeof saved === "object") {
+      if (saved.models && typeof saved.models === "object") state.modelByProject = saved.models;
+      if (saved.providers && typeof saved.providers === "object") state.providersByProject = saved.providers;
+    }
+  } catch {
+    // A broken preference is no reason not to start; Auto still works.
+  }
+}
+
+function saveModelPrefs() {
+  try {
+    localStorage.setItem(
+      MODEL_PREFS_KEY,
+      JSON.stringify({ models: state.modelByProject, providers: state.providersByProject })
+    );
+  } catch {
+    // Storage may be full or refused; the choice still applies to this page.
+  }
+}
+
+async function loadModels() {
+  if (state.modelsLoading) return;
+  state.modelsLoading = true;
+  try {
+    const payload = await api.get("/workbench/models");
+    state.modelCatalogue = Array.isArray(payload?.providers) ? payload.providers : [];
+  } catch (error) {
+    state.errors.chat = `Could not read the models: ${requestError(error)}`;
+  } finally {
+    state.modelsLoading = false;
+    render();
+  }
+}
+
+async function loadDevices() {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  render();
+  try {
+    state.devices = await api.get("/workbench/devices");
+  } catch (error) {
+    state.devicesError = `Could not read devices: ${requestError(error)}`;
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function startDevices(scope) {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  render();
+  try {
+    state.devices = await api.post("/workbench/devices/start", { scope }, { timeoutMs: 20000 });
+    state.deviceJoin = null;
+    state.devicesNotice =
+      scope === "local"
+        ? "Open for this computer only."
+        : "Faraday is open for devices on your network.";
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function stopDevices() {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  render();
+  try {
+    state.devices = await api.post("/workbench/devices/stop", {}, { timeoutMs: 20000 });
+    state.devicesNotice = "Closed to devices.";
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function pairDevice(name) {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  render();
+  try {
+    const payload = await api.post("/workbench/devices/pair", { name }, { timeoutMs: 30000 });
+    state.deviceJoin = payload;
+    state.devicesNotice = `Join code ready for ${payload.name}.`;
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function forgetDevice(name) {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  render();
+  try {
+    state.devices = await api.post("/workbench/devices/forget", { name }, { timeoutMs: 20000 });
+    if (state.deviceJoin?.name === name) state.deviceJoin = null;
+    state.devicesNotice = `Removed ${name}. It needs a new join code to come back.`;
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function pingDevice(name) {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  state.devicesNotice = "Checking the connection…";
+  render();
+  try {
+    const payload = await api.post("/workbench/devices/ping", { name }, { timeoutMs: 20000 });
+    const answer = payload?.answer || {};
+    state.devicesNotice = `${answer.hostname || answer.name || name} answered${answer.platform ? ` (running ${answer.platform})` : ""}.`;
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function loadDeviceSites(name) {
+  state.deviceSites = { ...state.deviceSites, [name]: { loading: true, device: name } };
+  render();
+  try {
+    const payload = await api.post("/workbench/devices/sites", { name }, { timeoutMs: 20000 });
+    state.deviceSites = {
+      ...state.deviceSites,
+      [name]: { sites: Array.isArray(payload.sites) ? payload.sites : [], device: name },
+    };
+  } catch (error) {
+    state.deviceSites = { ...state.deviceSites, [name]: { error: requestError(error), device: name } };
+  } finally {
+    render();
+  }
+}
+
+async function stopDeviceSite(name, site) {
+  state.deviceSites = { ...state.deviceSites, [name]: { loading: true, device: name } };
+  render();
+  try {
+    await api.post("/workbench/devices/stop-site", { name, site }, { timeoutMs: 20000 });
+    state.devicesNotice = `Stopped ${site} on ${name}.`;
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    void loadDeviceSites(name);
+  }
+}
+
+async function publishDevice(form) {
+  if (state.devicesBusy) return;
+  state.devicesBusy = true;
+  state.devicesError = "";
+  state.devicesNotice = "Publishing the website…";
+  render();
+  try {
+    const payload = await api.post("/workbench/devices/publish", form, { timeoutMs: 200000 });
+    state.devicesNotice = `Published ${payload.site} at ${payload.url}`;
+    const view = { ...state.deviceSites };
+    delete view[payload.device];
+    state.deviceSites = view;
+    void loadDeviceSites(payload.device);
+  } catch (error) {
+    state.devicesError = requestError(error);
+  } finally {
+    state.devicesBusy = false;
+    render();
+  }
+}
+
+async function fetchRoster() {
+  const payload = await api.get("/workbench/customization/roster");
+  if (!Array.isArray(payload?.agents)) {
+    throw new Error("the team list could not be read");
+  }
+  state.roster = { ...payload, raw: String(payload.raw || "") };
+}
+
+async function loadRoster() {
+  if (state.rosterBusy) return;
+  state.rosterBusy = true;
+  state.rosterError = "";
+  render();
+  try {
+    await fetchRoster();
+  } catch (error) {
+    state.rosterError = `The team list could not be read: ${requestError(error)}`;
+  } finally {
+    state.rosterBusy = false;
+    render();
+  }
+}
+
+function teamDraft() {
+  const roster = state.roster && typeof state.roster === "object" ? state.roster : null;
+  if (!roster) return null;
+  const choices = [...root.querySelectorAll("[data-roster-model]")].map((select) => ({
+    agent: String(select.dataset.agent || ""),
+    model: String(select.value || ""),
+  }));
+  return draftWithAgentModels(roster.raw, roster.agents, choices);
+}
+
+async function previewTeam() {
+  if (state.rosterBusy) return;
+  const draft = teamDraft();
+  state.rosterNotice = "";
+  state.rosterPreview = null;
+  if (!draft) {
+    state.rosterNotice = "Pick a different model for at least one position first.";
+    render();
+    return;
+  }
+  state.rosterBusy = true;
+  state.rosterError = "";
+  render();
+  try {
+    const payload = await api.post("/workbench/customization/roster/preview", { draft });
+    state.rosterPreview = payload && typeof payload === "object" ? payload : null;
+  } catch (error) {
+    state.rosterError = `That change could not be checked: ${requestError(error)}`;
+  } finally {
+    state.rosterBusy = false;
+    render();
+  }
+}
+
+async function applyTeam() {
+  const preview = state.rosterPreview;
+  if (!preview || !preview.preview_id) return;
+  if (state.rosterBusy) return;
+  if (typeof globalThis.confirm === "function") {
+    const answer = globalThis.confirm(
+      "Apply these team changes? Every project without a pinned model will use the new defaults.",
+    );
+    if (!answer) return;
+  }
+  state.rosterBusy = true;
+  state.rosterError = "";
+  state.rosterNotice = "";
+  render();
+  try {
+    await api.post("/workbench/customization/roster/apply", {
+      preview_id: preview.preview_id,
+      confirm: preview.confirm || "APPLY ROSTER",
+    });
+    state.rosterPreview = null;
+    state.rosterNotice = "Team updated. New turns use the new models.";
+    await fetchRoster();
+  } catch (error) {
+    state.rosterError = `That change was not applied: ${requestError(error)}`;
+  } finally {
+    state.rosterBusy = false;
+    render();
+  }
+}
+
+function discardTeamPreview() {
+  state.rosterPreview = null;
+  state.rosterError = "";
+  render();
+}
+
+function chosenProviderOf(path) {
+  const chosen = String(state.modelByProject[path] || "");
+  if (!chosen) return "";
+  const entry = state.modelCatalogue
+    .flatMap((provider) => (Array.isArray(provider.models) ? provider.models : []))
+    .find((model) => String(model.id) === chosen);
+  return entry ? String(entry.provider) : chosen.split(":")[0];
+}
+
+// The owner approved a plan's list: build it, carrying only the ticked items.
+async function buildFromPlan(runId) {
+  const path = String(state.route.project || "");
+  if (!path || !runId || state.chatBusy) return;
+  const turns = state.turnsByProject[path] || [];
+  const turn = turns.find((item) => String(item.runId || item.id || "") === runId);
+  const planned = Array.isArray(turn?.planned) ? turn.planned : [];
+  const card = root.querySelector(`[data-plan-run="${globalThis.CSS?.escape ? globalThis.CSS.escape(runId) : runId}"]`);
+  const ticked = new Set(
+    [...(card?.querySelectorAll("input[data-plan-item]") || [])]
+      .filter((input) => input.checked)
+      .map((input) => Number(input.dataset.planItem)),
+  );
+  const items = planned.filter((_item, index) => ticked.has(index));
+  state.planBuildByProject[path] = { run_id: runId, items };
+  state.turnsByProject[path] = turns.map((item) =>
+    String(item.runId || item.id || "") === runId ? { ...item, planBuilt: true } : item,
+  );
+  setDraft("Carry out the plan you just made.", path);
+  await sendBuildMessage();
+  if (state.planBuildByProject[path]) {
+    // The build did not start: put the list back so the owner can try again.
+    delete state.planBuildByProject[path];
+    state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) =>
+      String(item.runId || item.id || "") === runId ? { ...item, planBuilt: false } : item,
+    );
+    render();
+  }
 }
 
 function decideBuildApproval(runId, approvalId, approved) {
@@ -1468,6 +1924,11 @@ root?.addEventListener("input", (event) => {
     state.dashboardData.settingsConfirm = String(input.value || "");
     return;
   }
+  if (input?.id === "fa-dash-search") {
+    state.dashboardQuery = input.value;
+    render();
+    return;
+  }
   if (input?.id === "fa-market-search") {
     state.marketQuery = input.value;
     state.marketLimit = 50;
@@ -1521,6 +1982,15 @@ root?.addEventListener("input", (event) => {
 
 root?.addEventListener("change", (event) => {
   const target = event.target;
+  if (target?.dataset?.action === "pick-model") {
+    const path = String(state.route.project || "");
+    if (path) {
+      state.modelByProject[path] = String(target.value || "");
+      saveModelPrefs();
+    }
+    render();
+    return;
+  }
   if (target?.id === "fa-market-source") {
     state.marketSource = target.value || "all";
     state.marketLimit = 50;
@@ -1566,10 +2036,14 @@ root?.addEventListener("change", (event) => {
 
 root?.addEventListener("keydown", (event) => {
   const input = event.target;
+  if (event.key === "Escape" && state.modelBoxOpen && !state.activeModal) {
+    state.modelBoxOpen = false;
+    render();
+    return;
+  }
   if (event.key === "Escape" && state.activeModal) {
     state.activeModal = "";
-    if (state.route.tab === "dashboard") navigate({ tab: "build", project: state.lastProject });
-    else render();
+    render();
     return;
   }
   if (input?.id === "context-entry-value" && event.key === "Enter" && !event.shiftKey) {
@@ -1726,7 +2200,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-filter"], [data-action="dashboard-open-builder"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -1761,6 +2235,63 @@ root?.addEventListener("click", (event) => {
     render();
     return;
   }
+  if (target.dataset.action === "open-automations") {
+    state.activeModal = "";
+    state.automationsNotice = "";
+    void loadAutomations();
+    navigate({ tab: "automations", project: "" });
+    return;
+  }
+  if (target.dataset.action === "app-automation-run") {
+    void runAppAutomation(target.dataset.name || "");
+    return;
+  }
+  if (target.dataset.action === "app-automation-history") {
+    const name = target.dataset.name || "";
+    if (state.automationsHistory?.name === name) {
+      state.automationsHistory = null;
+      render();
+    } else {
+      void openAppAutomationHistory(name);
+    }
+    return;
+  }
+  if (target.dataset.action === "app-automation-close-history") {
+    state.automationsHistory = null;
+    render();
+    return;
+  }
+  if (target.dataset.action === "app-automation-refresh") {
+    void loadAutomations();
+    return;
+  }
+  if (target.dataset.action === "open-dashboard") {
+    state.activeModal = "";
+    void loadProjects();
+    void loadAutomations();
+    navigate({ tab: "dashboard", project: "" });
+    return;
+  }
+  if (target.dataset.action === "dashboard-filter") {
+    const filter = target.dataset.filter || "all";
+    state.dashboardFilter = ["all", "website", "webapp"].includes(filter) ? filter : "all";
+    render();
+    return;
+  }
+  if (target.dataset.action === "dashboard-open-builder") {
+    const path = target.dataset.path || "";
+    if (!path) return;
+    state.errors.chat = "";
+    state.activeModal = "";
+    closeBuildRunForProject(path);
+    state.route = { tab: "build", project: path };
+    state.lastProject = path;
+    const changed = navigate(state.route);
+    void touchProject(path);
+    void loadPreview(false);
+    if (!changed) void reattachProjectRun(path);
+    return;
+  }
   if (target.dataset.action === "open-connections") {
     state.activeModal = "";
     showTutorTip("first_connection");
@@ -1775,7 +2306,65 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "connections-tab") {
     state.connectionsTab = target.dataset.connectionsTab || "assistants";
     if (state.connectionsTab === "developer") void loadMarket();
+    if (state.connectionsTab === "devices") void loadDevices();
     render();
+    return;
+  }
+  if (target.dataset.action === "devices-start") {
+    void startDevices(target.dataset.scope === "local" ? "local" : "network");
+    return;
+  }
+  if (target.dataset.action === "devices-stop") {
+    void stopDevices();
+    return;
+  }
+  if (target.dataset.action === "devices-pair") {
+    const field = root.querySelector("[data-device-name]");
+    const name = String(field?.value || "").trim();
+    if (!name) {
+      state.devicesError = "Give the other computer a name first, such as “mac”.";
+      render();
+      root.querySelector("[data-device-name]")?.focus?.();
+      return;
+    }
+    void pairDevice(name);
+    return;
+  }
+  if (target.dataset.action === "devices-forget") {
+    const name = String(target.dataset.device || "");
+    if (!name) return;
+    const label = state.devices?.devices?.find?.((item) => item.id === name)?.label || name;
+    if (!globalThis.confirm?.(`Forget “${label}”? It will need a new join code to come back.`)) return;
+    void forgetDevice(name);
+    return;
+  }
+  if (target.dataset.action === "devices-ping") {
+    const name = String(target.dataset.device || "");
+    if (name) void pingDevice(name);
+    return;
+  }
+  if (target.dataset.action === "devices-sites") {
+    const name = String(target.dataset.device || "");
+    if (name) void loadDeviceSites(name);
+    return;
+  }
+  if (target.dataset.action === "devices-stop-site") {
+    const name = String(target.dataset.device || "");
+    const site = String(target.dataset.site || "");
+    if (name && site) void stopDeviceSite(name, site);
+    return;
+  }
+  if (target.dataset.action === "devices-publish") {
+    const project = String(root.querySelector("[data-device-project]")?.value || "");
+    const device = String(root.querySelector("[data-device-target]")?.value || "");
+    const site = String(root.querySelector("[data-device-site]")?.value || "").trim();
+    const isPublic = Boolean(root.querySelector("[data-device-public]")?.checked);
+    if (!project || !device) {
+      state.devicesError = "Choose a project and a device first.";
+      render();
+      return;
+    }
+    void publishDevice({ project, device, site, public: isPublic });
     return;
   }
   if (target.dataset.action === "toggle-dev-tools") {
@@ -1815,13 +2404,29 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "settings-tab") {
     state.settingsTab = target.dataset.settingsTab || "general";
     if (["usage", "safety"].includes(state.settingsTab)) void loadDashboard();
+    if (state.settingsTab === "team" && !state.roster) void loadRoster();
     render();
+    return;
+  }
+  if (target.dataset.action === "team-reload") {
+    void loadRoster();
+    return;
+  }
+  if (target.dataset.action === "team-preview") {
+    void previewTeam();
+    return;
+  }
+  if (target.dataset.action === "team-apply") {
+    void applyTeam();
+    return;
+  }
+  if (target.dataset.action === "team-discard") {
+    discardTeamPreview();
     return;
   }
   if (target.dataset.action === "close-modal") {
     state.activeModal = "";
-    if (state.route.tab === "dashboard") navigate({ tab: "build", project: state.lastProject });
-    else render();
+    render();
     return;
   }
   if (target.dataset.action === "toggle-drawer") {
@@ -1845,14 +2450,16 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "pick-wallpaper") {
-    const wp = target.dataset.wallpaper || "off";
+    const wp = VALID_WALLPAPERS.has(target.dataset.wallpaper) ? target.dataset.wallpaper : "off";
     state.wallpaper = wp;
+    saveUiPrefs(state);
     void saveRemotePref({ wallpaper: wp });
     render();
     return;
   }
   if (target.dataset.action === "toggle-reduced-motion") {
     state.reducedMotion = !state.reducedMotion;
+    saveUiPrefs(state);
     void saveRemotePref({ reduced_motion: state.reducedMotion });
     render();
     return;
@@ -2012,8 +2619,51 @@ root?.addEventListener("click", (event) => {
     void settleQuestion(target.dataset.runId || "", target.dataset.approvalId || "", { approved: "skip" });
     return;
   }
+  if (target.dataset.action === "model-box") {
+    state.modelBoxOpen = !state.modelBoxOpen;
+    if (state.modelBoxOpen && state.modelCatalogue.length === 0) {
+      void loadModels();
+      return;
+    }
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-provider") {
+    const path = String(state.route.project || "");
+    const id = String(target.dataset.provider || "");
+    if (!path || !id || state.modelCatalogue.length === 0) return;
+    const all = state.modelCatalogue.map((provider) => String(provider.id)).filter(Boolean);
+    const saved = state.providersByProject[path];
+    const current = Array.isArray(saved) && saved.length ? [...saved] : [...all];
+    const next = target.checked
+      ? [...new Set([...current, id])]
+      : current.filter((name) => name !== id);
+    if (next.length === 0) {
+      render();
+      return;
+    }
+    state.providersByProject[path] = next.length === all.length ? [] : next;
+    if (!target.checked && chosenProviderOf(path) === id) state.modelByProject[path] = "";
+    saveModelPrefs();
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-plan-first") {
+    const path = String(state.route.project || "");
+    if (path) state.planFirstByProject[path] = target.checked === true;
+    render();
+    return;
+  }
+  if (target.dataset.action === "plan-build") {
+    void buildFromPlan(target.dataset.runId || "");
+    return;
+  }
   if (target.dataset.action === "build-approve") {
-    void decideBuildApproval(target.dataset.runId || "", target.dataset.approvalId || "", target.dataset.approved === "true");
+    void decideBuildApproval(
+      target.dataset.runId || "",
+      target.dataset.approvalId || "",
+      target.dataset.approved === "true"
+    );
     return;
   }
   if (target.dataset.action === "pick-template") {
@@ -2028,6 +2678,14 @@ root?.addEventListener("click", (event) => {
     state.drawerOpen = true;
     if (state.sideTab === "preview") void loadPreview();
     render();
+    return;
+  }
+  if (target.dataset.action === "set-viewport") {
+    const size = target.dataset.viewport || "desktop";
+    if (["desktop", "tablet", "mobile"].includes(size)) {
+      state.previewViewport = size;
+      render();
+    }
     return;
   }
   if (target.dataset.action === "refresh-preview") {
@@ -2248,7 +2906,11 @@ globalThis.addEventListener?.("hashchange", () => {
   state.route = parseAppRoute(globalThis.location?.hash || "");
   closeBuildRunForProject(state.route.project);
   render();
-  if (state.route.tab === "dashboard") void loadDashboard();
+  if (state.route.tab === "dashboard") {
+    void loadProjects();
+    void loadAutomations();
+  }
+  if (state.route.tab === "automations") void loadAutomations();
   if (state.route.tab === "connections") {
     void loadAddonsSummary();
     if (state.connectionsTab === "developer") void loadMarket();
@@ -2257,14 +2919,26 @@ globalThis.addEventListener?.("hashchange", () => {
   void reattachProjectRun(state.route.project);
 });
 
+root?.addEventListener("click", (event) => {
+  if (!state.modelBoxOpen) return;
+  if (event.target?.closest?.(".fa-app-models")) return;
+  state.modelBoxOpen = false;
+  render();
+});
+
+loadModelPrefs();
 render();
-if (state.route.tab === "dashboard") void loadDashboard();
+if (state.route.tab === "dashboard") {
+  void loadAutomations();
+}
+if (state.route.tab === "automations") void loadAutomations();
 if (state.route.tab === "connections") void loadAddonsSummary();
 void loadProjects();
 void loadStatus();
 void loadSetup();
 void loadPreferences();
 void loadQuotas();
+void loadModels();
 if (state.route.project) void loadPreview(false);
 void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);

@@ -103,13 +103,17 @@ class NebulaHero(Widget):
             return Strip.blank(width)
         row = self._rows[y]
         pad = max(0, (width - len(row)) // 2)
+        rendered = row[: max(0, width - pad)]
+        trail = max(0, width - pad - len(rendered))
         # Every segment carries a Style, even a blank one: Textual's monochrome
         # filter (NO_COLOR) reads segment.style.color and fails on None.
         blank = Style()
         segments = [Segment(" " * pad, blank)] if pad else []
-        for glyph, colour in row[: max(0, width - pad)]:
+        for glyph, colour in rendered:
             style = _style(colour, NEBULA_SHADE) if glyph != " " else None
             segments.append(Segment(glyph if style is not None else " ", style or blank))
+        if trail:
+            segments.append(Segment(" " * trail, blank))
         return Strip(segments, width).crop(0, width)
 
 
@@ -147,7 +151,8 @@ class ChatView(Vertical):
         # The eye underlay already paints the nebula across the whole window, so a
         # second small one above the invitation would only repeat it.
         eye = getattr(self.app, "_eye", None)
-        underlay = getattr(eye, "backend", "") == "underlay"
+        live = getattr(self.app, "_underlay_live", None)
+        underlay = bool(live()) if callable(live) else getattr(eye, "backend", "") == "underlay"
         self.query_one(NebulaHero).display = self._empty and roomy and not underlay
 
     def refresh_hero(self) -> None:

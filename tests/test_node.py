@@ -515,3 +515,37 @@ def test_a_changed_bind_restarts_the_server_instead_of_reusing_the_old_one(node_
         assert status == 200 and b"two" in body
     finally:
         agent_mod.stop_site(site="demo", home=node_home)
+
+
+def test_collect_files_leaves_secrets_hidden_files_and_links_behind(tmp_path):
+    from faraday_ops.node import agent as agent_mod
+
+    site = tmp_path / "site"
+    (site / "css").mkdir(parents=True)
+    (site / "index.html").write_text("<h1>hi</h1>")
+    (site / "css" / "a.css").write_text("body{}")
+    (site / ".env").write_text("API_KEY=x")
+    (site / ".git").mkdir()
+    (site / ".git" / "config").write_text("[core]")
+    (site / "node_modules").mkdir()
+    (site / "node_modules" / "x.js").write_text("1")
+    (site / "server.key").write_text("k")
+    (site / "id_rsa").write_text("k")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private")
+    (site / "link.txt").symlink_to(outside)
+    (site / "linked").symlink_to(tmp_path)
+
+    paths = [row["path"] for row in agent_mod.collect_files(site)]
+
+    assert sorted(paths) == ["css/a.css", "index.html"]
+
+
+def test_collect_files_refuses_too_many_files(tmp_path, monkeypatch):
+    from faraday_ops.node import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "MAX_FILES", 2)
+    for index in range(3):
+        (tmp_path / f"{index}.html").write_text("x")
+    with pytest.raises(agent_mod.NodeError):
+        agent_mod.collect_files(tmp_path)

@@ -32,6 +32,8 @@ class EyeHandle:
 
     def stop(self) -> None:
         proc, self.proc = self.proc, None
+        with contextlib.suppress(Exception):
+            atexit.unregister(self.stop)
         if proc is None:
             return
         with contextlib.suppress(Exception):

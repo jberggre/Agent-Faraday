@@ -521,3 +521,39 @@ def test_a_queued_approval_from_a_finished_run_is_dropped_not_shown() -> None:
     console._show_run_approval = lambda run_id, data: shown.append(data["approval_id"])  # type: ignore[method-assign]
     console._drain_pending_run_approvals()
     assert shown == ["a2"] and console._pending_run_approvals == []
+
+
+def test_editor_restores_previous_view_and_dead_underlay_clears_see_through(monkeypatch):
+    from faraday_ops.eye import launch as eye_launch
+
+    class DeadProc:
+        def poll(self):
+            return 1
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 1
+
+    monkeypatch.setattr(eye_launch, "start", lambda cfg: eye_launch.EyeHandle("underlay", "", "", proc=DeadProc()))
+    app = _app()
+
+    async def exercise():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            app._set_view("runs", refresh=False)
+            app.action_toggle_editor()
+            await pilot.pause()
+            assert app.screen.__class__.__name__ == "EditorView"
+            sidebar = app.screen.query_one("#editor-sidebar")
+            assert sidebar.size.width <= 32
+            app.action_toggle_editor()
+            await pilot.pause()
+            assert app.active_view == "runs"
+            app._apply_status({})
+            await pilot.pause()
+            assert app._underlay_live() is False
+            assert app.screen.has_class("see-through") is False
+
+    asyncio.run(exercise())

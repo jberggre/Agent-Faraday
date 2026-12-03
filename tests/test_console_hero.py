@@ -87,3 +87,26 @@ def test_the_hero_renders_on_a_no_colour_terminal(monkeypatch):
             assert app.query_one(NebulaHero).display is True
 
     asyncio.run(scenario())
+
+
+def test_hero_strip_fills_full_width_and_long_approval_diff_keeps_buttons_visible():
+    from faraday_ops.tui.widgets.approval import ApprovalScreen
+
+    async def scenario():
+        app = _app()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            hero = app.query_one(NebulaHero)
+            strip = hero.render_line(hero.size.height // 2)
+            if hero.size.width > 0:
+                assert strip.cell_length == hero.size.width
+            long_diff = "\n".join(f"+ line {i}" for i in range(90))
+            screen = ApprovalScreen("fs_write", reason=long_diff, rule="workspace run")
+            app.push_screen(screen)
+            await pilot.pause()
+            deny = screen.query_one("#approval-deny")
+            approve = screen.query_one("#approval-approve")
+            assert approve.region.height > 0 and approve.region.bottom <= 24
+            assert deny.region.height > 0 and deny.region.bottom <= 24
+
+    asyncio.run(scenario())

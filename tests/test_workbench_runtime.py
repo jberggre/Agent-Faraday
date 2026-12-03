@@ -1362,3 +1362,76 @@ def test_a_build_run_that_asks_whether_to_go_ahead_is_told_to_write_the_files(tm
     assert done["run"]["status"] == "succeeded"
     assert (workspace / "index.html").exists()
     assert any("Do not ask me to go ahead" in str(m["content"]) for m in fake.calls[1]["messages"])
+
+def _plan_then_build(tmp_path: Path, build_replies: list[ModelReply]):
+    plan_text = (
+        "I will write made.txt and run one check.\n"
+        "```approvals\nwrite: made.txt\nshell: ls\n```"
+    )
+    runtime, _fake, workspace, _store, bus = make_runtime(
+        tmp_path, [ModelReply(text=plan_text), *build_replies]
+    )
+    (workspace / "made.txt").write_text("before\n", encoding="utf-8")
+    plan = runtime.start(RunRequest("plan a change", str(workspace), mode="plan"))
+    wait_for(runtime, plan["run_id"], {"succeeded"})
+    return runtime, workspace, bus, plan["run_id"]
+
+
+def test_a_plan_lists_its_approvals_and_the_build_skips_only_those(tmp_path: Path) -> None:
+    """Approved plan items go ahead; a file the plan never named still asks."""
+    def write(path: str, text: str) -> dict:
+        return {"name": "fs_write", "arguments": {"path": path, "content": text}}
+
+    runtime, workspace, _bus, plan_id = _plan_then_build(
+        tmp_path,
+        [
+            ModelReply(tool_calls=[{"name": "fs_read", "arguments": {"path": "made.txt"}}, write("made.txt", "after\n")]),
+            ModelReply(tool_calls=[write("other.txt", "surprise\n")]),
+            ModelReply(text="done"),
+        ],
+    )
+    events = wait_for(runtime, plan_id, {"succeeded"})["events"]
+    done = [event for event in events if event["kind"] == "run.done"][-1]
+    assert done["data"]["planned"] == [
+        {"kind": "write", "target": "made.txt"},
+        {"kind": "shell", "target": "ls"},
+    ]
+    started = runtime.start(
+        RunRequest.from_body(
+            {
+                "prompt": "carry out the plan",
+                "workspace": str(workspace),
+                "approved_plan": {"run_id": plan_id, "items": [{"kind": "write", "target": "made.txt"}]},
+            }
+        )
+    )
+    waiting = wait_for(runtime, started["run_id"], {"awaiting_approval", "succeeded", "failed"})
+    assert waiting["run"]["status"] == "awaiting_approval"
+    assert (workspace / "made.txt").read_text(encoding="utf-8") == "after\n"
+    statuses = {item["target"]: item["status"] for item in waiting["approvals"]}
+    assert statuses == {"made.txt": "approved", "other.txt": "pending"}
+
+
+def test_a_build_cannot_claim_an_approval_its_plan_never_listed(tmp_path: Path) -> None:
+    runtime, workspace, _bus, plan_id = _plan_then_build(tmp_path, [])
+    body = {
+        "prompt": "carry out the plan",
+        "workspace": str(workspace),
+        "approved_plan": {"run_id": plan_id, "items": [{"kind": "shell", "target": "rm -rf ."}]},
+    }
+    with pytest.raises(WorkbenchError) as caught:
+        runtime.start(RunRequest.from_body(body))
+    assert caught.value.code == "invalid_plan"
+    with pytest.raises(WorkbenchError):
+        runtime.start(RunRequest.from_body({**body, "approved_plan": {"run_id": "nope", "items": []}}))
+
+
+def test_plan_approvals_never_cover_the_network_or_other_kinds() -> None:
+    from faraday_ops.workbench import planned
+
+    agreed = frozenset({("shell", "npm install"), ("write", "a.txt")})
+    assert planned.covers(agreed, "shell", "npm install", network=False)
+    assert not planned.covers(agreed, "shell", "npm install", network=True)
+    assert not planned.covers(agreed, "shell", "npm install --force", network=False)
+    assert not planned.covers(frozenset({("network", "https://x")}), "network", "https://x", network=False)
+    assert not planned.covers(frozenset({("screen", "w")}), "screen", "w", network=False)

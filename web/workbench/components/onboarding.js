@@ -390,7 +390,7 @@ function renderStepThree(state) {
       <strong class="fa-app-found-name">${escapeHtml(name)}</strong>
       <span class="fa-app-found-kind">${escapeHtml(kind)}</span>
       <small class="fa-app-found-path">${escapeHtml(path)}</small>
-      <button type="button" class="fa-app-found-add" data-action="add-found" data-path="${escapeAttr(path)}">Add</button>
+      <button type="button" class="fa-app-secondary fa-app-found-add" data-action="add-found" data-path="${escapeAttr(path)}">Add</button>
     </article>`;
   }).join("");
 

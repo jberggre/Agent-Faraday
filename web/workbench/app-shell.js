@@ -3,6 +3,8 @@ import { renderReviewPanel } from "./components/review.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-chat.js";
 import { renderConnectionsHub } from "./views/connections-hub.js";
+import { renderAppAutomations } from "./views/app-automations.js";
+import { renderCommandDashboard } from "./views/command-dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
 import { renderSettingsModal } from "./components/settings-modal.js";
 import { normalizeExperience, starterPromptsForLevel, uiLevelFlags } from "./components/experience.js";
@@ -19,6 +21,7 @@ const FOUND_KIND_LABELS = {
 export function parseAppRoute(hash = "") {
   const raw = String(hash || "").replace(/^#/, "");
   if (raw === "/dashboard") return { tab: "dashboard", project: "" };
+  if (raw === "/automations") return { tab: "automations", project: "" };
   if (raw === "/addons" || raw === "/connections") return { tab: "connections", project: "" };
   if (raw === "/build") return { ...EMPTY_ROUTE };
   const match = raw.match(/^\/build\/([^/]+)$/);
@@ -33,6 +36,7 @@ export function parseAppRoute(hash = "") {
 
 export function appRouteHash({ tab, project } = {}) {
   if (tab === "dashboard") return "#/dashboard";
+  if (tab === "automations") return "#/automations";
   if (tab === "addons" || tab === "connections") return "#/connections";
   const path = String(project || "");
   return path ? `#/build/${encodeURIComponent(path)}` : "#/build";
@@ -62,6 +66,11 @@ export function shellProps(state = {}) {
     untilOpen: Boolean(state.untilOpen),
     error: state.errors?.chat || "",
     routeChoice: state.routeChoice || "auto",
+    planFirst: state.planFirstByProject?.[project] === true,
+    modelCatalogue: state.modelCatalogue || [],
+    modelChoice: state.modelByProject?.[project] || "",
+    providerChoice: state.providersByProject?.[project] || [],
+    modelBoxOpen: Boolean(state.modelBoxOpen),
   };
 }
 
@@ -105,7 +114,8 @@ export function renderTemplateChips(selected = "") {
   ).join("")}</div>`;
 }
 
-export function renderPreview(preview, hasProject) {
+export function renderPreview(preview, hasProject, { viewport = "desktop" } = {}) {
+  const size = ["desktop", "tablet", "mobile"].includes(viewport) ? viewport : "desktop";
   if (!hasProject) return '<p class="fa-app-preview-note">Start building a website or app to preview it here.</p>';
   if (!preview) return '<p class="fa-app-preview-note">Loading the preview…</p>';
   const previewError = preview.error || (preview.ok === false ? "The preview is unavailable." : "");
@@ -131,8 +141,10 @@ export function renderPreview(preview, hasProject) {
   const skipped = Array.isArray(preview.skipped) && preview.skipped.length
     ? `<p class="fa-app-preview-note">Not shown: ${escapeHtml(preview.skipped.join(", "))}</p>`
     : "";
-  return `<div class="fa-app-preview-bar"><span>${escapeHtml(preview.entry)}</span><button type="button" class="fa-app-secondary" data-action="refresh-preview">Refresh</button></div>
-    <iframe class="fa-app-preview" title="Preview of ${escapeAttr(preview.entry)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(preview.html)}"></iframe>${skipped}`;
+  const sizeButton = (value, label) => `<button type="button" class="fa-viewport-btn${size === value ? " is-active" : ""}" data-action="set-viewport" data-viewport="${value}" aria-pressed="${size === value ? "true" : "false"}">${label}</button>`;
+  const viewportControls = `<div class="fa-preview-viewports" role="group" aria-label="Preview size">${sizeButton("desktop", "Desktop")}${sizeButton("tablet", "Tablet")}${sizeButton("mobile", "Phone")}</div>`;
+  return `<div class="fa-app-preview-bar"><span>${escapeHtml(preview.entry)}</span>${viewportControls}<button type="button" class="fa-app-secondary" data-action="refresh-preview">Refresh</button></div>
+    <div class="fa-app-preview-frame" data-viewport="${size}"><iframe class="fa-app-preview" title="Preview of ${escapeAttr(preview.entry)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(preview.html)}"></iframe></div>${skipped}`;
 }
 
 function renderSetupNeedsBanner(setup) {
@@ -282,6 +294,23 @@ export function renderShell({
   activeReview = null,
   until = "",
   untilOpen = false,
+  planFirst = false,
+  modelCatalogue = [],
+  modelChoice = "",
+  providerChoice = [],
+  modelBoxOpen = false,
+  devices = null,
+  devicesBusy = false,
+  devicesError = "",
+  devicesNotice = "",
+  deviceJoin = null,
+  deviceSites = {},
+  roster = null,
+  rosterPreview = null,
+  rosterBusy = false,
+  rosterError = "",
+  rosterNotice = "",
+  models = [],
   treeChoice = null,
   attachedImages = [],
   contextItems = [],
@@ -295,6 +324,15 @@ export function renderShell({
   contextMention = false,
   newTemplate = "",
   sideTab = undefined,
+  automationsData = null,
+  automationsLoading = false,
+  automationsBusyName = "",
+  automationsError = "",
+  automationsNotice = "",
+  automationsHistory = null,
+  dashboardFilter = "all",
+  dashboardQuery = "",
+  previewViewport = "desktop",
   preview = null,
   addPath = "",
   addingProject = false,
@@ -339,14 +377,20 @@ export function renderShell({
     ? "connections"
     : route?.tab === "dashboard"
       ? "dashboard"
-      : "build";
+      : route?.tab === "automations"
+        ? "automations"
+        : "build";
   const projectPath = String(route?.project || "");
   const project = projects.find((item) => item?.path === projectPath);
   const projectName = project ? String(project.name ?? "") : projectPath;
   const selectedTurns = Array.isArray(turns) ? turns : [];
-  const selectedProjectName = projectPath
-    ? escapeHtml(projectName || projectPath)
-    : "Faraday";
+  const selectedProjectName = tab === "automations"
+    ? "Automations"
+    : tab === "dashboard"
+      ? "Command Center"
+      : projectPath
+      ? escapeHtml(projectName || projectPath)
+      : "Faraday";
 
   const projectRows = projects.length
     ? projects.map((item) => {
@@ -411,6 +455,11 @@ export function renderShell({
         error: "",
         approvals,
         routeChoice,
+        planFirst,
+        modelCatalogue,
+        modelChoice,
+        providerChoice,
+        modelBoxOpen,
         attachedImages,
         contextItems,
         contextMenuOpen,
@@ -454,12 +503,29 @@ export function renderShell({
           <button type="button" class="fa-icon-btn" data-action="close-drawer" aria-label="Close panel">${icon("xmark")}</button>
         </div>
         ${effectiveSideTab === "preview"
-          ? renderPreview(preview, Boolean(projectPath))
+          ? renderPreview(preview, Boolean(projectPath), { viewport: previewViewport })
           : `${changeList}${diffPanel}${copyPanel}${renderReviewPanel(activeReview)}`}
       </aside>`
     : "";
 
-  const body = tab === "connections"
+  const body = tab === "dashboard"
+    ? renderCommandDashboard({
+        projects,
+        automations: automationsData,
+        timeLeftLabel: usageLabel,
+        filter: dashboardFilter,
+        query: dashboardQuery,
+      })
+    : tab === "automations"
+    ? renderAppAutomations({
+        data: automationsData,
+        loading: automationsLoading,
+        error: automationsError,
+        busyName: automationsBusyName,
+        notice: automationsNotice,
+        history: automationsHistory,
+      })
+    : tab === "connections"
     ? renderConnectionsHub({
         activeTab: connectionsTab,
         showDevTools: effectiveShowDevTools,
@@ -468,6 +534,13 @@ export function renderShell({
         setup,
         marketState,
         memorySyncNotice,
+        devices,
+        devicesBusy,
+        devicesError,
+        devicesNotice,
+        deviceJoin,
+        deviceSites,
+        projects,
       })
     : `<div class="fa-app-build${showDrawer ? " has-drawer" : ""}">
         <main class="fa-app-workspace">
@@ -493,10 +566,8 @@ export function renderShell({
       finding,
       findNote,
     });
-  } else if (activeModal === "settings" || tab === "dashboard") {
-    const resolvedSettingsTab = tab === "dashboard"
-      ? (settingsTab || (dashboardSection === "settings" ? "safety" : "usage"))
-      : (settingsTab || "general");
+  } else if (activeModal === "settings") {
+    const resolvedSettingsTab = settingsTab || "general";
     modalHtml = renderSettingsModal({
       settingsTab: resolvedSettingsTab,
       experienceLevel,
@@ -509,6 +580,12 @@ export function renderShell({
       tutorMascot,
       quotas,
       dashboardData,
+      roster,
+      rosterPreview,
+      rosterBusy,
+      rosterError,
+      rosterNotice,
+      models,
     });
   } else if (activeModal === "import") {
     modalHtml = renderImportModal({
@@ -524,7 +601,8 @@ export function renderShell({
     });
   }
 
-  return `<div class="fa-app-shell${sidebarOpen ? "" : " is-sidebar-collapsed"}">
+  return `<div class="fa-app-shell${sidebarOpen ? "" : " is-sidebar-collapsed"}${showDrawer ? " has-drawer" : ""}" data-wallpaper="${escapeAttr(wallpaper || "off")}" data-reduced-motion="${reducedMotion ? "true" : "false"}">
+    <canvas class="fa-app-wallpaper" id="fa-app-wallpaper" aria-hidden="true"></canvas>
     <aside class="fa-sidebar" aria-label="Sidebar">
       <div class="fa-sidebar-head">
         <button type="button" class="fa-brand-lockup" data-action="go-home" aria-label="Faraday Home">
@@ -542,7 +620,9 @@ export function renderShell({
       </div>
       <div class="fa-project-list">${projectRows}</div>
       <nav class="fa-sidebar-foot" aria-label="Workspace menu">
+        <button type="button" class="fa-sidebar-nav-btn${tab === "dashboard" ? " is-active" : ""}" data-action="open-dashboard">${icon("display")} <span>Dashboard</span></button>
         <button type="button" class="fa-sidebar-nav-btn${tab === "connections" ? " is-active" : ""}" data-action="open-connections">${icon("plug")} <span>Connections</span></button>
+        <button type="button" class="fa-sidebar-nav-btn${tab === "automations" ? " is-active" : ""}" data-action="open-automations">${icon("clock")} <span>Automations</span></button>
         <a class="fa-sidebar-nav-btn" href="/faraday/live.html">${icon("mic")} <span>Live Voice</span></a>
         <button type="button" class="fa-sidebar-nav-btn" data-action="open-usage">${icon("gauge-high")} <span>Usage</span>${usageLabel ? `<span class="fa-sidebar-usage-pill">${escapeHtml(usageLabel)}</span>` : ""}</button>
         <button type="button" class="fa-sidebar-nav-btn" data-action="open-settings">${icon("sliders")} <span>Settings</span></button>

@@ -184,7 +184,7 @@ export function ensureLogsSelection(state, { load, render, force = false }) {
   return true;
 }
 
-export function renderWebsite({ snapshot = null, loading = false, error = "" }) {
+export function renderWebsite({ snapshot = null, loading = false, error = "", sub = "" }) {
   const site = object(snapshot?.site);
   const unit = object(site.unit);
   const process = object(site.process);
@@ -194,9 +194,13 @@ export function renderWebsite({ snapshot = null, loading = false, error = "" }) 
     : null;
   const alignment = Array.isArray(site.alignment) ? site.alignment : [];
   const data = snapshot && Object.keys(site).length ? snapshot : null;
-  const body = data
-    ? `<div class="fw-page-grid">
-        ${sectionCard(
+  const isStore = sub === "store";
+  const storeMissingCard = isStore && !extra
+    ? sectionCard("Store", '<p class="fw-muted">No store add-on is enabled for this workspace.</p>')
+    : "";
+  const cards = data
+    ? (isStore
+      ? `${extra?.dataCard || storeMissingCard}${sectionCard(
           extra?.healthTitle || "Site health",
           `${kv([
             ["Public URL", { html: link(site.public_url) }],
@@ -211,9 +215,23 @@ export function renderWebsite({ snapshot = null, loading = false, error = "" }) 
             ["Unit file", unit.file_state || null],
           ])}${extra?.healthNote || ""}`,
           { meta: sourceMeta(snapshot.site) }
-        )}
-        ${extra?.dataCard || ""}
-        ${sectionCard(
+        )}`
+      : `${sectionCard(
+          extra?.healthTitle || "Site health",
+          `${kv([
+            ["Public URL", { html: link(site.public_url) }],
+            ["Local URL", { html: link(site.url) }],
+            ["Unit", unit.name || "—"],
+            ["Unit state", { html: statusForUnit(unit) }],
+            ["PID", unit.pid || process.pid || null],
+            ["Listener", `${process.bind || "—"}:${process.port ?? "—"}`],
+            ["Socket", { html: process.listening ? statusBadge("listening") : statusBadge("not listening") }],
+            ["HTTP", httpCell(site.http)],
+            ["TLS", tlsCell(site.public_tls)],
+            ["Unit file", unit.file_state || null],
+          ])}${extra?.healthNote || ""}`,
+          { meta: sourceMeta(snapshot.site) }
+        )}${extra?.dataCard || ""}${sectionCard(
           "Declared site",
           declared.name
             ? `${kv([
@@ -225,21 +243,22 @@ export function renderWebsite({ snapshot = null, loading = false, error = "" }) 
                 ["Template override", declared.template_dir || null],
               ])}<p class="fw-muted">Environment values are not requested by this view.</p>`
             : `<p class="fw-empty-inline">The snapshot did not include a declared site unit.</p>`
-        )}
-        ${sectionCard(
+        )}${sectionCard(
           "Alignment",
           alignment.length
             ? `<ul class="fw-alert-list">${alignment.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
             : `<p class="fw-muted">${declared.name ? "No config/unit alignment warnings were reported." : "Alignment cannot be checked without a declared site unit."}</p>`
-        )}
-      </div>`
+        )}`)
+    : "";
+  const body = data
+    ? `<div class="fw-page-grid">${cards}</div>`
     : "";
   return `<div class="fw-page">${pageHeader(
-    "Website",
+    isStore ? "Store" : "Website",
     shop?.WEBSITE_DETAIL || "The live site process and the unit declaration, read from the host.",
     data ? sourceMeta(data.site) : ""
-  )}<nav class="fw-inline-actions" aria-label="Website views"><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website">Website</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/store">Store</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/knowledge">Knowledge</button></nav>${fallbackState({
-    title: "Website",
+  )}<nav class="fw-inline-actions" aria-label="Website views"><button type="button" class="fw-btn fw-btn--small${!isStore ? " is-active" : ""}" data-action="navigate" data-hash="#/website"${!isStore ? ' aria-current="page"' : ""}>Website</button><button type="button" class="fw-btn fw-btn--small${isStore ? " is-active" : ""}" data-action="navigate" data-hash="#/website/store"${isStore ? ' aria-current="page"' : ""}>Store</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/knowledge">Knowledge</button></nav>${fallbackState({
+    title: isStore ? "Store" : "Website",
     detail: "The control service did not return a site section. Nothing is being invented.",
     snapshot: data,
     loading,

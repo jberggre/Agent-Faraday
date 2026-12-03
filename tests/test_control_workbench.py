@@ -678,3 +678,43 @@ def test_task8b_customization_routes_validate_preview_apply_and_revert(tmp_path:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+def test_the_models_route_lists_providers_and_local_models(tmp_path, monkeypatch) -> None:
+    from faraday_ops.workbench import catalogue
+
+    monkeypatch.setattr(catalogue, "local_tags", lambda cfg, timeout=1.0: ["qwen3:8b"])
+    server, socket_path, token, thread = start(tmp_path)
+    try:
+        status, payload = request(socket_path, "/v1/workbench/models", token)
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+    assert status == 200
+    assert [item["id"] for item in payload["providers"]] == [
+        "ollama",
+        "openai",
+        "anthropic",
+    ]
+    assert payload["providers"][0]["models"][0]["id"] == "ollama:qwen3:8b"
+
+
+def test_the_devices_route_reports_honestly_and_refuses_unknown_projects(tmp_path) -> None:
+    server, socket_path, token, thread = start(tmp_path)
+    try:
+        status, payload = request(socket_path, "/v1/workbench/devices", token)
+        assert status == 200
+        assert payload["hub"]["running"] is False
+        assert payload["devices"] == []
+
+        status, payload = request(
+            socket_path,
+            "/v1/workbench/devices/publish",
+            token,
+            "POST",
+            {"device": "mac", "project": "/not/a/faraday/project"},
+        )
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+    assert status == 400
+    assert payload["error"]["code"] == "unknown_project"

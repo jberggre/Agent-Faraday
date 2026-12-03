@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import signal
 import argparse
-import base64
 import contextlib
 import io
 import json
@@ -4206,29 +4205,10 @@ def _node_files(directory: Path) -> list[dict[str, str]]:
     """Every regular file under a site directory, text or base64."""
     from .node import agent as agent_mod
 
-    if not directory.is_dir():
-        raise SystemExit(f"[faraday] {directory} is not a directory")
-    files: list[dict[str, str]] = []
-    total = 0
-    for path in sorted(directory.rglob("*")):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(directory).as_posix()
-        data = path.read_bytes()
-        if len(data) > agent_mod.MAX_FILE_BYTES:
-            raise SystemExit(f"[faraday] {relative} is larger than a deploy may carry")
-        total += len(data)
-        if total > agent_mod.MAX_TOTAL_BYTES:
-            raise SystemExit("[faraday] this site is larger than a deploy may carry")
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            files.append({"path": relative, "base64": base64.b64encode(data).decode("ascii")})
-        else:
-            files.append({"path": relative, "text": text})
-    if not files:
-        raise SystemExit(f"[faraday] {directory} has no files to deploy")
-    return files
+    try:
+        return agent_mod.collect_files(directory)
+    except agent_mod.NodeError as exc:
+        raise SystemExit(f"[faraday] {exc}") from exc
 
 
 NODE_TOKEN_ENV = "FARADAY_NODE_TOKEN"

@@ -184,6 +184,13 @@ class MacUnderlay:
             win.setHidesOnDeactivate_(False)
             win.setLevel_(0)  # NSNormalWindowLevel: the terminal's own
             win.setCollectionBehavior_(NS_IGNORES_CYCLE)
+            with contextlib.suppress(Exception):
+                if hasattr(ak, "NSColor"):
+                    win.setBackgroundColor_(
+                        ak.NSColor.colorWithCalibratedRed_green_blue_alpha_(
+                            5 / 255, 6 / 255, 11 / 255, 1.0
+                        )
+                    )
             view = ak.NSImageView.alloc().initWithFrame_(ak.NSMakeRect(0, 0, bounds[2], bounds[3]))
             view.setImageScaling_(NS_IMAGE_SCALE_NONE)
             win.setContentView_(view)
@@ -260,7 +267,10 @@ class MacUnderlay:
         of the primary screen)."""
         ak = self._cocoa.AppKit  # type: ignore[union-attr]
         x, y, w, h = bounds
-        primary = ak.NSScreen.screens()[0].frame().size.height
+        screens = ak.NSScreen.screens()
+        if not screens:
+            return ak.NSMakeRect(x, y, w, h)
+        primary = screens[0].frame().size.height
         return ak.NSMakeRect(x, primary - y - h, w, h)
 
     def _pump(self) -> None:

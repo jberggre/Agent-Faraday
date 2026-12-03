@@ -683,7 +683,7 @@ class FaradayConsole(App[None]):
         # own background hides it completely. With it running the console paints
         # only a scrim behind text (the `transparent` rules), so the eye shows through.
         with contextlib.suppress(Exception):
-            underlay = self._eye.backend == "underlay"
+            underlay = self._underlay_live()
             self.screen.set_class(self.transparent or underlay, "transparent")
             self._set_see_through(self.transparent or underlay)
             self.query_one(ChatView).refresh_hero()
@@ -967,18 +967,19 @@ class FaradayConsole(App[None]):
         if isinstance(self.screen, EditorView):
             self._modal_kind = None
             self.pop_screen()
-            self._set_view("chat")
+            self._set_view(getattr(self, "_return_view", "chat"))
             self._drain_pending_run_approvals()
             return
         if self._modal_kind:
             return
+        self._return_view = self.active_view if self.active_view != "editor" else "chat"
         self._modal_kind = "editor"
         self.push_screen(EditorView(self._cwd), callback=self._editor_closed)
 
     def _editor_closed(self, result: Any = None) -> None:
         del result
         self._modal_kind = None
-        self._set_view("chat", refresh=False)
+        self._set_view(getattr(self, "_return_view", "chat"), refresh=False)
         self._drain_pending_run_approvals()
 
     def action_open_palette(self) -> None:
@@ -1041,7 +1042,13 @@ class FaradayConsole(App[None]):
         self._set_view("chat", refresh=False)
 
     def _underlay_live(self) -> bool:
-        return self._eye.backend == "underlay"
+        if self._eye.backend != "underlay":
+            return False
+        proc = self._eye.proc
+        poll = getattr(proc, "poll", None)
+        if callable(poll):
+            return poll() is None
+        return True
 
     def _send_persona(self, persona: str, tries: int = PERSONA_TRIES) -> None:
         """Tell the eye which face to draw. It may not be listening yet, so ask again a few times."""
@@ -1082,6 +1089,10 @@ class FaradayConsole(App[None]):
         """The eye came up after a face was chosen for the side column: the background takes over."""
         if not self._underlay_live():
             return
+        timer = self._wallpaper_timer
+        if timer is not None:
+            timer.stop()
+            self._wallpaper_timer = None
         if self.wallpaper_mode in UNDERLAY_PERSONAS:
             self._apply_background(self.wallpaper_mode, announce=False, save=False)
         else:
@@ -1211,11 +1222,11 @@ class FaradayConsole(App[None]):
             self._remember(line)
             self._apply_wallpaper("nebula")
             return
-        if lowered in ("/wallpaper buddy", "/buddy"):
+        if lowered in ("/wallpaper buddy", "/nebula buddy", "/buddy"):
             self._remember(line)
             self._apply_wallpaper("buddy")
             return
-        if lowered in ("/wallpaper vesper", "/vesper"):
+        if lowered in ("/wallpaper vesper", "/nebula vesper", "/vesper"):
             self._remember(line)
             self._apply_wallpaper("vesper")
             return
@@ -1570,6 +1581,8 @@ class FaradayConsole(App[None]):
         if self._approval is not None:
             event.set()
             return
+        if self._modal_kind is None:
+            self._modal_kind = "approval"
         self._approval = (event, holder)
         self.push_screen(
             ApprovalScreen(
@@ -1583,6 +1596,8 @@ class FaradayConsole(App[None]):
     def _approval_result(self, result: bool | None, event: threading.Event, holder: dict[str, Any]) -> None:
         holder["approved"] = bool(result)
         self._approval = None
+        if self._modal_kind == "approval":
+            self._modal_kind = None
         event.set()
 
     def resolve_approval(self, approved: bool) -> None:
@@ -1593,6 +1608,8 @@ class FaradayConsole(App[None]):
         event, holder = pending
         holder["approved"] = bool(approved)
         self._approval = None
+        if self._modal_kind == "approval":
+            self._modal_kind = None
         event.set()
         with contextlib.suppress(Exception):
             if isinstance(self.screen, ApprovalScreen):
@@ -1624,6 +1641,18 @@ class FaradayConsole(App[None]):
 
     def _apply_status(self, payload: dict[str, Any]) -> None:
         self._status_busy = False
+        if self._eye.backend == "underlay" and not self._underlay_live():
+            poll = getattr(self._eye.proc, "poll", None)
+            code = poll() if callable(poll) else None
+            self._eye.backend = "cells"
+            self._eye.proc = None
+            self._eye.notice = f"eye exited ({code})" if code not in (None, 0) else ""
+            with contextlib.suppress(Exception):
+                self.screen.set_class(self.transparent, "transparent")
+                self._set_see_through(self.transparent)
+                self.query_one(ChatView).refresh_hero()
+                self._apply_wallpaper(self.wallpaper_mode, announce=False, save=False)
+                self.query_one(StatusLine).set_eye(self._mood.mood, self._eye.backend, self._eye.notice)
         with contextlib.suppress(Exception):
             self.query_one(StatusLine).set_snapshot(payload)
 

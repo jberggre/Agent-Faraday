@@ -42,7 +42,7 @@ input {
   border-radius: var(--fa-radius-md);
   background: var(--fa-surface);
   padding: 0.5rem 0.9rem;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 
 button {
@@ -52,7 +52,11 @@ button {
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.48;
+  opacity: 0.62;
+}
+
+#live-stop:disabled {
+  color: var(--fa-text-secondary);
 }
 
 button:hover:not(:disabled),
@@ -183,11 +187,11 @@ select:hover {
   position: absolute;
   right: 0.85rem;
   bottom: 0.85rem;
-  border: 1px solid var(--fa-warn);
+  border: 1px solid rgba(255, 209, 128, 0.55);
   border-radius: var(--fa-radius-pill);
   padding: 0.3rem 0.75rem;
-  background: var(--fa-scrim);
-  color: var(--fa-warn);
+  background: rgba(11, 14, 20, 0.88);
+  color: #ffd180;
   font-size: 0.78rem;
   font-weight: 600;
   backdrop-filter: blur(8px);
@@ -244,13 +248,15 @@ select:hover {
   gap: 0.55rem;
 }
 
-.live-actions button[data-live-idea] {
+.live-actions button[data-live-idea],
+#live-day {
   min-height: 32px;
   padding: 0.3rem 0.75rem;
   border-radius: var(--fa-radius-pill);
   font-size: 0.8125rem;
   color: var(--fa-text-secondary);
   border-color: var(--fa-border);
+  white-space: nowrap;
 }
 
 #live-send,

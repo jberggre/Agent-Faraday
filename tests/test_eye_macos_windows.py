@@ -150,9 +150,11 @@ class FakeWindows:
         return self.foreground
 
     def _DwmGetWindowAttribute(self, hwnd, attr, ref, size):
-        assert attr == windows.DWMWA_CLOAKED and hwnd == TERM
+        assert attr == windows.DWMWA_CLOAKED
         if not self.dwm_ok:
             return 0x80004005  # E_FAIL
+        ref._obj.value = self.cloaked if hwnd == TERM else 0
+        return 0
         ref._obj.value = self.cloaked
         return 0
 

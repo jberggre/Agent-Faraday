@@ -49,6 +49,72 @@ def _stamp() -> str:
 # --------------------------------------------------------------------------
 # Site hosting
 # --------------------------------------------------------------------------
+
+
+# Never shipped to a device: hidden files and folders (.env, .git, .ssh), build
+# folders nobody serves, and names that usually hold keys. A site is the files a
+# browser asks for, not the project's secrets.
+_SKIP_DIRS = frozenset({"node_modules", "__pycache__", "venv", "env"})
+_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".sqlite", ".db")
+_SECRET_NAMES = ("id_rsa", "id_ed25519", "id_ecdsa", "credentials", "secrets", "secret")
+
+
+def _is_secret_name(name: str) -> bool:
+    lowered = name.lower()
+    if lowered.endswith(_SECRET_SUFFIXES):
+        return True
+    stem = lowered.split(".", 1)[0]
+    return stem in _SECRET_NAMES
+
+
+def collect_files(directory: Path) -> list[dict[str, str]]:
+    """The servable files under a site directory, text or base64, within deploy limits.
+
+    Hidden files, links and key-like names are left out, so publishing a project
+    folder never carries its .env, .git or keys to another device. The same limits
+    the node enforces are applied here, on the owner's side, so a too-large folder is
+    refused before any bytes cross the network.
+    """
+    if not directory.is_dir() or directory.is_symlink():
+        raise NodeError(f"{directory} is not a directory")
+    root = directory.resolve()
+    files: list[dict[str, str]] = []
+    total = 0
+    for current, dirnames, filenames in os.walk(root, followlinks=False):
+        here = Path(current)
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if not name.startswith(".")
+            and name not in _SKIP_DIRS
+            and not (here / name).is_symlink()
+        )
+        for filename in sorted(filenames):
+            path = here / filename
+            if filename.startswith(".") or _is_secret_name(filename):
+                continue
+            if path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if len(files) >= MAX_FILES:
+                raise NodeError(f"this site has more than {MAX_FILES} files")
+            data = path.read_bytes()
+            if len(data) > MAX_FILE_BYTES:
+                raise NodeError(f"{relative} is larger than a deploy may carry")
+            total += len(data)
+            if total > MAX_TOTAL_BYTES:
+                raise NodeError("this site is larger than a deploy may carry")
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                files.append({"path": relative, "base64": base64.b64encode(data).decode("ascii")})
+            else:
+                files.append({"path": relative, "text": text})
+    if not files:
+        raise NodeError(f"{directory} has no files to deploy")
+    return files
+
+
 def sites_root(home: Path | None = None) -> Path:
     return (home or paths.home()) / "sites"
 

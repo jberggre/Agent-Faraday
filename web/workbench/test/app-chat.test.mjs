@@ -10,6 +10,7 @@ import {
   mergeReattachedTurn,
   pickActiveRun,
   renderBuildPanel,
+  renderPlanApprovals,
   saveRouteChoice,
   turnFromRun,
 } from "../app-chat.js";
@@ -211,6 +212,123 @@ test("the build request includes the selected route", () => {
       worktree: "ask",
     },
   );
+});
+
+test("plan first sends a plan run, and the build after it carries only the approved items", () => {
+  assert.equal(buildRunRequest({ prompt: "Build it", workspace: project.path, planFirst: true }).mode, "plan");
+  const approvedPlan = { run_id: "run-1", items: [{ kind: "write", target: "index.html" }] };
+  const build = buildRunRequest({ prompt: "Go", workspace: project.path, planFirst: true, approvedPlan });
+  assert.equal(build.mode, "build");
+  assert.deepEqual(build.approved_plan, approvedPlan);
+  assert.equal("trust" in build, false);
+  assert.equal("approved_plan" in buildRunRequest({ prompt: "Build it", workspace: project.path }), false);
+  const on = panel({ planFirst: true });
+  assert.match(on, /data-action="toggle-plan-first"[^>]* checked/);
+  assert.match(on, /Plan first/);
+  assert.doesNotMatch(panel({}), /toggle-plan-first"[^>]* checked/);
+  assert.doesNotMatch(panel({}), /Allow changes for this run/);
+});
+
+test("a finished plan lists its approvals with one button to build", () => {
+  const turns = applyRunEvent(
+    [{ id: "run-1", runId: "run-1", status: "running", approvals: [] }],
+    {
+      kind: "run.done",
+      run_id: "run-1",
+      data: {
+        text: "plan",
+        planned: [
+          { kind: "write", target: "index.html" },
+          { kind: "shell", target: "npm test" },
+          { kind: "network", target: "https://x" },
+        ],
+      },
+    },
+  );
+  assert.deepEqual(turns[0].planned, [
+    { kind: "write", target: "index.html" },
+    { kind: "shell", target: "npm test" },
+  ]);
+  const html = renderPlanApprovals(turns[0], "run-1");
+  assert.match(html, /data-plan-item="0" checked/);
+  assert.match(html, /<code>npm test<\/code>/);
+  assert.match(html, /data-action="plan-build"/);
+  assert.match(html, /Approve and build/);
+  assert.doesNotMatch(renderPlanApprovals({ ...turns[0], planBuilt: true }, "run-1"), /plan-build/);
+});
+
+const catalogue = [
+  {
+    id: "ollama",
+    label: "This computer",
+    hosted: false,
+    available: true,
+    reason: "",
+    models: [
+      { id: "ollama:qwen3:8b", model: "qwen3:8b", label: "qwen3:8b", available: true, reason: "" },
+      { id: "ollama:old", model: "old", label: "old", available: false, reason: "broken" },
+    ],
+  },
+  {
+    id: "anthropic",
+    label: "Claude",
+    hosted: true,
+    available: false,
+    reason: "No API key is set for this provider",
+    models: [
+      {
+        id: "anthropic:claude",
+        model: "claude",
+        label: "claude",
+        available: false,
+        reason: "No API key is set for this provider",
+      },
+    ],
+  },
+];
+
+test("the model picker offers Auto and greys out what cannot answer", () => {
+  const html = panel({ modelCatalogue: catalogue, modelBoxOpen: true });
+  assert.match(html, /data-action="model-box"/);
+  assert.match(html, /the front desk picks/);
+  assert.match(html, /name="build-model"[^>]*value=""[^>]*checked/);
+  assert.match(html, /data-action="toggle-provider" data-provider="ollama" checked/);
+  assert.match(html, /data-action="toggle-provider" data-provider="anthropic" checked/);
+  assert.match(html, /No API key is set for this provider/);
+  assert.match(html, /value="ollama:old"[^>]*disabled/);
+  assert.match(html, /value="anthropic:claude"[^>]*disabled/);
+  assert.doesNotMatch(panel({ modelCatalogue: catalogue }), /fa-app-model-menu/);
+});
+
+test("a switched-off provider cannot be picked", () => {
+  const html = panel({ modelCatalogue: catalogue, modelBoxOpen: true, providerChoice: ["anthropic"] });
+  assert.match(html, /value="ollama:qwen3:8b"[^>]*disabled/);
+  assert.match(html, /data-action="toggle-provider" data-provider="ollama">/);
+});
+
+test("a chosen model and provider switches travel with the run", () => {
+  const body = buildRunRequest({
+    prompt: "x",
+    workspace: project.path,
+    model: "ollama:qwen3:8b",
+    providers: ["ollama"],
+  });
+  assert.equal(body.model, "ollama:qwen3:8b");
+  assert.deepEqual(body.providers, ["ollama"]);
+  const auto = buildRunRequest({ prompt: "x", workspace: project.path, model: "", providers: [] });
+  assert.equal("model" in auto, false);
+  assert.equal("providers" in auto, false);
+});
+
+test("the shell names the model chosen for the project", () => {
+  const html = renderShell({
+    route: { tab: "build", project: project.path },
+    projects: [project],
+    modelChoice: "ollama:qwen3:8b",
+    modelCatalogue: catalogue,
+  });
+  assert.match(html, /This computer · qwen3:8b/);
+  assert.match(html, /chosen for this project/);
 });
 
 test("a private project selects Private and disables the route selector", () => {

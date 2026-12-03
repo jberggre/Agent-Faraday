@@ -232,10 +232,24 @@ def _process_table(api: Api) -> dict[int, tuple[int, str]]:
     return table
 
 
+def _hwnd_cloaked(api: Api, hwnd: int) -> bool:
+    """Is `hwnd` DWM-cloaked (e.g. suspended UWP app or on another virtual desktop)?"""
+    dwm = api.dwmapi
+    if dwm is None:
+        return False
+    value = wintypes.DWORD()
+    try:
+        if dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(value), 4) != 0:
+            return False
+    except Exception:  # noqa: BLE001 - an unanswerable question is "not cloaked"
+        return False
+    return bool(value.value)
+
+
 def _visible_windows(api: Api, hwnds: Iterable[int]) -> list[tuple[int, int, str]]:
     found = []
     for hwnd in hwnds:
-        if not api.user32.IsWindowVisible(hwnd):
+        if not api.user32.IsWindowVisible(hwnd) or _hwnd_cloaked(api, hwnd):
             continue
         pid = wintypes.DWORD()
         api.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -487,13 +501,14 @@ class WinUnderlay:
         if user32.IsIconic(term) or not user32.IsWindowVisible(term) or self._cloaked():
             self._hide()
             return
-        moved = self._dirty
+        moved = self._dirty or not self._hook
         if moved:
             self._dirty = False
             rect = self._client_rect()
             if rect is None or rect[2] <= 0 or rect[3] <= 0:
                 self._hide()
                 return
+            moved = rect != self.target
             self.target = rect
         if not self._directly_below():
             self._hide()  # never show an eye that may be above the text

@@ -177,4 +177,12 @@ test("a face that stands still is drawn again after the picture is resized, then
   face.resize();
   tick(2000); tick(3000);
   assert.equal(drawn, 1);
+
+  face.setPersona("vesper");
+  tick(4000); tick(5000);
+  assert.equal(drawn, 2);
+
+  face.setPalette("aurora");
+  tick(6000); tick(7000);
+  assert.equal(drawn, 3);
 });
