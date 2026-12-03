@@ -14,7 +14,7 @@ from collections.abc import Sequence
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 READ_TOOLS = frozenset({"fs_read", "fs_list", "fs_glob", "memory_read"})
 SEARCH_TOOLS = frozenset({"fs_search"})
-WRITE_TOOLS = frozenset({"fs_write", "fs_patch", "fs_multi_edit", "site_create", "put_for_review"})
+WRITE_TOOLS = frozenset({"fs_write", "fs_patch", "fs_multi_edit", "site_create", "put_for_review", "model_build"})
 COMMIT_TOOLS = frozenset({"git_commit"})
 RUN_TOOLS = frozenset({"shell_run", "proc_start", "test_run"})
 SHOWN = 6  # file names listed before "and N more"

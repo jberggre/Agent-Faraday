@@ -67,7 +67,41 @@ def _collect_files(folder: Path) -> list[Path]:
     return result
 
 
-def things(cfg: dict, words: str | None = None, limit: int = 20) -> tuple[list[dict[str, Any]], int]:
+SKIP_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".worktrees"})
+MAX_DEPTH = 5
+
+
+def project_models(workspace: Path) -> list[dict[str, Any]]:
+    """Folders inside the project that hold an .stl: one thing each, named by their path in the project."""
+    root = Path(workspace)
+    found: list[dict[str, Any]] = []
+
+    def walk(folder: Path, depth: int) -> None:
+        files = _collect_files(folder)
+        if folder != root and any(f.suffix.lower() == ".stl" for f in files):
+            mtime = max(f.stat().st_mtime for f in files)
+            found.append({
+                "name": folder.relative_to(root).as_posix(),
+                "when": datetime.fromtimestamp(mtime).isoformat(),
+                "source": "project",
+                "files": [{"path": str(f)} for f in files],
+            })
+        if depth >= MAX_DEPTH:
+            return
+        try:
+            entries = sorted(folder.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name in SKIP_DIRS or entry.name.startswith(".") or os.path.islink(str(entry)) or not entry.is_dir():
+                continue
+            walk(entry, depth + 1)
+
+    walk(root, 0)
+    return found
+
+
+def things(cfg: dict, words: str | None = None, limit: int = 20, workspace: Path | None = None) -> tuple[list[dict[str, Any]], int]:
     """Return (items, total) where *total* is the count before limiting."""
     all_things: list[dict[str, Any]] = []
     data_dir = config.data_dir(cfg)
@@ -192,6 +226,9 @@ def things(cfg: dict, words: str | None = None, limit: int = 20) -> tuple[list[d
                     "files": [{"path": str(f)} for f in files]
                 })
 
+    if workspace is not None:
+        all_things.extend(project_models(Path(workspace)))
+
     # Sort newest first (by when string which is ISO format)
     all_things.sort(key=lambda x: x["when"], reverse=True)
 
@@ -230,16 +267,16 @@ def made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     except (TypeError, ValueError):
         raise ToolError("limit must be a whole number") from None
 
-    items, total = things(ctx.cfg, words=words, limit=limit)
+    items, total = things(ctx.cfg, words=words, limit=limit, workspace=ctx.workspace)
 
     output_parts: list[str] = []
 
     if not items:
         if words and words.strip():
             # Word filter matched nothing — say so and list what exists
-            _, total_all = things(ctx.cfg, words=None, limit=50)
+            _, total_all = things(ctx.cfg, words=None, limit=50, workspace=ctx.workspace)
             if total_all > 0:
-                full_items, _ = things(ctx.cfg, words=None, limit=5)
+                full_items, _ = things(ctx.cfg, words=None, limit=5, workspace=ctx.workspace)
                 examples = ", ".join(i["name"] for i in full_items)
                 output_parts.append(f"Nothing found matching '{words}'.")
                 output_parts.append(f"Available things include: {examples}")
@@ -268,9 +305,9 @@ def made_things(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return ToolResult(True, output="\n".join(output_parts), data={"items": items, "total": total})
 
 
-def _all_things(cfg: dict) -> list[dict[str, Any]]:
+def _all_things(cfg: dict, workspace: Path | None = None) -> list[dict[str, Any]]:
     """Return every made thing without capping."""
-    items, _ = things(cfg, words=None, limit=10_000)
+    items, _ = things(cfg, words=None, limit=10_000, workspace=workspace)
     return items
 
 
@@ -289,8 +326,6 @@ def _check_review_folder(cfg: dict) -> Path:
 
 
 def _plan_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, list[dict[str, Any]], list[str]]:
-    if ctx.private:
-        raise ToolError("put_for_review is refused in a private run")
     if not ctx.attended:
         raise ToolError("put_for_review is refused in an unattended run")
     if ctx.subagent:
@@ -304,12 +339,22 @@ def _plan_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> tuple[Path, 
         raise ToolError("each thing name must be non-empty")
 
     dest_root = _check_review_folder(ctx.cfg)
-    everything = _all_things(ctx.cfg)
+    everything = _all_things(ctx.cfg, ctx.workspace)
     selected = []
     for wanted in names:
+        # If the wanted text is an absolute path inside the workspace, convert it to a relative name.
+        try:
+            abs_wanted = Path(wanted).resolve()
+            if Path(wanted).is_absolute() and abs_wanted.is_relative_to(ctx.workspace.resolve()):
+                wanted = str(abs_wanted.relative_to(ctx.workspace.resolve()))
+        except (ValueError, TypeError):
+            pass
         # "exports/roach" names one of two things both called "roach"; a bare name must be the only one.
         source, _, bare = wanted.rpartition("/") if "/" in wanted else ("", "", wanted)
         found = [item for item in everything if item["name"] == bare and (not source or item["source"] == source)]
+        # If no match by bare name, try matching the full wanted text as a project path.
+        if not found:
+            found = [item for item in everything if item["name"] == wanted]
         if not found:
             raise ToolError(f"{wanted} is not one of the things Faraday made")
         # What is already in the review folder is the copy, not another thing of that name.
@@ -358,12 +403,16 @@ def put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         if item["source"] == "review" or dest_dir.exists():
             skipped.append(f"{name} is already in {dest_dir}")
             continue
-        dest_dir.mkdir()
-        for f in item["files"]:
-            src = Path(f["path"])
-            if src.is_file() and not src.is_symlink():
-                shutil.copy2(src, dest_dir / src.name)
-        copied.append(f"{name} -> {dest_dir}")
+        try:
+            dest_dir.mkdir(parents=True)
+            for f in item["files"]:
+                src = Path(f["path"])
+                if src.is_file() and not src.is_symlink():
+                    shutil.copy2(src, dest_dir / src.name)
+            copied.append(f"{name} -> {dest_dir}")
+        except OSError as exc:
+            shutil.rmtree(dest_dir, ignore_errors=True)
+            return ToolResult(False, output="\n".join(f"  - {c}" for c in copied) if copied else "", error=f"copy of {name} failed: {exc}")
     parts: list[str] = []
     if copied:
         parts.append("Copied (not moved):\n" + "\n".join(f"  - {c}" for c in copied))

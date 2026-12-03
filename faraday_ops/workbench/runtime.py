@@ -2177,6 +2177,12 @@ class AgentRuntime:
                                 "Do not retry it with small variations; change approach, or stop "
                                 "and report what you know.]"
                             )
+                        elif control.repeat_streak >= LOOP_WARN and result.ok:
+                            content += (
+                                f"\n[loop guard: that already worked: {tool_name} gave the same result "
+                                f"{control.repeat_streak} times in a row. Do not run it again; "
+                                "do the next step.]"
+                            )
                         elif control.repeat_streak >= LOOP_WARN:
                             content += (
                                 f"\n[loop guard: {tool_name} returned the same result "
@@ -3737,7 +3743,7 @@ class AgentRuntime:
         """It says it changed files, and nothing that changes files has run (a helper may have: that counts)."""
         if control.request.mode != "build" or not claims_mod.claimed_changes(text):
             return False
-        changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create"}
+        changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create", "model_build"}
         return not any(ok and tool in changers for tool, _target, ok in control.activity)
 
     @staticmethod

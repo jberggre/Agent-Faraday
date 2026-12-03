@@ -24,7 +24,7 @@ MAX_TARGET = 500
 
 # Tool names that are covered by a plan item of the given kind.
 COVERED_TOOLS = {
-    "write": frozenset({"fs_write", "fs_patch", "fs_edit", "fs_multi_edit"}),
+    "write": frozenset({"fs_write", "fs_patch", "fs_edit", "fs_multi_edit", "model_build"}),
     "shell": frozenset({"shell_run", "test_run"}),
 }
 
@@ -127,4 +127,6 @@ def covers(agreed_items: frozenset[tuple[str, str]], kind: str, target: str, *, 
     """True when this exact request was approved with the plan."""
     if network or kind not in PLANNABLE or tool not in COVERED_TOOLS.get(kind, frozenset()):
         return False
+    if tool == "model_build":
+        return all((kind, part) in agreed_items for part in target.split(", "))
     return (kind, target) in agreed_items

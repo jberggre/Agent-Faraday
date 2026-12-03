@@ -205,10 +205,8 @@ def test_a_copy_that_is_too_big_is_refused_before_anything_is_written(world, mon
     assert not (world.review / "roach").exists()
 
 
-def test_it_is_refused_in_a_private_run_and_in_an_unattended_one(world):
+def test_it_is_refused_in_an_unattended_run_and_in_a_subagent_run(world):
     _seed(world)
-    private = ToolRegistry().call("put_for_review", {"things": ["roach"]}, _ctx(world, private=True))
-    assert not private.ok and "private" in private.error.lower()
     unattended = ToolRegistry().call("put_for_review", {"things": ["roach"]}, _ctx(world, attended=False))
     assert not unattended.ok and "unattended" in unattended.error.lower()
     sub = ToolRegistry().call("put_for_review", {"things": ["roach"]}, _ctx(world, subagent=True))

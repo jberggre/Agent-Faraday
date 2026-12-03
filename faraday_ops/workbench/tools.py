@@ -1856,6 +1856,19 @@ def _preview_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolPrevi
     return made_mod.preview_put_for_review(ctx, args)
 
 
+def _model_build(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from . import model_build
+
+    slow = replace(ctx, timeout_s=max(ctx.timeout_s, 300.0))
+    return model_build.build(ctx, args, lambda argv: _run_argv(slow, argv))
+
+
+def _preview_model_build(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
+    from . import model_build
+
+    return model_build.preview(ctx, args)
+
+
 def _journal_tail(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from .. import journal
 
@@ -2092,6 +2105,19 @@ def _specs() -> dict[str, ToolSpec]:
             ),
             "write",
             _fs_write,
+        ),
+        "model_build": ToolSpec(
+            "model_build",
+            "Build a 3D model from an OpenSCAD file in the project: makes the STL and a preview image with the right flags, then reports pieces, size in mm and warnings. Use this instead of running openscad yourself. ok is true only for one solid piece, every side at most 200 mm, and a non-empty image.",
+            _schema(
+                {
+                    "scad": {"type": "string", "description": "Path of the .scad file inside the project."},
+                    "png_size": {"type": "integer", "description": "Preview image width and height in pixels (default 800)."},
+                },
+                ("scad",),
+            ),
+            "write",
+            _model_build,
         ),
         "fs_glob": ToolSpec(
             "fs_glob",
@@ -2636,6 +2662,8 @@ class ToolRegistry:
                     target,
                     reason="commitment_add would add this line to the private commitments ledger",
                 )
+            if name == "model_build":
+                return _preview_model_build(ctx, args)
             if name == "put_for_review":
                 return _preview_put_for_review(ctx, args)
             if name == "fs_write":

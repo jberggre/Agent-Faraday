@@ -19,6 +19,8 @@ from .workbench.spend import SpendLedger, SpendRefused
 
 ROUTES = ("auto", "deep", "fast", "private")
 IMAGE_HINT = re.compile(r"\.(?:png|jpe?g|gif|webp|bmp|tiff?)(?:$|[^a-z0-9])", re.IGNORECASE)
+ATTACHED = re.compile(r"\[Attached image:|\.faraday_attachments/", re.IGNORECASE)
+LOOK = re.compile(r"\b(?:look|looks|see|view|describe|inspect|compare|read|check|analy[sz]e|screenshot|what(?:'s| is))\b", re.IGNORECASE)
 DEEP_WORDS = ("architecture", "refactor across", "design")
 LONG_PROMPT = 4000
 SHORT_PROMPT = 120
@@ -87,7 +89,18 @@ def _is_private(prompt: str, route: str, project_private: bool, session_private:
 
 
 def _sees_image(prompt: str, image_hint: bool) -> bool:
-    return bool(image_hint) or bool(IMAGE_HINT.search(str(prompt)))
+    """True when an image is shown: the caller says so, the App attached one, or the owner asks to look at a named one.
+    A prompt that only names an image file it wants made (render a preview to x.png) is text."""
+    if image_hint:
+        return True
+    text = str(prompt)
+    if ATTACHED.search(text):
+        return True
+    for match in IMAGE_HINT.finditer(text):
+        line = text[: match.start()].rsplit("\n", 1)[-1][-80:]
+        if LOOK.search(line):
+            return True
+    return False
 
 
 def _ordered_seats(
