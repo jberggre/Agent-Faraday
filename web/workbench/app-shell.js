@@ -4,9 +4,17 @@ import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-chat.js";
 import { renderConnectionsHub } from "./views/connections-hub.js";
 import { renderAppAutomations } from "./views/app-automations.js";
-import { renderCommandDashboard } from "./views/command-dashboard.js";
+import { renderDevicesPanel } from "./views/devices.js";
+import {
+  dashboardSection as dashboardSectionId,
+  renderDashboardDeploy,
+  renderDashboardNav,
+  renderDashboardOverview,
+  renderDashboardSystem,
+  renderDashboardUsage,
+} from "./views/dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
-import { renderSettingsModal } from "./components/settings-modal.js";
+import { renderSettingsModal, renderUsageTab } from "./components/settings-modal.js";
 import { normalizeExperience, starterPromptsForLevel, uiLevelFlags } from "./components/experience.js";
 
 const EMPTY_ROUTE = { tab: "build", project: "" };
@@ -20,8 +28,11 @@ const FOUND_KIND_LABELS = {
 
 export function parseAppRoute(hash = "") {
   const raw = String(hash || "").replace(/^#/, "");
-  if (raw === "/dashboard") return { tab: "dashboard", project: "" };
-  if (raw === "/automations") return { tab: "automations", project: "" };
+  if (raw === "/dashboard") return { tab: "dashboard", project: "", section: "overview" };
+  // The old Automations link now lives inside the Dashboard.
+  if (raw === "/automations") return { tab: "dashboard", project: "", section: "automations" };
+  const dash = raw.match(/^\/dashboard\/([a-z]+)$/);
+  if (dash && dashboardSectionId(dash[1]) === dash[1]) return { tab: "dashboard", project: "", section: dash[1] };
   if (raw === "/addons" || raw === "/connections") return { tab: "connections", project: "" };
   if (raw === "/build") return { ...EMPTY_ROUTE };
   const match = raw.match(/^\/build\/([^/]+)$/);
@@ -34,9 +45,12 @@ export function parseAppRoute(hash = "") {
   }
 }
 
-export function appRouteHash({ tab, project } = {}) {
-  if (tab === "dashboard") return "#/dashboard";
-  if (tab === "automations") return "#/automations";
+export function appRouteHash({ tab, project, section } = {}) {
+  if (tab === "automations") return "#/dashboard/automations";
+  if (tab === "dashboard") {
+    const part = dashboardSectionId(section);
+    return part === "overview" ? "#/dashboard" : `#/dashboard/${part}`;
+  }
   if (tab === "addons" || tab === "connections") return "#/connections";
   const path = String(project || "");
   return path ? `#/build/${encodeURIComponent(path)}` : "#/build";
@@ -330,8 +344,8 @@ export function renderShell({
   automationsError = "",
   automationsNotice = "",
   automationsHistory = null,
-  dashboardFilter = "all",
-  dashboardQuery = "",
+  snapshot = null,
+  snapshotError = "",
   previewViewport = "desktop",
   preview = null,
   addPath = "",
@@ -375,20 +389,17 @@ export function renderShell({
   const effectiveShowDevTools = showDevTools || flags.showDevTools;
   const tab = route?.tab === "connections" || route?.tab === "addons"
     ? "connections"
-    : route?.tab === "dashboard"
+    : route?.tab === "dashboard" || route?.tab === "automations"
       ? "dashboard"
-      : route?.tab === "automations"
-        ? "automations"
-        : "build";
+      : "build";
+  const section = route?.tab === "automations" ? "automations" : dashboardSectionId(route?.section);
   const projectPath = String(route?.project || "");
   const project = projects.find((item) => item?.path === projectPath);
   const projectName = project ? String(project.name ?? "") : projectPath;
   const selectedTurns = Array.isArray(turns) ? turns : [];
-  const selectedProjectName = tab === "automations"
-    ? "Automations"
-    : tab === "dashboard"
-      ? "Command Center"
-      : projectPath
+  const selectedProjectName = tab === "dashboard"
+    ? "Dashboard"
+    : projectPath
       ? escapeHtml(projectName || projectPath)
       : "Faraday";
 
@@ -413,7 +424,14 @@ export function renderShell({
     : Number.NaN;
   const usageLabel = Number.isFinite(remaining) ? formatRemaining(Math.max(0, Math.floor(remaining))) : "";
   const statusTone = busy ? "is-working" : Number.isFinite(remaining) && remaining <= 5 ? "is-warn" : "";
-  const statusLabel = busy ? "Working" : Number.isFinite(remaining) ? formatRemaining(Math.max(0, Math.floor(remaining))) : "Ready";
+  // Only a measured figure is shown: before the first answer it is checking, after a failed one it says so.
+  const statusLabel = busy
+    ? "Working"
+    : Number.isFinite(remaining)
+      ? formatRemaining(Math.max(0, Math.floor(remaining)))
+      : errors?.status
+        ? "Unavailable"
+        : "Checking";
 
   const changedFiles = collectChangedFiles(selectedTurns);
   const diffValue = activeDiff && typeof activeDiff === "object" ? activeDiff : {};
@@ -437,6 +455,8 @@ export function renderShell({
   const copyPanel = renderCopyButton(selectedTurns, busy) + renderCopyPanel(activeCopy);
 
   const hasArtifacts = Boolean(preview?.found || changedFiles.length || diffFile || activeCopy || activeReview);
+  // "Ready" promises a preview to look at, so it needs one the server found.
+  const previewReady = preview?.found === true;
   const effectiveSideTab = sideTab || (diffFile || activeCopy || activeReview ? "changes" : "preview");
   const effectiveDrawerOpen = drawerOpen === undefined
     ? Boolean(diffFile || activeCopy || activeReview || sideTab === "changes" || (effectiveSideTab === "preview" && preview?.found))
@@ -508,23 +528,34 @@ export function renderShell({
       </aside>`
     : "";
 
-  const body = tab === "dashboard"
-    ? renderCommandDashboard({
-        projects,
-        automations: automationsData,
-        timeLeftLabel: usageLabel,
-        filter: dashboardFilter,
-        query: dashboardQuery,
-      })
-    : tab === "automations"
-    ? renderAppAutomations({
+  const devicesProps = {
+    devices,
+    devicesBusy,
+    devicesError,
+    devicesNotice,
+    deviceJoin,
+    deviceSites,
+    projects,
+  };
+  const dashboardBody = () => {
+    if (section === "automations") {
+      return renderAppAutomations({
         data: automationsData,
         loading: automationsLoading,
         error: automationsError,
         busyName: automationsBusyName,
         notice: automationsNotice,
         history: automationsHistory,
-      })
+      });
+    }
+    if (section === "deploy") return renderDashboardDeploy(renderDevicesPanel(devicesProps));
+    if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup });
+    if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData }));
+    return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, timeLeftLabel: usageLabel });
+  };
+
+  const body = tab === "dashboard"
+    ? dashboardBody()
     : tab === "connections"
     ? renderConnectionsHub({
         activeTab: connectionsTab,
@@ -561,6 +592,7 @@ export function renderShell({
       tutorMascot,
       addonsItems,
       setupNeeds: setup?.needs,
+      setup,
       memorySync,
       found,
       finding,
@@ -611,7 +643,15 @@ export function renderShell({
         </button>
         <button type="button" class="fa-icon-btn" data-action="toggle-sidebar" aria-label="Collapse sidebar" title="Toggle sidebar">${icon("sidebar")}</button>
       </div>
-      <div class="fa-sidebar-actions">
+${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
+        <button type="button" class="fa-new-chat-btn" data-action="go-home">${icon("chevron-left")} Back to the App</button>
+      </div>
+      <div class="fa-sidebar-section-label"><span>Dashboard</span></div>
+      <nav class="fa-dash-nav" aria-label="Dashboard menu">${renderDashboardNav(section, icon)}</nav>
+      <nav class="fa-sidebar-foot" aria-label="Workspace menu">
+        <button type="button" class="fa-sidebar-nav-btn" data-action="open-settings">${icon("sliders")} <span>Settings</span></button>
+      </nav>
+` : `      <div class="fa-sidebar-actions">
         <button type="button" class="fa-new-chat-btn" data-action="go-home">${icon("plus")} New chat</button>
       </div>
       <div class="fa-sidebar-section-label">
@@ -620,13 +660,12 @@ export function renderShell({
       </div>
       <div class="fa-project-list">${projectRows}</div>
       <nav class="fa-sidebar-foot" aria-label="Workspace menu">
-        <button type="button" class="fa-sidebar-nav-btn${tab === "dashboard" ? " is-active" : ""}" data-action="open-dashboard">${icon("display")} <span>Dashboard</span></button>
+        <button type="button" class="fa-sidebar-nav-btn" data-action="open-dashboard">${icon("display")} <span>Dashboard</span>${usageLabel ? `<span class="fa-sidebar-usage-pill">${escapeHtml(usageLabel)}</span>` : ""}</button>
         <button type="button" class="fa-sidebar-nav-btn${tab === "connections" ? " is-active" : ""}" data-action="open-connections">${icon("plug")} <span>Connections</span></button>
-        <button type="button" class="fa-sidebar-nav-btn${tab === "automations" ? " is-active" : ""}" data-action="open-automations">${icon("clock")} <span>Automations</span></button>
         <a class="fa-sidebar-nav-btn" href="/faraday/live.html">${icon("mic")} <span>Live Voice</span></a>
-        <button type="button" class="fa-sidebar-nav-btn" data-action="open-usage">${icon("gauge-high")} <span>Usage</span>${usageLabel ? `<span class="fa-sidebar-usage-pill">${escapeHtml(usageLabel)}</span>` : ""}</button>
         <button type="button" class="fa-sidebar-nav-btn" data-action="open-settings">${icon("sliders")} <span>Settings</span></button>
       </nav>
+`}
     </aside>
     <div class="fa-main-col">
       <header class="fa-app-topbar">
@@ -636,7 +675,7 @@ export function renderShell({
         </div>
         <div class="fa-topbar-right">
           <button type="button" class="fa-status-dot ${statusTone}" data-action="open-usage" title="View usage & computer time">${escapeHtml(statusLabel)}</button>
-          ${tab === "build" && projectPath ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Preview${hasArtifacts && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
+          ${tab === "build" && projectPath ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Preview${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
         </div>
       </header>
       <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>

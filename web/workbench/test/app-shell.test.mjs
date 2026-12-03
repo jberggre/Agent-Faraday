@@ -11,7 +11,7 @@ test("parses each App route", () => {
     tab: "build",
     project: "/home/owner/project",
   });
-  assert.deepEqual(parseAppRoute("#/dashboard"), { tab: "dashboard", project: "" });
+  assert.deepEqual(parseAppRoute("#/dashboard"), { tab: "dashboard", project: "", section: "overview" });
   assert.deepEqual(parseAppRoute("#/connections"), { tab: "connections", project: "" });
   assert.deepEqual(parseAppRoute("#/addons"), { tab: "connections", project: "" });
 });
@@ -117,7 +117,11 @@ test("status indicator handles normal, zero and missing budget calmly", () => {
   const render = (status) => renderShell({ route: { tab: "build", project: "" }, status });
   assert.match(render({ remaining: 18.7 }), /18 min left/);
   assert.match(render({ remaining: 0 }), /0 min left/);
-  assert.match(render(null), />Ready</);
+  // Before the first answer it is still checking; after a failed check it says so.
+  assert.match(render(null), />Checking</);
+  assert.doesNotMatch(render(null), />Ready</);
+  const failed = renderShell({ route: { tab: "build", project: "" }, status: null, errors: { status: "Faraday is not answering" } });
+  assert.match(failed, />Unavailable</);
 });
 
 test("formatRemaining shows hours+minutes for large values and minutes only under an hour", () => {
@@ -338,46 +342,44 @@ test("allowances are rendered inside Settings Usage, not leaked into the topbar 
   assert.doesNotMatch(off, /Copilot/);
 });
 
-test("the automations route round-trips through appRouteHash and parseAppRoute", () => {
-  assert.deepEqual(parseAppRoute("#/automations"), { tab: "automations", project: "" });
-  assert.equal(appRouteHash({ tab: "automations" }), "#/automations");
-  assert.deepEqual(parseAppRoute(appRouteHash({ tab: "automations" })), { tab: "automations", project: "" });
+test("dashboard sections round-trip, and the old automations link lands in the Dashboard", () => {
+  for (const section of ["overview", "deploy", "automations", "system", "usage"]) {
+    const route = { tab: "dashboard", project: "", section };
+    assert.deepEqual(parseAppRoute(appRouteHash(route)), route, section);
+  }
+  assert.equal(appRouteHash({ tab: "dashboard" }), "#/dashboard");
+  assert.deepEqual(parseAppRoute("#/automations"), { tab: "dashboard", project: "", section: "automations" });
 });
 
-test("the Automations button is active on that tab and the page shows the list", () => {
-  const rows = [{ name: "daily-reflection", unit: "faraday-daily-reflection", description: "d", enabled: true, cadence: { tier: "daily_light", at: "06:30" } }];
-  const on = renderShell({ route: { tab: "automations", project: "" }, automationsData: { rows } });
-  assert.match(on, /class="fa-sidebar-nav-btn is-active" data-action="open-automations"/);
-  assert.match(on, /class="fa-auto-page"/);
-  assert.match(on, /daily-reflection/);
-  const off = renderShell({ route: { tab: "build", project: "" } });
-  assert.match(off, /class="fa-sidebar-nav-btn" data-action="open-automations"/);
-  assert.doesNotMatch(off, /class="fa-auto-page"/);
+test("the Dashboard has its own menu and no project list", () => {
+  const html = renderShell({ route: { tab: "dashboard", project: "", section: "system" }, projects: [{ path: "/p/shop", name: "Shop" }] });
+  assert.match(html, /data-action="go-home">(?:(?!<\/button>)[\s\S])*Back to the App<\/button>/);
+  for (const section of ["overview", "deploy", "automations", "system", "usage"]) {
+    assert.match(html, new RegExp(`data-action="dashboard-section" data-section="${section}"`));
+  }
+  assert.match(html, /class="fa-sidebar-nav-btn is-active" data-action="dashboard-section" data-section="system"/);
+  assert.doesNotMatch(html, /fa-project-list/);
+  assert.doesNotMatch(html, /Shop/);
 });
 
-test("the Automations page shows why the list could not be read", () => {
-  const html = renderShell({ route: { tab: "automations", project: "" }, automationsError: "Faraday is not answering" });
-  assert.match(html, /Faraday is not answering/);
-  assert.match(html, /data-action="app-automation-refresh"/);
+test("the App's own menu keeps building things and points to the Dashboard for the rest", () => {
+  const html = renderShell({ route: { tab: "build", project: "" } });
+  assert.match(html, /data-action="open-dashboard"/);
+  assert.match(html, /data-action="open-connections"/);
+  assert.match(html, /data-action="open-settings"/);
+  assert.match(html, /fa-project-list/);
+  assert.doesNotMatch(html, /data-action="open-automations"/);
+  assert.doesNotMatch(html, /fa-sidebar-nav-btn" data-action="open-usage"/);
 });
 
-test("the dashboard route shows the Command Center, not Settings", () => {
-  const html = renderShell({ route: { tab: "dashboard", project: "" }, projects: [{ path: "/p/shop", name: "Shop", exists: true }] });
-  assert.match(html, /class="fa-cmd-dashboard"/);
-  assert.doesNotMatch(html, /fa-settings-modal/);
-  assert.match(html, /Shop/);
-  assert.match(html, /class="fa-sidebar-nav-btn is-active" data-action="open-dashboard"/);
-});
-
-test("Settings is still reachable from the Command Center", () => {
-  const route = { tab: "dashboard", project: "" };
-  assert.match(renderShell({ route }), /data-action="open-settings"/);
-  const open = renderShell({ route, activeModal: "settings" });
-  assert.match(open, /fa-settings-modal/);
-  assert.match(open, /class="fa-cmd-dashboard"/);
-});
-
-test("the Command Center shows the same time left as the sidebar", () => {
-  const html = renderShell({ route: { tab: "dashboard", project: "" }, status: { remaining: 90 } });
-  assert.ok(html.includes(`>${formatRemaining(90)}</strong>`));
+test("each Dashboard section shows its own page", () => {
+  const rows = [{ name: "daily-reflection", unit: "u", description: "d", enabled: true, cadence: { tier: "daily_light", at: "06:30" } }];
+  const shell = (section, extra = {}) => renderShell({ route: { tab: "dashboard", project: "", section }, ...extra });
+  assert.match(shell("automations", { automationsData: { rows } }), /class="fa-auto-page"/);
+  assert.match(shell("automations", { automationsError: "Faraday is not answering" }), /Faraday is not answering/);
+  assert.match(shell("deploy"), /class="fa-devices"/);
+  assert.match(shell("usage", { dashboardData: { bootstrap: {} } }), /Quotas &amp; computer time/);
+  assert.match(shell("overview"), /fa-dash-overview/);
+  assert.match(shell("system"), /fa-dash-system/);
+  assert.doesNotMatch(shell("overview"), /fa-settings-modal/);
 });

@@ -2,7 +2,6 @@
 
 import { escapeAttr, escapeHtml } from "../ui.js";
 import { renderMarket } from "./market.js";
-import { renderDevicesPanel } from "./devices.js";
 
 /**
  * Catalog of AI coding assistants and local/free model providers surfaced in Connections.
@@ -15,11 +14,14 @@ import { renderDevicesPanel } from "./devices.js";
  *   backendGap?: boolean,
  *   gapBadge?: string,
  *   setupPrompt?: string,
+ *   helpers?: string[],
+ *   localModels?: boolean,
  * }>>}
  */
 export const AI_ASSISTANTS = Object.freeze([
   Object.freeze({
     id: "claude",
+    helpers: ["claude"],
     name: "Claude Code",
     summary: "CLI & plugin sync",
     addonId: "connector:claude",
@@ -27,6 +29,7 @@ export const AI_ASSISTANTS = Object.freeze([
   }),
   Object.freeze({
     id: "gemini",
+    helpers: ["gemini", "gemini-alt"],
     name: "Gemini CLI",
     summary: "Free tier with Google AI Studio",
     addonId: "connector:gemini",
@@ -35,14 +38,16 @@ export const AI_ASSISTANTS = Object.freeze([
   }),
   Object.freeze({
     id: "antigravity",
+    helpers: ["antigravity", "antigravity-hydrogen", "antigravity-sonnet", "antigravity-opus", "antigravity-gpt"],
     name: "Antigravity",
-    summary: "Multi-model Google AI Pro pool",
+    summary: "Multi-model pool included with Google AI Pro",
     addonId: "connector:antigravity",
-    freeTier: true,
+    freeTier: false,
     setupPrompt: "Help me check and set up Antigravity so I can use free multi-model capacity.",
   }),
   Object.freeze({
     id: "opencode",
+    helpers: ["opencode-zen", "opencode-mimo", "opencode"],
     name: "OpenCode Free",
     summary: "Zero-cost cloud models (Zen / MiMo)",
     addonId: "connector:opencode",
@@ -51,6 +56,7 @@ export const AI_ASSISTANTS = Object.freeze([
   }),
   Object.freeze({
     id: "copilot",
+    helpers: ["copilot", "copilot-review"],
     name: "GitHub Copilot",
     summary: "GitHub coding assistant",
     addonId: "connector:copilot",
@@ -58,6 +64,7 @@ export const AI_ASSISTANTS = Object.freeze([
   }),
   Object.freeze({
     id: "qwen",
+    helpers: ["qwen"],
     name: "Qwen Code",
     summary: "OpenRouter free tier",
     addonId: "connector:qwen",
@@ -66,6 +73,7 @@ export const AI_ASSISTANTS = Object.freeze([
   }),
   Object.freeze({
     id: "hermes",
+    helpers: ["hermes"],
     name: "Hermes Agent",
     summary: "Local fallback skill agent",
     addonId: "connector:hermes",
@@ -74,6 +82,7 @@ export const AI_ASSISTANTS = Object.freeze([
   }),
   Object.freeze({
     id: "ollama",
+    localModels: true,
     name: "Ollama Local",
     summary: "Private models on your GPU",
     addonId: "local",
@@ -105,17 +114,60 @@ export const AI_ASSISTANTS = Object.freeze([
 export const CONNECTIONS_TABS = Object.freeze([
   ["assistants", "AI Assistants"],
   ["tools", "Apps & Tools"],
-  ["devices", "Devices"],
   ["developer", "Developer & MCP"],
 ]);
 
 const STATUS_TONES = Object.freeze({
   Connected: "ok",
-  "Free ready": "free",
+  Ready: "ok",
+  Resting: "warn",
   "Needs sign-in": "warn",
+  "Not installed": "muted",
+  "Not running": "muted",
+  Unavailable: "muted",
+  Checking: "muted",
   "Coming soon": "muted",
   "Not set up": "muted",
 });
+
+// Best first: one ready helper makes the card ready.
+const HELPER_ORDER = ["ready", "resting", "needs_sign_in", "not_installed", "not_scriptable", "blocked"];
+const HELPER_STATUS = Object.freeze({
+  ready: "Ready",
+  resting: "Resting",
+  needs_sign_in: "Needs sign-in",
+  not_installed: "Not installed",
+  not_scriptable: "Unavailable",
+  blocked: "Unavailable",
+});
+
+function cardState(status, detail = "") {
+  return { status, tone: STATUS_TONES[status], detail: String(detail || "") };
+}
+
+/** The measured state of a catalogued assistant by id, or null when it has nothing to measure. */
+export function measuredAssistantState(id, setup) {
+  const assistant = AI_ASSISTANTS.find((item) => item.id === id);
+  if (!assistant || !(assistant.helpers || assistant.localModels)) return null;
+  return measuredState(assistant, setup);
+}
+
+// What Faraday measured: the helpers' states and the local models Ollama answers with.
+function measuredState(assistant, setup) {
+  if (!setup || typeof setup !== "object") return cardState("Checking");
+  if (assistant.localModels) {
+    const count = Number(setup.local_models) || 0;
+    return count > 0
+      ? cardState("Ready", `${count} local model${count === 1 ? "" : "s"}`)
+      : cardState("Not running", "Ollama is not answering on this computer.");
+  }
+  const rows = asArray(setup.helpers).filter((row) => assistant.helpers.includes(String(row?.name || "")));
+  if (!rows.length) return cardState("Not set up");
+  rows.sort((a, b) => HELPER_ORDER.indexOf(a.state) - HELPER_ORDER.indexOf(b.state));
+  const best = rows[0];
+  const status = HELPER_STATUS[best.state] || "Unavailable";
+  return cardState(status, status === "Ready" ? "" : best.reason);
+}
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -153,7 +205,7 @@ function findMatchingEntry(entries, assistant, labelKey = "label") {
   }) || null;
 }
 
-function deriveAssistantState(assistant, addonsItems, needs, steps) {
+function deriveAssistantState(assistant, addonsItems, needs, steps, setup) {
   if (assistant.backendGap) {
     return {
       status: "Coming soon",
@@ -161,6 +213,8 @@ function deriveAssistantState(assistant, addonsItems, needs, steps) {
       detail: "",
     };
   }
+
+  if (assistant.helpers || assistant.localModels) return measuredState(assistant, setup);
 
   const addon = findMatchingAddon(addonsItems, assistant);
   const need = findMatchingEntry(needs, assistant, "label");
@@ -183,14 +237,6 @@ function deriveAssistantState(assistant, addonsItems, needs, steps) {
     };
   }
 
-  if (assistant.freeTier) {
-    return {
-      status: "Free ready",
-      tone: STATUS_TONES["Free ready"],
-      detail: String((!step?.done && step?.hint) || addon?.summary || ""),
-    };
-  }
-
   return {
     status: "Not set up",
     tone: STATUS_TONES["Not set up"],
@@ -209,7 +255,7 @@ function renderMemoryCard(memorySyncNotice) {
   return `<article class="fa-connections-memory-card">
     <div class="fa-connections-memory-copy">
       <h2>Memory &amp; style sharing</h2>
-      <p>Faraday shares your <code>USER.md</code> and <code>MEMORY.md</code> preferences safely with connected assistants (such as Claude and Codex) without overwriting their own notes.</p>
+      <p>Copies your <code>USER.md</code> and <code>MEMORY.md</code> preferences to assistants that read them, without overwriting their own notes. Nothing is shared until you press the button.</p>
       ${noticeHtml}
     </div>
     <div class="fa-connections-memory-actions">
@@ -225,7 +271,7 @@ function renderAssistantActions(assistant, status) {
   }
 
   const addonAttr = assistant.addonId ? ` data-addon-id="${escapeAttr(assistant.addonId)}"` : "";
-  const isConnected = status === "Connected";
+  const isConnected = status === "Connected" || status === "Ready";
   const primaryLabel = isConnected ? "Manage" : "Connect";
   const primaryClass = isConnected ? "fa-connections-btn" : "fa-connections-btn fa-connections-btn--primary";
   const primaryButton = `<button type="button" class="${primaryClass}" data-action="open-addon-tab"${addonAttr}>${primaryLabel}</button>`;
@@ -237,8 +283,8 @@ function renderAssistantActions(assistant, status) {
   return primaryButton;
 }
 
-function renderAssistantCard(assistant, addonsItems, needs, steps) {
-  const { status, tone, detail } = deriveAssistantState(assistant, addonsItems, needs, steps);
+function renderAssistantCard(assistant, addonsItems, needs, steps, setup) {
+  const { status, tone, detail } = deriveAssistantState(assistant, addonsItems, needs, steps, setup);
   const freeBadge = assistant.freeTier
     ? '<span class="fa-connections-tier-badge">Free tier</span>'
     : "";
@@ -267,7 +313,7 @@ function renderAssistantsPanel(state) {
   const needs = asArray(state.setup?.needs);
   const steps = asArray(state.setup?.steps);
   const cards = AI_ASSISTANTS
-    .map((assistant) => renderAssistantCard(assistant, addonsItems, needs, steps))
+    .map((assistant) => renderAssistantCard(assistant, addonsItems, needs, steps, state.setup))
     .join("");
 
   return `<div class="fa-connections-assistants">
@@ -330,8 +376,6 @@ export function renderConnectionsHub(state = {}) {
   let panel = "";
   if (activeTab === "tools") {
     panel = renderToolsPanel();
-  } else if (activeTab === "devices") {
-    panel = renderDevicesPanel(s);
   } else if (activeTab === "developer") {
     panel = renderDeveloperPanel(s.marketState);
   } else {

@@ -26,9 +26,10 @@ function grantPanel(status, watching) {
     return `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>No grant — capture is refused.</strong> <span>The panel cannot take a frame until you issue one:
       <code>faraday desktop grant --minutes 10 --reason "watch Faraday work"</code></span></div>`;
   }
-  return `<div class="fw-inline-alert fw-inline-alert--ok" role="status"><strong>Grant active · ${escapeHtml(
-    remaining(grant)
-  )}</strong> <span>${escapeHtml(grant.reason || "")} · <code>${escapeHtml(grant.id || "")}</code> · ${escapeHtml(
+  const expired = !(Number(grant.remaining_s) > 0);
+  return `<div class="fw-inline-alert fw-inline-alert--${expired ? "warn" : "ok"}" role="status"><strong>${
+    expired ? "Grant expired — capture is refused" : `Grant active · ${escapeHtml(remaining(grant))}`
+  }</strong> <span>${escapeHtml(grant.reason || "")} · <code>${escapeHtml(grant.id || "")}</code> · ${escapeHtml(
     scopeLine(grant)
   )} · ${escapeHtml(String(grant.actions ?? 0))} actions used</span></div>
   <dl class="fw-kv">

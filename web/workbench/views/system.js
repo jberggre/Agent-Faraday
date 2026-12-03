@@ -108,7 +108,7 @@ function statusForUnit(unit) {
 
 function httpCell(http) {
   if (!http || typeof http !== "object") return "not checked";
-  if (http.ok) return { html: statusBadge(`HTTP ${http.status ?? 200}`) };
+  if (http.ok) return { html: statusBadge(http.status ? `HTTP ${http.status}` : "answering") };
   return { html: `<span class="fw-badge fw-badge--bad">${escapeHtml(http.error || "not answering")}</span>` };
 }
 

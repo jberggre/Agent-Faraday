@@ -252,11 +252,16 @@ class WorkbenchService:
                     "how": "Add more time from the Dashboard.",
                 }
             )
+        from . import catalogue as catalogue_mod
+
         return {
             "ok": True,
             "steps": steps,
             "needs": needs,
             "experience_level": experience_level,
+            # What Faraday measured, so Connections never shows a guessed status.
+            "helpers": offload.helper_states(self.cfg),
+            "local_models": len(catalogue_mod.local_tags(self.cfg)),
         }
 
     def preview(self, project: str) -> dict[str, Any]:

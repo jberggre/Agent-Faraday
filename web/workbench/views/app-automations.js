@@ -44,12 +44,14 @@ function renderHistory(history) {
 
 function renderRow(row, busyName, historyName) {
   const name = String(row?.name || "");
-  const enabled = row?.enabled !== false;
+  const enabled = row?.enabled === true;
   const tier = String(row?.cadence?.tier || "");
   // A continuous service is never run from here: starting it again would restart the service the App talks through.
   const runnable = enabled && tier !== "continuous";
   const unit = String(row?.unit || "");
-  const activeState = String(row?.runtime?.active || (enabled ? "active" : "inactive"));
+  // What the service manager reported; never inferred from the job being switched on.
+  const activeState = String(row?.runtime?.active || "not reported");
+  const live = activeState === "active";
   const busy = Boolean(busyName);
   const running = busyName === name;
   const nextRun = row?.next_run ? `<span class="fa-auto-muted">Next run ${fmtTime(row.next_run)}</span>` : "";
@@ -57,7 +59,7 @@ function renderRow(row, busyName, historyName) {
     <div class="fa-auto-card-main">
       <div class="fa-auto-card-head">
         <div class="fa-auto-title-wrap">
-          <span class="fa-cmd-status-dot${enabled ? " is-running" : ""}" aria-hidden="true"></span>
+          <span class="fa-cmd-status-dot${live ? " is-running" : ""}" aria-hidden="true"></span>
           <h3>${escapeHtml(name)}</h3>
           <span class="fa-cmd-kind-badge">${escapeHtml(formatAutomationSchedule(row))}</span>
         </div>
@@ -82,7 +84,7 @@ function renderRow(row, busyName, historyName) {
  */
 export function renderAppAutomations({ data = null, loading = false, error = "", busyName = "", notice = "", history = null } = {}) {
   const rows = Array.isArray(data?.rows) ? data.rows : [];
-  const enabledCount = rows.filter((row) => row?.enabled !== false).length;
+  const enabledCount = rows.filter((row) => row?.enabled === true).length;
   const failed = Boolean(error) && !rows.length;
 
   let list = "";

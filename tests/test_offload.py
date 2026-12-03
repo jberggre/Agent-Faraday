@@ -1526,3 +1526,34 @@ def test_shipped_antigravity_may_run_the_projects_python_pytest_and_ruff_only():
         f"command({bin_dir}/ruff)",
     ]
     assert "--dangerously-skip-permissions" not in argv
+
+
+def test_helper_states_say_ready_resting_sign_in_blocked_and_missing(tmp_path: Path, monkeypatch):
+    cfg = make_cfg(tmp_path)
+    cfg["offload"]["providers"] += [
+        {"name": "tired", "mode": "batch", "command": [PY, "-c", "pass", "{prompt}"]},
+        {"name": "locked", "mode": "batch", "command": [PY, "-c", "pass", "{prompt}"]},
+        {"name": "gone", "mode": "batch", "command": ["no-such-helper-binary-xyz", "{prompt}"]},
+        {"name": "banned", "mode": "batch", "command": [PY, "{prompt}"], "blocked_reason": "terms forbid it"},
+    ]
+    monkeypatch.setattr(
+        offload,
+        "provider_health",
+        lambda cfg, **kw: {
+            "tired": {"cooldown_s": 3600, "out_of_quota": True},
+            "locked": {"needs_login": True},
+        },
+    )
+    probed: list[str] = []
+    monkeypatch.setattr(offload, "_probe", lambda provider: probed.append(provider.name))
+
+    states = {row["name"]: row for row in offload.helper_states(cfg)}
+
+    assert states["fake"]["state"] == "ready"
+    assert states["tui"]["state"] == "not_scriptable"
+    assert states["tired"]["state"] == "resting"
+    assert states["tired"]["reason"].startswith("out of quota, resting until")
+    assert states["locked"]["state"] == "needs_sign_in"
+    assert states["gone"]["state"] == "not_installed"
+    assert states["banned"]["state"] == "blocked"
+    assert probed == []  # the App asks often; no helper is started to read its version

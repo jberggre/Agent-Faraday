@@ -888,7 +888,8 @@ export class AddonsView {
     try {
       const enabled = await this.api.post("/addons/setup/test", { id: `connector:${id}` }, { timeoutMs: ENABLE_TIMEOUT_MS });
       if (!enabled || typeof enabled !== "object") throw new Error("Could not start.");
-      if (enabled.ok === false) throw connectorFailure(enabled, "Could not start.");
+      // Only an explicit yes counts: a reply that does not say ok is not "on".
+      if (enabled.ok !== true) throw connectorFailure(enabled, "Could not start.");
 
       const count = Array.isArray(enabled?.tools) ? enabled.tools.length : 0;
       const toolWords = count === 1 ? "1 tool" : `${count} tools`;

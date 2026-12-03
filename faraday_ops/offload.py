@@ -1080,6 +1080,44 @@ def _allowance(cfg: dict[str, Any]) -> list[str]:
     return lines
 
 
+
+def _helper_state(provider: Any, binary: str | None, health: dict[str, Any]) -> tuple[str, str]:
+    """(state, words) for one helper: ready, resting, needs_sign_in, blocked, not_installed or not_scriptable."""
+    blocked = getattr(provider, "blocked_reason", "")
+    mode = getattr(provider, "mode", "batch")
+    if blocked:
+        return "blocked", f"blocked: {blocked}"
+    if mode == "interactive":
+        return "not_scriptable", getattr(provider, "notes", "") or "interactive client: no scriptable entry point"
+    if mode == "tty" and _is_windows():
+        return "not_scriptable", (
+            "tty mode needs a POSIX pty; run this provider on the hub, or drive the "
+            "Windows client inside WSL/tmux (freebuff.cmd is a console app either way)"
+        )
+    if binary is None:
+        return "not_installed", f"{provider.binary} is not on PATH"
+    if health.get("needs_login"):
+        return "needs_sign_in", f"needs sign-in ({provider.name}); sign in, then run a task to clear this"
+    if resting := helper_state.rest_words(health):
+        return "resting", resting
+    if mode == "tty":
+        return "ready", "ready (interactive pty; needs the completion marker)"
+    return "ready", "ready"
+
+
+def helper_states(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each helper's state, cheaply: no helper is started, so the App can ask often."""
+    health = provider_health(cfg)
+    rows: list[dict[str, Any]] = []
+    for provider in providers(cfg).values():
+        binary = shutil.which(provider.binary)
+        state, reason = _helper_state(provider, binary, health.get(provider.name, {}))
+        rows.append(
+            {"name": provider.name, "state": state, "reason": reason, "installed": binary is not None}
+        )
+    return rows
+
+
 def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
     """What is installed, what is scriptable, and how much has been spent today."""
     try:
@@ -1102,37 +1140,13 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
     }
     for provider in providers(cfg).values():
         binary = shutil.which(provider.binary)
-        if provider.blocked_reason:
-            reason = f"blocked: {provider.blocked_reason}"
-            usable = False
-        elif provider.mode == "interactive":
-            reason = provider.notes or "interactive client: no scriptable entry point"
-            usable = False
-        elif provider.mode == "tty" and _is_windows():
-            reason = (
-                "tty mode needs a POSIX pty; run this provider on the hub, or drive the "
-                "Windows client inside WSL/tmux (freebuff.cmd is a console app either way)"
-            )
-            usable = False
-        elif binary is None:
-            reason = f"{provider.binary} is not on PATH"
-            usable = False
-        elif provider.mode == "tty":
-            reason = "ready (interactive pty; needs the completion marker)"
-            usable = True
-        else:
-            reason = "ready"
-            usable = True
-        if report["health"].get(provider.name, {}).get("needs_login"):
-            reason = (
-                f"needs sign-in ({provider.name}); sign in, then run a task to clear this"
-            )
-            usable = False
-        elif usable and (resting := helper_state.rest_words(report["health"].get(provider.name, {}))):
-            reason = resting
+        state, reason = _helper_state(provider, binary, report["health"].get(provider.name, {}))
+        # A resting helper is still usable: the router skips it until its rest is over.
+        usable = state in ("ready", "resting")
         report["providers"].append(
             {
                 "name": provider.name,
+                "state": state,
                 "mode": provider.mode,
                 "binary": binary,
                 "installed": binary is not None,

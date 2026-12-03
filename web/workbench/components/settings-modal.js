@@ -328,7 +328,7 @@ function renderQuotaRows(quotas) {
   return bars;
 }
 
-function renderUsageTab(state) {
+export function renderUsageTab(state) {
   const quotaBars = renderQuotaRows(state.quotas);
   const quotasHtml = quotaBars.length
     ? `<div class="fa-quota-list">${quotaBars.join("")}</div>`

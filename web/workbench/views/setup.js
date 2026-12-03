@@ -592,7 +592,7 @@ export class SetupPanel {
       if (!reply || typeof reply !== "object") {
         throw new Error("Could not test add-on.");
       }
-      if (reply.ok === false) {
+      if (reply.ok !== true) {
         this.testResult = {
           ok: false,
           words: String(reply.words || reply.reason || "Could not start."),

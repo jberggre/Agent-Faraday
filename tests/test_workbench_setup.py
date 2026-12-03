@@ -200,7 +200,7 @@ def test_setup_route_is_owner_only_and_returns_the_payload(service, tmp_path: Pa
         assert request(socket_path, "/v1/workbench/setup", "")[0] == 401
         status, payload = request(socket_path, "/v1/workbench/setup", token)
         assert status == 200
-        assert set(payload) == {"ok", "steps", "needs", "experience_level"}
+        assert set(payload) == {"ok", "steps", "needs", "experience_level", "helpers", "local_models"}
         assert payload["experience_level"] == "know_a_little"
         assert payload["ok"] is True
         assert all(
@@ -254,3 +254,20 @@ def test_build_step_stays_incomplete_when_runs_exist_without_projects(service, m
 
     assert build["done"] is False
     assert "Add a project first" in build["hint"]
+
+
+def test_setup_reports_each_helper_state_and_local_models(service, monkeypatch) -> None:
+    workbench, _store, _root = service
+    from faraday_ops.workbench import catalogue
+
+    monkeypatch.setattr(offload.shutil, "which", lambda binary: "/bin/x" if binary == "copilot" else None)
+    monkeypatch.setattr(
+        offload, "provider_health", lambda _cfg, **kw: {"copilot": {"cooldown_s": 600, "out_of_quota": True}}
+    )
+    monkeypatch.setattr(catalogue, "local_tags", lambda _cfg, *a, **kw: ["gemma4:12b", "qwen3.6:35b-a3b"])
+
+    payload = workbench.setup()
+
+    states = {row["name"]: row["state"] for row in payload["helpers"]}
+    assert states == {"copilot": "resting", "manual": "not_installed"}
+    assert payload["local_models"] == 2

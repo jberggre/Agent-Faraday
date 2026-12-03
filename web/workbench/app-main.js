@@ -168,8 +168,8 @@ const state = {
   automationsError: "",
   automationsNotice: "",
   automationsHistory: null,
-  dashboardFilter: "all",
-  dashboardQuery: "",
+  snapshot: null,
+  snapshotError: "",
   drawerOpen: false,
   sidebarOpen: savedUi.sidebarOpen,
   activeModal: "",
@@ -800,6 +800,42 @@ async function openAppAutomationHistory(name) {
     state.automationsHistory = { name, loading: false, error: `Could not read the history: ${requestError(error)}`, data: null };
   }
   render();
+}
+
+async function loadSnapshot() {
+  try {
+    state.snapshot = await api.get("/snapshot");
+    state.snapshotError = "";
+  } catch (error) {
+    state.snapshotError = `Faraday could not read its services: ${requestError(error)}`;
+  }
+  render();
+}
+
+// Each Dashboard section loads only what it shows.
+function loadDashboardSection(section) {
+  if (section === "automations") {
+    void loadAutomations();
+  } else if (section === "deploy") {
+    void loadProjects();
+    void loadDevices();
+  } else if (section === "system") {
+    void loadSnapshot();
+    void loadSetup();
+  } else if (section === "usage") {
+    void loadDashboard();
+    void loadQuotas();
+  } else {
+    void loadSnapshot();
+    void loadSetup();
+    void loadAutomations();
+  }
+}
+
+function openDashboard(section) {
+  state.activeModal = "";
+  // A new address loads through the hashchange handler; the same one reloads here.
+  if (!navigate({ tab: "dashboard", project: "", section })) loadDashboardSection(section);
 }
 
 function navigate(route) {
@@ -1924,11 +1960,6 @@ root?.addEventListener("input", (event) => {
     state.dashboardData.settingsConfirm = String(input.value || "");
     return;
   }
-  if (input?.id === "fa-dash-search") {
-    state.dashboardQuery = input.value;
-    render();
-    return;
-  }
   if (input?.id === "fa-market-search") {
     state.marketQuery = input.value;
     state.marketLimit = 50;
@@ -2200,7 +2231,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-filter"], [data-action="dashboard-open-builder"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
   if (!target || !root.contains(target)) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -2236,10 +2267,8 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "open-automations") {
-    state.activeModal = "";
     state.automationsNotice = "";
-    void loadAutomations();
-    navigate({ tab: "automations", project: "" });
+    openDashboard("automations");
     return;
   }
   if (target.dataset.action === "app-automation-run") {
@@ -2266,30 +2295,15 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "open-dashboard") {
-    state.activeModal = "";
-    void loadProjects();
-    void loadAutomations();
-    navigate({ tab: "dashboard", project: "" });
+    openDashboard("overview");
     return;
   }
-  if (target.dataset.action === "dashboard-filter") {
-    const filter = target.dataset.filter || "all";
-    state.dashboardFilter = ["all", "website", "webapp"].includes(filter) ? filter : "all";
-    render();
+  if (target.dataset.action === "dashboard-section") {
+    openDashboard(target.dataset.section || "overview");
     return;
   }
-  if (target.dataset.action === "dashboard-open-builder") {
-    const path = target.dataset.path || "";
-    if (!path) return;
-    state.errors.chat = "";
-    state.activeModal = "";
-    closeBuildRunForProject(path);
-    state.route = { tab: "build", project: path };
-    state.lastProject = path;
-    const changed = navigate(state.route);
-    void touchProject(path);
-    void loadPreview(false);
-    if (!changed) void reattachProjectRun(path);
+  if (target.dataset.action === "dashboard-refresh") {
+    loadDashboardSection(state.route.section || "overview");
     return;
   }
   if (target.dataset.action === "open-connections") {
@@ -2386,11 +2400,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "open-usage") {
-    state.settingsTab = "usage";
-    state.activeModal = "settings";
-    void loadDashboard();
-    void loadQuotas();
-    render();
+    openDashboard("usage");
     return;
   }
   if (target.dataset.action === "open-settings") {
@@ -2906,11 +2916,7 @@ globalThis.addEventListener?.("hashchange", () => {
   state.route = parseAppRoute(globalThis.location?.hash || "");
   closeBuildRunForProject(state.route.project);
   render();
-  if (state.route.tab === "dashboard") {
-    void loadProjects();
-    void loadAutomations();
-  }
-  if (state.route.tab === "automations") void loadAutomations();
+  if (state.route.tab === "dashboard") loadDashboardSection(state.route.section);
   if (state.route.tab === "connections") {
     void loadAddonsSummary();
     if (state.connectionsTab === "developer") void loadMarket();
@@ -2928,10 +2934,7 @@ root?.addEventListener("click", (event) => {
 
 loadModelPrefs();
 render();
-if (state.route.tab === "dashboard") {
-  void loadAutomations();
-}
-if (state.route.tab === "automations") void loadAutomations();
+if (state.route.tab === "dashboard") loadDashboardSection(state.route.section);
 if (state.route.tab === "connections") void loadAddonsSummary();
 void loadProjects();
 void loadStatus();

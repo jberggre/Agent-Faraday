@@ -140,7 +140,23 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
   assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "codex" && a.backendGap));
   assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "grok" && a.backendGap));
   assert.deepEqual(summarizeAssistantStatus("codex"), { badge: "Coming soon", tone: "muted" });
-  assert.equal(summarizeAssistantStatus("opencode").tone, "ok");
+  // Nothing is ready until Faraday has checked; then each card shows what it measured.
+  assert.deepEqual(summarizeAssistantStatus("opencode"), { badge: "Checking", tone: "muted" });
+  const setup = {
+    helpers: [
+      { name: "opencode-zen", state: "ready", reason: "ready" },
+      { name: "copilot", state: "resting", reason: "out of quota, resting until Thu 00:27" },
+    ],
+    local_models: 0,
+  };
+  assert.deepEqual(summarizeAssistantStatus("opencode", [], [], setup), { badge: "Ready", tone: "ok" });
+  assert.deepEqual(summarizeAssistantStatus("copilot", [], [], setup), { badge: "Resting", tone: "warn" });
+  assert.deepEqual(summarizeAssistantStatus("ollama", [], [], setup), { badge: "Not running", tone: "muted" });
+  // A Google add-on that is on no longer makes the Gemini card "Connected".
+  assert.deepEqual(
+    summarizeAssistantStatus("gemini", [{ id: "connector:google-calendar", state: "on" }], [], setup),
+    { badge: "Not set up", tone: "muted" },
+  );
 
   const s1 = renderOnboardingWizard({ wizardStep: 1, experienceLevel: "never_coded", tutorEnabled: true, tutorMascot: "vesper" });
   assert.match(s1, /Welcome to Faraday/);
@@ -150,13 +166,15 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
   const s2 = renderOnboardingWizard({
     wizardStep: 2,
     addonsItems: [{ id: "connector:gemini", status: "connected" }],
+    setup: { helpers: [{ name: "gemini", state: "ready", reason: "ready" }], local_models: 0 },
     memorySync: true,
   });
   assert.match(s2, /Claude/);
   assert.match(s2, /Gemini/);
   assert.match(s2, /OpenAI Codex/);
   assert.match(s2, /Coming soon/);
-  assert.match(s2, /Connected/);
+  assert.match(s2, />Ready</);
+  assert.doesNotMatch(s2, /Free ready/);
 
   const s3 = renderOnboardingWizard({
     wizardStep: 3,

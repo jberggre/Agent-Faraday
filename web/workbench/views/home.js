@@ -41,7 +41,7 @@ export function renderHome({ bootstrap, preferences, conversations = [], activeR
   };
   return `<div class="fw-home">
     <header class="fw-home-hero">
-      <div><p class="fw-eyebrow">Owner workspace</p><h1>${busy ? "Reading the workbench…" : "What are we building?"}</h1><p class="fw-muted">One calm surface for conversations, coding runs and the host. Everything local.</p></div>
+      <div><p class="fw-eyebrow">Owner workspace</p><h1>${busy ? "Reading the workbench…" : "What are we building?"}</h1><p class="fw-muted">One calm surface for conversations, coding runs and the host.</p></div>
       <button type="button" class="fw-btn fw-btn--primary" data-action="new-chat">Start a chat</button>
     </header>
     ${renderWidgetGrid({ widgets, renderers, collapsed: collapsedWidgets })}

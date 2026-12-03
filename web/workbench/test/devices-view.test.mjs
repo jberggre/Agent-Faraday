@@ -92,14 +92,12 @@ test("device cards show online state, honest planned work, and sites", () => {
   assert.match(html, /<option value="\/work\/site">site<\/option>/);
 });
 
-test("the Devices tab lives in Connections and renders through the shell", () => {
-  const hubOnly = renderShell({
-    route: { tab: "connections", project: "" },
-    connectionsTab: "devices",
-    projects,
-  });
+test("Devices live in the Dashboard's Deploy section, not in Connections", () => {
+  const deploy = renderShell({ route: { tab: "dashboard", project: "", section: "deploy" }, projects });
+  assert.match(deploy, /Use another computer/);
+  assert.match(deploy, /class="fa-devices"/);
 
-  assert.match(hubOnly, /data-connections-tab="devices"/);
-  assert.match(hubOnly, /Use another computer/);
-  assert.match(hubOnly, /fa-devices/);
+  const connections = renderShell({ route: { tab: "connections", project: "" }, connectionsTab: "devices", projects });
+  assert.doesNotMatch(connections, /data-connections-tab="devices"/);
+  assert.doesNotMatch(connections, /class="fa-devices"/);
 });

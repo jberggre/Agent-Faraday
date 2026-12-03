@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml, icon } from "../ui.js";
+import { measuredAssistantState } from "../views/connections-hub.js";
 
 /**
  * Curated list of AI tools and local runners Faraday can connect to.
@@ -163,81 +164,24 @@ const FOUND_KIND_LABELS = {
   other: "Project",
 };
 
-function assistantTokens(assistant) {
-  if (typeof assistant === "string") return [assistant.toLowerCase()];
-  const tokens = new Set();
-  for (const raw of [assistant?.id, assistant?.name, ...(Array.isArray(assistant?.aliases) ? assistant.aliases : [])]) {
-    const clean = String(raw || "").trim().toLowerCase();
-    if (clean) tokens.add(clean);
-  }
-  return [...tokens];
-}
-
-function entryMatchesTokens(entry, tokens) {
-  if (!entry || typeof entry !== "object") return false;
-  const rawId = String(entry.id || "")
-    .toLowerCase()
-    .replace(/^(connector|account|tool|addon):/, "");
-  const rawName = String(entry.name || entry.label || entry.tool || "").toLowerCase();
-  return tokens.some((token) => {
-    if (rawId === token || rawName === token) return true;
-    if (rawId && (rawId.includes(token) || token.includes(rawId))) return true;
-    if (rawName && rawName.includes(token)) return true;
-    return false;
-  });
-}
-
 /**
- * Summarize an assistant's readiness from `/addons` items and `setup.needs`.
+ * An assistant's readiness, measured by the server (`setup.helpers`, `setup.local_models`).
  * @param {object|string} assistant
  * @param {Array<object>} [addonsItems]
  * @param {Array<object>} [setupNeeds]
  * @returns {{ badge: string, tone: "ok"|"warn"|"muted" }}
  */
-export function summarizeAssistantStatus(assistant, addonsItems = [], setupNeeds = []) {
+export function summarizeAssistantStatus(assistant, addonsItems = [], setupNeeds = [], setup = undefined) {
   const item = typeof assistant === "string"
     ? ONBOARDING_ASSISTANTS.find((a) => a.id === assistant) || { id: assistant }
     : assistant || {};
   if (item.backendGap) {
     return { badge: "Coming soon", tone: "muted" };
   }
-
-  const tokens = assistantTokens(item);
-  const needs = Array.isArray(setupNeeds) ? setupNeeds : [];
-  if (needs.some((need) => entryMatchesTokens(need, tokens))) {
-    return { badge: "Needs sign-in", tone: "warn" };
-  }
-
-  const items = Array.isArray(addonsItems) ? addonsItems : [];
-  const matched = items.find((entry) => entryMatchesTokens(entry, tokens));
-  if (matched) {
-    const st = String(matched.state || matched.status || "").toLowerCase();
-    if (st === "needs_you" || matched.needs_login || matched.needsSignIn) {
-      return { badge: "Needs sign-in", tone: "warn" };
-    }
-    if (
-      st === "on" ||
-      st === "built_in" ||
-      st === "ok" ||
-      st === "connected" ||
-      st === "active" ||
-      st === "ready" ||
-      matched.connected === true ||
-      matched.ready === true
-    ) {
-      return item.free
-        ? { badge: "Free ready", tone: "ok" }
-        : { badge: "Connected", tone: "ok" };
-    }
-    if (st === "off" || matched.disabled) {
-      return { badge: "Available", tone: "muted" };
-    }
-  }
-
-  if (item.free) {
-    return { badge: "Free ready", tone: "ok" };
-  }
-  return { badge: "Available", tone: "muted" };
+  // The same measured state the Connections page shows: nothing is guessed from names.
+  const measured = measuredAssistantState(item.id, setup);
+  if (measured) return { badge: measured.status, tone: measured.tone };
+  return { badge: "Not set up", tone: "muted" };
 }
 
 function renderMascotBadge(mascot) {
@@ -337,7 +281,7 @@ function renderStepTwo(state) {
   const memorySync = Boolean(state.memorySync ?? state.wizardMemorySync);
 
   const cards = ONBOARDING_ASSISTANTS.map((assistant) => {
-    const { badge, tone } = summarizeAssistantStatus(assistant, addonsItems, setupNeeds);
+    const { badge, tone } = summarizeAssistantStatus(assistant, addonsItems, setupNeeds, state.setup);
     const detail = assistant.note || assistant.subtitle || "";
     return `<article class="fa-assistant-card${assistant.backendGap ? " is-upcoming" : ""}">
       <div class="fa-assistant-top">
