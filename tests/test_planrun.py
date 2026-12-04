@@ -271,3 +271,27 @@ def test_git_commit_with_nothing_changed_returns_empty(tmp_path: Path):
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert count == "1"
+
+
+def test_run_plan_missing_file_raises_clean_file_not_found(tmp_path: Path):
+    import pytest
+
+    missing = tmp_path / "does-not-exist.md"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    with pytest.raises(FileNotFoundError, match="plan file not found"):
+        planrun.run_plan(missing, ws, runner=lambda *_a: 0, commit=lambda *_a: "")
+    assert not (tmp_path / "PLAN-RESULTS.md").exists()
+
+
+def test_git_commit_raises_when_git_add_fails(tmp_path: Path, monkeypatch):
+    import pytest
+
+    repo = _repo(tmp_path)
+
+    def fake_run(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 128, stdout="", stderr="fatal: index lock")
+
+    monkeypatch.setattr(planrun.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="git add failed"):
+        planrun.git_commit(repo, "Add the thing")

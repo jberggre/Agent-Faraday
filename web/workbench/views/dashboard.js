@@ -10,7 +10,8 @@ import { escapeAttr, escapeHtml } from "../ui.js";
 export const DASHBOARD_SECTIONS = Object.freeze([
   ["overview", "Overview", "display"],
   ["deploy", "Deploy", "globe"],
-  ["automations", "Automations", "clock"],
+  ["automations", "Jobs", "clock"],
+  ["team", "Team", "network-wired"],
   ["system", "System", "server"],
   ["usage", "Usage", "gauge-high"],
 ]);
@@ -76,7 +77,131 @@ function attention(snapshot, setup) {
   return items;
 }
 
-export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, timeLeftLabel = "" } = {}) {
+function safeHref(url) {
+  const text = String(url || "").trim();
+  return /^https?:\/\/[^\s"'<>]+$/i.test(text) ? text : "";
+}
+
+function formatBytes(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return "0 B";
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function renderSiteCard(site) {
+  const serve = site?.serve || {};
+  const repo = site?.repo || {};
+  const liveHref = safeHref(serve.public_url) || safeHref(serve.local_url);
+  const githubHref = safeHref(repo.github_url);
+  const statusWord = serve.live
+    ? `Live${serve.http_status ? ` · HTTP ${serve.http_status}` : ""}`
+    : site.dev_server
+      ? "Dev App"
+      : site.designable
+        ? "Static Ready"
+        : "Workspace";
+  const statusTone = serve.live ? "ok" : site.designable ? "warn" : "muted";
+  const latency = serve.latency_ms !== null && serve.latency_ms !== undefined ? `${serve.latency_ms} ms` : "";
+  const unitInfo = [serve.unit_name, serve.port ? `:${serve.port}` : "", latency].filter(Boolean).join(" · ");
+  const repoInfo = repo.is_git
+    ? `${repo.branch || "HEAD"}${repo.dirty ? ` · ${repo.changes} changed` : " · clean"}`
+    : "no git repo";
+
+  return `<article class="fa-site-card" data-action="open-site-studio" data-site-path="${escapeAttr(site.path || "")}" tabindex="0" role="button" aria-label="Open ${escapeAttr(site.name || "site")} studio">
+    <div class="fa-site-card-head">
+      <div class="fa-site-card-title">
+        <strong>${escapeHtml(site.name || "Untitled")}</strong>
+        <span class="fa-site-kind">${escapeHtml(site.kind === "hosted-site" ? "Hosted Site" : site.kind === "registered-site" ? "Registered Site" : "App / Site")}</span>
+      </div>
+      ${stateBadge(statusWord, statusTone)}
+    </div>
+    <p class="fa-site-path" title="${escapeAttr(site.path || "")}">${escapeHtml(site.path || "")}</p>
+    <div class="fa-site-meta-grid">
+      <span class="fa-site-meta-item"><strong>Serve:</strong> ${escapeHtml(unitInfo || (site.dev_server?.command || "Static HTML preview"))}</span>
+      <span class="fa-site-meta-item"><strong>Repo:</strong> ${escapeHtml(repoInfo)}</span>
+    </div>
+    <div class="fa-site-card-actions">
+      <button type="button" class="fa-app-primary fa-site-edit-btn" data-action="open-site-studio" data-site-path="${escapeAttr(site.path || "")}">Design &amp; Prompt</button>
+      ${githubHref ? `<a href="${escapeAttr(githubHref)}" target="_blank" rel="noopener noreferrer" class="fa-dash-btn fa-site-ext-link">GitHub</a>` : ""}
+      ${liveHref ? `<a href="${escapeAttr(liveHref)}" target="_blank" rel="noopener noreferrer" class="fa-dash-btn fa-site-ext-link">Visit Site</a>` : ""}
+    </div>
+  </article>`;
+}
+
+function renderOrdersCard(ordersData) {
+  if (!ordersData || !ordersData.available) {
+    const detail = ordersData?.detail || "Checking order book…";
+    return `<section class="fa-dash-card">
+      <h2>Orders</h2>
+      <p class="fa-dash-quiet">${escapeHtml(detail)}</p>
+    </section>`;
+  }
+  const counts = Object.entries(ordersData.counts || {})
+    .map(([status, count]) => `<span class="fa-site-pill"><strong>${escapeHtml(status)}:</strong> ${escapeHtml(String(count))}</span>`)
+    .join("");
+  const recent = rows(ordersData.recent);
+  const rowsHtml = recent.length
+    ? `<table class="fa-dash-table"><thead><tr><th>ID</th><th>Status</th><th>Item</th><th>Channel</th></tr></thead><tbody>${recent.map((row) =>
+        `<tr><td>${escapeHtml(row.id || "—")}</td><td>${stateBadge(row.status || "—", row.status === "done" ? "ok" : "warn")}</td><td>${escapeHtml(row.item || "—")}</td><td>${escapeHtml(row.channel || "—")}</td></tr>`,
+      ).join("")}</tbody></table>`
+    : '<p class="fa-dash-quiet">No orders recorded yet.</p>';
+  return `<section class="fa-dash-card">
+    <h2>Orders</h2>
+    <p class="fa-dash-line"><strong>Open:</strong> ${escapeHtml(String(ordersData.open_count ?? 0))}${ordersData.time_to_ship_hours ? ` · Avg ship ${escapeHtml(String(ordersData.time_to_ship_hours))} h` : ""}</p>
+    ${counts ? `<div class="fa-site-pill-row">${counts}</div>` : ""}
+    ${rowsHtml}
+  </section>`;
+}
+
+function renderActivityCard(activity, snapshot) {
+  const http = activity?.http || snapshot?.site?.http || {};
+  const pubHttp = activity?.public_http || snapshot?.site?.public_http || {};
+  const unit = activity?.unit || snapshot?.site?.unit || {};
+  const ifaces = rows(activity?.netdev?.interfaces || snapshot?.network?.netdev?.interfaces)
+    .filter((i) => i?.name && i.name !== "lo")
+    .slice(0, 4);
+  const logs = rows(activity?.recent_logs).slice(-5);
+  return `<section class="fa-dash-card">
+    <h2>Site Activity &amp; Serves</h2>
+    <div class="fa-site-pill-row">
+      <span class="fa-site-pill"><strong>Local:</strong> ${escapeHtml(http.ok ? `HTTP ${http.status} (${http.ms} ms)` : http.error || "offline")}</span>
+      <span class="fa-site-pill"><strong>Public:</strong> ${escapeHtml(pubHttp.ok ? `HTTPS ${pubHttp.status} (${pubHttp.ms} ms)` : pubHttp.error || "not verified")}</span>
+      <span class="fa-site-pill"><strong>Unit:</strong> ${escapeHtml(unit.active || "—")}${unit.pid ? ` · pid ${unit.pid}` : ""}</span>
+    </div>
+    ${ifaces.length
+      ? `<table class="fa-dash-table"><thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead><tbody>${ifaces.map((ifc) =>
+          `<tr><td>${escapeHtml(ifc.name)}</td><td>${escapeHtml(formatBytes(ifc.rx_bytes))}</td><td>${escapeHtml(formatBytes(ifc.tx_bytes))}</td></tr>`,
+        ).join("")}</tbody></table>`
+      : '<p class="fa-dash-quiet">Waiting for interface traffic counters…</p>'}
+    ${logs.length ? `<pre class="fa-site-log-tail">${escapeHtml(logs.join("\n"))}</pre>` : ""}
+  </section>`;
+}
+
+function renderVpnNetworkCard(network, snapshot) {
+  const ts = network?.tailscale || snapshot?.network?.tailscale || {};
+  const tunnel = network?.tunnel || snapshot?.network?.tunnel || {};
+  const wg = network?.wireguard || snapshot?.network?.wireguard || {};
+  const listeners = rows(network?.listeners || snapshot?.network?.listeners?.rows)
+    .filter((l) => l?.port)
+    .slice(0, 6);
+  const ingress = rows(tunnel?.ingress?.hostnames).join(", ");
+  return `<section class="fa-dash-card">
+    <h2>VPN &amp; Network</h2>
+    <div class="fa-site-kv">
+      <div><strong>Tailscale VPN:</strong> ${stateBadge(ts.available ? (ts.online ? "Online" : String(ts.backend_state || "Idle")) : "Unavailable", ts.online ? "ok" : "muted")} ${escapeHtml(ts.self ? `${ts.self}${ts.peers !== undefined ? ` · ${ts.peers} peers` : ""}` : ts.detail || "")}</div>
+      <div><strong>Cloudflare Tunnel:</strong> ${stateBadge(tunnel.active ? "Active" : String(tunnel.state || "Off"), tunnel.active ? "ok" : "muted")} ${escapeHtml(ingress || tunnel.public_url || "")}</div>
+      <div><strong>WireGuard:</strong> ${escapeHtml(wg.available ? `${rows(wg.interfaces).length} interface(s)` : wg.detail || "Not installed")}</div>
+    </div>
+    ${listeners.length
+      ? `<p class="fa-dash-quiet"><strong>Listening ports:</strong> ${escapeHtml(listeners.map((l) => `${l.port}${l.process ? ` (${l.process})` : ""}`).join(" · "))}</p>`
+      : ""}
+  </section>`;
+}
+
+export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "" } = {}) {
   const units = services(snapshot);
   const running = units.filter((row) => row?.active === "active").length;
   const helperRows = helpers(setup);
@@ -98,10 +223,33 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
     : snapshot && setup
       ? '<p class="fa-dash-quiet">Nothing needs you right now.</p>'
       : '<p class="fa-dash-quiet">Checking services and helpers…</p>';
+
+  const sites = rows(sitesData?.sites);
+  const telemetry = sitesData?.telemetry || {};
+  const websitesHtml = sites.length
+    ? `<div class="fa-sites-grid">${sites.map(renderSiteCard).join("")}</div>`
+    : sitesData
+      ? '<p class="fa-dash-quiet">No websites or apps found yet. Create a site project from the sidebar to see it here.</p>'
+      : '<p class="fa-dash-quiet">Discovering websites, git repos, and live serves…</p>';
+
   return `<section class="fa-dash-page fa-dash-overview" aria-label="Dashboard overview">
-    ${header("Dashboard", "What runs around your projects: hosting, scheduled jobs, services and helpers.")}
+    ${header("Dashboard", "Websites & apps, live serves, orders, VPN/network health, jobs and helpers.",
+      '<button type="button" class="fa-dash-btn" data-action="dashboard-refresh">Refresh</button>')}
     ${snapshotError ? `<p class="fa-dash-error" role="alert">${escapeHtml(snapshotError)}</p>` : ""}
+    ${sitesError ? `<p class="fa-dash-error" role="alert">${escapeHtml(sitesError)}</p>` : ""}
     <div class="fa-dash-kpis">${kpis}</div>
+    <section class="fa-dash-card">
+      <div class="fa-dash-card-head">
+        <h2>Websites &amp; Apps</h2>
+        <span class="fa-dash-quiet">Click any box to edit visually with click &amp; drag or modify with a prompt.</span>
+      </div>
+      ${websitesHtml}
+    </section>
+    <div class="fa-dash-telemetry-grid">
+      ${renderActivityCard(telemetry.activity, snapshot)}
+      ${renderOrdersCard(telemetry.orders)}
+      ${renderVpnNetworkCard(telemetry.network, snapshot)}
+    </div>
     <section class="fa-dash-card">
       <h2>Needs attention</h2>
       ${needsHtml}
@@ -175,6 +323,13 @@ export function renderDashboardUsage(usagePanel) {
   return `<section class="fa-dash-page fa-dash-usage" aria-label="Usage">
     ${header("Usage", "Computer time, quotas and recent activity.")}
     ${usagePanel}
+  </section>`;
+}
+
+export function renderDashboardTeam(treeMarkup) {
+  return `<section class="fa-dash-page fa-dash-team" aria-label="Team">
+    ${header("Team", "Who reports to whom, what each role runs on, and who it hands work to.")}
+    ${treeMarkup}
   </section>`;
 }
 

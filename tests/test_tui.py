@@ -174,3 +174,90 @@ def test_ctrl_n_and_nebula_off_mid_stream_keep_the_turn_intact(monkeypatch):
             assert "already working" not in text
 
     asyncio.run(exercise())
+
+
+def test_approval_screen_buttons_stay_inside_panel_and_screen_with_long_reason():
+    import pytest
+
+    pytest.importorskip("textual")
+    from faraday_ops.tui.app import FaradayConsole
+    from faraday_ops.tui.widgets.approval import ApprovalScreen
+
+    class FakeClient:
+        def get(self, path):
+            if path.endswith("/preferences"):
+                return {"ok": True, "preferences": {"wallpaper": "off", "sidebar": ["home", "runs", "agents"]}}
+            return {"ok": True, "rows": [], "recent_runs": []}
+
+        def post(self, path, body):
+            return {"ok": True, "path": path}
+
+    reason = "\n".join(f"line {i}: detailed reason requiring owner consent" for i in range(1, 31))
+
+    async def verify_size(size: tuple[int, int], button_id: str, expected: bool):
+        app = FaradayConsole(repl.ReplState(cfg=CFG), client=FakeClient())
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            decisions: list[bool | None] = []
+            screen = ApprovalScreen("write_file", reason=reason, rule="workspace write", seconds=60)
+            app.push_screen(screen, callback=decisions.append)
+            await pilot.pause()
+
+            panel = screen.query_one("#overlay-panel")
+            deny = screen.query_one("#approval-deny")
+            approve = screen.query_one("#approval-approve")
+            for btn in (deny, approve):
+                assert panel.content_region.contains_region(btn.region), f"{btn.id} clipped at {size}: {btn.region} vs {panel.content_region}"
+                assert btn.region.x >= 0 and btn.region.y >= 0
+                assert btn.region.right <= screen.size.width
+                assert btn.region.bottom <= screen.size.height
+
+            await pilot.click(button_id)
+            await pilot.pause()
+            assert decisions == [expected]
+
+    async def exercise():
+        for size in ((60, 20), (45, 14), (110, 35)):
+            await verify_size(size, "#approval-approve", True)
+            await verify_size(size, "#approval-deny", False)
+
+    asyncio.run(exercise())
+
+
+def test_approval_screen_allow_turn_sets_grant_run_flag():
+    import pytest
+
+    pytest.importorskip("textual")
+    from faraday_ops.tui.app import FaradayConsole
+    from faraday_ops.tui.widgets.approval import ApprovalScreen
+
+    class FakeClient:
+        def get(self, path):
+            if path.endswith("/preferences"):
+                return {"ok": True, "preferences": {"wallpaper": "off", "sidebar": ["home", "runs", "agents"]}}
+            return {"ok": True, "rows": [], "recent_runs": []}
+
+        def post(self, path, body):
+            return {"ok": True, "path": path}
+
+    async def exercise():
+        app = FaradayConsole(repl.ReplState(cfg=CFG), client=FakeClient())
+        async with app.run_test(size=(90, 28)) as pilot:
+            await pilot.pause()
+            decisions: list[tuple[bool | None, bool]] = []
+            screen = ApprovalScreen(
+                "fs_write", reason="write one file", rule="workspace run", seconds=60, allow_run=True
+            )
+            app.push_screen(
+                screen,
+                callback=lambda approved: decisions.append((approved, screen.grant_run)),
+            )
+            await pilot.pause()
+            panel = screen.query_one("#overlay-panel")
+            allow_turn = screen.query_one("#approval-approve-run")
+            assert panel.content_region.contains_region(allow_turn.region)
+            await pilot.click("#approval-approve-run")
+            await pilot.pause()
+            assert decisions == [(True, True)]
+
+    asyncio.run(exercise())

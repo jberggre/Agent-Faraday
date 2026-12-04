@@ -75,11 +75,14 @@ READ_ROUTES = {
     "/v1/desktop",
     "/v1/desktop/capture",
     "/v1/workbench/automations",
+    "/v1/workbench/jobs",
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
     "/v1/workbench/projects/files",
     "/v1/workbench/projects/discover",
     "/v1/workbench/projects/instructions",
+    "/v1/workbench/projects/git-status",
+    "/v1/workbench/projects/scripts",
     "/v1/workbench/diff",
     "/v1/workbench/setup",
     "/v1/workbench/models",
@@ -92,6 +95,8 @@ READ_ROUTES = {
     "/v1/accounts/list",
     "/v1/workbench/quotas",
     "/v1/workbench/preview",
+    "/v1/workbench/sites",
+    "/v1/workbench/sites/page",
     "/v1/workbench/agents",
     "/v1/workbench/mcp",
     "/v1/workbench/plugins",
@@ -101,6 +106,9 @@ READ_ROUTES = {
     "/v1/workbench/customization/roster",
     "/v1/workbench/customization/skills",
     "/v1/workbench/customization/revisions",
+    "/v1/workbench/team",
+    "/v1/workbench/team/advice",
+    "/v1/workbench/keys",
     "/v1/outbox",
     "/v1/improve/cards",
     "/v1/improve/lessons",
@@ -126,6 +134,7 @@ WRITE_ROUTES = {
     "/v1/addons/setup/folder",
     "/v1/addons/setup/test",
     "/v1/workbench/connectors/secret",
+    "/v1/workbench/keys/remove",
     "/v1/autonomy",
     "/v1/gpu/extend",
     "/v1/chat",
@@ -143,6 +152,14 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/touch",
     "/v1/workbench/projects/trust",
     "/v1/workbench/projects/pin",
+    "/v1/workbench/projects/open-editor",
+    "/v1/workbench/projects/git-commit-push",
+    "/v1/workbench/projects/scripts/add",
+    "/v1/workbench/projects/scripts/run",
+    "/v1/workbench/jobs/create",
+    "/v1/workbench/jobs/toggle-gpu",
+    "/v1/workbench/sites/save",
+    "/v1/workbench/sites/open",
     "/v1/workbench/runs",
     "/v1/workbench/devices/start",
     "/v1/workbench/helpers/signin",
@@ -172,6 +189,8 @@ WRITE_ROUTES = {
     "/v1/workbench/customization/skills/preview",
     "/v1/workbench/customization/skills/apply",
     "/v1/workbench/customization/revert",
+    "/v1/workbench/team/preview",
+    "/v1/workbench/team/apply",
     "/v1/actions/preview",
     "/v1/actions/execute",
     "/v1/outbox/edit",
@@ -472,6 +491,8 @@ class ControlHandler(BaseHTTPRequestHandler):
         "/v1/workbench/bootstrap": "_get_workbench_bootstrap",
         "/v1/workbench/setup": "_get_workbench_setup",
         "/v1/workbench/preview": "_get_workbench_preview",
+        "/v1/workbench/sites": "_get_workbench_sites",
+        "/v1/workbench/sites/page": "_get_workbench_sites_page",
         "/v1/workbench/projects/instructions": "_get_workbench_projects_instructions",
         "/v1/workbench/diff": "_get_workbench_diff",
         "/v1/workbench/models": "_get_workbench_models",
@@ -480,10 +501,13 @@ class ControlHandler(BaseHTTPRequestHandler):
         "/v1/workbench/runs": "_get_workbench_runs",
         "/v1/workbench/conversations": "_get_workbench_conversations",
         "/v1/workbench/automations": "_get_workbench_automations",
+        "/v1/workbench/jobs": "_get_workbench_jobs",
         "/v1/workbench/workspaces": "_get_workbench_workspaces",
         "/v1/workbench/projects": "_get_workbench_projects",
         "/v1/workbench/projects/files": "_get_workbench_projects_files",
         "/v1/workbench/projects/discover": "_get_workbench_projects_discover",
+        "/v1/workbench/projects/git-status": "_get_workbench_projects_git_status",
+        "/v1/workbench/projects/scripts": "_get_workbench_projects_scripts",
         "/v1/workbench/agents": "_get_workbench_agents",
         "/v1/workbench/mcp": "_get_workbench_mcp",
         "/v1/workbench/plugins": "_get_workbench_plugins",
@@ -493,6 +517,9 @@ class ControlHandler(BaseHTTPRequestHandler):
         "/v1/workbench/customization/roster": "_get_workbench_customization_roster",
         "/v1/workbench/customization/skills": "_get_workbench_customization_skills",
         "/v1/workbench/customization/revisions": "_get_workbench_customization_revisions",
+        "/v1/workbench/team": "_get_workbench_team",
+        "/v1/workbench/team/advice": "_get_workbench_team_advice",
+        "/v1/workbench/keys": "_get_workbench_keys",
         "/v1/workbench/preferences": "_get_workbench_preferences",
         "/v1/workbench/events": "_get_workbench_events",
     }
@@ -721,6 +748,22 @@ class ControlHandler(BaseHTTPRequestHandler):
         self._workbench_call(lambda: self.server.workbench.preview(project))
         return
 
+    def _get_workbench_sites(self, path, query) -> None:
+        def load():
+            try:
+                snap = self.server.snapshot_fn(self.server.cfg)
+            except Exception:  # noqa: BLE001
+                snap = None
+            return self.server.workbench.sites_overview(snapshot=snap)
+
+        self._workbench_call(load)
+        return
+
+    def _get_workbench_sites_page(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.site_page(project))
+        return
+
     def _get_workbench_projects_instructions(self, path, query) -> None:
         project = (query.get("project") or [""])[0]
         self._workbench_call(lambda: self.server.workbench.project_trust(project))
@@ -807,6 +850,17 @@ class ControlHandler(BaseHTTPRequestHandler):
         self._workbench_call(
             lambda: self.server.workbench.project_files(project, query_text, limit)
         )
+
+    def _get_workbench_jobs(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.list_jobs)
+
+    def _get_workbench_projects_git_status(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.project_git_status(project))
+
+    def _get_workbench_projects_scripts(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.project_scripts(project))
         return
 
     def _get_workbench_projects_discover(self, path, query) -> None:
@@ -847,6 +901,18 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def _get_workbench_customization_revisions(self, path, query) -> None:
         self._workbench_call(self.server.workbench.customization_revisions)
+        return
+
+    def _get_workbench_team(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.team_tree)
+        return
+
+    def _get_workbench_team_advice(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.team_advice)
+        return
+
+    def _get_workbench_keys(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.api_keys)
         return
 
     def _get_workbench_preferences(self, path, query) -> None:
@@ -1240,6 +1306,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                     body.get("env") if isinstance(body, dict) else "",
                     body.get("value") if isinstance(body, dict) else "",
                 )
+            elif path == "/v1/workbench/keys/remove":
+                payload = self.server.workbench.remove_api_key(body)
             elif path == "/v1/workbench/projects":
                 payload = self.server.workbench.add_project(body)
             elif path == "/v1/workbench/projects/add-found":
@@ -1266,6 +1334,22 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.touch_project(body)
             elif path == "/v1/workbench/projects/pin":
                 payload = self.server.workbench.pin_project(body)
+            elif path == "/v1/workbench/projects/open-editor":
+                payload = self.server.workbench.open_project_editor(body)
+            elif path == "/v1/workbench/projects/git-commit-push":
+                payload = self.server.workbench.project_git_commit_push(body)
+            elif path == "/v1/workbench/projects/scripts/add":
+                payload = self.server.workbench.add_project_script(body)
+            elif path == "/v1/workbench/projects/scripts/run":
+                payload = self.server.workbench.run_project_script(body)
+            elif path == "/v1/workbench/jobs/create":
+                payload = self.server.workbench.create_job(body)
+            elif path == "/v1/workbench/jobs/toggle-gpu":
+                payload = self.server.workbench.toggle_job_gpu(body)
+            elif path == "/v1/workbench/sites/save":
+                payload = self.server.workbench.save_site_page(body)
+            elif path == "/v1/workbench/sites/open":
+                payload = self.server.workbench.open_site(body)
             elif path == "/v1/workbench/automations/validate":
                 payload = self.server.workbench.validate_automation(body)
             elif path == "/v1/workbench/automations/preview":
@@ -1362,6 +1446,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.apply_skill(body)
             elif path == "/v1/workbench/customization/revert":
                 payload = self.server.workbench.revert_customization(body)
+            elif path == "/v1/workbench/team/preview":
+                payload = self.server.workbench.team_preview(body)
+            elif path == "/v1/workbench/team/apply":
+                payload = self.server.workbench.team_apply(body)
             elif path.startswith("/v1/workbench/mcp/") and path.endswith("/call"):
                 rest = path[len("/v1/workbench/mcp/") : -len("/call")].strip("/")
                 if not rest or "/" in rest:
@@ -1408,7 +1496,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                         )
                     else:
                         payload = self.server.workbench.approve(
-                            pieces[0], pieces[2], body.get("approved")
+                            pieces[0],
+                            pieces[2],
+                            body.get("approved"),
+                            grant_run=bool(body.get("grant_run") is True) if isinstance(body, dict) else False,
                         )
                 else:
                     raise WorkbenchError(404, "not_found", f"unknown route {path}")
@@ -1513,6 +1604,8 @@ class ControlHandler(BaseHTTPRequestHandler):
             "/v1/workbench/mcp/reload",
             "/v1/workbench/plugins/validate",
             "/v1/workbench/plugins/install",
+            "/v1/workbench/team/preview",
+            "/v1/workbench/team/apply",
         }
 
     def _workbench_events(self, query: dict[str, list[str]]) -> None:

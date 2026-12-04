@@ -28,8 +28,9 @@ export function renderNav({ activeSection = "home", activeRoute = "", preference
   const links = order
     .map((section) => {
       const active = activeSection === section;
-      return `<button type="button" class="fw-nav-link${active ? " is-active" : ""}" data-action="navigate" data-hash="#/${escapeAttr(section)}" aria-current="${active ? "page" : "false"}" title="${escapeAttr(SECTION_LABELS[section] || section)}">
-        ${icon(ICONS[section] || "circle")}<span>${escapeHtml(SECTION_LABELS[section] || section)}</span>
+      const label = SECTION_LABELS[section] || section;
+      return `<button type="button" class="fw-nav-link${active ? " is-active" : ""}" data-action="navigate" data-hash="#/${escapeAttr(section)}" aria-current="${active ? "page" : "false"}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">
+        ${icon(ICONS[section] || "circle")}<span>${escapeHtml(label)}</span>
       </button>`;
     })
     .join("");
@@ -44,15 +45,16 @@ export function renderNav({ activeSection = "home", activeRoute = "", preference
       <p class="fw-nav-label">Tools</p>
       ${TOOL_SECTIONS.map((name) => {
         const active = activeRoute === name;
-        return `<button type="button" class="fw-nav-link${active ? " is-active" : ""}" data-action="navigate" data-hash="#/${name}" aria-current="${active ? "page" : "false"}" title="${escapeAttr(TOOL_HINTS[name] || SECTION_LABELS[name] || name)}">
-          ${icon(ICONS[name] || "circle")}<span>${escapeHtml(SECTION_LABELS[name] || name)}</span>
+        const label = SECTION_LABELS[name] || name;
+        return `<button type="button" class="fw-nav-link${active ? " is-active" : ""}" data-action="navigate" data-hash="#/${name}" aria-current="${active ? "page" : "false"}" aria-label="${escapeAttr(label)}" title="${escapeAttr(TOOL_HINTS[name] || label)}">
+          ${icon(ICONS[name] || "circle")}<span>${escapeHtml(label)}</span>
         </button>`;
       }).join("")}
     </div>
     <div class="fw-nav fw-nav--foot">
-      <a class="fw-nav-link" href="/" title="Open Main App">${icon("sparkles")}<span>Main App</span></a>
-      <a class="fw-nav-link" href="/faraday/live.html" title="Open Live Voice">${icon("mic")}<span>Live Voice</span></a>
-      <button type="button" class="fw-nav-link${activeSection === "customize" ? " is-active" : ""}" data-action="navigate" data-hash="#/customize" aria-current="${activeSection === "customize" ? "page" : "false"}">
+      <a class="fw-nav-link" href="/faraday/app.html" aria-label="Main App" title="Open Main App">${icon("sparkles")}<span>Main App</span></a>
+      <a class="fw-nav-link" href="/faraday/live.html" aria-label="Live Voice" title="Open Live Voice">${icon("mic")}<span>Live Voice</span></a>
+      <button type="button" class="fw-nav-link${activeSection === "customize" ? " is-active" : ""}" data-action="navigate" data-hash="#/customize" aria-current="${activeSection === "customize" ? "page" : "false"}" aria-label="Customize" title="Customize">
         ${icon(ICONS.customize)}<span>Customize</span>
       </button>
     </div>

@@ -52,3 +52,27 @@ def test_a_400_does_not_send_the_same_context_elsewhere():
     with pytest.raises(ModelError):
         FallbackModel([first, second]).chat([{"role": "user", "content": "hi"}], [])
     assert second.calls == 0
+
+
+def test_all_models_unavailable_raises_model_unavailable_for_retry():
+    first = _Scripted(model_mod._transport_error(_http(429), "the model endpoint"))
+    second = _Scripted(model_mod._transport_error(_http(503), "the backup endpoint"))
+    with pytest.raises(ModelUnavailable):
+        FallbackModel([first, second]).chat([{"role": "user", "content": "hi"}], [])
+
+
+def test_build_model_applies_effective_spec_to_ollama_fallback_host_check():
+    cfg = {
+        "models": {"local_ollama_host": "http://192.168.1.50:11434"},
+        "workbench": {
+            "runtime": {
+                "provider": "ollama",
+                "model": "primary-model",
+                "host": "http://127.0.0.1:11434",
+                "fallbacks": [{"provider": "ollama", "model": "remote-model"}],
+            }
+        },
+    }
+    model = model_mod.build_model(cfg, "builder")
+    assert any("allow_hosted" in note for note in model.skipped_fallbacks)
+    assert not hasattr(model, "models")

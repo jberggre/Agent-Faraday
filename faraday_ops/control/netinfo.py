@@ -364,6 +364,27 @@ def tailscale() -> dict[str, Any]:
     }
 
 
+def wireguard() -> dict[str, Any]:
+    """Read-only summary of WireGuard interfaces and peers, without key material."""
+    if not shutil.which("wg"):
+        return {"available": False, "detail": "wireguard-tools not installed", "interfaces": []}
+    result = _run(["wg", "show", "all", "dump"], timeout=4.0)
+    if result is None or result.returncode != 0:
+        detail = "wg show failed" if result is None else (result.stderr or "wg show failed").strip()
+        return {"available": False, "detail": detail, "interfaces": []}
+    by_iface: dict[str, dict[str, Any]] = {}
+    for line in (result.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 5:
+            iface, _, _, port, _ = parts
+            by_iface[iface] = {"name": iface, "listen_port": port, "peers": 0}
+        elif len(parts) >= 4:
+            iface = parts[0]
+            bucket = by_iface.setdefault(iface, {"name": iface, "listen_port": "", "peers": 0})
+            bucket["peers"] += 1
+    return {"available": True, "detail": "", "interfaces": list(by_iface.values())}
+
+
 def cloudflared_ingress() -> dict[str, Any]:
     base = Path.home() / ".cloudflared" / "tunnels"
     candidates = sorted(base.glob("*/config.yaml")) if base.is_dir() else []
@@ -462,6 +483,7 @@ def snapshot(cfg: dict[str, Any]) -> dict[str, Any]:
         "processes": processes(),
         "ollama": ollama(ollama_host),
         "tailscale": tailscale(),
+        "wireguard": wireguard(),
         "edge": {
             "available": False,
             "state": "planned",

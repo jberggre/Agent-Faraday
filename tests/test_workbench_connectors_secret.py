@@ -75,3 +75,37 @@ def test_default_secrets_path_is_hermetic_when_not_configured(tmp_path, monkeypa
     service.save_connector_secret("NOTION_TOKEN", "notion-secret")
 
     assert target.read_text(encoding="utf-8") == "NOTION_TOKEN=notion-secret\n"
+
+
+@pytest.mark.parametrize("bad_secret", ["good\nOTHER=bad", "good\rOTHER=bad", "good\x00bad"])
+def test_save_connector_secret_rejects_control_chars_and_newlines(tmp_path, bad_secret):
+    secret_path = tmp_path / "secrets.env"
+    service = bare_service({"offload": {"secrets_file": str(secret_path)}})
+    with pytest.raises(WorkbenchError) as caught:
+        service.save_connector_secret("GITHUB_TOKEN", bad_secret)
+    assert caught.value.status == 400
+    assert caught.value.code == "invalid_secret"
+    assert not secret_path.exists()
+
+
+@pytest.mark.parametrize("bad_secret", ["good\nOTHER=bad", "good\rOTHER=bad", "good\x00bad"])
+def test_write_secret_env_rejects_newlines_and_nul(tmp_path, bad_secret):
+    secret_path = tmp_path / "secrets.env"
+    with pytest.raises(ValueError):
+        init_wizard.write_secret_env(secret_path, {"GITHUB_TOKEN": bad_secret})
+    assert not secret_path.exists()
+
+
+def test_write_secret_env_creates_with_mode_0600_atomically(tmp_path, monkeypatch):
+    secret_path = tmp_path / "secrets.env"
+    seen_modes: list[int | None] = []
+    real_atomic = init_wizard.fsutil.atomic_write_text
+
+    def spy_atomic(path, text, *, mode=None):
+        seen_modes.append(mode)
+        return real_atomic(path, text, mode=mode)
+
+    monkeypatch.setattr(init_wizard.fsutil, "atomic_write_text", spy_atomic)
+    init_wizard.write_secret_env(secret_path, {"GITHUB_TOKEN": "ghp_123"})
+    assert seen_modes == [0o600]
+    assert stat.S_IMODE(secret_path.stat().st_mode) == 0o600

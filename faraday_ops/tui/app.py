@@ -8,6 +8,7 @@ import sys
 import threading
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from rich.console import ColorSystem
@@ -22,6 +23,7 @@ from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from .. import config as config_mod
+from .. import desktop as desktop_mod
 from .. import eye_publish
 from .. import state as nebula_state
 from ..eye import launch as eye_launch
@@ -160,9 +162,12 @@ def _run_workspace(cfg: dict[str, Any], cwd: str) -> tuple[str, str]:
 
 
 # On a machine with the eye's underlay the background IS the picture, so the backdrop control
-# chooses its face; the side column is only for terminals with no underlay behind them.
-UNDERLAY_PERSONAS = ("nebula", "buddy", "vesper")
-ALL_BACKDROPS = tuple(dict.fromkeys((*MODES, *UNDERLAY_PERSONAS)))
+# chooses its face; "bare" switches to unadorned terminal output and hides the underlay.
+UNDERLAY_PERSONAS = ("nebula", "buddy", "vesper", "bare")
+BACKDROP_MODES = (*MODES, "bare")
+ALL_BACKDROPS = tuple(dict.fromkeys((*BACKDROP_MODES, *UNDERLAY_PERSONAS)))
+COMPOSER_PLACEHOLDER = "Ask Faraday, or @file · Tab completes · /help"
+BARE_COMPOSER_PLACEHOLDER = "> Ask Faraday  (/help · Ctrl+N)"
 PERSONA_RETRY_S = 0.5  # the eye may still be starting when the console first asks
 PERSONA_TRIES = 8
 
@@ -341,12 +346,15 @@ class ConsoleGateway:
             return self._client_post(f"/v1/workbench/runs/{run_id}/cancel", {})
         return self._ensure_service().cancel(run_id)
 
-    def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
+    def approve(self, run_id: str, approval_id: str, approved: bool, *, grant_run: bool = False) -> dict[str, Any]:
         if self.client is not None:
+            payload: dict[str, Any] = {"approved": bool(approved)}
+            if grant_run and approved:
+                payload["grant_run"] = True
             return self._client_post(
-                f"/v1/workbench/runs/{run_id}/approvals/{approval_id}", {"approved": bool(approved)}
+                f"/v1/workbench/runs/{run_id}/approvals/{approval_id}", payload
             )
-        return self._ensure_service().approve(run_id, approval_id, bool(approved))
+        return self._ensure_service().approve(run_id, approval_id, bool(approved), grant_run=bool(grant_run and approved))
 
     def answer(self, run_id: str, approval_id: str, text: str) -> dict[str, Any]:
         if self.client is not None:
@@ -530,7 +538,7 @@ class FaradayConsole(App[None]):
         # The backdrop is off by default. An explicit flag pins it for this run;
         # otherwise the stored preference is applied once the console is
         # mounted, so the console and the web agree on what runs underneath.
-        explicit = backdrop if backdrop in MODES else wallpaper if wallpaper in MODES else None
+        explicit = backdrop if backdrop in BACKDROP_MODES else wallpaper if wallpaper in BACKDROP_MODES else None
         if explicit is None and nebula is True:
             explicit = "nebula"
         self._wallpaper_pinned = explicit is not None
@@ -586,7 +594,7 @@ class FaradayConsole(App[None]):
                     yield LogsView(id="view-logs")
                 yield StatusLine(id="status")
                 yield ComposerInput(
-                    placeholder="Ask Faraday, or @file · Tab completes · /help",
+                    placeholder=COMPOSER_PLACEHOLDER,
                     id="composer",
                     suggester=Completer(self._cwd),
                 )
@@ -596,7 +604,7 @@ class FaradayConsole(App[None]):
                 )
             yield WallpaperPanel(
                 id="art-panel",
-                mode=self.wallpaper_mode,
+                mode=self.wallpaper_mode if self.wallpaper_mode in MODES else "off",
                 reduced_motion=self._reduced_motion,
             )
 
@@ -611,12 +619,11 @@ class FaradayConsole(App[None]):
         self._refresh_status()
         self.set_interval(4.0, self._refresh_status)
         self.set_interval(0.05, self._drain_stream)
-        self.screen.set_class(self.transparent, "transparent")
-        self._set_see_through(self.transparent)
+        self._sync_screen_classes()
         self._fit_art_panel()
         stored = str(self._preferences.get("wallpaper") or "off")
         initial = self.wallpaper_mode if self._wallpaper_pinned else stored
-        self._apply_wallpaper(initial if initial in MODES else "off", announce=False, save=False)
+        self._apply_wallpaper(initial if initial in BACKDROP_MODES else "off", announce=False, save=False)
         if self.gateway.client is not None:
             # Read on a worker: a wedged control socket blocks for its whole
             # timeout. The in-process service stays lazy and only opens when a
@@ -657,7 +664,7 @@ class FaradayConsole(App[None]):
                 self._wallpaper_timer = None
             elif (
                 not self._reduced_motion
-                and self.wallpaper_mode != "off"
+                and self.wallpaper_mode not in ("off", "bare")
                 and self._wallpaper_timer is None
                 and self.is_running
                 and not self._underlay_live()
@@ -683,11 +690,19 @@ class FaradayConsole(App[None]):
         # own background hides it completely. With it running the console paints
         # only a scrim behind text (the `transparent` rules), so the eye shows through.
         with contextlib.suppress(Exception):
-            underlay = self._underlay_live()
-            self.screen.set_class(self.transparent or underlay, "transparent")
-            self._set_see_through(self.transparent or underlay)
+            self._sync_screen_classes()
             self.query_one(ChatView).refresh_hero()
         self._adopt_underlay()
+
+    def _sync_screen_classes(self, *, bare: bool | None = None) -> None:
+        """Keep `bare`, `transparent`, and `see-through` screen classes consistent."""
+        is_bare = (self.wallpaper_mode == "bare") if bare is None else bool(bare)
+        underlay = self._underlay_live()
+        # Bare mode paints opaque black (#000000), so disable see-through while it is active.
+        see_through = (self.transparent or underlay) and not is_bare
+        self.screen.set_class(is_bare, "bare")
+        self.screen.set_class(see_through, "transparent")
+        self._set_see_through(see_through)
 
     def _set_see_through(self, on: bool) -> None:
         """Panes that paint no background, so the desktop or the eye shows through.
@@ -958,7 +973,7 @@ class FaradayConsole(App[None]):
             f"{system}\n\n"
             "Ctrl+B  navigation\n"
             "Ctrl+E  code editor\n"
-            "Ctrl+N  backdrop (off, nebula, buddy, vesper)\n"
+            "Ctrl+N  backdrop (off, nebula, buddy, vesper, bare)\n"
             "Ctrl+O  search what you typed\n"
             "Ctrl+K  command palette"
         )
@@ -1030,6 +1045,8 @@ class FaradayConsole(App[None]):
             self.action_toggle_inspector()
         elif command == "wallpaper":
             self.action_cycle_wallpaper()
+        elif command == "clear":
+            self.action_clear_transcript()
         else:
             self._set_view(command)
 
@@ -1065,22 +1082,39 @@ class FaradayConsole(App[None]):
             panel.set_mode("off")
         self._fit_art_panel()
 
+    def _apply_bare_chrome(self, bare: bool) -> None:
+        """Toggle unadorned black terminal styling, chrome visibility, and scroll-away banner."""
+        with contextlib.suppress(Exception):
+            self._sync_screen_classes(bare=bare)
+        with contextlib.suppress(NoMatches):
+            cwd_name = Path(self._cwd).name or self._cwd
+            sess = self.state.session_id
+            short = f"…{sess[-6:]}" if sess else ""
+            subtitle = " · ".join(part for part in (cwd_name, short, "/help", "Ctrl+N") if part)
+            self.query_one(ChatView).set_bare(bare, subtitle=subtitle)
+        with contextlib.suppress(NoMatches):
+            composer = self.query_one("#composer", Input)
+            composer.placeholder = BARE_COMPOSER_PLACEHOLDER if bare else COMPOSER_PLACEHOLDER
+
     def _apply_background(self, mode: str, *, announce: bool = True, save: bool = True) -> None:
         """The backdrop control while the underlay is running: it picks the eye's face."""
         if mode not in UNDERLAY_PERSONAS:
             if announce:
                 with contextlib.suppress(Exception):
                     self.query_one(StatusLine).set_message(
-                        "the background is the eye: pick nebula, buddy or vesper"
+                        "the background is the eye: pick nebula, buddy, vesper or bare"
                     )
             return
         self.wallpaper_mode = mode
         self._preferences["wallpaper"] = mode
         self._hide_side_column()
+        self._apply_bare_chrome(mode == "bare")
         self._send_persona(mode)
         if announce:
             with contextlib.suppress(Exception):
-                self.query_one(StatusLine).set_message(f"background {mode}")
+                self.query_one(StatusLine).set_message(
+                    "bare terminal mode" if mode == "bare" else f"background {mode}"
+                )
         if save:
             self._wallpaper_chosen = True
             self._save_wallpaper()
@@ -1103,39 +1137,47 @@ class FaradayConsole(App[None]):
         if self._underlay_live():
             self._apply_background(mode, announce=announce, save=save)
             return
+        chosen = mode if mode in BACKDROP_MODES else "off"
         panel = self._panel()
-        self.wallpaper_mode = panel.set_mode(mode) if panel is not None else mode
-        self._preferences["wallpaper"] = self.wallpaper_mode
+        panel_mode = chosen if chosen in MODES else "off"
+        if panel is not None:
+            panel.set_mode(panel_mode)
+        self.wallpaper_mode = chosen
+        self._preferences["wallpaper"] = chosen
         self._fit_art_panel()
         if panel is not None:
             panel.refresh()
         timer = self._wallpaper_timer
-        if timer is not None and (self.wallpaper_mode == "off" or self._reduced_motion):
+        if timer is not None and (chosen in ("off", "bare") or self._reduced_motion):
             timer.stop()
             self._wallpaper_timer = None
         if (
             self._wallpaper_timer is None
-            and self.wallpaper_mode != "off"
+            and chosen not in ("off", "bare")
             and not self._reduced_motion
             and self.is_running
         ):
             self._wallpaper_timer = self.set_interval(
                 1.0 / WallpaperPanel.FPS, self._tick_wallpaper
             )
+        self._apply_bare_chrome(chosen == "bare")
         if announce:
             with contextlib.suppress(Exception):
-                self.query_one(StatusLine).set_message(
-                    f"backdrop {self.wallpaper_mode}"
-                    if self.wallpaper_mode != "off"
+                msg = (
+                    "bare terminal mode"
+                    if chosen == "bare"
+                    else f"backdrop {chosen}"
+                    if chosen != "off"
                     else "backdrop off"
                 )
+                self.query_one(StatusLine).set_message(msg)
         self._apply_mood(self._mood.mood)
         if save:
             self._wallpaper_chosen = True
             self._save_wallpaper()
 
     def _tick_wallpaper(self) -> None:
-        if self.wallpaper_mode == "off":
+        if self.wallpaper_mode in ("off", "bare"):
             return
         panel = self._panel()
         if panel is not None:
@@ -1161,12 +1203,17 @@ class FaradayConsole(App[None]):
             now = self.wallpaper_mode if self.wallpaper_mode in UNDERLAY_PERSONAS else UNDERLAY_PERSONAS[-1]
             self._apply_wallpaper(UNDERLAY_PERSONAS[(UNDERLAY_PERSONAS.index(now) + 1) % len(UNDERLAY_PERSONAS)])
             return
-        current = self.wallpaper_mode if self.wallpaper_mode in MODES else "off"
-        self._apply_wallpaper(MODES[(MODES.index(current) + 1) % len(MODES)])
+        current = self.wallpaper_mode if self.wallpaper_mode in BACKDROP_MODES else "off"
+        self._apply_wallpaper(BACKDROP_MODES[(BACKDROP_MODES.index(current) + 1) % len(BACKDROP_MODES)])
 
     def action_clear_transcript(self) -> None:
+        if self.active_view != "chat":
+            self._set_view("chat", refresh=False)
         self.query_one(ChatView).clear()
-        self._write(Text("screen cleared", style=theme.MUTED))
+        with contextlib.suppress(NoMatches):
+            self.query_one(StatusLine).set_message("screen cleared")
+        with contextlib.suppress(Exception):
+            self.screen.refresh(layout=True)
 
     def action_quit_app(self) -> None:
         self.exit()
@@ -1206,6 +1253,10 @@ class FaradayConsole(App[None]):
             self._remember(line)
             self.action_toggle_editor()
             return
+        if lowered in ("/clear", "/cls"):
+            self._remember(line)
+            self.action_clear_transcript()
+            return
         if lowered in ("/palette", "/commands"):
             self._remember(line)
             self.action_open_palette()
@@ -1229,6 +1280,10 @@ class FaradayConsole(App[None]):
         if lowered in ("/wallpaper vesper", "/nebula vesper", "/vesper"):
             self._remember(line)
             self._apply_wallpaper("vesper")
+            return
+        if lowered in ("/wallpaper bare", "/nebula bare", "/bare"):
+            self._remember(line)
+            self._apply_wallpaper("bare")
             return
         if lowered == "/mood" or lowered.startswith("/mood "):
             self._remember(line)
@@ -1285,13 +1340,59 @@ class FaradayConsole(App[None]):
             self.query_one(ChatView).set_live(self._stream_buf)
         self._apply_mood(self._mood.stream())
 
+    def _approve_line_turn(self, line: str, decision: Any, action: str) -> bool:
+        """Ask the owner for command approval; for `/drive`, create an owner grant on confirm."""
+        parts = repl_mod.split_line(line)
+        command = parts[0].lower() if parts else ""
+        goal = " ".join(parts[1:]).strip()
+        if (
+            command == "/drive"
+            and action == "/drive"
+            and goal
+            and desktop_mod.enabled(self.state.cfg)
+            and desktop_mod.active_grant(self.state.cfg) is None
+        ):
+            grant_decision = SimpleNamespace(
+                reason=f"Grant 5-minute owner desktop driving access for: {goal[:120]}",
+                rule="desktop.grant",
+            )
+            if not self._approve_from_worker(grant_decision, "/drive"):
+                return False
+            outcome = desktop_mod.grant(
+                self.state.cfg, 5.0, goal, actor="tui"
+            )
+            return bool(outcome.get("ok"))
+        return self._approve_from_worker(decision, action)
+
     def _run_line(self, line: str) -> None:
+        parts = repl_mod.split_line(line)
+        command = parts[0].lower() if parts else ""
+        goal = " ".join(parts[1:]).strip()
+        # Even in perms='auto', never drive the desktop without an owner grant confirmed here.
+        if (
+            command == "/drive"
+            and goal
+            and self.state.session.mode != "plan"
+            and self.state.session.perms == "auto"
+            and desktop_mod.enabled(self.state.cfg)
+            and desktop_mod.active_grant(self.state.cfg) is None
+        ):
+            grant_decision = SimpleNamespace(
+                reason=f"Grant 5-minute owner desktop driving access for: {goal[:120]}",
+                rule="desktop.grant",
+            )
+            if not self._approve_from_worker(grant_decision, "/drive"):
+                result = {"ok": False, "output": "declined desktop grant", "exit": False}
+                with contextlib.suppress(Exception):
+                    self.call_from_thread(self._finish_line, line, result)
+                return
+            desktop_mod.grant(self.state.cfg, 5.0, goal, actor="tui")
         try:
             result = repl_mod.handle(
                 self.state,
                 line,
                 on_delta=self._stream_delta,
-                approve=self._approve_from_worker,
+                approve=lambda decision, action: self._approve_line_turn(line, decision, action),
             )
         except Exception as exc:  # noqa: BLE001 - one bad line must not end the screen
             result = {"ok": False, "output": f"{type(exc).__name__}: {exc}", "exit": False}
@@ -1444,13 +1545,25 @@ class FaradayConsole(App[None]):
                 self._pending_run_approvals.append((run_id, dict(data)))
             return
         self._modal_kind = "approval"
+        allow_run = (
+            not bool(data.get("network"))
+            and str(data.get("kind") or "") in ("write", "shell")
+        )
         reason = (
             f"{data.get('tool') or 'tool'} would change "
             f"{data.get('target') or 'the workspace'}\n{str(data.get('diff') or '')[:1800]}"
         )
+        screen = ApprovalScreen(
+            str(data.get("tool") or "run tool"),
+            reason=reason,
+            rule="workspace run",
+            allow_run=allow_run,
+        )
         self.push_screen(
-            ApprovalScreen(str(data.get("tool") or "run tool"), reason=reason, rule="workspace run"),
-            callback=lambda approved: self._run_approval_result(run_id, approval_id, bool(approved)),
+            screen,
+            callback=lambda approved: self._run_approval_result(
+                run_id, approval_id, bool(approved), grant_run=bool(approved and screen.grant_run)
+            ),
         )
 
     def _drain_pending_run_approvals(self) -> None:
@@ -1462,10 +1575,12 @@ class FaradayConsole(App[None]):
             next_run_id, next_data = self._pending_run_approvals.pop(0)
             self._show_run_approval(next_run_id, next_data)
 
-    def _run_approval_result(self, run_id: str, approval_id: str, approved: bool) -> None:
+    def _run_approval_result(
+        self, run_id: str, approval_id: str, approved: bool, *, grant_run: bool = False
+    ) -> None:
         self._modal_kind = None
         self.run_worker(
-            lambda: self._post_run_approval(run_id, approval_id, approved),
+            lambda: self._post_run_approval(run_id, approval_id, approved, grant_run=grant_run),
             name="run-approval",
             thread=True,
             exit_on_error=False,
@@ -1503,9 +1618,11 @@ class FaradayConsole(App[None]):
 
         self.run_worker(post, name="run-talk", group="run-talk", thread=True, exit_on_error=False)
 
-    def _post_run_approval(self, run_id: str, approval_id: str, approved: bool) -> None:
+    def _post_run_approval(
+        self, run_id: str, approval_id: str, approved: bool, *, grant_run: bool = False
+    ) -> None:
         try:
-            self.gateway.approve(run_id, approval_id, approved)
+            self.gateway.approve(run_id, approval_id, approved, grant_run=grant_run)
         except Exception as exc:  # noqa: BLE001 - a refusal is visible, not a crash
             with contextlib.suppress(Exception):
                 self.call_from_thread(
@@ -1648,8 +1765,7 @@ class FaradayConsole(App[None]):
             self._eye.proc = None
             self._eye.notice = f"eye exited ({code})" if code not in (None, 0) else ""
             with contextlib.suppress(Exception):
-                self.screen.set_class(self.transparent, "transparent")
-                self._set_see_through(self.transparent)
+                self._sync_screen_classes()
                 self.query_one(ChatView).refresh_hero()
                 self._apply_wallpaper(self.wallpaper_mode, announce=False, save=False)
                 self.query_one(StatusLine).set_eye(self._mood.mood, self._eye.backend, self._eye.notice)

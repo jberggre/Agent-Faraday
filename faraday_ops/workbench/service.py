@@ -5,9 +5,11 @@ from __future__ import annotations
 import contextlib
 import base64
 import binascii
+import json
 import os
 import shutil
 import stat
+import subprocess
 import threading
 import time
 import unicodedata
@@ -28,8 +30,10 @@ from .. import runner as agent_runner_mod
 from . import discover as discover_mod
 from . import gitsafe
 from . import context_items as context_items_mod
+from . import keys
 from . import modelcheck as modelcheck_mod
 from . import preview as preview_mod
+from . import site_hub as site_hub_mod
 from . import trust as trust_mod
 from .automations import AutomationService
 from .conversations import ConversationError, ConversationIndex
@@ -63,6 +67,9 @@ def _monotonic() -> float:
 
 
 MEASURED_TTL_S = 30.0
+
+# Shared lock for secrets read-modify-write (save_connector_secret + remove_api_key).
+_secrets_lock = threading.Lock()
 
 
 class WorkbenchService:
@@ -114,7 +121,7 @@ class WorkbenchService:
         self.runtime = runtime or AgentRuntime(
             cfg, store=self.store, bus=self.events, mcp=self.mcp
         )
-        self.automation_service = automations or AutomationService()
+        self.automation_service = automations or AutomationService(cfg=self.cfg)
         self.plugin_registry = plugins or PluginRegistry(self.store)
         self.settings_service = settings or SettingsService(store=self.store)
         self.customization_service = customization or CustomizationService(
@@ -302,6 +309,71 @@ class WorkbenchService:
             raise WorkbenchError(400, "bad_project", str(exc)) from exc
         return preview_mod.build(path)
 
+    def sites_overview(
+        self,
+        *,
+        snapshot: dict[str, Any] | None = None,
+        probe_http: bool = True,
+        include_logs: bool = True,
+    ) -> dict[str, Any]:
+        """Aggregate Websites & Apps cards with GitHub links, serves, orders, activity, and network."""
+        snap = snapshot
+        if snap is None:
+            with contextlib.suppress(Exception):
+                from ..control.view import snapshot as control_snapshot
+
+                snap = control_snapshot(self.cfg)
+        discover_fn = self.discover_projects if self.workspace_service is not None else None
+        sites = site_hub_mod.collect_sites(
+            self.cfg,
+            self.store,
+            home=self.home,
+            discover_fn=discover_fn,
+            snapshot=snap,
+            probe_http=probe_http,
+        )
+        telemetry = site_hub_mod.collect_telemetry(
+            self.cfg, snapshot=snap, include_logs=include_logs
+        )
+        return {"ok": True, "at": _now(), "sites": sites, "telemetry": telemetry}
+
+    def site_page(self, project: str) -> dict[str, Any]:
+        """Return editable HTML/CSS source and built preview for a site or web project."""
+        discover_fn = self.discover_projects if self.workspace_service is not None else None
+        return site_hub_mod.read_site_page(
+            self.cfg,
+            self.store,
+            self.workspace_service,
+            self.home,
+            project,
+            discover_fn=discover_fn,
+        )
+
+    def save_site_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Persist visual or code edits to an editable HTML/CSS file inside a known site."""
+        discover_fn = self.discover_projects if self.workspace_service is not None else None
+        return site_hub_mod.save_site_page(
+            self.cfg,
+            self.store,
+            self.workspace_service,
+            self.home,
+            body,
+            discover_fn=discover_fn,
+        )
+
+    def open_site(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Register a site folder cleanly into workbench projects so prompts can target it."""
+        discover_fn = self.discover_projects if self.workspace_service is not None else None
+        opened = site_hub_mod.open_site_project(
+            self.cfg,
+            self.store,
+            self.workspace_service,
+            self.home,
+            body,
+            discover_fn=discover_fn,
+        )
+        return {**opened, **self.projects()}
+
     def quotas(self) -> dict[str, Any]:
         """What is left to spend: local GPU minutes, the helper pools, and hosted spend this month."""
         day = budget_mod.local_day(self.cfg)
@@ -452,10 +524,18 @@ class WorkbenchService:
     def copy_drop(self, run_id: str) -> dict[str, Any]:
         return self.runtime.copy_drop(run_id)
 
-    def approve(self, run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
-        return self.runtime.approve(
-            run_id, approval_id, approved, remember=True, owner_press=True
-        )
+    def approve(
+        self,
+        run_id: str,
+        approval_id: str,
+        approved: bool,
+        *,
+        grant_run: bool = False,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {"remember": True, "owner_press": True}
+        if grant_run:
+            kwargs["grant_run"] = True
+        return self.runtime.approve(run_id, approval_id, approved, **kwargs)
 
     def answer(self, run_id: str, approval_id: str, text: Any) -> dict[str, Any]:
         return self.runtime.answer(run_id, approval_id, text)
@@ -709,19 +789,45 @@ class WorkbenchService:
         if len(decoded) > 5 * 1024 * 1024:
             raise WorkbenchError(400, "invalid_image_size", "image exceeds 5 MiB")
 
-        attachment_dir = root.resolve() / ".faraday_attachments"
-        attachment_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            attachment_dir = context_items_mod._safe_attachment_dir(root)
+        except context_items_mod.ContextItemError as exc:
+            raise WorkbenchError(400, "invalid_image_name", str(exc)) from exc
+        resolved_root = root.resolve()
+        resolved_dir = attachment_dir.resolve()
+        if attachment_dir.is_symlink() or not resolved_dir.is_relative_to(resolved_root):
+            raise WorkbenchError(400, "invalid_image_name", "image must stay inside project")
         stem = Path(leaf).stem.lstrip(".") or "image"
         suffix = Path(leaf).suffix.lower()
-        candidate = f"{stem}{suffix}"
-        target = (attachment_dir / candidate).resolve(strict=False)
-        if not target.is_relative_to(attachment_dir.resolve()):
-            raise WorkbenchError(400, "invalid_image_name", "image must stay inside project")
-        if target.exists():
-            candidate = f"{stem}-{uuid.uuid4().hex[:6]}{suffix}"
-            target = (attachment_dir / candidate).resolve(strict=False)
-        target.write_bytes(decoded)
-        return {"ok": True, "path": f".faraday_attachments/{candidate}"}
+        for attempt in range(100):
+            candidate = (
+                f"{stem}{suffix}"
+                if attempt == 0
+                else f"{stem}-{uuid.uuid4().hex[:6]}{suffix}"
+            )
+            candidate_path = attachment_dir / candidate
+            if candidate_path.is_symlink():
+                raise WorkbenchError(
+                    400, "invalid_image_name", "image target must not be a symlink"
+                )
+            target = candidate_path.resolve(strict=False)
+            if not (target.is_relative_to(resolved_dir) and target.is_relative_to(resolved_root)):
+                raise WorkbenchError(400, "invalid_image_name", "image must stay inside project")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                fd = os.open(target, flags, 0o600)
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                raise WorkbenchError(400, "invalid_image_name", f"could not save image: {exc}") from exc
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(decoded)
+            except OSError as exc:
+                target.unlink(missing_ok=True)
+                raise WorkbenchError(400, "invalid_image_name", f"could not save image: {exc}") from exc
+            return {"ok": True, "path": f".faraday_attachments/{candidate}"}
+        raise WorkbenchError(400, "invalid_image_name", "could not choose a unique image name")
 
     def attach_file(
         self, project: str, name: str, data_base64: str
@@ -978,25 +1084,25 @@ class WorkbenchService:
                 "env_name must be a safe uppercase identifier",
             ) from exc
 
-        allowed = {
-            "GITHUB_TOKEN",
-            "OPENROUTER_API_KEY",
-            "ANTHROPIC_API_KEY",
-            "OPENAI_API_KEY",
-            "GEMINI_API_KEY",
-            "HA_TOKEN",
-            "EXA_API_KEY",
-        }
+        # keys.known lists only *_KEY and *_TOKEN names; a connector may also need
+        # a folder or a URL (CONNECTOR_ROOT), so its declared needs stay allowed.
+        allowed_names = {row["name"] for row in keys.known(self.cfg)}
         for connector in connectors_mod.load():
-            allowed.update(connector.needs)
-        if name not in allowed:
+            allowed_names.update(connector.needs)
+        if name not in allowed_names:
             raise WorkbenchError(
                 400,
                 "invalid_env_name",
                 f"unknown connector environment variable {name}",
             )
 
-        secret = str(value or "").strip()
+        secret = ("" if value is None else str(value)).strip()
+        if any(ch in secret for ch in ("\r", "\n", "\x00")):
+            raise WorkbenchError(
+                400,
+                "invalid_secret",
+                "secret value must be a single line without control characters",
+            )
         if not secret:
             raise WorkbenchError(
                 400,
@@ -1015,9 +1121,69 @@ class WorkbenchService:
             if configured
             else init_wizard.DEFAULT_SECRETS
         )
-        init_wizard.write_secret_env(secret_path, {name: secret})
+        # Check whether the name was already present before writing.
+        with _secrets_lock:
+            existing = offload.read_secrets(self.cfg)
+            was_present = name in existing
+            init_wizard.write_secret_env(secret_path, {name: secret})
+
         os.environ[name] = secret
+
+        action = "replaced" if was_present else "added"
+        keys.log_event(self.cfg, name, action)
         return {"ok": True, "env": name, "saved": True}
+
+    def api_keys(self) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "keys": keys.known(self.cfg),
+            "log": keys.recent(self.cfg),
+        }
+
+    def remove_api_key(self, body: dict[str, Any]) -> dict[str, Any]:
+        name = str(body.get("name") if isinstance(body, dict) else "").strip()
+        if not name:
+            raise WorkbenchError(400, "invalid_env_name", "name is required")
+
+        allowed_names = {row["name"] for row in keys.known(self.cfg)}
+        if name not in allowed_names:
+            raise WorkbenchError(
+                400, "invalid_env_name", f"unknown key name {name}"
+            )
+
+        with _secrets_lock:
+            offload_cfg = self.cfg.get("offload")
+            configured = (
+                offload_cfg.get("secrets_file")
+                if isinstance(offload_cfg, dict)
+                else None
+            )
+            secret_path = (
+                offload.secrets_path(self.cfg)
+                if configured
+                else init_wizard.DEFAULT_SECRETS
+            )
+
+            try:
+                text = secret_path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                text = ""
+
+            lines = text.splitlines()
+            new_lines = [ln for ln in lines if not ln.strip().startswith(name + "=")]
+            removed = len(new_lines) < len(lines)
+
+            secret_path.write_text(
+                "\n".join(new_lines) + ("\n" if new_lines else ""),
+                encoding="utf-8",
+            )
+            secret_path.chmod(0o600)
+
+            os.environ.pop(name, None)
+
+        if removed:
+            keys.log_event(self.cfg, name, "removed")
+        return {"ok": True, "name": name, "removed": removed}
 
     def plugins(self) -> dict[str, Any]:
         return self.plugin_registry.list()
@@ -1142,3 +1308,387 @@ class WorkbenchService:
         if not isinstance(body, dict):
             raise WorkbenchError(400, "invalid_body", "send a JSON object")
         return self.customization_service.revert(body)
+
+    def team_tree(self) -> dict[str, Any]:
+        from . import team_tree as _tt
+        from urllib.parse import urlparse
+
+        roster = self.customization_service.roster()
+        agents: dict[str, Any] = {a["name"]: a for a in roster.get("agents", [])}
+        seats_cfg: dict[str, Any] = self.cfg.get("seats", {})
+        try:
+            helpers = offload.helper_states(self.cfg)
+        except Exception:  # noqa: BLE001
+            helpers = []
+        tree = _tt.build(agents, seats_cfg, helpers, self.cfg.get("images"))
+
+        # Build chat_providers list from cfg["seats"]["chat_providers"].
+        chat_providers_raw: dict[str, Any] = seats_cfg.get("chat_providers") or {}
+        chat_providers: list[dict[str, Any]] = []
+        for name, spec in sorted(chat_providers_raw.items()):
+            if not isinstance(spec, dict):
+                continue
+            provider = str(spec.get("provider") or "ollama").strip().lower()
+            model = str(spec.get("model") or "").strip()
+            hosted = False
+            if provider == "anthropic":
+                hosted = True
+            elif provider == "ollama":
+                host = urlparse(str(spec.get("host") or "")).hostname or ""
+                hosted = host not in ("", "localhost", "127.0.0.1", "::1")
+            elif provider == "openai":
+                url = spec.get("base_url") or ""
+                host = urlparse(str(url)).hostname or ""
+                hosted = host not in ("", "localhost", "127.0.0.1", "::1")
+            # Also consider allow_hosted on the seat itself.
+            if spec.get("allow_hosted"):
+                hosted = True
+            chat_providers.append({
+                "id": name,
+                "model": model or provider,
+                "hosted": hosted,
+            })
+
+        return {"ok": True, "at": _now(), "tree": tree, "chat_providers": chat_providers}
+
+    def team_advice(self) -> dict[str, Any]:
+        """Build the team tree, enrich it, read GPU, and return advice."""
+        from . import team_tree as _tt
+        from . import team_advice as _adv
+        from . import catalogue as _cat
+        from .. import gpu as _gpu
+        from . import keys as _keys
+        from urllib.parse import urlparse
+
+        roster = self.customization_service.roster()
+        agents: dict[str, Any] = {a["name"]: a for a in roster.get("agents", [])}
+        seats_cfg: dict[str, Any] = self.cfg.get("seats", {})
+        try:
+            helpers = offload.helper_states(self.cfg)
+        except Exception:  # noqa: BLE001
+            helpers = []
+        tree = _tt.build(agents, seats_cfg, helpers, self.cfg.get("images"))
+
+        # Build chat_providers list from cfg["seats"]["chat_providers"].
+        chat_providers_raw: dict[str, Any] = seats_cfg.get("chat_providers") or {}
+        chat_providers: list[dict[str, Any]] = []
+        for name, spec in sorted(chat_providers_raw.items()):
+            if not isinstance(spec, dict):
+                continue
+            provider = str(spec.get("provider") or "ollama").strip().lower()
+            model = str(spec.get("model") or "").strip()
+            hosted = False
+            if provider == "anthropic":
+                hosted = True
+            elif provider == "ollama":
+                host = urlparse(str(spec.get("host") or "")).hostname or ""
+                hosted = host not in ("", "localhost", "127.0.0.1", "::1")
+            elif provider == "openai":
+                url = spec.get("base_url") or ""
+                host = urlparse(str(url)).hostname or ""
+                hosted = host not in ("", "localhost", "127.0.0.1", "::1")
+            # Also consider allow_hosted on the seat itself.
+            if spec.get("allow_hosted"):
+                hosted = True
+            chat_providers.append({
+                "id": name,
+                "model": model or provider,
+                "hosted": hosted,
+            })
+
+        # Enrich catalogue with size, tools_measured, key_env, key_set, vision.
+        providers = _cat.catalogue(self.cfg, probe=False)["providers"]
+        tag_sizes: dict[str, float] = {}
+        try:
+            tag_sizes = _cat.local_sizes(self.cfg)
+        except Exception:  # noqa: BLE001
+            tag_sizes = {}
+        key_names_set: set[str] = set()
+        for row in _keys.known(self.cfg):
+            if row.get("set"):
+                key_names_set.add(row["name"])
+        seats_list: list[dict[str, Any]] = (seats_cfg.get("seats") or {}).values()
+        has_vision = False
+        for seat in seats_list:
+            if not isinstance(seat, dict):
+                continue
+            chat_members = seat.get("chat") or []
+            vision_flag = seat.get("vision")
+            if vision_flag:
+                for member in chat_members:
+                    mid = str(member)[5:] if str(member).startswith("chat:") else ""
+                    spec_entry = chat_providers_raw.get(mid)
+                    if isinstance(spec_entry, dict):
+                        m = str(spec_entry.get("model") or "").strip()
+                        if m:
+                            has_vision = True
+                            break
+            if has_vision:
+                break
+        providers = _adv.enrich_catalogue(self.cfg, providers, tag_sizes, key_names_set, has_vision)
+
+        # GPU reading.
+        gpu_read: dict[str, float] | None = None
+        try:
+            reading = _gpu.read_gpu()
+            if reading.total_mb is not None and reading.free_mb is not None:
+                gpu_read = {"total_mb": reading.total_mb, "free_mb": reading.free_mb}
+        except Exception:  # noqa: BLE001
+            gpu_read = None
+
+        advice = _adv.advise(tree, providers, helpers, gpu_read)
+        return {"ok": True, "at": _now(), "advice": advice}
+
+    def team_preview(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Preview a team edit draft without applying it."""
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        service = self._team_service
+        return service.preview(body)
+
+    def team_apply(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Apply a previewed team edit draft."""
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        service = self._team_service
+        return service.apply(body)
+
+    @property
+    def _team_service(self):
+        """Lazily-built, cached TeamService."""
+        if not hasattr(self, "_team_service_cache"):
+            from .team_apply import TeamService
+            config_path = self.cfg.get("_source_path", "")
+            self._team_service_cache = TeamService(
+                cfg=self.cfg,
+                customization=self.customization_service,
+                config_path=config_path,
+            )
+        return self._team_service_cache
+
+    def _resolve_project_dir(self, project: str) -> Path:
+        raw = str(project or "").strip()
+        if not raw:
+            raise WorkbenchError(400, "missing_project", "project path is required")
+        if self.workspace_service is not None:
+            try:
+                return Path(str(self.workspace_service.resolve(raw)))
+            except WorkspaceError as exc:
+                raise WorkbenchError(403, "workspace_not_allowed", str(exc)) from exc
+        resolved = Path(raw).expanduser().resolve()
+        if not resolved.is_dir():
+            raise WorkbenchError(404, "not_found", f"project folder not found: {raw}")
+        return resolved
+
+    def open_project_editor(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        root = self._resolve_project_dir(str(body.get("project") or ""))
+        editor = str(body.get("editor") or "vscode").strip().lower()
+        # The name arrives in the request body: only editors Faraday knows, never any program on PATH.
+        known = ("code", "codium", "cursor")
+        candidates = list(known) if editor in ("vscode", "code") else [editor] if editor in known else []
+        binary = next((shutil.which(cmd) for cmd in candidates if shutil.which(cmd)), None)
+        if not binary:
+            raise WorkbenchError(404, "editor_not_found", "VS Code CLI ('code') is not installed on PATH")
+        subprocess.Popen(
+            [binary, str(root)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return {"ok": True, "editor": Path(binary).name, "path": str(root)}
+
+    def project_git_status(self, project: str) -> dict[str, Any]:
+        root = self._resolve_project_dir(project)
+        if not (root / ".git").exists():
+            return {"ok": True, "is_git": False, "branch": "main", "changed": 0, "insertions": 0, "deletions": 0}
+        # gitsafe: a project's own .git/config must not choose a program git runs (fsmonitor, filters).
+        branch_res = gitsafe.run_git(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=5)
+        branch = (branch_res.stdout or "").strip() or "main"
+        status_res = gitsafe.run_git(root, "status", "--porcelain", timeout=5)
+        changed = len([ln for ln in (status_res.stdout or "").splitlines() if ln.strip()])
+        diff_res = gitsafe.run_git(root, "diff", "--shortstat", timeout=5)
+        ins, dels = 0, 0
+        stat_text = diff_res.stdout or ""
+        for part in stat_text.split(","):
+            tokens = part.strip().split()
+            if tokens and tokens[0].isdigit():
+                if "insertion" in part:
+                    ins = int(tokens[0])
+                elif "deletion" in part:
+                    dels = int(tokens[0])
+        return {"ok": True, "is_git": True, "branch": branch, "changed": changed, "insertions": ins, "deletions": dels}
+
+    def project_git_commit_push(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        root = self._resolve_project_dir(str(body.get("project") or ""))
+        if not (root / ".git").exists():
+            raise WorkbenchError(400, "not_git_repo", "This project folder is not a git repository")
+        msg = str(body.get("message") or "").strip() or "Update project from Faraday Workbench"
+        status_res = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if (status_res.stdout or "").strip():
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, capture_output=True, text=True, timeout=15)
+            commit_res = subprocess.run(
+                ["git", "-C", str(root), "commit", "-m", msg],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            if commit_res.returncode != 0:
+                raise WorkbenchError(400, "git_commit_failed", (commit_res.stderr or commit_res.stdout or "commit failed").strip())
+        push_res = subprocess.run(
+            ["git", "-C", str(root), "push"],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if push_res.returncode != 0:
+            raise WorkbenchError(400, "git_push_failed", (push_res.stderr or push_res.stdout or "push failed").strip())
+        return {"ok": True, "pushed": True, "status": self.project_git_status(str(root))}
+
+    def _scripts_file(self, root: Path) -> Path:
+        return root / ".faraday" / "scripts.json"
+
+    def project_scripts(self, project: str) -> dict[str, Any]:
+        root = self._resolve_project_dir(project)
+        scripts: list[dict[str, str]] = []
+        custom_file = self._scripts_file(root)
+        if custom_file.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                data = json.loads(custom_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    for k, v in data.items():
+                        scripts.append({"name": str(k), "cmd": str(v), "source": "faraday"})
+        pkg_file = root / "package.json"
+        if pkg_file.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                pkg = json.loads(pkg_file.read_text(encoding="utf-8"))
+                for k in (pkg.get("scripts") or {}):
+                    if not any(s["name"] == str(k) for s in scripts):
+                        scripts.append({"name": str(k), "cmd": f"npm run {k}", "source": "package.json"})
+        return {"ok": True, "scripts": scripts}
+
+    def add_project_script(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        root = self._resolve_project_dir(str(body.get("project") or ""))
+        name = str(body.get("name") or "").strip()
+        cmd = str(body.get("cmd") or "").strip()
+        if not name or not cmd:
+            raise WorkbenchError(400, "invalid_script", "script name and command are required")
+        sf = self._scripts_file(root)
+        sf.parent.mkdir(parents=True, exist_ok=True)
+        current: dict[str, str] = {}
+        if sf.is_file():
+            with contextlib.suppress(Exception):
+                loaded = json.loads(sf.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    current = {str(k): str(v) for k, v in loaded.items()}
+        current[name] = cmd
+        sf.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+        return self.project_scripts(str(root))
+
+    def run_project_script(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        root = self._resolve_project_dir(str(body.get("project") or ""))
+        name = str(body.get("name") or "").strip()
+        listing = self.project_scripts(str(root))["scripts"]
+        match = next((s for s in listing if s["name"] == name), None)
+        if not match:
+            raise WorkbenchError(404, "script_not_found", f"unknown project script: {name}")
+        res = subprocess.run(
+            ["/bin/sh", "-c", match["cmd"]],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return {
+            "ok": res.returncode == 0,
+            "name": name,
+            "exit_code": res.returncode,
+            "stdout": (res.stdout or "")[-4000:],
+            "stderr": (res.stderr or "")[-2000:],
+        }
+
+    def _jobs_file(self) -> Path:
+        data_dir = Path(str((self.cfg.get("paths") or {}).get("data_dir") or Path.home() / ".faraday" / "data")).expanduser()
+        return data_dir / "jobs.json"
+
+    def _load_jobs_doc(self) -> dict[str, Any]:
+        jf = self._jobs_file()
+        if jf.is_file():
+            with contextlib.suppress(Exception):
+                doc = json.loads(jf.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    return {
+                        "side_jobs": list(doc.get("side_jobs") or []),
+                        "day_jobs": list(doc.get("day_jobs") or []),
+                        "gpu_exempt": list(doc.get("gpu_exempt") or []),
+                    }
+        return {"side_jobs": [], "day_jobs": [], "gpu_exempt": []}
+
+    def _save_jobs_doc(self, doc: dict[str, Any]) -> None:
+        jf = self._jobs_file()
+        jf.parent.mkdir(parents=True, exist_ok=True)
+        jf.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+    def list_jobs(self) -> dict[str, Any]:
+        doc = self._load_jobs_doc()
+        return {"ok": True, **doc}
+
+    def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        kind = str(body.get("kind") or "side").strip().lower()
+        prompt = str(body.get("prompt") or "").strip()
+        title = str(body.get("title") or "").strip() or (prompt[:48] + ("…" if len(prompt) > 48 else ""))
+        if not prompt and not title:
+            raise WorkbenchError(400, "invalid_job", "Describe the job you want Faraday to build")
+        job = {
+            "id": uuid.uuid4().hex[:10],
+            "kind": kind if kind in {"automation", "side", "day"} else "side",
+            "title": title,
+            "prompt": prompt,
+            "schedule": str(body.get("schedule") or "on_demand"),
+            "website_url": str(body.get("website_url") or "").strip(),
+            "drive_enabled": bool(body.get("drive_enabled", False)),
+            "walkthrough_mode": bool(body.get("walkthrough_mode", False)),
+            "observer_model": str(body.get("observer_model") or "").strip(),
+            "gate_mode": str(body.get("gate_mode") or "shadow"),
+            "count_gpu": bool(body.get("count_gpu", True)),
+            "enabled": True,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        doc = self._load_jobs_doc()
+        target_list = "day_jobs" if job["kind"] == "day" else "side_jobs"
+        doc[target_list].insert(0, job)
+        self._save_jobs_doc(doc)
+        return {"ok": True, "job": job, **doc}
+
+    def toggle_job_gpu(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        job_id = str(body.get("id") or "").strip()
+        if not job_id:
+            raise WorkbenchError(400, "invalid_job_id", "job id is required")
+        count_gpu = bool(body.get("count_gpu", True))
+        doc = self._load_jobs_doc()
+        updated = False
+        for key in ("side_jobs", "day_jobs"):
+            for item in doc[key]:
+                if isinstance(item, dict) and item.get("id") == job_id:
+                    item["count_gpu"] = count_gpu
+                    updated = True
+        if not updated:
+            exempt = set(doc["gpu_exempt"])
+            if count_gpu:
+                exempt.discard(job_id)
+            else:
+                exempt.add(job_id)
+            doc["gpu_exempt"] = sorted(exempt)
+        self._save_jobs_doc(doc)
+        return {"ok": True, **doc}

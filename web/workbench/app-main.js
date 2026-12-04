@@ -4,14 +4,17 @@ import { revertTurnFlow } from "./components/revert.js";
 import { openReview } from "./components/review.js";
 import { bringCopy, dropCopy, openCopy } from "./components/copy.js";
 import { AddonsView } from "./views/addons.js";
+import { closeComposerMenusOnOutsideClick } from "./components/menu-state.js";
 import { DirectoriesView } from "./views/directories.js";
 import { LessonsView } from "./views/lessons.js";
 import { ServicesView } from "./views/services.js";
 import { TrustCard } from "./views/trust.js";
 import { GUIDED_GOALS } from "./components/onboarding.js";
 import { MascotTutor } from "./components/mascot-tutor.js";
+import { STUDIO_BLOCKS, buildDesignerSrcdoc, stripDesignerHtml } from "./components/site-studio.js";
 import { Wallpaper } from "./components/wallpaper.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
+import { applyChange, applyRequest, editHands, emptyDraft, editChat } from "./team-draft.js";
 import {
   applyRunEvent,
   buildRunRequest,
@@ -27,7 +30,7 @@ import {
   turnFromRun,
 } from "./app-chat.js";
 import { isActiveRunStatus, mergeApproval } from "./state.js";
-import { captureScroll, restoreScroll } from "./scroll-preserve.js";
+import { captureScroll, nearBottom, restoreScroll } from "./scroll-preserve.js";
 import { fitPreviewFrames } from "./preview-fit.js";
 import { findMark, focusMark, latest, once } from "./latest.js";
 
@@ -35,10 +38,13 @@ const diffTurn = latest();
 const copyTurn = latest();
 const touchTurn = latest();
 const pressOnce = once();
+const reattachSeqByProject = {};
+let automationHistoryRequest = 0;
+let forceChatBottom = false;
 
 const UI_PREFS_KEY = "faraday.app.ui.v1";
 const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "system"]);
-const VALID_WALLPAPERS = new Set(["off", "nebula", "buddy", "vesper"]);
+const VALID_WALLPAPERS = new Set(["off", "nebula", "buddy", "vesper", "bare"]);
 const VALID_MASCOTS = new Set(["nebula", "buddy", "vesper"]);
 
 const BUILD_EVENT_KINDS = [
@@ -137,6 +143,10 @@ const api = new WorkbenchApi();
 const services = new ServicesView({ document, api });
 const lessons = new LessonsView({ document, api });
 const addons = new AddonsView({ document, api });
+addons.onShowCatalog = (value) => {
+  state.marketViewFilter = value;
+  render();
+};
 const directories = new DirectoriesView({ document, api });
 const trust = new TrustCard({ document, api });
 
@@ -156,8 +166,13 @@ const state = {
   marketPreview: null,
   marketQuery: "",
   marketSource: "all",
+  marketCategory: "all",
+  marketSelected: "",
+  marketOpenGroups: [],
+  marketGroupLimits: {},
   marketTool: "all",
-  marketLimit: 50,
+
+  marketViewFilter: "catalog",
   marketSendAlong: {},
   addonsItems: [],
   newTemplate: "",
@@ -169,8 +184,23 @@ const state = {
   automationsError: "",
   automationsNotice: "",
   automationsHistory: null,
+  automationsModelPreview: null,
   snapshot: null,
   snapshotError: "",
+  sitesData: null,
+  sitesError: "",
+  siteStudio: null,
+  modelPickerSearch: "",
+  modelPickerRail: "favorites",
+  modelFavorites: [],
+  modelShopTarget: "",
+  projectGitStatus: null,
+  projectScripts: [],
+  projectScriptOpen: false,
+  workspaceBarBusy: false,
+  workspaceBarNotice: "",
+  jobsSubtab: "automations",
+  jobsData: null,
   // The Connect-an-assistant window: { step, id, opened, result, busy, error }.
   signin: null,
   drawerOpen: false,
@@ -190,6 +220,11 @@ const state = {
   showTechnical: savedUi.showTechnical,
   showDevTools: false,
   connectionsTab: "assistants",
+  apiKeys: null,
+  keysError: "",
+  keyEditing: "",
+  keyConfirmRemove: "",
+  keysNotice: "",
   devices: null,
   devicesBusy: false,
   devicesError: "",
@@ -206,6 +241,7 @@ const state = {
   draftsByProject: {},
   landingDraft: "",
   advancedOpenByProject: {},
+  chatBusyByProject: {},
   chatBusy: false,
   activeRun: null,
   lastProject: "",
@@ -218,6 +254,8 @@ const state = {
   newName: "",
   findNote: "",
   pendingFocusNewProject: false,
+  pendingFocusBuildPrompt: false,
+  chatScrollRoute: "",
   activeDiff: null,
   activeCopy: null,
   activeReview: null,
@@ -228,11 +266,26 @@ const state = {
   modelCatalogue: [],
   modelsLoading: false,
   modelBoxOpen: false,
+  routeMenuOpen: false,
   roster: null,
   rosterPreview: null,
   rosterBusy: false,
   rosterError: "",
   rosterNotice: "",
+  teamTree: null,
+  teamRoute: "",
+  teamError: "",
+  teamEdit: false,
+  teamSelected: "",
+  teamAdvice: [],
+  teamAdviceAll: false,
+  teamDraft: { changes: [] },
+  teamPreview: null,
+  teamPreviewError: "",
+  teamConfirm: "",
+  teamBusy: false,
+  teamAddRole: "",
+  teamNotice: "",
   modelByProject: {},
   providersByProject: {},
   untilOpen: false,
@@ -257,14 +310,19 @@ const tutor = new MascotTutor({
   onLearnMore(tip) {
     if (!tip?.learnPrompt) return;
     dismissTutorTip(tip.id);
-    const project = String(state.route.project || "");
-    if (project) {
-      setDraft(tip.learnPrompt, project);
+    if (state.route.tab === "build" && state.route.project) {
+      setDraft(tip.learnPrompt, String(state.route.project));
       render();
       void sendBuildMessage();
-    } else {
-      state.landingDraft = tip.learnPrompt;
-      render();
+      return;
+    }
+    const targetProject = String(state.lastProject || "");
+    if (targetProject) setDraft(tip.learnPrompt, targetProject);
+    else state.landingDraft = tip.learnPrompt;
+    state.pendingFocusBuildPrompt = true;
+    const changed = navigate({ tab: "build", project: targetProject });
+    if (!changed) {
+      state.pendingFocusBuildPrompt = false;
       root?.querySelector("#build-prompt")?.focus();
     }
   },
@@ -283,6 +341,46 @@ const tutor = new MascotTutor({
 // A tip sits over real controls, so it steps aside on its own after a while.
 const TIP_VISIBLE_MS = 20000;
 let tipTimer = 0;
+let mascotFaceModPromise = null;
+const mascotPickerFaces = new Map();
+
+function syncMascotPickerCanvases(container) {
+  const canvases = Array.from(container?.querySelectorAll?.("canvas.fa-mascot-canvas[data-mascot-canvas]") || []);
+  const activeSet = new Set(canvases);
+  for (const [node, entry] of mascotPickerFaces.entries()) {
+    if (!activeSet.has(node) || entry.reducedMotion !== Boolean(state.reducedMotion)) {
+      entry.face?.destroy?.();
+      mascotPickerFaces.delete(node);
+    }
+  }
+  if (!canvases.length || typeof globalThis.HTMLCanvasElement === "undefined") return;
+  if (!mascotFaceModPromise) {
+    mascotFaceModPromise = import("./live/nebula-face.js").catch(() => null);
+  }
+  void mascotFaceModPromise.then((mod) => {
+    if (!mod?.NebulaFace) return;
+    for (const canvas of canvases) {
+      if (!canvas.isConnected || mascotPickerFaces.has(canvas)) continue;
+      const persona = canvas.dataset?.mascotCanvas || "nebula";
+      try {
+        if (!canvas.getContext?.("2d")) continue;
+        const face = new mod.NebulaFace(canvas, {
+          reducedMotion: Boolean(state.reducedMotion),
+          autostart: true,
+          persist: false,
+          persona,
+          fontPx: 3.1,
+          minCellW: 1.9,
+          minCellH: 3.3,
+        });
+        face.setMood?.("pleased");
+        mascotPickerFaces.set(canvas, { face, reducedMotion: Boolean(state.reducedMotion) });
+      } catch {
+        // Non-browser DOM test stubs stay quiet.
+      }
+    }
+  });
+}
 
 function showTutorTip(tipId) {
   if (!state.tutorEnabled || !tipId) return;
@@ -338,10 +436,59 @@ function setDraft(value, path = String(state.route.project || "")) {
   state.draftsByProject[path] = String(value || "");
 }
 
+function isProjectBusy(path = String(state.route.project || "")) {
+  return Boolean(path && state.chatBusyByProject[path]);
+}
+
+function setProjectBusy(path, busy) {
+  if (!path) return;
+  if (busy) state.chatBusyByProject[path] = true;
+  else delete state.chatBusyByProject[path];
+  state.chatBusy = isProjectBusy(String(state.route.project || ""));
+}
+
+function sameJson(a, b) {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+async function copyTextToClipboard(text) {
+  const value = String(text ?? "");
+  try {
+    if (globalThis.navigator?.clipboard?.writeText) {
+      await globalThis.navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback for HTTP / restricted contexts.
+  }
+  const doc = globalThis.document;
+  if (!doc?.createElement || !doc?.body) return false;
+  const area = doc.createElement("textarea");
+  area.value = value;
+  area.setAttribute?.("readonly", "");
+  if (area.style) area.style.cssText = "position:fixed;opacity:0;pointer-events:none;";
+  doc.body.appendChild(area);
+  try {
+    area.select?.();
+    area.setSelectionRange?.(0, value.length);
+    return doc.execCommand?.("copy") === true;
+  } catch {
+    return false;
+  } finally {
+    area.remove?.();
+  }
+}
+
 function render() {
   if (!root) return;
   applyThemeToDocument(state.theme, state.wallpaper, state.reducedMotion);
   const projectPath = String(state.route.project || "");
+  state.chatBusy = isProjectBusy(projectPath);
   if (state.contextUiProject !== projectPath) {
     state.contextUiProject = projectPath;
     state.contextMenuOpen = false;
@@ -362,10 +509,21 @@ function render() {
   if (previousUntil) state.untilOpen = Boolean(previousUntil.open);
 
   const savedFocus = captureFocus();
-  // A new page, project, Dashboard section or Connections tab opens at its top.
-  const scrollRoute = `${state.route.tab}:${state.route.project || ""}:${state.route.section || ""}:${state.connectionsTab || ""}`;
-  const savedScroll = state.scrollRoute === scrollRoute ? captureScroll(root) : [];
+  // A new page, project, Dashboard section, modal, Settings tab or side tab opens at its top.
+  const scrollRoute = `${state.route.tab}:${state.route.project || ""}:${state.route.section || ""}:${state.connectionsTab || ""}:${state.activeModal || ""}:${state.settingsTab || ""}:${state.sideTab || ""}`;
+  const chatScrollRoute = `${state.route.tab}:${state.route.project || ""}`;
+  let savedScroll = [];
+  if (state.scrollRoute === scrollRoute) {
+    savedScroll = captureScroll(root);
+  } else if (state.chatScrollRoute === chatScrollRoute) {
+    savedScroll = captureScroll(root, { selector: ".fa-app-conversation" });
+  }
+  if (forceChatBottom) {
+    savedScroll = savedScroll.filter((entry) => !String(entry?.key || "").includes("fa-app-conversation"));
+    forceChatBottom = false;
+  }
   state.scrollRoute = scrollRoute;
+  state.chatScrollRoute = chatScrollRoute;
   root.innerHTML = renderShell(shellProps({
     ...state,
     draft: currentDraft(projectPath),
@@ -379,9 +537,12 @@ function render() {
       preview: state.marketPreview,
       query: state.marketQuery,
       source: state.marketSource,
+      category: state.marketCategory,
+      selected: state.marketSelected,
+      openGroups: state.marketOpenGroups,
+      groupLimits: state.marketGroupLimits,
       tool: state.marketTool,
       sendAlong: state.marketSendAlong,
-      limit: state.marketLimit,
     },
     models: state.modelCatalogue || [],
   }));
@@ -389,6 +550,7 @@ function render() {
   services.attach(root.querySelector("#fa-app-services-mount"));
   lessons.attach(root.querySelector("#fa-app-lessons"));
   addons.attach(root.querySelector("#fa-app-addons"));
+  addons.setViewFilter(state.marketViewFilter || "catalog");
   directories.attach(root.querySelector("#fa-app-directories"));
   trust.attach(root.querySelector("#fa-app-trust"), projectPath);
 
@@ -421,6 +583,8 @@ function render() {
       mood: state.chatBusy ? "thinking" : "pleased",
     });
   }
+  syncMascotPickerCanvases(root);
+  bindStudioPaletteDrag(root);
 
   const advanced = root.querySelector(".fa-app-advanced");
   if (advanced && projectPath && state.advancedOpenByProject[projectPath]) {
@@ -440,13 +604,16 @@ function render() {
   if (state.pendingFocusNewProject) {
     state.pendingFocusNewProject = false;
     root.querySelector("#new-project-name")?.focus();
+  } else if (state.pendingFocusBuildPrompt) {
+    state.pendingFocusBuildPrompt = false;
+    root.querySelector("#build-prompt")?.focus();
   } else {
     restoreFocus(savedFocus);
   }
 }
 
 function selectedRoute(path = String(state.route.project || "")) {
-  if (!path) return "auto";
+  if (!path) return state.routeChoicesByProject[""] || "auto";
   const project = state.projects.find((item) => item?.path === path);
   if (project?.private === true) return "private";
   if (!Object.hasOwn(state.routeChoicesByProject, path)) {
@@ -532,26 +699,32 @@ async function loadProjects() {
 }
 
 async function loadStatus() {
+  let nextStatus = null;
+  let nextError = "";
   try {
-    state.status = await api.get("/gpu");
-    state.errors.status = "";
+    nextStatus = await api.get("/gpu");
   } catch (error) {
-    state.status = null;
-    state.errors.status = `GPU status unavailable: ${requestError(error)}`;
+    nextError = `GPU status unavailable: ${requestError(error)}`;
   }
+  if (sameJson(state.status, nextStatus) && state.errors.status === nextError) return;
+  state.status = nextStatus;
+  state.errors.status = nextError;
   render();
 }
 
 async function loadSetup() {
+  let nextSetup = null;
   try {
     const payload = await api.get("/workbench/setup");
     if (!Array.isArray(payload.steps) || !Array.isArray(payload.needs)) {
       throw new Error("The setup response was invalid.");
     }
-    state.setup = payload;
+    nextSetup = payload;
   } catch {
-    state.setup = null;
+    nextSetup = null;
   }
+  if (sameJson(state.setup, nextSetup)) return;
+  state.setup = nextSetup;
   render();
 }
 
@@ -613,14 +786,37 @@ async function copyStep(step, details) {
   render();
 }
 
+async function loadWorkspaceMeta(project) {
+  if (!project) {
+    state.projectGitStatus = null;
+    state.projectScripts = [];
+    return;
+  }
+  try {
+    const [gitRes, scriptsRes] = await Promise.all([
+      api.get("/workbench/projects/git-status", { project }).catch(() => null),
+      api.get("/workbench/projects/scripts", { project }).catch(() => null),
+    ]);
+    if (project !== String(state.route.project || "")) return;
+    if (gitRes && gitRes.ok !== false) state.projectGitStatus = gitRes;
+    if (scriptsRes && Array.isArray(scriptsRes.scripts)) state.projectScripts = scriptsRes.scripts;
+    render();
+  } catch {
+    // Non-fatal metadata load
+  }
+}
+
 async function loadPreview(autoOpen = false) {
   const project = String(state.route.project || "");
   const request = ++state.previewRequest;
   if (!project) {
     state.preview = null;
+    state.projectGitStatus = null;
+    state.projectScripts = [];
     render();
     return;
   }
+  void loadWorkspaceMeta(project);
   let next;
   try {
     next = await api.get("/workbench/preview", { project });
@@ -807,13 +1003,56 @@ async function runAppAutomation(name) {
 
 async function openAppAutomationHistory(name) {
   if (!name) return;
+  const request = ++automationHistoryRequest;
   state.automationsHistory = { name, loading: true, error: "", data: null };
   render();
   try {
     const data = await api.get(`/workbench/automations/${encodeURIComponent(name)}/history`);
+    if (request !== automationHistoryRequest || state.automationsHistory?.name !== name) return;
     state.automationsHistory = { name, loading: false, error: "", data };
   } catch (error) {
+    if (request !== automationHistoryRequest || state.automationsHistory?.name !== name) return;
     state.automationsHistory = { name, loading: false, error: `Could not read the history: ${requestError(error)}`, data: null };
+  }
+  render();
+}
+
+async function loadTeam() {
+  try {
+    const payload = await api.get("/workbench/team");
+    state.teamTree = payload?.tree || null;
+    state.teamError = "";
+  } catch (error) {
+    state.teamTree = null;
+    state.teamError = `Faraday could not read the team tree: ${requestError(error)}`;
+  }
+  void loadTeamAdvice();
+  if (state.modelCatalogue.length === 0) void loadModels();
+  render();
+}
+
+function openTeamPanel(position) {
+  state.teamSelected = position;
+  if (state.modelCatalogue.length === 0) void loadModels();
+  render();
+  root.querySelector(".fa-team-panel button[data-action=\"tt-close\"]")?.focus?.();
+}
+
+function closeTeamPanel() {
+  const position = state.teamSelected;
+  state.teamSelected = "";
+  render();
+  for (const card of root.querySelectorAll('[data-action="tt-open"]')) {
+    if (card.dataset.position === position) card.focus();
+  }
+}
+
+async function loadTeamAdvice() {
+  try {
+    const payload = await api.get("/workbench/team/advice");
+    state.teamAdvice = Array.isArray(payload?.advice) ? payload.advice : [];
+  } catch {
+    state.teamAdvice = [];
   }
   render();
 }
@@ -828,13 +1067,265 @@ async function loadSnapshot() {
   render();
 }
 
+let sitesOverviewRequest = 0;
+async function loadDashboardSites() {
+  const reqId = ++sitesOverviewRequest;
+  state.sitesError = "";
+  try {
+    const payload = await api.get("/workbench/sites");
+    if (reqId !== sitesOverviewRequest) return;
+    state.sitesData = payload;
+  } catch (error) {
+    if (reqId !== sitesOverviewRequest) return;
+    state.sitesError = `Could not load websites & live serves: ${requestError(error)}`;
+  }
+  render();
+}
+
+function bindStudioPaletteDrag(container) {
+  if (!container) return;
+  for (const btn of container.querySelectorAll?.("[data-drag-block]") || []) {
+    if (btn.__faDragBound) continue;
+    btn.__faDragBound = true;
+    btn.addEventListener("dragstart", (event) => {
+      const id = btn.dataset?.dragBlock || "";
+      const blk = STUDIO_BLOCKS.find((item) => item.id === id);
+      if (!blk || !event.dataTransfer) return;
+      event.dataTransfer.effectAllowed = "copy";
+      event.dataTransfer.setData("application/x-faraday-block-html", blk.html);
+    });
+  }
+}
+
+function sendStudioCommand(payload) {
+  const frame = root?.querySelector?.("#fa-studio-canvas");
+  frame?.contentWindow?.postMessage?.({ type: "fa-studio-command", ...payload }, "*");
+}
+
+function syncStudioInspectorDom() {
+  if (state.activeModal !== "site-studio" || !state.siteStudio || !root) return;
+  const saveBtn = root.querySelector?.('[data-action="studio-save"]');
+  if (saveBtn) {
+    saveBtn.textContent = state.siteStudio.saving
+      ? "Saving…"
+      : state.siteStudio.dirty
+        ? "Save Changes *"
+        : "Save Changes";
+  }
+  const undoBtn = root.querySelector?.('[data-action="studio-undo"]');
+  if (undoBtn) {
+    undoBtn.disabled = !(state.siteStudio.history || []).length;
+  }
+  const inspector = root.querySelector?.(".fa-studio-inspector");
+  if (!inspector) return;
+  import("./components/site-studio.js").then(({ renderSiteStudioModal }) => {
+    const html = renderSiteStudioModal(state.siteStudio);
+    if (!html || typeof globalThis.DOMParser === "undefined") return;
+    const parsed = new globalThis.DOMParser().parseFromString(html, "text/html");
+    const nextInspector = parsed.querySelector(".fa-studio-inspector");
+    if (nextInspector && inspector.isConnected) {
+      inspector.innerHTML = nextInspector.innerHTML;
+    }
+  }).catch(() => {});
+}
+
+async function openSiteStudio(sitePath) {
+  const card = (state.sitesData?.sites || []).find((s) => s.path === sitePath) || { path: sitePath, name: sitePath.split("/").pop() || "Site" };
+  state.siteStudio = {
+    project: sitePath,
+    name: card.name,
+    site: card,
+    mode: "design",
+    viewport: "desktop",
+    loading: true,
+    error: "",
+    found: false,
+    entry: "",
+    html: "",
+    cssFile: "",
+    css: "",
+    devServer: card.dev_server || null,
+    selected: null,
+    history: [],
+    dirty: false,
+    saving: false,
+    saveError: "",
+    notice: "",
+    prompt: "",
+    promptBusy: false,
+    promptStatus: "",
+    promptError: "",
+  };
+  state.activeModal = "site-studio";
+  render();
+  try {
+    const page = await api.get("/workbench/sites/page", { project: sitePath });
+    if (state.activeModal !== "site-studio" || state.siteStudio?.project !== sitePath) return;
+    state.siteStudio = {
+      ...state.siteStudio,
+      loading: false,
+      found: Boolean(page?.found),
+      name: String(page?.name || state.siteStudio.name),
+      entry: String(page?.entry || ""),
+      html: String(page?.html || ""),
+      cssFile: String(page?.css_file || ""),
+      css: String(page?.css || ""),
+      inlinedCss: String(page?.inlined_css || ""),
+      branch: String(page?.branch || ""),
+      devServer: page?.dev_server || state.siteStudio.devServer,
+      selected: null,
+      history: [],
+      dirty: false,
+    };
+  } catch (error) {
+    if (state.activeModal !== "site-studio" || state.siteStudio?.project !== sitePath) return;
+    state.siteStudio = { ...state.siteStudio, loading: false, error: requestError(error) };
+  }
+  render();
+}
+
+async function saveSiteStudio() {
+  const studio = state.siteStudio;
+  if (!studio || studio.saving || !studio.found) return;
+  studio.saving = true;
+  studio.saveError = "";
+  studio.notice = "";
+  render();
+  try {
+    const cleanHtml = stripDesignerHtml(studio.html || "");
+    const payload = await api.post("/workbench/sites/save", {
+      project: studio.project,
+      entry: studio.entry || "index.html",
+      html: cleanHtml,
+      ...(studio.cssFile ? { css_file: studio.cssFile, css: studio.css || "" } : {}),
+    });
+    studio.html = cleanHtml;
+    studio.dirty = false;
+    const branchNote = payload?.branch ? ` on branch ${payload.branch}` : "";
+    const checksNote = Array.isArray(payload?.checks) && payload.checks.length
+      ? ` · ${payload.checks.filter((c) => c.ok).length}/${payload.checks.length} checks passed`
+      : "";
+    studio.notice = `Saved ${(payload?.saved_files || [studio.entry || "index.html"]).join(", ")}${branchNote}${checksNote}`;
+    void loadDashboardSites();
+    if (state.route.project === studio.project) void loadPreview(false);
+  } catch (error) {
+    studio.saveError = requestError(error);
+  } finally {
+    studio.saving = false;
+    render();
+  }
+}
+
+async function submitStudioPrompt() {
+  const studio = state.siteStudio;
+  if (!studio || studio.promptBusy) return;
+  const prompt = String(root?.querySelector?.("#fa-studio-prompt")?.value ?? studio.prompt ?? "").trim();
+  if (!prompt) {
+    studio.promptError = "Write what you would like Faraday to change on this site.";
+    render();
+    return;
+  }
+  studio.prompt = prompt;
+  studio.promptBusy = true;
+  studio.promptError = "";
+  studio.promptStatus = "Connecting site workspace…";
+  studio.notice = "";
+  render();
+  try {
+    const opened = await api.post("/workbench/sites/open", { project: studio.project, name: studio.site?.name || studio.name });
+    if (Array.isArray(opened?.projects)) state.projects = opened.projects;
+    const projectPath = String(opened?.project || studio.project);
+    studio.promptStatus = "Starting Faraday run…";
+    render();
+    const run = await api.post("/workbench/runs", buildRunRequest({
+      prompt,
+      workspace: projectPath,
+      route: selectedRoute(projectPath),
+      worktree: "off",
+    }), { timeoutMs: 150000 });
+    const runId = String(run?.run_id || "");
+    if (!runId) throw new Error("Faraday could not start this site update.");
+    for (let tick = 0; tick < 180; tick += 1) {
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 900));
+      if (state.activeModal !== "site-studio") return;
+      const detail = await api.get(`/workbench/runs/${encodeURIComponent(runId)}`);
+      const status = String(detail?.status || "");
+      studio.promptStatus = status === "done"
+        ? "Finished! Reloading site preview…"
+        : status === "waiting_approval"
+          ? "Needs approval — click Open in Builder to review and allow."
+          : `Working (${status || "running"})…`;
+      if (!isActiveRunStatus(status)) {
+        if (status === "failed" || status === "cancelled" || status === "rejected") {
+          studio.promptError = String(detail?.error || detail?.reason || `Run ended (${status}).`);
+        }
+        break;
+      }
+    }
+    const fresh = await api.get("/workbench/sites/page", { project: projectPath });
+    if (state.activeModal === "site-studio" && state.siteStudio?.project === studio.project) {
+      studio.found = Boolean(fresh?.found);
+      studio.entry = String(fresh?.entry || studio.entry);
+      studio.html = String(fresh?.html || studio.html);
+      studio.cssFile = String(fresh?.css_file || studio.cssFile);
+      studio.css = String(fresh?.css || studio.css);
+      studio.selected = null;
+      studio.dirty = false;
+      studio.notice = "Updated site reloaded from disk.";
+    }
+    void loadDashboardSites();
+  } catch (error) {
+    studio.promptError = requestError(error);
+  } finally {
+    studio.promptBusy = false;
+    render();
+  }
+}
+
+globalThis.addEventListener?.("message", (event) => {
+  if (state.activeModal !== "site-studio" || !state.siteStudio) return;
+  const frame = root?.querySelector?.("#fa-studio-canvas");
+  if (!frame?.contentWindow || event.source !== frame.contentWindow) return;
+  const msg = event.data;
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "fa-studio-select") {
+    state.siteStudio.selected = msg;
+    syncStudioInspectorDom();
+  } else if (msg.type === "fa-studio-clear-select") {
+    state.siteStudio.selected = null;
+    syncStudioInspectorDom();
+  } else if (msg.type === "fa-studio-sync" && typeof msg.html === "string") {
+    const cleaned = stripDesignerHtml(msg.html);
+    if (cleaned !== state.siteStudio.html) {
+      state.siteStudio.history = [...(state.siteStudio.history || []).slice(-24), state.siteStudio.html];
+      state.siteStudio.html = cleaned;
+      state.siteStudio.dirty = true;
+    }
+    syncStudioInspectorDom();
+  }
+});
+
+async function loadJobs() {
+  try {
+    const res = await api.get("/workbench/jobs");
+    state.jobsData = res;
+    render();
+  } catch {
+    // Non-fatal
+  }
+}
+
 // Each Dashboard section loads only what it shows.
 function loadDashboardSection(section) {
   if (section === "automations") {
     void loadAutomations();
+    void loadJobs();
+    if (state.modelCatalogue.length === 0) void loadModels();
   } else if (section === "deploy") {
     void loadProjects();
     void loadDevices();
+  } else if (section === "team") {
+    void loadTeam();
   } else if (section === "system") {
     void loadSnapshot();
     void loadSetup();
@@ -845,6 +1336,8 @@ function loadDashboardSection(section) {
     void loadSnapshot();
     void loadSetup();
     void loadAutomations();
+    void loadDevices();
+    void loadDashboardSites();
   }
 }
 
@@ -852,6 +1345,7 @@ function openDashboard(section) {
   state.activeModal = "";
   // A new address loads through the hashchange handler; the same one reloads here.
   if (!navigate({ tab: "dashboard", project: "", section })) loadDashboardSection(section);
+  if (section === "automations" && state.modelCatalogue.length === 0) void loadModels();
 }
 
 // The owner signs in inside the helper's own program; Faraday only opens the terminal.
@@ -921,8 +1415,8 @@ function closeBuildRun() {
     clearTimeout(active.poll);
     active.poll = null;
   }
+  setProjectBusy(active.project, false);
   state.activeRun = null;
-  state.chatBusy = false;
 }
 
 function closeBuildRunForProject(path) {
@@ -960,7 +1454,9 @@ function syncActiveRunState(active, payload) {
     };
     state.turnsByProject[active.project] = status === "cancelled" ? markPendingApprovalsCancelled(next, "Stopped.") : next;
   }
-  state.errors.chat = status === "failed" ? terminalNote(status, reason) : "";
+  if (state.route.project === active.project) {
+    state.errors.chat = status === "failed" ? terminalNote(status, reason) : "";
+  }
   closeBuildRun();
   void loadSetup();
   void loadQuotas();
@@ -980,7 +1476,7 @@ function markPendingApprovalsCancelled(turns, reason = "No longer available") {
   });
 }
 
-function patchDeltaTurn(active) {
+function patchDeltaTurn(active, { forceBottom = false } = {}) {
   if (!root || typeof root.querySelectorAll !== "function") return false;
   if (state.route.tab !== "build" || state.route.project !== active.project) return false;
   const turns = state.turnsByProject[active.project] || [];
@@ -1002,8 +1498,7 @@ function patchDeltaTurn(active) {
   if (article.className) article.className = "fa-app-turn fa-app-turn--streaming";
   const conv = root.querySelector?.(".fa-app-conversation");
   if (conv && typeof conv.scrollHeight === "number" && typeof conv.scrollTop === "number") {
-    const gap = conv.scrollHeight - conv.scrollTop - (conv.clientHeight || 0);
-    if (gap < 120) conv.scrollTop = conv.scrollHeight;
+    if (forceBottom || nearBottom(conv)) conv.scrollTop = conv.scrollHeight;
   }
   return true;
 }
@@ -1016,17 +1511,30 @@ function applyBuildEvent(active, event) {
     if (active.seenEvents.has(key)) return;
     active.seenEvents.add(key);
   }
-  state.turnsByProject[active.project] = applyRunEvent(state.turnsByProject[active.project] || [], event);
   const kind = String(event.kind || "");
+  const runId = String(event.run_id || event.data?.run_id || active.id || "");
+  const prevTurns = state.turnsByProject[active.project] || [];
+  const prevTurn = prevTurns.find((item) => item && (item.id === runId || item.runId === runId));
+  const hadText = Boolean(String(prevTurn?.text || ""));
+
+  const nextTurns = applyRunEvent(prevTurns, event);
+  state.turnsByProject[active.project] = nextTurns;
+  const nextTurn = nextTurns.find((item) => item && (item.id === runId || item.runId === runId));
+  const hasText = Boolean(String(nextTurn?.text || ""));
+  const firstModelText = !hadText && hasText && (kind === "run.delta" || TERMINAL_BUILD_EVENT_KINDS.has(kind));
+
   if (kind === "run.tool") showTutorTip("first_tools");
   if (kind === "run.approval" && event.data?.status === "pending") showTutorTip("first_approval");
-  if (kind === "run.delta" && patchDeltaTurn(active)) return;
+  if (kind === "run.delta" && patchDeltaTurn(active, { forceBottom: firstModelText })) return;
+  if (firstModelText) forceChatBottom = true;
   if (TERMINAL_BUILD_EVENT_KINDS.has(kind)) {
     const status = kind === "run.failed" ? "failed" : kind === "run.cancelled" ? "cancelled" : "succeeded";
     if (status === "cancelled") {
       state.turnsByProject[active.project] = markPendingApprovalsCancelled(state.turnsByProject[active.project], "Stopped.");
     }
-    state.errors.chat = status === "failed" ? friendlyRunError(event.data?.reason || "Faraday could not finish.") : "";
+    if (state.route.project === active.project) {
+      state.errors.chat = status === "failed" ? friendlyRunError(event.data?.reason || "Faraday could not finish.") : "";
+    }
     closeBuildRun();
     void loadSetup();
     void loadQuotas();
@@ -1091,9 +1599,10 @@ async function reattachProjectRun(path) {
   const project = String(path || "");
   if (!project) return;
   if (state.activeRun?.project === project) return;
+  const seq = (reattachSeqByProject[project] = (reattachSeqByProject[project] || 0) + 1);
   try {
     const payload = await api.get("/workbench/runs", { workspace: project, limit: 5 });
-    if (state.route.project !== project || state.activeRun?.project === project) return;
+    if (reattachSeqByProject[project] !== seq || state.route.project !== project || state.activeRun?.project === project) return;
     const runs = Array.isArray(payload?.runs) ? payload.runs : Array.isArray(payload?.recent_runs) ? payload.recent_runs : [];
     const picked = pickActiveRun(runs, project);
     if (!picked) return;
@@ -1103,14 +1612,14 @@ async function reattachProjectRun(path) {
     } catch {
       detail = { run: picked, events: [] };
     }
-    if (state.route.project !== project || state.activeRun?.project === project) return;
+    if (reattachSeqByProject[project] !== seq || state.route.project !== project || state.activeRun?.project === project) return;
     const turn = turnFromRun(detail);
     const status = String(detail?.run?.status || picked.status || "").toLowerCase();
     const known = state.turnsByProject[project] || [];
     if (known.length && !isActiveRunStatus(status)) return;
     state.turnsByProject[project] = mergeReattachedTurn(known, turn);
     if (isActiveRunStatus(status)) {
-      state.chatBusy = true;
+      setProjectBusy(project, true);
       state.errors.chat = "";
       const active = {
         id: String(picked.id),
@@ -1125,7 +1634,7 @@ async function reattachProjectRun(path) {
       connectBuildStream(active);
       return;
     }
-    state.chatBusy = false;
+    setProjectBusy(project, false);
     state.errors.chat = status === "failed" ? terminalNote(status, detail?.run?.reason || picked.reason) : "";
     render();
   } catch {
@@ -1277,7 +1786,6 @@ function openProjectFilePicker(query = "", mentionStart = null, mentionQuery = "
   state.contextMentionStart = mentionStart;
   state.contextMentionQuery = mentionQuery;
   state.contextPickerSelected = 0;
-  state.contextPickerFilesByProject[path] = [];
   render();
   void refreshProjectFiles(path, query);
 }
@@ -1309,6 +1817,7 @@ function selectProjectFile(file) {
 }
 
 async function sendBuildMessage(worktree = "") {
+  if (state.creating) return;
   let path = String(state.route.project || "");
   const rawDraft = currentDraft(path).trim();
   const attachments = state.attachedImagesByProject[path] || [];
@@ -1326,6 +1835,16 @@ async function sendBuildMessage(worktree = "") {
       render();
       const nameSeed = rawDraft || contextPromptLines(contextItems)[0] || "";
       path = await createAndOpenProject(suggestProjectName(nameSeed));
+      // The model and route picked on the landing page belong to the project this message just created.
+      if (state.modelByProject[""]) {
+        state.modelByProject[path] = state.modelByProject[""];
+        if (state.providersByProject[""]) state.providersByProject[path] = state.providersByProject[""];
+        saveModelPrefs();
+      }
+      if (state.routeChoicesByProject[""]) {
+        state.routeChoicesByProject[path] = state.routeChoicesByProject[""];
+        saveRouteChoice(path, state.routeChoicesByProject[path]);
+      }
       setDraft(rawDraft, path);
       state.landingDraft = "";
       if (attachments.length) {
@@ -1344,14 +1863,14 @@ async function sendBuildMessage(worktree = "") {
       state.creating = false;
     }
   }
-  if (state.chatBusy) {
+  if (isProjectBusy(path)) {
     await talkToRun(path, prompt, rawDraft);
     return;
   }
   const turns = state.turnsByProject[path] || [];
   const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId || "";
   setDraft("", path);
-  state.chatBusy = true;
+  setProjectBusy(path, true);
   state.errors.chat = "";
   state.treeChoice = null;
   state.activeCopy = null;
@@ -1381,7 +1900,7 @@ async function sendBuildMessage(worktree = "") {
     state.untilOpen = false;
     delete state.planBuildByProject[path];
     state.turnsByProject[path] = [
-      ...turns,
+      ...(state.turnsByProject[path] || turns),
       {
         id: runId,
         runId,
@@ -1396,19 +1915,20 @@ async function sendBuildMessage(worktree = "") {
       },
     ];
     if (state.route.project !== path) {
-      state.chatBusy = false;
+      setProjectBusy(path, false);
       render();
       return;
     }
+    forceChatBottom = true;
     const active = { id: runId, project: path, seenEvents: new Set(), stream: null, poll: null, stopped: false };
     state.activeRun = active;
     render();
     await loadBuildRun(active);
   } catch (error) {
-    state.chatBusy = false;
+    setProjectBusy(path, false);
     setDraft(rawDraft, path);
     if (error?.code === "worktree_choice") state.treeChoice = { project: path, message: requestError(error) };
-    else state.errors.chat = friendlyRunError(error);
+    else if (state.route.project === path) state.errors.chat = friendlyRunError(error);
     render();
   }
 }
@@ -1417,7 +1937,7 @@ async function extendAndRetry(runId) {
   const path = String(state.route.project || "");
   const turns = state.turnsByProject[path] || [];
   const failed = turns.find((item) => item?.runId === runId && item.extend);
-  if (state.chatBusy || state.extending) return;
+  if (isProjectBusy(path) || state.extending) return;
   state.extending = true;
   try {
     await api.post("/gpu/extend", {});
@@ -1557,6 +2077,17 @@ async function loadDevices() {
     state.devicesBusy = false;
     render();
   }
+}
+
+async function loadApiKeys() {
+  try {
+    state.apiKeys = await api.get("/workbench/keys");
+    state.keysError = "";
+  } catch (error) {
+    state.keysError = requestError(error);
+    state.apiKeys = null;
+  }
+  render();
 }
 
 async function startDevices(scope) {
@@ -1802,7 +2333,7 @@ function chosenProviderOf(path) {
 // The owner approved a plan's list: build it, carrying only the ticked items.
 async function buildFromPlan(runId) {
   const path = String(state.route.project || "");
-  if (!path || !runId || state.chatBusy) return;
+  if (!path || !runId || isProjectBusy(path)) return;
   const turns = state.turnsByProject[path] || [];
   const turn = turns.find((item) => String(item.runId || item.id || "") === runId);
   const planned = Array.isArray(turn?.planned) ? turn.planned : [];
@@ -1829,16 +2360,16 @@ async function buildFromPlan(runId) {
   }
 }
 
-function decideBuildApproval(runId, approvalId, approved) {
-  return pressOnce(`answer:${approvalId}`, () => decideBuildApprovalNow(runId, approvalId, approved));
+function decideBuildApproval(runId, approvalId, approved, { grantRun = false } = {}) {
+  return pressOnce(`answer:${approvalId}`, () => decideBuildApprovalNow(runId, approvalId, approved, { grantRun }));
 }
 
-async function decideBuildApprovalNow(runId, approvalId, approved) {
+async function decideBuildApprovalNow(runId, approvalId, approved, { grantRun = false } = {}) {
   if (!runId || !approvalId) return;
   try {
     await api.post(
       `/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
-      { approved },
+      grantRun && approved ? { approved, grant_run: true } : { approved },
     );
     const path = state.activeRun?.project || state.route.project;
     state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => ({
@@ -1863,7 +2394,7 @@ function stopBuildRun() {
 async function stopBuildRunNow() {
   const active = state.activeRun;
   if (!active) return;
-  state.chatBusy = true;
+  setProjectBusy(active.project, true);
   try {
     await api.post(`/workbench/runs/${encodeURIComponent(active.id)}/cancel`, {});
     applyBuildEvent(active, {
@@ -2010,13 +2541,29 @@ async function saveRemotePref(patch) {
 
 root?.addEventListener("input", (event) => {
   const input = event.target;
+  if (input?.dataset?.action === "model-picker-search") {
+    state.modelPickerSearch = String(input.value || "");
+    render();
+    return;
+  }
+  if (input?.id === "auto-confirm" && state.automationsModelPreview) {
+    state.automationsModelPreview.confirm = String(input.value || "");
+    const button = root.querySelector('[data-action="app-automation-model-apply"]');
+    if (button) button.disabled = state.automationsModelPreview.confirm.trim() !== String(state.automationsModelPreview.preview?.confirm || "") || state.automationsModelPreview.busy;
+    return;
+  }
   if (input?.id === "dash-settings-confirm" && state.dashboardData) {
     state.dashboardData.settingsConfirm = String(input.value || "");
     return;
   }
+  if (input?.id === "tt-confirm") {
+    state.teamConfirm = String(input.value || "");
+    render();
+    return;
+  }
   if (input?.id === "fa-market-search") {
     state.marketQuery = input.value;
-    state.marketLimit = 50;
+    state.marketGroupLimits = {};
     render();
     return;
   }
@@ -2025,6 +2572,10 @@ root?.addEventListener("input", (event) => {
   }
   if (input?.name === "name" && input.form?.dataset.action === "create-project") {
     state.newName = input.value;
+    if (state.errors.create && input.value.trim()) {
+      state.errors.create = "";
+      render();
+    }
   }
   if (input?.name === "until" && input.form?.dataset.action === "build-send") {
     state.untilByProject[String(state.route.project || "")] = input.value;
@@ -2042,7 +2593,6 @@ root?.addEventListener("input", (event) => {
         state.contextPickerOpen = false;
         state.contextPickerQuery = query;
         state.contextPickerSelected = 0;
-        state.contextPickerFilesByProject[path] = [];
         render();
         void refreshProjectFiles(path, query);
       }
@@ -2059,33 +2609,84 @@ root?.addEventListener("input", (event) => {
     state.contextPickerQuery = input.value;
     state.contextPickerSelected = 0;
     const path = String(state.route.project || "");
-    state.contextPickerFilesByProject[path] = [];
-    render();
     void refreshProjectFiles(path, input.value);
+  }
+  if (state.siteStudio) {
+    if (input?.id === "fa-studio-html-code") {
+      state.siteStudio.html = input.value;
+      state.siteStudio.dirty = true;
+    } else if (input?.id === "fa-studio-css-code") {
+      state.siteStudio.css = input.value;
+      state.siteStudio.dirty = true;
+    } else if (input?.id === "fa-studio-prompt") {
+      state.siteStudio.prompt = input.value;
+    }
   }
 });
 
 root?.addEventListener("change", (event) => {
   const target = event.target;
+  if (target?.dataset?.action === "app-automation-model") {
+    const name = String(target.dataset.name || "");
+    const model = String(target.value || "");
+    if (!name) return;
+    state.automationsNotice = "";
+    state.automationsError = "";
+    state.automationsModelPreview = { name, model, preview: null, confirm: "", error: "", busy: true };
+    render();
+    api.post("/workbench/automations/preview", { name, model }, { timeoutMs: 60000 })
+      .then((preview) => {
+        state.automationsModelPreview = { name, model, preview, confirm: "", error: "", busy: false };
+      })
+      .catch((error) => {
+        state.automationsModelPreview = { name, model, preview: null, confirm: "", error: `Could not preview the change: ${requestError(error)}`, busy: false };
+      })
+      .finally(() => render());
+    return;
+  }
   if (target?.dataset?.action === "pick-model") {
     const path = String(state.route.project || "");
-    if (path) {
-      state.modelByProject[path] = String(target.value || "");
-      saveModelPrefs();
-    }
+    state.modelByProject[path] = String(target.value || "");
+    state.modelBoxOpen = false;
+    saveModelPrefs();
     render();
     return;
   }
-  if (target?.id === "fa-market-source") {
-    state.marketSource = target.value || "all";
-    state.marketLimit = 50;
+  if (target?.dataset?.action === "tt-model") {
+    const position = String(target.dataset.position || "");
+    const model = String(target.value || "");
+    // Ignore empty value — no draft change when user selects "No model"
+    if (!model) return;
+    state.teamDraft = applyChange(state.teamDraft, { op: "model", position, model });
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    return;
+  }
+  if (target?.dataset?.action === "tt-add-helper") {
+    const position = String(target.dataset.position || "");
+    const helper = String(target.value || "");
+    if (!position || !helper) return;
+    state.teamDraft = editHands(state.teamTree, state.teamDraft, position, { kind: "add", helper });
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    return;
+  }
+  if (target?.dataset?.action === "tt-reports-to") {
+    const position = String(target.dataset.position || "");
+    const to = String(target.value || "");
+    if (!position || !to) return;
+    state.teamDraft = applyChange(state.teamDraft, { op: "reports_to", position, to });
+    state.teamPreview = null;
+    state.teamPreviewError = "";
     render();
     return;
   }
   if (target?.id === "fa-market-tool") {
     state.marketTool = target.value || "all";
-    state.marketLimit = 50;
-    render();
+    state.marketGroupLimits = {};
+    void loadMarket(true);
     return;
   }
   if (target?.matches?.("[data-market-send-along]")) {
@@ -2121,14 +2722,22 @@ root?.addEventListener("change", (event) => {
 
 root?.addEventListener("keydown", (event) => {
   const input = event.target;
-  if (event.key === "Escape" && state.modelBoxOpen && !state.activeModal) {
+  if (event.key === "Escape" && !state.activeModal && (state.modelBoxOpen || state.routeMenuOpen || state.contextMenuOpen || state.contextEntryMode)) {
     state.modelBoxOpen = false;
+    state.routeMenuOpen = false;
+    state.contextMenuOpen = false;
+    state.contextEntryMode = "";
+    state.contextEntryValue = "";
     render();
     return;
   }
   if (event.key === "Escape" && state.activeModal) {
     state.activeModal = "";
     render();
+    return;
+  }
+  if (event.key === "Escape" && state.teamSelected) {
+    closeTeamPanel();
     return;
   }
   if (input?.id === "context-entry-value" && event.key === "Enter" && !event.shiftKey) {
@@ -2155,6 +2764,10 @@ root?.addEventListener("keydown", (event) => {
       }
       return;
     }
+  }
+  if (event.key === "Escape" && !state.activeModal && (state.contextPickerOpen || Number.isInteger(state.contextMentionStart))) {
+    closeProjectFilePicker();
+    return;
   }
   if (input?.id === "build-prompt" && event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
@@ -2191,6 +2804,53 @@ root?.addEventListener("drop", (event) => {
 
 root?.addEventListener("submit", async (event) => {
   const form = event.target;
+  if (form?.dataset.action === "jobs-build-prompt") {
+    event.preventDefault();
+    const prompt = String(form.elements.namedItem("prompt")?.value || "").trim();
+    if (!prompt) return;
+    const kind = String(form.elements.namedItem("kind")?.value || state.jobsSubtab || "side");
+    const schedule = String(form.elements.namedItem("schedule")?.value || "on_demand");
+    const website_url = String(form.elements.namedItem("website_url")?.value || "").trim();
+    const drive_enabled = Boolean(form.elements.namedItem("drive_enabled")?.checked);
+    const walkthrough_mode = Boolean(form.elements.namedItem("walkthrough_mode")?.checked);
+    const observer_model = String(form.elements.namedItem("observer_model")?.value || "");
+    const gate_mode = String(form.elements.namedItem("gate_mode")?.value || "shadow");
+    const count_gpu = Boolean(form.elements.namedItem("count_gpu")?.checked);
+    try {
+      const res = await api.post("/workbench/jobs/create", {
+        kind, prompt, schedule, website_url, drive_enabled, walkthrough_mode, observer_model, gate_mode, count_gpu,
+      });
+      state.jobsData = res;
+      if (kind === "side" || kind === "day") state.jobsSubtab = kind;
+      state.automationsNotice = `Created ${kind === "day" ? "Day Job" : kind === "side" ? "Side Job" : "Automation"}.`;
+      form.reset();
+    } catch (error) {
+      state.automationsError = requestError(error);
+    }
+    render();
+    return;
+  }
+  if (form?.dataset.action === "add-project-script") {
+    event.preventDefault();
+    const project = String(state.route.project || "");
+    const name = String(form.elements.namedItem("name")?.value || "").trim();
+    const cmd = String(form.elements.namedItem("cmd")?.value || "").trim();
+    if (!project || !name || !cmd) return;
+    state.workspaceBarBusy = true;
+    render();
+    try {
+      const res = await api.post("/workbench/projects/scripts/add", { project, name, cmd });
+      state.projectScripts = Array.isArray(res?.scripts) ? res.scripts : [];
+      state.projectScriptOpen = false;
+      state.workspaceBarNotice = `Added script "${name}".`;
+    } catch (error) {
+      state.workspaceBarNotice = requestError(error);
+    } finally {
+      state.workspaceBarBusy = false;
+      render();
+    }
+    return;
+  }
   if (form?.dataset.action === "build-send") {
     event.preventDefault();
     await sendBuildMessage();
@@ -2261,12 +2921,97 @@ root?.addEventListener("submit", async (event) => {
     }
     return;
   }
+  if (form?.dataset.action === "tt-add-role-form") {
+    event.preventDefault();
+    const position = String(form.dataset.position || "");
+    if (!position) return;
+    const nameEl = form.elements.namedItem("name");
+    const idEl = form.elements.namedItem("id");
+    const modelEl = form.elements.namedItem("model");
+    const mandateEl = form.elements.namedItem("mandate");
+    const taskIdEl = form.elements.namedItem("task_id");
+    const taskTextEl = form.elements.namedItem("task_text");
+    const nameVal = String(nameEl?.value || "").trim();
+    const idVal = String(idEl?.value || "").trim();
+    if (!nameVal || !idVal) return;
+    state.teamDraft = applyChange(state.teamDraft, {
+      op: "add_position",
+      id: idVal,
+      name: nameVal,
+      model: String(modelEl?.value || "none"),
+      reports_to: position,
+      mandate: String(mandateEl?.value || ""),
+      task_id: String(taskIdEl?.value || ""),
+      task_text: String(taskTextEl?.value || ""),
+    });
+    state.teamAddRole = "";
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    return;
+  }
+  if (form?.dataset.action === "tt-apply-form") {
+    event.preventDefault();
+    const confirmInput = form.querySelector("#tt-confirm");
+    const confirmValue = String(confirmInput?.value || "").trim();
+    const body = applyRequest(state.teamPreview, confirmValue);
+    if (!body) return;
+    state.teamBusy = true;
+    render();
+    api.post("/workbench/team/apply", body, { timeoutMs: 30000 })
+      .then((payload) => {
+        state.teamDraft = { changes: [] };
+        state.teamPreview = null;
+        state.teamPreviewError = "";
+        state.teamConfirm = "";
+        state.teamNotice = (Array.isArray(payload.words) ? payload.words.join(". ") : "") + (payload.restart_needed ? " Restart needed." : "");
+        void loadTeam();
+      })
+      .catch((error) => {
+        state.teamPreviewError = requestError(error);
+      })
+      .finally(() => {
+        state.teamBusy = false;
+        render();
+      });
+    return;
+  }
+  if (form?.dataset.action === "key-save") {
+    event.preventDefault();
+    const keyName = String(form.dataset.key || "");
+    if (!keyName) return;
+    const passwordEl = form.querySelector('input[type="password"]');
+    const value = String(passwordEl?.value || "");
+    state.keysBusy = true;
+    render();
+    api.post("/workbench/connectors/secret", { env: keyName, value }, { timeoutMs: 15000 })
+      .then(() => {
+        form.reset();
+        state.keyEditing = "";
+        state.keysNotice = "Saved. The value is not shown again.";
+        void loadApiKeys();
+      })
+      .catch((error) => {
+        state.keysError = requestError(error);
+      })
+      .finally(() => {
+        state.keysBusy = false;
+        render();
+      });
+    return;
+  }
   if (form?.dataset.action !== "create-project") return;
   event.preventDefault();
   if (state.creating) return;
   const input = form.elements.namedItem("name");
   const name = String(input?.value ?? "");
-  if (!name.trim()) return;
+  if (!name.trim()) {
+    state.newName = name;
+    state.errors.create = "Type a project name first.";
+    render();
+    root.querySelector("#new-project-name")?.focus();
+    return;
+  }
   state.newName = name;
   state.creating = true;
   state.errors.create = "";
@@ -2285,16 +3030,46 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="toggle-dev-tools"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-more]');
-  if (!target || !root.contains(target)) return;
+  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail]');
+  if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
-    state.marketLimit = 50;
     void loadMarket(true);
     return;
   }
-  if (target.hasAttribute("data-market-more")) {
-    state.marketLimit += 50;
+  if (target.hasAttribute("data-market-chip")) {
+    const chip = target.getAttribute("data-market-chip");
+    const value = target.dataset.value;
+    if (chip === "source") state.marketSource = value;
+    if (chip === "category") state.marketCategory = value;
+    state.marketGroupLimits = {};
+    render();
+    return;
+  }
+  if (target.hasAttribute("data-market-select")) {
+    const key = target.getAttribute("data-market-select");
+    if (state.marketSelected === key) {
+      state.marketSelected = "";
+      state.marketPreview = null;
+    } else {
+      state.marketSelected = key;
+      state.marketPreview = null;
+    }
+    render();
+    return;
+  }
+  if (target.hasAttribute("data-market-close-detail")) {
+    state.marketSelected = "";
+    state.marketPreview = null;
+    render();
+    return;
+  }
+  if (target.hasAttribute("data-market-group-more")) {
+    const id = target.getAttribute("data-market-group-more");
+    state.marketGroupLimits[id] = (state.marketGroupLimits[id] || 8) + 24;
+    if (!state.marketOpenGroups.includes(id)) {
+      state.marketOpenGroups = [...state.marketOpenGroups, id];
+    }
     render();
     return;
   }
@@ -2344,8 +3119,47 @@ root?.addEventListener("click", (event) => {
     render();
     return;
   }
+  if (target.dataset.action === "jobs-subtab") {
+    state.jobsSubtab = String(target.dataset.subtab || "automations");
+    render();
+    return;
+  }
+  if (target.dataset.action === "jobs-toggle-gpu") {
+    const id = String(target.dataset.jobId || "");
+    const count_gpu = Boolean(target.checked);
+    if (!id) return;
+    api.post("/workbench/jobs/toggle-gpu", { id, count_gpu })
+      .then((res) => { state.jobsData = res; render(); })
+      .catch((err) => { state.automationsError = requestError(err); render(); });
+    return;
+  }
   if (target.dataset.action === "app-automation-refresh") {
     void loadAutomations();
+    return;
+  }
+  if (target.dataset.action === "app-automation-model-cancel") {
+    state.automationsModelPreview = null;
+    render();
+    return;
+  }
+  if (target.dataset.action === "app-automation-model-apply") {
+    const mp = state.automationsModelPreview;
+    const body = mp?.preview ? { preview_id: mp.preview.preview_id, confirm: String(mp.confirm || "").trim() } : null;
+    if (!body || !body.confirm || mp.busy) return;
+    mp.busy = true;
+    mp.error = "";
+    render();
+    api.post("/workbench/automations/apply", body, { timeoutMs: 120000 })
+      .then(() => {
+        state.automationsNotice = `Model updated for ${mp.name}.`;
+        state.automationsModelPreview = null;
+        void loadAutomations();
+      })
+      .catch((error) => {
+        mp.error = `Could not update the model: ${requestError(error)}`;
+        mp.busy = false;
+      })
+      .finally(() => render());
     return;
   }
   if (target.dataset.action === "open-dashboard") {
@@ -2360,10 +3174,110 @@ root?.addEventListener("click", (event) => {
     loadDashboardSection(state.route.section || "overview");
     return;
   }
+  if (target.dataset.action === "open-site-studio") {
+    const sitePath = String(target.dataset.sitePath || "");
+    if (sitePath) void openSiteStudio(sitePath);
+    return;
+  }
+  if (target.dataset.action === "studio-mode" && state.siteStudio) {
+    state.siteStudio.mode = target.dataset.mode === "code" ? "code" : "design";
+    render();
+    return;
+  }
+  if (target.dataset.action === "studio-viewport" && state.siteStudio) {
+    state.siteStudio.viewport = target.dataset.viewport || "desktop";
+    render();
+    return;
+  }
+  if (target.dataset.action === "studio-save") {
+    void saveSiteStudio();
+    return;
+  }
+  if (target.dataset.action === "studio-open-builder" && state.siteStudio) {
+    const path = state.siteStudio.project;
+    const name = state.siteStudio.site?.name || state.siteStudio.name;
+    state.activeModal = "";
+    state.siteStudio = null;
+    void api.post("/workbench/sites/open", { project: path, name }).then((opened) => {
+      if (Array.isArray(opened?.projects)) state.projects = opened.projects;
+      navigate({ tab: "build", project: String(opened?.project || path) });
+    }).catch(() => {
+      navigate({ tab: "build", project: path });
+    });
+    return;
+  }
+  if (target.dataset.action === "studio-insert-block" && state.siteStudio) {
+    const blk = STUDIO_BLOCKS.find((item) => item.id === target.dataset.blockId);
+    if (blk) {
+      sendStudioCommand({ action: "insert-block", html: blk.html, blockBid: state.siteStudio.selected?.blockBid || "" });
+    }
+    return;
+  }
+  if (target.dataset.action === "studio-block-action" && state.siteStudio) {
+    const op = target.dataset.studioOp || "";
+    if (op && state.siteStudio.selected?.blockBid) {
+      sendStudioCommand({ action: op, bid: state.siteStudio.selected.bid, blockBid: state.siteStudio.selected.blockBid });
+    }
+    return;
+  }
+  if (target.dataset.action === "studio-align" && state.siteStudio?.selected) {
+    const align = target.dataset.align || "left";
+    sendStudioCommand({ action: "patch", bid: state.siteStudio.selected.bid, styles: { textAlign: align } });
+    return;
+  }
+  if (target.dataset.action === "studio-apply-props" && state.siteStudio?.selected) {
+    const sel = state.siteStudio.selected;
+    const text = root.querySelector("#fa-studio-prop-text")?.value;
+    const href = root.querySelector("#fa-studio-prop-href")?.value;
+    const color = root.querySelector("#fa-studio-prop-color")?.value;
+    const backgroundColor = root.querySelector("#fa-studio-prop-bg")?.value;
+    const fontSize = root.querySelector("#fa-studio-prop-size")?.value;
+    const padding = root.querySelector("#fa-studio-prop-pad")?.value;
+    sendStudioCommand({
+      action: "patch",
+      bid: sel.bid,
+      ...(typeof text === "string" ? { text } : {}),
+      ...(typeof href === "string" ? { href } : {}),
+      styles: {
+        ...(color ? { color } : {}),
+        ...(backgroundColor ? { backgroundColor } : {}),
+        ...(fontSize ? { fontSize } : {}),
+        ...(padding !== undefined && padding !== "" ? { padding } : {}),
+      },
+    });
+    return;
+  }
+  if (target.dataset.action === "studio-undo" && state.siteStudio?.history?.length) {
+    const prev = state.siteStudio.history.pop();
+    if (typeof prev === "string") {
+      state.siteStudio.html = prev;
+      state.siteStudio.selected = null;
+      state.siteStudio.dirty = true;
+      render();
+    }
+    return;
+  }
+  if (target.dataset.action === "studio-reload" && state.siteStudio) {
+    void openSiteStudio(state.siteStudio.project);
+    return;
+  }
+  if (target.dataset.action === "studio-prompt-chip" && state.siteStudio) {
+    const chipPrompt = String(target.dataset.prompt || "");
+    const box = root.querySelector("#fa-studio-prompt");
+    if (box) box.value = chipPrompt;
+    state.siteStudio.prompt = chipPrompt;
+    box?.focus();
+    return;
+  }
+  if (target.dataset.action === "studio-prompt-submit") {
+    void submitStudioPrompt();
+    return;
+  }
   if (target.dataset.action === "open-connections") {
     state.activeModal = "";
     showTutorTip("first_connection");
     void loadAddonsSummary();
+    void loadApiKeys();
     navigate({ tab: "connections", project: "" });
     return;
   }
@@ -2376,6 +3290,44 @@ root?.addEventListener("click", (event) => {
     if (state.connectionsTab === "developer") void loadMarket();
     if (state.connectionsTab === "devices") void loadDevices();
     render();
+    return;
+  }
+  if (target.dataset.action === "key-edit") {
+    state.keyEditing = String(target.dataset.key || "");
+    state.keyConfirmRemove = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "key-cancel") {
+    state.keyEditing = "";
+    state.keyConfirmRemove = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "key-remove") {
+    state.keyConfirmRemove = String(target.dataset.key || "");
+    state.keyEditing = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "key-remove-yes") {
+    const name = String(target.dataset.key || "");
+    if (!name) return;
+    state.keyConfirmRemove = "";
+    state.keysBusy = true;
+    render();
+    api.post("/workbench/keys/remove", { name }, { timeoutMs: 15000 })
+      .then(() => {
+        void loadApiKeys();
+        state.keysNotice = "Key removed.";
+      })
+      .catch((error) => {
+        state.keysError = requestError(error);
+      })
+      .finally(() => {
+        state.keysBusy = false;
+        render();
+      });
     return;
   }
   if (target.dataset.action === "devices-start") {
@@ -2433,6 +3385,25 @@ root?.addEventListener("click", (event) => {
       return;
     }
     void publishDevice({ project, device, site, public: isPublic });
+    return;
+  }
+  if (target.dataset.action === "open-advanced-skills") {
+    state.showDevTools = true;
+    state.connectionsTab = "developer";
+    void loadMarket(false);
+    render();
+    return;
+  }
+  if (target.dataset.action === "addon-feature") {
+    const id = String(target.dataset.addonId || "");
+    const mode = String(target.dataset.mode || "manage");
+    if (id) addons.focusItem(id, mode);
+    return;
+  }
+  if (target.dataset.action === "market-view-filter") {
+    state.marketViewFilter = target.dataset.filter === "installed" ? "installed" : "catalog";
+    addons.setViewFilter(state.marketViewFilter);
+    render();
     return;
   }
   if (target.dataset.action === "toggle-dev-tools") {
@@ -2526,7 +3497,125 @@ root?.addEventListener("click", (event) => {
     discardTeamPreview();
     return;
   }
+  if (target.dataset.action === "tt-up" || target.dataset.action === "tt-down" || target.dataset.action === "tt-remove") {
+    const position = String(target.dataset.position || "");
+    const index = Number(target.dataset.index);
+    if (!position || !Number.isInteger(index)) return;
+    const kind = target.dataset.action.slice(3);
+    state.teamDraft = editHands(state.teamTree, state.teamDraft, position, { kind, index });
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "tt-open") {
+    const position = String(target.dataset.position || "");
+    if (state.teamSelected === position) closeTeamPanel();
+    else openTeamPanel(position);
+    return;
+  }
+  if (target.dataset.action === "tt-close") {
+    closeTeamPanel();
+    return;
+  }
+  if (target.dataset.action === "tt-chat-up" || target.dataset.action === "tt-chat-down" || target.dataset.action === "tt-chat-remove") {
+    const position = String(target.dataset.position || "");
+    const index = Number(target.dataset.index);
+    if (!position || !Number.isInteger(index)) return;
+    const kind = target.dataset.action.slice(10); // "chat-up" -> "up"
+    state.teamDraft = editChat(state.teamTree, state.teamDraft, position, { kind, index });
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "tt-add-chat") {
+    // Change event on the select; handled below in the change listener.
+    return;
+  }
+  if (target.dataset.action === "tt-add-role") {
+    state.teamAddRole = String(target.dataset.position || "");
+    render();
+    return;
+  }
+  if (target.dataset.action === "tt-preview") {
+    if (!state.teamDraft?.changes?.length) return;
+    state.teamBusy = true;
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    api.post("/workbench/team/preview", { changes: state.teamDraft.changes })
+      .then((payload) => {
+        state.teamPreview = payload;
+        state.teamPreviewError = "";
+      })
+      .catch((error) => {
+        state.teamPreview = null;
+        state.teamPreviewError = requestError(error);
+      })
+      .finally(() => {
+        state.teamBusy = false;
+        render();
+      });
+    return;
+  }
+  if (target.dataset.action === "tt-apply") {
+    const confirmInput = root.querySelector("#tt-confirm");
+    const confirmValue = String(confirmInput?.value || "").trim();
+    const body = applyRequest(state.teamPreview, confirmValue);
+    if (!body) return;
+    state.teamBusy = true;
+    render();
+    api.post("/workbench/team/apply", body, { timeoutMs: 30000 })
+      .then((payload) => {
+        state.teamDraft = { changes: [] };
+        state.teamPreview = null;
+        state.teamPreviewError = "";
+        state.teamConfirm = "";
+        state.teamNotice = (Array.isArray(payload.words) ? payload.words.join(". ") : "") + (payload.restart_needed ? " Restart needed." : "");
+        void loadTeam();
+      })
+      .catch((error) => {
+        state.teamPreviewError = requestError(error);
+      })
+      .finally(() => {
+        state.teamBusy = false;
+        render();
+      });
+    return;
+  }
+  if (target.dataset.action === "tt-discard") {
+    state.teamDraft = { changes: [] };
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    state.teamConfirm = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "tt-route") {
+    const route = target.dataset.route || "";
+    state.teamRoute = state.teamRoute === route ? "" : route;
+    render();
+    return;
+  }
+  if (target.dataset.action === "tt-use-advice") {
+    const index = Number(target.dataset.adviceIndex);
+    if (!Number.isInteger(index)) return;
+    const advice = state.teamAdvice?.[index];
+    if (!advice || !advice.change) return;
+    state.teamDraft = applyChange(state.teamDraft, advice.change);
+    state.teamPreview = null;
+    state.teamPreviewError = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "tt-advice-all") {
+    state.teamAdviceAll = !state.teamAdviceAll;
+    render();
+    return;
+  }
   if (target.dataset.action === "close-modal") {
+    if (state.activeModal === "site-studio") state.siteStudio = null;
     state.activeModal = "";
     render();
     return;
@@ -2642,6 +3731,7 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "add-context") {
     state.contextMenuOpen = !state.contextMenuOpen;
+    state.modelBoxOpen = false;
     state.contextEntryMode = "";
     state.contextPickerOpen = false;
     state.contextMentionStart = null;
@@ -2725,13 +3815,133 @@ root?.addEventListener("click", (event) => {
     void settleQuestion(target.dataset.runId || "", target.dataset.approvalId || "", { approved: "skip" });
     return;
   }
-  if (target.dataset.action === "model-box") {
+  if (target.dataset.action === "model-box" || target.dataset.action === "toggle-model-picker") {
     state.modelBoxOpen = !state.modelBoxOpen;
-    if (state.modelBoxOpen && state.modelCatalogue.length === 0) {
-      void loadModels();
-      return;
+    if (state.modelBoxOpen) {
+      state.contextMenuOpen = false;
+      state.contextEntryMode = "";
+      state.contextPickerOpen = false;
     }
     render();
+    if (state.modelBoxOpen && state.modelCatalogue.length === 0) {
+      void loadModels();
+    }
+    return;
+  }
+  if (target.dataset.action === "model-rail-pick") {
+    state.modelPickerRail = String(target.dataset.rail || "favorites");
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-model-fav") {
+    const id = String(target.dataset.model || "");
+    if (!id) return;
+    const favs = new Set(state.modelFavorites || []);
+    if (favs.has(id)) favs.delete(id);
+    else favs.add(id);
+    state.modelFavorites = [...favs];
+    render();
+    return;
+  }
+  if (target.dataset.action === "pick-composer-model") {
+    const path = String(state.route.project || "");
+    const model = String(target.dataset.model || "");
+    const provider = String(target.dataset.provider || "");
+    state.modelByProject[path] = model;
+    if (provider) state.providersByProject[path] = [provider];
+    state.modelBoxOpen = false;
+    saveModelPrefs();
+    render();
+    return;
+  }
+  if (target.dataset.action === "composer-route-mode") {
+    state.modelBoxOpen = false;
+    state.contextMenuOpen = false;
+    state.routeMenuOpen = !state.routeMenuOpen;
+    render();
+    return;
+  }
+  if (target.dataset.action === "pick-route") {
+    const route = String(target.dataset.route || "");
+    if (!["auto", "deep", "fast", "private"].includes(route)) return;
+    const path = String(state.route.project || "");
+    state.routeChoicesByProject[path] = route;
+    saveRouteChoice(path, route);
+    state.routeMenuOpen = false;
+    render();
+    return;
+  }
+  if (target.dataset.action === "open-in-vscode") {
+    const project = String(state.route.project || "");
+    if (!project) return;
+    state.workspaceBarBusy = true;
+    render();
+    api.post("/workbench/projects/open-editor", { project, editor: "vscode" })
+      .then(() => { state.workspaceBarNotice = "Opened in VS Code."; })
+      .catch((err) => { state.workspaceBarNotice = requestError(err); })
+      .finally(() => { state.workspaceBarBusy = false; render(); });
+    return;
+  }
+  if (target.dataset.action === "toggle-project-script") {
+    state.projectScriptOpen = !state.projectScriptOpen;
+    render();
+    return;
+  }
+  if (target.dataset.action === "run-project-script") {
+    const project = String(state.route.project || "");
+    const name = String(target.dataset.script || "");
+    if (!project || !name) return;
+    const command = String(target.dataset.cmd || "");
+    const question = `Run "${name}"${command ? ` (${command})` : ""} in this project folder? It runs on this computer, outside the sandbox.`;
+    if (typeof globalThis.confirm === "function" && !globalThis.confirm(question)) return;
+    state.workspaceBarBusy = true;
+    state.workspaceBarNotice = `Running ${name}…`;
+    render();
+    api.post("/workbench/projects/scripts/run", { project, name })
+      .then((res) => { state.workspaceBarNotice = res?.ok ? `${name}: passed` : `${name}: failed (${res?.exit_code ?? 1})`; })
+      .catch((err) => { state.workspaceBarNotice = requestError(err); })
+      .finally(() => { state.workspaceBarBusy = false; render(); });
+    return;
+  }
+  if (target.dataset.action === "git-commit-push") {
+    const project = String(state.route.project || "");
+    if (!project) return;
+    if (typeof globalThis.confirm === "function" && !globalThis.confirm("Commit every change in this project and push it to its remote?")) return;
+    state.workspaceBarBusy = true;
+    state.workspaceBarNotice = "Committing & pushing…";
+    render();
+    api.post("/workbench/projects/git-commit-push", { project })
+      .then((res) => {
+        state.projectGitStatus = res?.status || state.projectGitStatus;
+        state.workspaceBarNotice = "Pushed to remote.";
+      })
+      .catch((err) => { state.workspaceBarNotice = requestError(err); })
+      .finally(() => { state.workspaceBarBusy = false; render(); });
+    return;
+  }
+  if (target.dataset.action === "open-model-shop") {
+    state.modelShopTarget = String(target.dataset.targetSetting || "");
+    if (state.modelCatalogue.length === 0) void loadModels();
+    render();
+    return;
+  }
+  if (target.dataset.action === "close-model-shop") {
+    state.modelShopTarget = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "pick-shop-model") {
+    const settingPath = String(target.dataset.targetSetting || "");
+    const model = String(target.dataset.model || "");
+    if (settingPath && model) {
+      const selectEl = root.querySelector(`[data-dash-setting="${CSS.escape(settingPath)}"]`);
+      if (selectEl) {
+        selectEl.value = model;
+        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      state.modelShopTarget = "";
+      render();
+    }
     return;
   }
   if (target.dataset.action === "toggle-provider") {
@@ -2768,7 +3978,8 @@ root?.addEventListener("click", (event) => {
     void decideBuildApproval(
       target.dataset.runId || "",
       target.dataset.approvalId || "",
-      target.dataset.approved === "true"
+      target.dataset.approved === "true",
+      { grantRun: target.dataset.grantRun === "true" },
     );
     return;
   }
@@ -2855,11 +4066,12 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "copy-code") {
-    const code = target.parentElement?.parentElement?.querySelector?.("code")?.textContent ?? target.parentElement?.querySelector?.("code")?.textContent ?? "";
-    void globalThis.navigator?.clipboard?.writeText?.(code).then(() => {
+    const code = target.parentElement?.querySelector?.("code")?.textContent ?? target.parentElement?.parentElement?.querySelector?.("code")?.textContent ?? "";
+    void copyTextToClipboard(code).then((ok) => {
+      if (!ok) return;
       target.textContent = "Copied";
-      globalThis.setTimeout(() => { target.textContent = "Copy"; }, 1500);
-    }).catch(() => {});
+      globalThis.setTimeout?.(() => { target.textContent = "Copy"; }, 1500);
+    });
     return;
   }
   if (target.dataset.action === "build-extend") {
@@ -2973,10 +4185,12 @@ function setExperience(level) {
 
 async function setExperienceNow(level) {
   if (!["never_coded", "know_a_little", "developer"].includes(level)) return;
+  const hadError = Boolean(state.experienceError);
   state.experienceError = "";
   try {
     await api.put("/workbench/preferences", { experience_level: level });
     await loadSetup();
+    if (hadError) render();
   } catch (error) {
     state.experienceError = `Could not save your experience preference: ${requestError(error)}`;
     render();
@@ -3023,11 +4237,17 @@ globalThis.addEventListener?.("hashchange", () => {
   void reattachProjectRun(state.route.project);
 });
 
+// A details element's toggle event does not bubble, so listen in the capture phase.
+root?.addEventListener("toggle", (event) => {
+  const group = event.target?.closest?.("details.fa-market-group");
+  if (!group) return;
+  const id = group.dataset.marketGroup || "";
+  const others = state.marketOpenGroups.filter((item) => item !== id);
+  state.marketOpenGroups = group.open ? [...others, id] : others;
+}, true);
+
 root?.addEventListener("click", (event) => {
-  if (!state.modelBoxOpen) return;
-  if (event.target?.closest?.(".fa-app-models")) return;
-  state.modelBoxOpen = false;
-  render();
+  if (closeComposerMenusOnOutsideClick(state, event.composedPath())) render();
 });
 
 loadModelPrefs();

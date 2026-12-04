@@ -54,48 +54,134 @@ export function loudness(samples) {
 
 /** Play a base64 recording, reporting how loud it really is. Ends early when aborted. */
 export async function playAudio(audioBase64, onLevel, signal) {
-  const context = new globalThis.AudioContext();
+  const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AudioCtx) return;
+  const context = new AudioCtx();
+  let timer = 0;
   try {
+    if (typeof context.resume === "function" && context.state === "suspended") {
+      await context.resume().catch(() => {});
+    }
     const bytes = Uint8Array.from(globalThis.atob(audioBase64), (c) => c.charCodeAt(0));
     const buffer = await context.decodeAudioData(bytes.buffer);
-    if (signal.aborted) return;
+    if (signal?.aborted) return;
     const source = context.createBufferSource();
     const analyser = context.createAnalyser();
     analyser.fftSize = 512;
     source.buffer = buffer;
     source.connect(analyser).connect(context.destination);
     const samples = new Uint8Array(analyser.fftSize);
-    const timer = globalThis.setInterval(() => {
+    timer = globalThis.setInterval(() => {
       analyser.getByteTimeDomainData(samples);
       onLevel(Math.min(1, loudness(samples) * 3));
     }, 50);
     await new Promise((done) => {
-      source.onended = done;
-      signal.addEventListener("abort", () => { source.stop(); done(); }, { once: true });
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        done();
+      };
+      source.onended = finish;
+      if (signal) {
+        if (signal.aborted) {
+          finish();
+          return;
+        }
+        signal.addEventListener("abort", () => {
+          try {
+            source.stop();
+          } catch {
+            // Source may have already stopped or not started yet.
+          }
+          finish();
+        }, { once: true });
+      }
       source.start();
     });
-    globalThis.clearInterval(timer);
   } finally {
+    if (timer) globalThis.clearInterval(timer);
     onLevel(0);
-    await context.close();
+    await context.close().catch(() => {});
   }
 }
 
+/** Pull completed sentences from a streaming reply while holding the partial tail. */
+export function takeReadySpeech(fullText, spokenLength = 0, { flush = false } = {}) {
+  const raw = String(fullText || "");
+  if (spokenLength >= raw.length) {
+    return { text: "", nextOffset: raw.length };
+  }
+  const tail = raw.slice(spokenLength);
+  if (flush) {
+    return { text: tail.trim(), nextOffset: raw.length };
+  }
+  let end = -1;
+  const boundary = /([.!?](?=\s+|$)|\n{2,})/g;
+  let match;
+  while ((match = boundary.exec(tail)) !== null) {
+    const candidate = tail.slice(0, match.index + match[0].length);
+    if (candidate.trim().length >= 16) {
+      end = match.index + match[0].length;
+    }
+  }
+  if (end <= 0) {
+    return { text: "", nextOffset: spokenLength };
+  }
+  return {
+    text: tail.slice(0, end).trim(),
+    nextOffset: spokenLength + end,
+  };
+}
+
 export class Voice {
-  constructor({ synthesis = globalThis.speechSynthesis, Utterance = globalThis.SpeechSynthesisUtterance, onLevel = () => {}, onStatus = () => {}, request = null, play = playAudio } = {}) {
+  constructor({
+    synthesis = globalThis.speechSynthesis,
+    Utterance = globalThis.SpeechSynthesisUtterance,
+    onLevel = () => {},
+    onStatus = () => {},
+    onSpeakingChange = () => {},
+    request = null,
+    play = playAudio,
+  } = {}) {
     this.synthesis = synthesis;
     this.Utterance = Utterance;
     this.onLevel = onLevel;
     this.onStatus = onStatus;
+    this.onSpeakingChange = onSpeakingChange;
     this.request = request;
     this.play = play;
     this.serverVoice = false;
     this.speaking = null;
     this.enabled = false;
     this.current = null;
+    this.pendingUtterances = 0;
+    this.queue = [];
+    this.draining = false;
     this.levelTimer = 0;
+    this.wasSpeaking = false;
     // Browsers load voices after the first request, so ask before the owner does.
     this.synthesis?.getVoices?.();
+  }
+
+  isSpeaking() {
+    return Boolean(
+      this.speaking
+      || this.draining
+      || this.queue.length
+      || this.current
+      || this.pendingUtterances > 0
+      || this.synthesis?.speaking
+      || this.synthesis?.pending,
+    );
+  }
+
+  _syncSpeakingState() {
+    const active = this.isSpeaking();
+    if (active !== this.wasSpeaking) {
+      this.wasSpeaking = active;
+      this.onSpeakingChange(active);
+    }
   }
 
   stopLevel() {
@@ -113,6 +199,7 @@ export class Voice {
     this.stop();
     const abort = new AbortController();
     this.speaking = abort;
+    this._syncSpeakingState();
     try {
       for (const part of chunkSpeech(text)) {
         const reply = await this.request(part);
@@ -126,6 +213,38 @@ export class Voice {
       if (this.speaking === abort) {
         this.speaking = null;
         this.onLevel(0);
+        this._syncSpeakingState();
+      }
+    }
+  }
+
+  async _drainQueue() {
+    if (this.draining) return;
+    const abort = this.speaking || new AbortController();
+    this.speaking = abort;
+    this.draining = true;
+    this._syncSpeakingState();
+    try {
+      while (this.queue.length && !abort.signal.aborted) {
+        const nextText = this.queue.shift();
+        for (const part of chunkSpeech(nextText)) {
+          if (abort.signal.aborted) break;
+          const reply = await this.request(part);
+          if (abort.signal.aborted) break;
+          await this.play(String(reply?.audio_base64 || ""), this.onLevel, abort.signal);
+        }
+      }
+    } catch {
+      if (!abort.signal.aborted) this.onStatus("Speech could not be played; captions remain on screen.");
+    } finally {
+      this.draining = false;
+      if (this.speaking === abort) {
+        this.speaking = null;
+        this.onLevel(0);
+      }
+      this._syncSpeakingState();
+      if (this.queue.length && this.enabled && this.serverVoice && !abort.signal.aborted) {
+        this._drainQueue();
       }
     }
   }
@@ -146,10 +265,7 @@ export class Voice {
     return this.enabled;
   }
 
-  speak(text) {
-    const clean = filterSpeechText(text);
-    if (!this.enabled || !clean) return false;
-    if (this.serverVoice) return this.speakWithServer(clean);
+  _speakBrowser(clean) {
     if (!this.synthesis || !this.Utterance) return false;
     const voice = chooseLocalVoice(this.synthesis.getVoices?.() || []);
     if (!voice) {
@@ -160,31 +276,62 @@ export class Voice {
     const utterances = parts.map((sentence) => {
       const utterance = new this.Utterance(sentence);
       utterance.voice = voice;
+      this.pendingUtterances += 1;
       utterance.onstart = () => {
         this.current = utterance;
         this.stopLevel();
         this.onLevel(0.3);
         this.levelTimer = globalThis.setInterval(() => this.onLevel(0.2 + Math.random() * 0.7), 120);
+        this._syncSpeakingState();
       };
       utterance.onend = () => {
+        this.pendingUtterances = Math.max(0, this.pendingUtterances - 1);
         if (this.current === utterance) this.current = null;
         this.stopLevel();
+        this._syncSpeakingState();
       };
       utterance.onerror = () => {
+        this.pendingUtterances = Math.max(0, this.pendingUtterances - 1);
+        if (this.current === utterance) this.current = null;
         this.stopLevel();
+        this._syncSpeakingState();
         this.onStatus("Speech could not be played.");
       };
       return utterance;
     });
+    this._syncSpeakingState();
     for (const utterance of utterances) this.synthesis.speak(utterance);
     return true;
   }
 
+  speak(text) {
+    const clean = filterSpeechText(text);
+    if (!this.enabled || !clean) return false;
+    if (this.serverVoice) return this.speakWithServer(clean);
+    this.stop();
+    return this._speakBrowser(clean);
+  }
+
+  enqueue(text) {
+    const clean = filterSpeechText(text);
+    if (!this.enabled || !clean) return false;
+    if (this.serverVoice) {
+      this.queue.push(clean);
+      this._drainQueue();
+      return true;
+    }
+    return this._speakBrowser(clean);
+  }
+
   stop() {
+    this.queue = [];
+    this.draining = false;
     this.speaking?.abort();
     this.speaking = null;
+    this.pendingUtterances = 0;
     if (this.synthesis?.speaking || this.synthesis?.pending) this.synthesis.cancel();
     this.current = null;
     this.stopLevel();
+    this._syncSpeakingState();
   }
 }

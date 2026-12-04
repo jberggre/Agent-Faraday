@@ -118,7 +118,7 @@ models:
     allowed_providers:
       - "github_copilot"
       - "claude"
-      - "gemini"
+      - "antigravity"
 
 # The owner's CodeMode widget on this computer: how much of each AI allowance is used.
 usage_widget:
@@ -173,10 +173,9 @@ offload:
   cwd_roots: ["."]            # repo root only; add a path deliberately to widen
   # `provider: auto` walks this list and stops at the first run that completes
   #. Cheapest and fastest first: a quota error here costs seconds.
-  # Distinct backends first: a fan-out takes the first `max_parallel` installed
-  # entries, and both gemini providers share a 5-requests/minute free-tier limit,
-  # so `gemini-alt` is a rotation fallback rather than a concurrent worker.
-  chain: ["opencode-zen", "opencode-mimo", "copilot", "gemini", "qwen", "gemini-alt", "opencode", "antigravity", "faraday-moe"]
+  # Distinct backends first: consumer Gemini CLI (`gemini`/`gemini-alt`) was
+  # discontinued on 2026-06-18, so Google CLI work routes to Antigravity (`agy`).
+  chain: ["opencode-zen", "opencode-mimo", "copilot", "antigravity", "qwen", "antigravity-hydrogen", "opencode", "faraday-moe"]
   pools:
     copilot:
       label: "GitHub Copilot CLI (monthly requests/credits)"
@@ -208,17 +207,12 @@ offload:
       burn_window_hours: 12
       burn_min_remaining_pct: 25
       sweep_task: "review"
-    ai_studio_monthly:
-      label: "Google AI Studio Monthly Credit (gemini -p)"
-      providers: ["gemini", "gemini-alt"]
-      cadence: "monthly"
-      unit: "requests"
-      burn_window_hours: 72
-      burn_min_remaining_pct: 30
-      sweep_task: "research"
+  # Consumer `gemini` / `gemini-alt` (@google/gemini-cli) tiers were discontinued on
+  # 2026-06-18 in favor of Antigravity (`agy`) and direct Gemini API (`chat:google-flash-lite`).
   providers:
     - name: "gemini"
       mode: "batch"           # `gemini -p "..."` prints once and exits
+      blocked_reason: "Gemini CLI consumer/individual tiers were discontinued on 2026-06-18; use antigravity (agy) or direct Gemini API (chat:google-flash-lite with GEMINI_API_KEY)."
       handoff: "paste"        # a brief outside the workspace is refused, so argv
       command: ["gemini", "-p", "{prompt}", "--skip-trust", "--approval-mode", "plan", "-m", "gemini-3-flash-preview"]
       login_hint: "Open a terminal and run gemini once, then follow the sign-in steps."
@@ -229,24 +223,12 @@ offload:
       timeout_s: 120          # a 429 retry loop outlives any useful answer
       produces_code: true
       notes: >-
-        Measured 2026-11-21 with an AI Studio key: `-m gemini-3-flash-preview`
-        answers headless, so the model is pinned rather than left to `auto`. Left
-        unpinned this build returned 503, and both `gemini-2.5-flash` and
-        `gemini-2.5-pro` are retired for new users (        "no longer available to new
-        users"), so the pin is the difference between working and not. The free tier
-        allows 5 requests per minute per model, and both keys tripped 429 in the
-        same second during a measured race, so the second account rotates rather
-        than doubles throughput. A rate-limited run retries inside the CLI for
-        minutes (measured: cut off at 130 s still retrying), so timeout_s is 120
-        rather than 300: a race costs the slowest worker's timeout.
-        A brief in TMPDIR was refused as "resolves outside
-        the allowed workspace directories", so the prompt is handed over on argv;
-        plan mode can still read files inside the repo, it just is not given one. plan mode
-        keeps the run read-only: it reads files and answers, it cannot edit or
-        shell out, so a wrong answer cannot touch a file. --skip-trust only skips
-        the folder-trust dialog. Never add yolo.
+        Discontinued for consumer/individual tiers on 2026-06-18; replaced by
+        `antigravity` (`agy`) and `seats.chat_providers.google-flash-lite`. Kept
+        blocked here so legacy configs and status checks report clearly.
     - name: "gemini-alt"
       mode: "batch"           # the same CLI, the second Google account's quota
+      blocked_reason: "Gemini CLI consumer/individual tiers were discontinued on 2026-06-18; use antigravity (agy) or direct Gemini API (chat:google-flash-lite with GEMINI_API_KEY)."
       handoff: "paste"
       command: ["gemini", "-p", "{prompt}", "--skip-trust", "--approval-mode", "plan", "-m", "gemini-3-flash-preview"]
       login_hint: "Open a terminal and run gemini once, then follow the sign-in steps."
@@ -257,12 +239,8 @@ offload:
       timeout_s: 120          # same ceiling: an exhausted quota is decided in seconds
       produces_code: true
       notes: >-
-        This CLI's auth check accepts exactly one name, GEMINI_API_KEY (a bare
-        GOOGLE_API_KEY was refused when measured), so env_from hands it the second
-        account's key from the secrets file under that name. Two accounts are two
-        independent daily quotas - but a measured concurrent race tripped 429 on
-        both at once (5 requests/minute per model), so this is a rotation fallback
-        more than a second worker.
+        Discontinued alongside `gemini` on 2026-06-18; replaced by `antigravity`
+        and `seats.chat_providers.google-flash-lite`.
     - name: "qwen"
       mode: "batch"           # `qwen -p "..."` is Qwen Code's headless mode
       handoff: "paste"        # plan mode denies read_file headless, so no brief file
@@ -918,7 +896,9 @@ self_build:
   # The local MoE is last: free CLI first, then a model with no daily cap so a
   # spent quota does not idle the shift. The local 12B reviews local proposals;
   # neither local model may review its own family.
-  proposers: ["gemini", "gemini-alt", "faraday-moe"]
+  # `gemini`/`gemini-alt` CLI were discontinued on 2026-06-18, so read-only proposers
+  # rotate across `copilot-review` and `qwen` before falling back to local `faraday-moe`.
+  proposers: ["copilot-review", "qwen", "faraday-moe"]
   reviewers: ["qwen", "faraday-gemma", "faraday-moe"]
   accept_timeout_s: 900
   heartbeat_s: 3600
@@ -1059,22 +1039,32 @@ seats:
     # per million tokens (docs 2026-12-02). Needs DEEPSEEK_API_KEY in ~/.config/faraday/secrets.env and
     # spend.monthly_cap_usd below. Tool calling not yet probed here, so build runs skip it until measured.
     deepseek-flash: {provider: openai, base_url: "https://api.deepseek.com", model: "deepseek-flash", api_key_env: "DEEPSEEK_API_KEY", free_tier: false, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
-    # Opt-in: these send prompts and files to a hosted free tier that may keep them. To use one, add
-    # "chat:free-cloud-nemotron", "chat:free-cloud-gemma4" or "chat:google-flash-lite" to a seat's chat list below.
+    # Direct Gemini API (`google-flash-lite`) serves non-private fallback turns when `GEMINI_API_KEY`
+    # is configured; OpenRouter free-tier endpoints remain opt-in (`"chat:free-cloud-nemotron"`, `"chat:free-cloud-gemma4"`).
     # Additional free OpenAI-compatible tiers (activate by setting the key in ~/.config/faraday/secrets.env and probing tools_measured):
     # nvidia-nim: {provider: openai, base_url: "https://integrate.api.nvidia.com/v1", model: "deepseek-ai/deepseek-v4", api_key_env: "NVIDIA_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
     # cerebras: {provider: openai, base_url: "https://api.cerebras.ai/v1", model: "qwen-3-32b", api_key_env: "CEREBRAS_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 32768, tools_measured: false, private_ok: false}
     # groq: {provider: openai, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", api_key_env: "GROQ_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
   seats:
-    dispatcher: {chat: ["chat:local-dispatcher"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:gemini", "cli:opencode"]}
-    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:antigravity-sonnet", "cli:claude", "cli:copilot-review", "cli:gemini"]}
-    builder: {chat: ["chat:local-builder"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:opencode"]}
+    dispatcher: {chat: ["chat:local-dispatcher", "chat:google-flash-lite"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:antigravity", "cli:opencode"]}
+    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:antigravity-hydrogen", "cli:claude", "cli:copilot-review"]}
+    builder: {chat: ["chat:local-builder", "chat:google-flash-lite"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:opencode"]}
     vision: {chat: ["chat:local-vision"], vision: true, delegate: ["cli:antigravity"]}
   presets:
     auto: [dispatcher, builder]
     deep: [architect, builder, dispatcher]
     fast: [dispatcher]
     private: [dispatcher, builder]
+
+# Image generation. Nothing here is on until the owner puts a provider id in `order`.
+# One provider per line as a flow map, so a single line can be edited without re-dumping the file.
+# Model ids below are NOT checked against the providers' current docs (not run on 2026-12-03); check each before use.
+images:
+  order: []
+  providers:
+    gemini-image: {kind: "gemini", model: "gemini-2.5-flash-image", api_key_env: "GEMINI_API_KEY", price_per_image_usd: 0.04, private_ok: false}
+    openrouter-image: {kind: "openai_images", model: "google/gemini-2.5-flash-image", base_url: "https://openrouter.ai/api/v1", api_key_env: "OPENROUTER_API_KEY", price_per_image_usd: 0.04, private_ok: false}
+    local-comfyui: {kind: "comfyui", model: "", base_url: "http://127.0.0.1:8188", price_per_image_usd: 0, private_ok: true}
 
 # Faraday speaks with a voice made on this computer. `google: true` also offers Gemini's voices on
 # the live screen (GEMINI_API_KEY). What is spoken is then sent to Google; private work never is.

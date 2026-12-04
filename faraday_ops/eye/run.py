@@ -367,15 +367,24 @@ def loop(
             survived("pulse", exc)
         wanted = board.persona()
         if wanted and wanted != persona_shown and make_field is not None:
-            cols, rows = size() if size is not None else (field.cols, field.rows)
-            field = make_field(cols, rows, persona=wanted)
-            persona_shown = wanted
-            shown = ""
+            if wanted == "bare":
+                persona_shown = "bare"
+                if hasattr(backend, "set_suppressed"):
+                    backend.set_suppressed(True)
+            else:
+                if hasattr(backend, "set_suppressed"):
+                    backend.set_suppressed(False)
+                cols, rows = size() if size is not None else (field.cols, field.rows)
+                field = make_field(cols, rows, persona=wanted)
+                persona_shown = wanted
+                last_settled = None
+                shown = ""
         if size is not None and make_field is not None:
             cols, rows = size()
             if (cols, rows) != (field.cols, field.rows):
                 prev = field
-                field = make_field(cols, rows, persona=persona_shown) if persona_shown else make_field(cols, rows)
+                rebuild_persona = None if persona_shown == "bare" else persona_shown
+                field = make_field(cols, rows, persona=rebuild_persona) if rebuild_persona else make_field(cols, rows)
                 _carry_field_state(prev, field)
                 shown = ""  # a new field has to be drawn again
         mood = board.current()

@@ -33,6 +33,40 @@ def _runtime(cfg: dict[str, Any]) -> dict[str, Any]:
     return dict(runtime) if isinstance(runtime, dict) else {}
 
 
+_EMBEDDING_PREFIXES = (
+    "nomic-embed",
+    "mxbai-embed",
+    "all-minilm",
+    "snowflake-arctic-embed",
+    "bge-",
+    "qwen3-embedding",
+    "embeddinggemma",
+)
+_EMBEDDING_FAMILIES = frozenset({"nomic-bert"})
+
+
+def _is_embedding_name(name: str) -> bool:
+    base = name.strip().lower().split(":", 1)[0].rsplit("/", 1)[-1]
+    return base.startswith(_EMBEDDING_PREFIXES)
+
+
+def _is_embedding_item(item: dict[str, Any], name: str) -> bool:
+    raw_caps = item.get("capabilities")
+    caps = [str(c).strip().lower() for c in raw_caps] if isinstance(raw_caps, list) else []
+    if "completion" in caps:
+        return False
+    if "embedding" in caps:
+        return True
+    details = item.get("details") if isinstance(item.get("details"), dict) else {}
+    families = [str(details.get("family") or "").strip().lower()]
+    raw_families = details.get("families")
+    if isinstance(raw_families, list):
+        families.extend(str(f).strip().lower() for f in raw_families if f)
+    if any(f in _EMBEDDING_FAMILIES for f in families):
+        return True
+    return _is_embedding_name(name)
+
+
 def local_tags(
     cfg: dict[str, Any],
     timeout: float = PROBE_TIMEOUT,
@@ -47,7 +81,7 @@ def local_tags(
         return []
     if installed is not None:
         try:
-            return sorted(installed(host))
+            return sorted(name for name in installed(host) if not _is_embedding_name(name))
         except (OSError, ValueError, AttributeError):
             return []
     try:
@@ -58,10 +92,53 @@ def local_tags(
     items = payload.get("models") if isinstance(payload, dict) else None
     names: list[str] = []
     for item in items or []:
-        name = str((item or {}).get("name") or "").strip()
-        if name and name not in names:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name or _is_embedding_item(item, name):
+            continue
+        if name not in names:
             names.append(name)
     return names
+
+
+def local_sizes(
+    cfg: dict[str, Any],
+    fetch: Callable[[str], dict] | None = None,
+) -> dict[str, float]:
+    """GET <models.local_ollama_host>/api/tags; map name to size in MB.
+
+    *fetch* is an injectable function(url) -> dict for tests; default uses
+    urllib.request.urlopen with a 1 s timeout. Returns {} on any error.
+    """
+    host = str(
+        _section(cfg, "models", "local_ollama_host", default="http://127.0.0.1:11434")
+    ).rstrip("/")
+    if not host.startswith(("http://", "https://")):
+        return {}
+    url = f"{host}/api/tags"
+    if fetch is not None:
+        try:
+            payload = fetch(url)
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+    else:
+        try:
+            with urllib.request.urlopen(url, timeout=1.0) as response:
+                payload = json.load(response)
+        except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError):
+            return {}
+    items = payload.get("models") if isinstance(payload, dict) else None
+    result: dict[str, float] = {}
+    for item in items or []:
+        name = str((item or {}).get("name") or "").strip()
+        size = (item or {}).get("size")
+        if name and size is not None:
+            try:
+                result[name] = float(size) / 1e6
+            except (TypeError, ValueError):
+                pass
+    return result
 
 
 def _specs(cfg: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:

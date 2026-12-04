@@ -68,6 +68,9 @@ export function renderApproval(approval, runId = "") {
   if (approval?.kind === "screen") return renderScreenApproval(approval, id, runId, pending, status);
   const tool = approval?.tool || approval?.kind || "tool";
   const badges = approvalBadges(approval);
+  const allowTurn = pending && !approval?.network && ["write", "shell"].includes(String(approval?.kind || ""))
+    ? `<button type="button" class="fw-btn" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="true" data-grant-run="true">Allow all this turn</button>`
+    : "";
   return `<section class="fw-approval${pending ? "" : " is-decided"}" data-approval="${escapeHtml(id)}" data-status="${escapeHtml(status)}">
     <header><div><strong>${pending ? "Approval required" : `Approval ${escapeHtml(status)}`}</strong><span>${escapeHtml(tool)}</span></div>${statusBadge(status)}</header>
     ${badges ? `<p class="fw-approval-badges">${badges}</p>` : ""}
@@ -75,7 +78,7 @@ export function renderApproval(approval, runId = "") {
     ${approval?.reason ? `<p class="fw-approval-reason">${escapeHtml(approval.reason)}</p>` : ""}
     ${approval?.sandbox_note ? `<p class="fw-approval-reason">${escapeHtml(approval.sandbox_note)}</p>` : ""}
     ${approval?.diff ? `<pre class="fw-code fw-code--diff">${escapeHtml(approval.diff)}</pre>` : approvalArguments(approval?.arguments)}
-    ${pending ? `<p class="fw-muted">Single-use · expires ${escapeHtml(fmtTime(approval?.expires_at))}. Nothing runs until you approve.</p><div class="fw-approval-actions"><button type="button" class="fw-btn fw-btn--primary" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="true">Approve once</button><button type="button" class="fw-btn fw-btn--danger" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="false">Deny</button></div>` : ""}
+    ${pending ? `<p class="fw-muted">Single-use · expires ${escapeHtml(fmtTime(approval?.expires_at))}. Nothing runs until you approve.</p><div class="fw-approval-actions"><button type="button" class="fw-btn fw-btn--primary" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="true">Approve once</button><button type="button" class="fw-btn fw-btn--danger" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="false">Deny</button>${allowTurn}</div>` : ""}
   </section>`;
 }
 

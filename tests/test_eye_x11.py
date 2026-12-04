@@ -393,3 +393,177 @@ def test_restack_uses_above_intervening_window_when_below_terminal_fails():
     eye._restack()
     assert sent[0] == (2, 0x300004, X.Below)
     eye._disp = None
+
+
+def test_pump_coalesces_configure_events_and_retries_stalled_restack():
+    moved_to: list[tuple[int, int]] = []
+    restacks: list[tuple[int, int, int]] = []
+    stacking = [EYE, 0x500002, TERM]
+
+    events = [
+        SimpleNamespace(type=X.ConfigureNotify, window=SimpleNamespace(id=TERM), x=10, y=10, width=800, height=600, send_event=True),
+        SimpleNamespace(type=X.ConfigureNotify, window=SimpleNamespace(id=TERM), x=40, y=50, width=800, height=600, send_event=True),
+        SimpleNamespace(type=X.ConfigureNotify, window=SimpleNamespace(id=TERM), x=120, y=90, width=800, height=600, send_event=True),
+    ]
+
+    eye = x11.X11Underlay(TERM)
+    eye._xid = EYE
+    eye._shown = True
+    eye._mapped = True
+    eye._hidden = False
+    eye._stacking = list(stacking)
+    eye._atoms = {
+        "_NET_CLIENT_LIST_STACKING": 100,
+        "_NET_RESTACK_WINDOW": 101,
+        "_NET_WM_STATE": 102,
+        "_NET_WM_STATE_HIDDEN": 103,
+        "_GTK_FRAME_EXTENTS": 104,
+        "_NET_WM_DESKTOP": 105,
+    }
+    eye._win = SimpleNamespace(
+        move=lambda x, y: moved_to.append((x, y)),
+        resize=lambda *a: None,
+        queue_draw=lambda: None,
+    )
+    eye._root = SimpleNamespace(
+        id=1,
+        send_event=lambda msg, event_mask=0: restacks.append(tuple(msg.data[1][:3])),
+        get_full_property=lambda atom, kind: SimpleNamespace(value=list(stacking)) if atom == 100 else None,
+    )
+    eye._disp = SimpleNamespace(
+        pending_events=lambda: len(events),
+        next_event=lambda: events.pop(0),
+        flush=lambda: None,
+        sync=lambda: None,
+        has_extension=lambda _name: False,
+    )
+
+    eye._pump()
+    assert eye.target == (120, 90, 800, 600)
+    assert moved_to == [(120, 90)]
+    assert len(restacks) == 1
+
+    # Simulate stalled stacking recovery after cooldown elapses with no new events.
+    eye._last_restack_at = 0.0
+    eye._pump()
+    assert len(restacks) == 2
+    eye._disp = None
+    eye._win = None
+
+
+def test_x11_underlay_suppresses_for_bare_mode_and_restores_on_persona():
+    import threading
+    from faraday_ops.eye import run as eye_run
+
+    eye = x11.X11Underlay(TERM)
+    shown_calls: list[str] = []
+    cloaks: list[bool] = []
+    eye._mapped = True
+    eye._hidden = False
+    eye._gone = False
+    eye._shown = True
+    eye._stacking = [EYE, TERM]
+    eye._xid = EYE
+    eye.target = (0, 0, 800, 600)
+    eye._win = SimpleNamespace(
+        hide=lambda: shown_calls.append("hide"),
+        show=lambda: shown_calls.append("show"),
+        realize=lambda: None,
+        move=lambda *a: None,
+        resize=lambda *a: None,
+    )
+    eye._cloak = lambda flag: cloaks.append(flag)  # type: ignore[method-assign]
+    eye._pump = lambda: None  # type: ignore[method-assign]
+    eye._pump_gtk = lambda: None  # type: ignore[method-assign]
+    eye._follow_desktop = lambda: None  # type: ignore[method-assign]
+    eye._restack = lambda: None  # type: ignore[method-assign]
+    eye._pass_clicks_through = lambda: None  # type: ignore[method-assign]
+
+    assert eye.visible() is True
+    eye.set_suppressed(True)
+    assert eye.visible() is False
+    assert eye._shown is False
+    assert "hide" in shown_calls
+    assert True in cloaks
+
+    eye.set_suppressed(False)
+    assert eye._shown is True
+    assert eye.visible() is True
+    assert "show" in shown_calls
+
+    # Verify eye_run.loop forwards persona='bare' -> set_suppressed(True) and back.
+    suppressed: list[bool] = []
+    personas = iter(["bare", "buddy", "buddy"])
+
+    class StubBackend:
+        def start(self, cols, rows):
+            return True
+
+        def visible(self):
+            return not (suppressed and suppressed[-1])
+
+        def alive(self):
+            return True
+
+        def size(self):
+            return (80, 24)
+
+        def set_suppressed(self, flag):
+            suppressed.append(bool(flag))
+
+        def draw(self, glyphs, colours):
+            pass
+
+        def close(self):
+            pass
+
+    class StubBoard:
+        def current(self):
+            return "idle"
+
+        def persona(self):
+            return next(personas, "buddy")
+
+        def satellites(self):
+            return None
+
+    class StubListener:
+        def poll(self):
+            pass
+
+        def close(self):
+            pass
+
+    class StubField:
+        def __init__(self, cols=80, rows=24):
+            self.cols = cols
+            self.rows = rows
+
+        def set_mood(self, mood):
+            pass
+
+        def ripple(self):
+            pass
+
+        def step(self, dt):
+            pass
+
+        def cells(self):
+            return np.full((self.rows, self.cols), " ", dtype=object), np.zeros((self.rows, self.cols, 3), dtype=np.uint8)
+
+    eye_run.loop(
+        StubBackend(),
+        StubBoard(),
+        StubListener(),
+        StubField(),
+        fps=20.0,
+        brightness=1.0,
+        reduced_motion=False,
+        stop=threading.Event(),
+        clock=iter([0.0, 0.05, 0.10, 0.15]).__next__,
+        sleep=lambda _dt: None,
+        make_field=lambda cols, rows, persona=None: StubField(cols, rows),
+        max_frames=3,
+    )
+    assert suppressed[0] is True
+    assert suppressed[-1] is False

@@ -1385,3 +1385,51 @@ def test_a_thread_that_cannot_start_does_not_end_the_proxy(
         finally:
             _close_quietly(second)
         assert failed
+
+
+def test_keyed_compressed_or_oversized_response_logs_deny_decision(short_dir: Path) -> None:
+    from faraday_ops.workbench.egress_keys import Key
+
+    class _PassthroughTLS:
+        def wrap_socket(self, sock: socket.socket, server_hostname: str = "") -> socket.socket:
+            return sock
+
+    cases = [
+        ("compressed", b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\npacked-secret"),
+        ("oversized", b"HTTP/1.1 200 OK\r\nA: " + b"x" * 200_000),
+    ]
+    resolve_fn, _ = _fake_resolve(["93.184.216.34"])
+    key = Key("a.com", "EXAMPLE_KEY", value="super-secret-value-123456")
+    for idx, (label, raw_answer) in enumerate(cases):
+        logs = _LogRecorder()
+
+        def _handler(conn: socket.socket, payload: bytes = raw_answer) -> None:
+            conn.settimeout(0.5)
+            try:
+                conn.recv(4096)
+            except OSError:
+                pass
+            conn.sendall(payload)
+
+        proxy_dir = short_dir / f"kd-{idx}"
+        with _LocalTCPServer(_handler) as srv:
+            connect_fn, _ = _local_connect_factory(srv.port)
+            with EgressProxy(
+                f"r-{label}",
+                policy(["a.com"]),
+                proxy_dir,
+                keys={"a.com": key},
+                tls=_PassthroughTLS(),
+                log=logs,
+                resolve=resolve_fn,
+                connect=connect_fn,
+            ):
+                sock = _connect_unix(proxy_dir / "proxy.sock")
+                try:
+                    sock.sendall(b"GET http://a.com/v1/x HTTP/1.1\r\n\r\n")
+                    st, _, _ = _read_http_error(sock)
+                    assert st == 502
+                finally:
+                    _close_quietly(sock)
+                entry = logs.wait_for(1)[0]
+                assert entry["decision"] == "deny"

@@ -37,7 +37,7 @@ import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 from .. import connectors as connectors_mod
 from .. import paths
@@ -396,14 +396,24 @@ class _Handler(BaseHTTPRequestHandler):
             APP_PREFIX,
             APP_PREFIX + "/",
             APP_PREFIX + "/" + APP_PATH,
+            APP_PREFIX + "/live.html",
         ):
             key = parse_qs(parsed.query).get("k", [""])[0]
             if key and self._consume_nonce(key):
-                destination = (
-                    APP_PREFIX + "/" + APP_PATH
-                    if route == APP_PREFIX + "/" + APP_PATH
+                base = (
+                    route
+                    if route in (APP_PREFIX + "/" + APP_PATH, APP_PREFIX + "/live.html")
                     else APP_PREFIX + "/"
                 )
+                extra = urlencode(
+                    [
+                        (name, value)
+                        for name, value in parse_qsl(parsed.query, keep_blank_values=True)
+                        if name != "k"
+                    ],
+                    doseq=True,
+                )
+                destination = f"{base}?{extra}" if extra else base
                 return self._grant_session(destination)
         if not self._authorized():
             # The body is not read, so what follows on this connection would be taken as the next request.

@@ -68,16 +68,16 @@
       <form id="live-prompt-form">
         <div class="live-actions" aria-label="Ideas to start from">
           <button type="button" id="live-day" hidden>Brief my day</button>
-          <button type="button" data-live-idea="Tell me briefly where this project stands and what changed last.">Where are we?</button>
-          <button type="button" data-live-idea="What in this project is waiting for me?">What needs me?</button>
-          <button type="button" data-live-idea="What is the most useful next step in this project, and why?">What next?</button>
+          <button type="button" data-live-idea="Tell me briefly where this project stands and what changed last." disabled>Where are we?</button>
+          <button type="button" data-live-idea="What in this project is waiting for me?" disabled>What needs me?</button>
+          <button type="button" data-live-idea="What is the most useful next step in this project, and why?" disabled>What next?</button>
         </div>
         <label for="live-prompt">Message Faraday</label>
-        <textarea id="live-prompt" rows="3" maxlength="16000" placeholder="What would you like Faraday to do?"></textarea>
+        <textarea id="live-prompt" rows="3" maxlength="16000" placeholder="What would you like Faraday to do?" disabled></textarea>
         <div class="live-actions">
-          <button type="submit" id="live-send">Start run</button>
+          <button type="submit" id="live-send" disabled>Start run</button>
           <button type="button" id="live-stop" disabled>Stop</button>
-          <button type="button" id="live-talk" aria-describedby="live-device-note">Hold to talk</button>
+          <button type="button" id="live-talk" aria-describedby="live-device-note" disabled>Hold to talk</button>
         </div>
       </form>
       <p id="live-device-note" class="live-note" aria-live="polite">Speech and picture capture are off.</p>
@@ -97,20 +97,54 @@
     </section>
     <section id="node-view" class="node-view" aria-label="Node mode" hidden>
       <header class="node-top">
-        <button type="button" id="node-leave">Exit node mode</button>
-        <button type="button" id="node-waiting" class="node-waiting" hidden></button>
+        <div class="node-status-cluster">
+          <button type="button" id="node-leave">Exit node mode</button>
+          <time id="node-clock" class="node-clock" aria-live="off"></time>
+          <button type="button" id="node-project-pill" class="node-pill" aria-expanded="false" hidden>Choose project</button>
+        </div>
+        <div class="node-bar">
+          <button type="button" id="node-voice" class="node-bar-btn" aria-pressed="false">Voice: Off</button>
+          <button type="button" id="node-handsfree" class="node-bar-btn" aria-pressed="false">Hands-free: Off</button>
+          <button type="button" id="node-test-voice" class="node-bar-btn" hidden>Test audio</button>
+          <button type="button" id="node-look" class="node-bar-btn">Look</button>
+          <button type="button" id="node-brief" class="node-bar-btn" hidden>My day</button>
+          <button type="button" id="node-waiting" class="node-waiting" hidden></button>
+        </div>
       </header>
       <p id="node-caption" class="node-caption" aria-live="polite" aria-atomic="true">Ready to listen</p>
       <div class="node-middle">
         <div id="node-projects" class="node-projects" hidden></div>
+        <section id="node-day-card" class="node-day-card" aria-label="Today's briefing" hidden>
+          <div id="node-day-body" class="node-day-body"></div>
+          <button type="button" id="node-day-close" class="node-bar-btn">Dismiss</button>
+        </section>
+        <section id="node-picture-card" class="node-picture-card" aria-label="Camera preview" hidden>
+          <img id="node-picture" class="node-picture" alt="Captured image for Faraday">
+          <div class="node-picture-actions">
+            <button type="button" id="node-picture-ask">Ask what this is</button>
+            <button type="button" id="node-picture-attach">Attach to draft</button>
+            <button type="button" id="node-picture-discard">Discard</button>
+          </div>
+        </section>
+        <section id="node-history" class="node-history" aria-label="Previous turns" hidden>
+          <div class="node-history-head">
+            <span>Earlier in this chat</span>
+            <button type="button" id="node-clear-history" class="node-history-clear">Clear</button>
+          </div>
+          <div id="node-history-list" class="node-history-list"></div>
+        </section>
         <p id="node-heard" class="node-heard" hidden></p>
         <section id="node-reply" class="node-reply" aria-label="Faraday's reply"></section>
       </div>
       <div class="node-controls">
+        <div id="node-meter" class="node-meter" hidden aria-hidden="true">
+          <div id="node-meter-fill" class="node-meter-fill"></div>
+        </div>
         <textarea id="node-text" class="node-text" rows="2" maxlength="16000" aria-label="Message Faraday" placeholder="Type a message..." hidden></textarea>
         <div class="node-actions">
           <button type="button" id="node-send" hidden>Send</button>
           <button type="button" id="node-again" hidden>Try again</button>
+          <button type="button" id="node-hush" hidden>Stop speaking</button>
           <button type="button" id="node-stop" hidden>Stop</button>
           <button type="button" id="node-talk">Hold to talk</button>
         </div>

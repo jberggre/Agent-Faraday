@@ -26,12 +26,12 @@ def unix_listener(tmp_path, monkeypatch):
 def test_the_board_keeps_only_a_known_persona():
     board = eye_mood.MoodBoard()
     assert board.persona() == ""
-    for name in ("buddy", "vesper", "nebula", "helix"):
+    for name in ("buddy", "vesper", "nebula", "helix", "bare"):
         board.set_persona(name)
         assert board.persona() == name
     board.set_persona("not-a-face")
     board.set_persona(42)  # type: ignore[arg-type]
-    assert board.persona() == "helix"
+    assert board.persona() == "bare"
 
 
 def test_a_persona_pulse_changes_the_persona_and_leaves_moods_alone(unix_listener):
@@ -105,3 +105,47 @@ def test_a_loop_with_no_persona_never_passes_one():
     sizes = iter([(40, 16), (60, 20), (60, 20)])
     _loop(board, FakeListener(), lambda c, r: calls.append((c, r)) or HelixField(c, r), frames=3, size=lambda: next(sizes))
     assert calls == [(60, 20)]  # the old two-argument factory still works
+
+
+def test_bare_persona_pulse_suppresses_underlay_and_vesper_restores_it(unix_listener):
+    listener, board, path = unix_listener
+    suppressed: list[bool] = []
+
+    class SuppressBackend(FakeBackend):
+        def visible(self):
+            return not (suppressed and suppressed[-1])
+
+        def set_suppressed(self, flag: bool):
+            suppressed.append(bool(flag))
+
+    class PulseThenRestoreListener:
+        def __init__(self):
+            self.step = 0
+
+        def poll(self):
+            self.step += 1
+            if self.step == 1:
+                assert state.publish(persona="vesper", source="console:persona", path=path)
+            elif self.step == 2:
+                assert state.publish(persona="bare", source="console:persona", path=path)
+            elif self.step == 4:
+                assert state.publish(persona="vesper", source="console:persona", path=path)
+            listener.poll()
+
+    backend = SuppressBackend()
+    eye_run.loop(
+        backend,
+        board,
+        PulseThenRestoreListener(),
+        HelixField(40, 16),
+        fps=15,
+        brightness=1.0,
+        reduced_motion=False,
+        stop=threading.Event(),
+        sleep=lambda _s: None,
+        size=lambda: (40, 16),
+        make_field=lambda c, r, persona=None: HelixField(c, r),
+        max_frames=5,
+    )
+    assert suppressed == [False, True, False]
+    assert board.persona() == "vesper"

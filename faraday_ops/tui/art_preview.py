@@ -365,9 +365,13 @@ def capture(
     colorterm: str | None = None,
     columns: int = 120,
     rows: int = 40,
-    seconds: float = 6.0,
+    seconds: float = 90.0,
 ) -> Capture:
-    """Run the real console in a pseudo-terminal and decode what it painted."""
+    """Run the real console in a pseudo-terminal and decode what it painted.
+
+    The child quits by itself shortly after its first frame, so `seconds` is only a ceiling for a
+    console that never starts; a fixed short window decoded an empty frame on a loaded machine.
+    """
     with tempfile.TemporaryDirectory() as workdir:
         meta_path = os.path.join(workdir, "meta.json")
         script = _CHILD.format(
@@ -375,7 +379,16 @@ def capture(
         )
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-        env = dict(os.environ, TERM=term)
+        # A private home: the console must not read the owner's data, and must not inherit a HOME or
+        # FARADAY_* variable another test left pointing at a folder that cannot be created.
+        # COLUMNS and LINES are dropped too: pytest-xdist workers carry COLUMNS=80, LINES=24, which beat the
+        # pseudo-terminal's own size and shrank the console to 80x24, off the art panel.
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("FARADAY_") and key not in ("COLUMNS", "LINES")
+        }
+        env.update(TERM=term, HOME=workdir, FARADAY_HOME=os.path.join(workdir, "faraday-home"))
         env.pop("COLORTERM", None)
         if colorterm:
             env["COLORTERM"] = colorterm

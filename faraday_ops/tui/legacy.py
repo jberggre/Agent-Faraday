@@ -366,6 +366,9 @@ class FaradayTUI(App[None]):
         self.query_one("#transcript", RichLog).clear()
         self._write(Text("screen cleared", style="#6E86A8"))
 
+    def on_input_submitted_clear(self) -> None:
+        self.query_one("#transcript", RichLog).clear()
+
     def action_quit_app(self) -> None:
         self.exit()
 
@@ -445,6 +448,9 @@ class FaradayTUI(App[None]):
             self._resolve_approval(line)
             return
 
+        if line.lower() in ("/clear", "/cls"):
+            self.on_input_submitted_clear()
+            return
         if line.lower() in ("/nebula", "/nebula on", "/nebula off"):
             target = line.lower().endswith("off") is False and line.lower() != "/nebula"
             if line.lower() == "/nebula":

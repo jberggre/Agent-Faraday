@@ -81,3 +81,14 @@ def test_the_default_runner_uses_the_headless_run(monkeypatch: pytest.MonkeyPatc
 
 def test_plan_is_a_command() -> None:
     assert "plan" in cli._COMMANDS
+
+
+def test_missing_plan_file_exits_1_cleanly(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    missing = tmp_path / "missing-plan.md"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    args = cli.build_parser().parse_args(["plan", "run", str(missing), "--workspace", str(ws)])
+    code = cli.cmd_plan({}, args)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "plan file not found" in captured.err

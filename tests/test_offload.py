@@ -481,11 +481,10 @@ def test_shipped_chain_is_complete_and_safe():
         "opencode-zen",
         "opencode-mimo",
         "copilot",
-        "gemini",
-        "qwen",
-        "gemini-alt",
-        "opencode",
         "antigravity",
+        "qwen",
+        "antigravity-hydrogen",
+        "opencode",
         "faraday-moe",
     ]
     entries = {entry["name"]: entry for entry in report["providers"]}
@@ -493,6 +492,10 @@ def test_shipped_chain_is_complete_and_safe():
     for name in report["chain"]:
         assert entries[name]["in_chain"] is True, name
         assert entries[name]["install"], f"{name} has no install hint"
+    for retired in ("gemini", "gemini-alt"):
+        assert entries[retired]["usable"] is False
+        assert entries[retired]["in_chain"] is False
+        assert "discontinued" in entries[retired]["reason"].lower()
     # Opt-in providers ship too, and say so: they must never be raced by default.
     assert entries["opencode-tui"]["in_chain"] is False
     assert entries["opencode-tui"]["install"]
@@ -500,12 +503,11 @@ def test_shipped_chain_is_complete_and_safe():
     # is the approver. The two writing clients are selective, never --yolo.
     read_only_argv = " ".join(
         part
-        for name in ("gemini", "gemini-alt", "qwen")
+        for name in ("copilot-review", "qwen")
         for part in offload.plan(cfg, name, "x")
     )
     for banned in ("--yolo", "-y", "--auto", "dangerously"):
         assert banned not in read_only_argv
-    assert "plan" in read_only_argv
     for name in ("copilot", "antigravity"):
         argv = " ".join(offload.plan(cfg, name, "x"))
         for banned in ("--allow-all", "--yolo", "dangerously"):
@@ -1020,22 +1022,28 @@ def test_missing_env_names_the_variable_not_just_the_binary(tmp_path: Path, monk
     ) == []
 
 
-def test_shipped_config_pins_measured_models_and_a_second_google_quota():
+def test_shipped_config_retires_gemini_cli_and_routes_through_antigravity():
     cfg = config_mod.load()
     known = offload.providers(cfg)
 
-    gemini = known["gemini"]
-    assert "gemini-3-flash-preview" in gemini.command
-    assert gemini.env_allow == ("GEMINI_API_KEY",)
+    for retired in ("gemini", "gemini-alt"):
+        assert known[retired].blocked_reason
+        assert "discontinued" in known[retired].blocked_reason.lower()
+    assert known["gemini"].env_allow == ("GEMINI_API_KEY",)
     assert known["gemini-alt"].env_from == (
         ("GEMINI_API_KEY", "GEMINI_API_KEY_ALT"),
     )
+    chain = offload.resolve_chain(cfg)
+    assert "gemini" not in chain
+    assert "gemini-alt" not in chain
+    assert "antigravity" in chain
+    assert "antigravity-hydrogen" in chain
+
     qwen = known["qwen"]
     # plan mode denies read_file headless, so this one is handed the prompt itself.
     assert qwen.handoff == "paste"
     assert "--auth-type" in qwen.command and "openai" in qwen.command
     assert qwen.env_allow == ("OPENAI_API_KEY", "OPENAI_BASE_URL")
-    assert "gemini-alt" in offload.resolve_chain(cfg)
     assert offload.secrets_path(cfg) == Path(
         "~/.config/faraday/secrets.env"
     ).expanduser()

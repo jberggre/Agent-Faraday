@@ -389,6 +389,19 @@ def build_specs() -> dict[str, ToolSpec]:
             "delegate",
             t._quick_help,
         ),
+        "image_generate": ToolSpec(
+            "image_generate",
+            "Generate an image from a text prompt using the configured image provider. The first provider in order is used; fallbacks only run if already allowed by consent.",
+            _schema(
+                {
+                    "prompt": {"type": "string", "minLength": 1, "maxLength": 4000},
+                    "size": {"type": "string", "enum": ["1024x1024", "1536x1024", "1024x1536"], "default": "1024x1024"},
+                },
+                ("prompt",),
+            ),
+            "network",
+            t._image_generate,
+        ),
         "fs_patch": ToolSpec(
             "fs_patch",
             "Replace one occurrence in a workspace file (whitespace-tolerant). Read the file first.",

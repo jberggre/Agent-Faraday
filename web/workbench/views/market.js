@@ -1,6 +1,7 @@
 import { escapeAttr, escapeHtml } from "../ui.js";
+import { categoryOf, chipCounts, groupMarketRows } from "./market-groups.js";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 8;
 
 function array(value) {
   return Array.isArray(value) ? value : [];
@@ -14,10 +15,11 @@ function statesFor(row) {
   return array(row.tool_states);
 }
 
-export function filterMarketRows(rows, { query = "", source = "all", tool = "all" } = {}) {
+export function filterMarketRows(rows, { query = "", source = "all", tool = "all", category = "all" } = {}) {
   const needle = String(query || "").trim().toLowerCase();
   return array(rows).filter((row) => {
     if (source !== "all" && sourceLabel(row.source) !== source) return false;
+    if (category !== "all" && categoryOf(row) !== category) return false;
     if (needle && !`${row.name || ""} ${row.description || ""} ${row.source || ""}`.toLowerCase().includes(needle)) {
       return false;
     }
@@ -158,7 +160,25 @@ function previewHtml(preview, row, sendAlong, busy) {
   </section>`;
 }
 
-function rowHtml(row, { preview, sendAlong, busy }) {
+function truncateDesc(text, limit) {
+  const s = String(text || "");
+  return s.length > limit ? `${s.slice(0, limit)}…` : s;
+}
+
+function facts(row) {
+  const bytes = Number(row.bytes);
+  const items = [
+    ["Source", sourceLabel(row.source)],
+    ["Folder", row.path ? `<code>${escapeHtml(row.path)}</code>` : ""],
+    ["Files", Number.isFinite(Number(row.files)) && row.files !== undefined ? String(row.files) : ""],
+    ["Size", Number.isFinite(bytes) && row.bytes !== undefined ? `${Math.max(1, Math.round(bytes / 1024))} KB` : ""],
+    ["License", row.license ? escapeHtml(row.license) : ""],
+  ].filter(([, value]) => value);
+  return `<dl class="fa-market-facts">${items.map(([name, value]) => `<dt>${name}</dt><dd>${name === "Source" ? escapeHtml(value) : value}</dd>`).join("")}</dl>`;
+}
+
+function detailBody(row, ctx) {
+  const { preview, sendAlong, busy } = ctx || {};
   const messages = [
     ...array(row.problems).flatMap((problem) => [
       problem.reason,
@@ -183,12 +203,7 @@ function rowHtml(row, { preview, sendAlong, busy }) {
     ? actionButton("disable", row, "Turn off", { disabled: skillBusy })
     : "";
   const usePreview = scanned ? previewHtml(preview, row, sendAlong, skillBusy ? row.name : "") : "";
-  return `<article class="fa-market-row">
-    <div class="fa-market-row-head"><div><h3>${escapeHtml(row.name || "Unnamed skill")}</h3><p>${escapeHtml(row.description || "No description provided.")}</p></div><div>${badge(row)} <span class="fa-market-source">${escapeHtml(sourceLabel(row.source))}</span></div></div>
-    ${changedText}${issueText}${toolSummary(row)}
-    <div class="fa-market-actions">${scan}${turnOff}${share}</div>
-    ${usePreview}
-  </article>`;
+  return `<p class="fa-market-detail-text">${escapeHtml(row.description || "No description provided.")}</p>${facts(row)}${changedText}${issueText}${toolSummary(row)}<div class="fa-market-actions">${scan}${turnOff}${share}</div>${usePreview}`;
 }
 
 function catalogHtml(catalog) {
@@ -198,6 +213,36 @@ function catalogHtml(catalog) {
   return `<details class="fa-market-catalog"><summary>Catalog (${entries.length})</summary><ul>${entries.map((item) =>
     `<li><strong>${escapeHtml(item.name || item.id || "Unnamed")}</strong> — ${escapeHtml(item.summary || item.error || "No summary.")}<small>Source: ${escapeHtml(item.source_url || "not listed")}</small><small>${escapeHtml(item.license || "License not listed")} · pinned revision ${escapeHtml(item.commit || "not listed")}</small></li>`
   ).join("")}</ul>${reason}<p>Catalog entries are listings only; Faraday does not download them.</p></details>`;
+}
+
+function chipGroup(label, rows, key, current) {
+  const counts = chipCounts(rows, key);
+  const chip = (value, text, count) =>
+    `<button type="button" class="fa-market-chip" data-market-chip="${escapeAttr(key)}" data-value="${escapeAttr(value)}" aria-pressed="${current === value ? "true" : "false"}">${escapeHtml(text)} <span>${count}</span></button>`;
+  const all = chip("all", "All", rows.length);
+  return `<div class="fa-market-chip-group" role="group" aria-label="${escapeAttr(label)}"><span class="fa-market-chip-label">${escapeHtml(label)}</span>${all}${counts.map((entry) => chip(entry.value, entry.label, entry.count)).join("")}</div>`;
+}
+
+function rowKey(row) {
+  return `${row.source}:${row.name}`;
+}
+
+function itemHtml(row, selected) {
+  const key = rowKey(row);
+  const current = key === selected ? ' aria-current="true"' : "";
+  return `<button type="button" class="fa-market-item" data-market-select="${escapeAttr(key)}"${current}><span class="fa-market-item-name">${escapeHtml(row.name || "")}</span><span class="fa-market-item-desc">${escapeHtml(truncateDesc(row.description, 110))}</span>${badge(row)}</button>`;
+}
+
+function groupHtml(group, { open, selected }) {
+  const more = group.hidden > 0
+    ? `<button type="button" class="fa-app-secondary" data-market-group-more="${escapeAttr(group.id)}">Show ${group.hidden} more</button>`
+    : "";
+  return `<details class="fa-market-group" data-market-group="${escapeAttr(group.id)}"${open ? " open" : ""}><summary>${escapeHtml(group.label)} (${group.count})</summary><div class="fa-market-items">${group.rows.map((row) => itemHtml(row, selected)).join("")}${more}</div></details>`;
+}
+
+function detailHtml(row, ctx) {
+  const sendAlong = Object.hasOwn(ctx.sendAlong, row.name) ? ctx.sendAlong[row.name] : row.send_along === true;
+  return `<aside class="fa-market-detail" aria-label="Skill details"><header><h3>${escapeHtml(row.name || "Unnamed skill")}</h3>${badge(row)}<button type="button" class="fa-app-secondary" data-market-close-detail>Close</button></header>${detailBody(row, { preview: ctx.preview, sendAlong, busy: ctx.busy })}</aside>`;
 }
 
 export function renderMarket({
@@ -214,23 +259,27 @@ export function renderMarket({
   query = "",
   source = "all",
   tool = "all",
+  category = "all",
+  selected = "",
+  openGroups = null,
+  groupLimits = {},
   sendAlong = {},
-  limit = PAGE_SIZE,
 } = {}) {
   const rows = makeRows({ found, enabled, shared, problems });
-  const filtered = filterMarketRows(rows, { query, source, tool });
-  const sources = [...new Set(rows.map((row) => sourceLabel(row.source)))].sort();
+  const filtered = filterMarketRows(rows, { query, source, tool, category });
   const tools = [...new Set(array(shared).map((row) => String(row.tool || "")).filter(Boolean))].sort();
-  const visibleLimit = Math.max(PAGE_SIZE, Number(limit) || PAGE_SIZE);
-  const visible = filtered.slice(0, visibleLimit);
+  const groups = groupMarketRows(filtered, { pageSize: PAGE_SIZE, limits: groupLimits });
+  const narrowed = String(query || "").trim() !== "" || source !== "all" || category !== "all";
+  const isOpen = (group) =>
+    groups.length === 1 || narrowed || array(openGroups).includes(group.id)
+    || filtered.some((row) => rowKey(row) === selected && categoryOf(row) === group.id);
+  const chosen = rows.find((row) => rowKey(row) === selected)
+    || (preview?.name ? rows.find((row) => row.name === preview.name) : null);
+
   const list = loading && !rows.length
     ? '<p class="fa-app-dash-empty">Reading installed and found skills…</p>'
-    : visible.length
-      ? visible.map((row) => rowHtml(row, {
-          preview,
-          sendAlong: Object.hasOwn(sendAlong, row.name) ? sendAlong[row.name] : row.send_along === true,
-          busy,
-        })).join("")
+    : groups.length
+      ? groups.map((group) => groupHtml(group, { open: isOpen(group), selected: chosen ? rowKey(chosen) : selected })).join("")
       : '<p class="fa-app-dash-empty">No skills match these filters.</p>';
   const errorHtml = error ? `<p class="fa-market-message fa-market-error" role="alert">${escapeHtml(error)}</p>` : "";
   const noticeHtml = notice ? `<p class="fa-market-message" role="status">${escapeHtml(notice)}</p>` : "";
@@ -239,12 +288,14 @@ export function renderMarket({
     ${errorHtml}${noticeHtml}
     <div class="fa-market-filters">
       <label>Search <input id="fa-market-search" type="search" value="${escapeAttr(query)}" placeholder="Name or description" autocomplete="off"></label>
-      <label>Source <select id="fa-market-source"><option value="all">All sources</option>${sources.map((item) => `<option value="${escapeAttr(item)}"${item === source ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></label>
-      <label>Works with <select id="fa-market-tool"><option value="all">Any tool</option>${tools.map((item) => `<option value="${escapeAttr(item)}"${item === tool ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}<option value="not-checked"${tool === "not-checked" ? " selected" : ""}>Not checked</option></select></label>
-      <span class="fa-market-count">${filtered.length} of ${rows.length} skills${filtered.length > visible.length ? ` · showing ${visible.length}` : ""}</span>
+      <label>Works with <select id="fa-market-tool"><option value="all">Any tool</option>${tools.map((item) => `<option value="${escapeAttr(item)}"${item === tool ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></label>
+      <span class="fa-market-count">${filtered.length} of ${rows.length} skills · ${groups.length} ${groups.length === 1 ? "group" : "groups"}</span>
     </div>
-    <div class="fa-market-list">${list}</div>
-    ${filtered.length > visible.length ? '<button type="button" class="fa-app-secondary" data-market-more>Show more skills</button>' : ""}
+    <div class="fa-market-chips">${chipGroup("Source", rows, "source", source)}${chipGroup("Category", rows, "category", category)}</div>
+    <div class="fa-market-layout">
+      <div class="fa-market-groups">${list}</div>
+      ${chosen ? detailHtml(chosen, { preview, sendAlong, busy }) : ""}
+    </div>
     ${catalogHtml(catalog)}
   </section>`;
 }

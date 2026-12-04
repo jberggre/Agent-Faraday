@@ -38,13 +38,14 @@ def test_ctrl_n_cycles_the_background_persona_and_keeps_the_side_column_hidden(m
     console, sent, backend = _app(monkeypatch)
 
     async def body(pilot):
-        for _ in range(4):
+        for _ in range(5):
             await pilot.press("ctrl+n")
             await pilot.pause()
             assert console._panel().display is False
             assert console._panel().scene.mode == "off"
-        assert sent == ["nebula", "buddy", "vesper", "nebula"]
+        assert sent == ["nebula", "buddy", "vesper", "bare", "nebula"]
         assert console.wallpaper_mode == "nebula"
+        assert console.screen.has_class("bare") is False
 
     _run(console, backend, body)
 
@@ -53,11 +54,11 @@ def test_the_slash_commands_pick_the_background_persona(monkeypatch):
     console, sent, backend = _app(monkeypatch)
 
     async def body(pilot):
-        for line in ("/vesper", "/buddy", "/nebula on", "/wallpaper vesper"):
+        for line in ("/vesper", "/buddy", "/bare", "/nebula on", "/wallpaper vesper"):
             console.query_one("#composer").value = line
             await pilot.press("enter")
             await pilot.pause()
-        assert sent == ["vesper", "buddy", "nebula", "vesper"]
+        assert sent == ["vesper", "buddy", "bare", "nebula", "vesper"]
 
     _run(console, backend, body)
 

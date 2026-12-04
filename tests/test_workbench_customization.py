@@ -241,3 +241,39 @@ def test_a_failed_post_write_lint_restores_the_backup(tmp_path, monkeypatch):
     assert exc.value.code == "post_write_lint_failed"
     assert roster.read_bytes() == before
     assert item.revisions()["revisions"] == []
+
+
+def test_failed_new_skill_creation_unlinks_partial_file(tmp_path, monkeypatch):
+    item, roster, _skill = service(tmp_path)
+    roster.write_text(
+        ROSTER.replace("skills: [demo-skill]", "skills: [demo-skill, extra-skill]"),
+        encoding="utf-8",
+    )
+    extra_path = roster.parent.parent / "skills" / "demo" / "extra-skill.md"
+    assert not extra_path.exists()
+    extra_text = SKILL.replace("skill: demo-skill", "skill: extra-skill")
+    preview = item.preview_skill("demo", "extra-skill", extra_text)
+    monkeypatch.setattr(
+        item,
+        "_post_write_check",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            WorkbenchError(500, "post_write_lint_failed", "forced lint failure")
+        ),
+    )
+    with pytest.raises(WorkbenchError) as exc:
+        item.apply_skill(preview["preview_id"], CONFIRM_APPLY_SKILL)
+    assert exc.value.code == "post_write_lint_failed"
+    assert not extra_path.exists()
+
+
+def test_load_roster_invalidates_cache_on_external_disk_edit(tmp_path):
+    item, roster, _skill = service(tmp_path)
+    first = item.skills()
+    assert [row["name"] for row in first["skills"]] == ["demo-skill"]
+
+    roster.write_text(
+        ROSTER.replace("skills: [demo-skill]", "skills: [demo-skill, extra-skill]"),
+        encoding="utf-8",
+    )
+    second = item.skills()
+    assert [row["name"] for row in second["skills"]] == ["demo-skill", "extra-skill"]

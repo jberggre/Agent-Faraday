@@ -1,4 +1,5 @@
 import { renderReviewButton } from "./components/review.js";
+import { ROUTE_OPTIONS, renderModelPickerPopover } from "./components/model-picker.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { WorkbenchApi } from "./api.js";
 import { renderMarkdown } from "./components/markdown.js";
@@ -23,13 +24,7 @@ const TERMINAL_STATUSES = {
 };
 const REPORT_LIMIT = 12000;
 const ROUTE_STORAGE_KEY = "faraday.workbench.route-choice.v1";
-const ROUTE_CHOICES = new Set(["auto", "deep", "fast", "private"]);
-const ROUTE_OPTIONS = [
-  ["auto", "Auto", "Faraday picks the best fit for this message."],
-  ["deep", "Deep think", "Takes more time to think through bigger changes."],
-  ["fast", "Fast", "Uses a quicker answer for simple requests."],
-  ["private", "Private", "Nothing leaves this computer."],
-];
+const ROUTE_CHOICES = new Set(ROUTE_OPTIONS.map(([id]) => id));
 const screenPictureApi = new WorkbenchApi();
 const screenPictureRequests = new Map();
 
@@ -499,10 +494,14 @@ export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
   const pending = status === "pending";
   const kind = String(value.kind || "");
   const allowLabel = kind === "gpu" ? "Add time" : "Allow";
+  const allowRunBtn = pending && !value.network && ["write", "shell"].includes(kind)
+    ? `<button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="true" data-grant-run="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow all this turn</button>`
+    : "";
+  const autoReason = String(value.auto_reason || value.reason || "in the plan you approved");
   const actions = pending
-    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button></div>`
+    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button>${allowRunBtn}</div>`
     : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}${
-        value.auto === true && status === "approved" ? " — in the plan you approved" : ""
+        value.auto === true && status === "approved" ? ` — ${escapeHtml(autoReason)}` : ""
       }</p>`;
   return `<section class="fa-app-approval${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
     <p class="fa-app-approval-question">${escapeHtml(approvalText(value, simpleLabels))}</p>
@@ -644,6 +643,10 @@ export function renderComposerBox({
   modelChoice = "",
   providerChoice = [],
   modelBoxOpen = false,
+  routeMenuOpen = false,
+  modelPickerSearch = "",
+  modelPickerRail = "favorites",
+  modelFavorites = [],
   attachedImages = [],
   contextItems = [],
   contextMenuOpen = false,
@@ -667,9 +670,6 @@ export function renderComposerBox({
     : ROUTE_CHOICES.has(routeChoice)
       ? routeChoice
       : "auto";
-  const routeOptions = ROUTE_OPTIONS.map(([value, label, title]) =>
-    `<option value="${value}" title="${escapeAttr(title)}"${selectedRoute === value ? " selected" : ""}>${label}</option>`,
-  ).join("");
   const rows = Array.isArray(turns) ? turns : [];
   const locked = busy && !listening;
   const question = busy && listening ? pendingQuestion(rows) : null;
@@ -749,37 +749,21 @@ export function renderComposerBox({
     : offCount
       ? `${offCount} provider${offCount === 1 ? "" : "s"} off for this project`
       : "the front desk picks";
-  const modelPicker = hasProject
-    ? `<div class="fa-app-models">
-        <button type="button" class="fa-app-model-btn" data-action="model-box" aria-expanded="${modelBoxOpen ? "true" : "false"}">
-          <span class="fa-app-model-name">${icon("sparkles")} ${escapeHtml(pickerLabel)}</span>
-          <span class="fa-app-model-sub">${escapeHtml(pickerSub)}</span>
-        </button>
-        ${modelBoxOpen
-          ? `<div class="fa-app-model-menu" role="dialog" aria-label="Models and providers">
-              <p class="fa-app-model-head">Providers for this project</p>
-              <div class="fa-app-model-providers">
-                ${catalogue.length
-                  ? catalogue.map((provider) => `<label class="fa-app-model-provider"><input type="checkbox" data-action="toggle-provider" data-provider="${escapeAttr(String(provider.id))}"${providerOn(String(provider.id)) ? " checked" : ""}> <span>${escapeHtml(String(provider.label || provider.id))}</span>${provider.available === false ? `<em>${escapeHtml(String(provider.reason || "unavailable"))}</em>` : ""}</label>`).join("")
-                  : `<p class="fa-app-model-empty">${escapeHtml(modelsError || "No models are configured yet. Connect one in Settings.")}</p>`}
-              </div>
-              <p class="fa-app-model-head">Model</p>
-              <div class="fa-app-model-list">
-                <label class="fa-app-model-row"><input type="radio" name="build-model" data-action="pick-model" value=""${chosenModel ? "" : " checked"}> <span>Auto</span><em>the front desk / routing agent decides</em></label>
-                ${catalogue.map((provider) => provider.models.map((model) => {
-                  const usable = provider.available !== false && model.available !== false && providerOn(String(provider.id));
-                  return `<label class="fa-app-model-row${usable ? "" : " is-off"}"><input type="radio" name="build-model" data-action="pick-model" value="${escapeAttr(String(model.id))}"${String(model.id) === chosenModel ? " checked" : ""}${usable ? "" : " disabled"}> <span>${escapeHtml(String(model.label || model.model))}</span><em>${escapeHtml(String(provider.label || provider.id))}${model.reason ? ` — ${escapeHtml(String(model.reason))}` : ""}</em></label>`;
-                }).join("")).join("")}
-              </div>
-            </div>`
-          : ""}
-      </div>`
-    : "";
-
-  const routeSelect = flags.showRoutePicker
-    ? `<label class="fw-sr-only" for="build-route">How Faraday should answer</label>
-       <select id="build-route" class="fa-app-pill-select" name="route" aria-label="How Faraday should answer"${project?.private === true ? " disabled" : ""}>${routeOptions}</select>`
-    : "";
+  const modelPicker = renderModelPickerPopover({
+    models: catalogue,
+    modelsError,
+    selectedModel: chosenModel,
+    selectedProvider: Array.isArray(providerChoice) && providerChoice.length === 1 ? String(providerChoice[0]) : "",
+    providerChoice,
+    routingMode: selectedRoute,
+    favorites: modelFavorites,
+    search: modelPickerSearch,
+    open: modelBoxOpen,
+    activeRail: modelPickerRail || "favorites",
+    routeMenuOpen,
+    routeLocked: project?.private === true,
+    showRoute: flags.showRoutePicker,
+  });
 
   const planControl = !busy && hasProject
     ? `<label class="fa-app-plan-first" title="Faraday plans without changing anything and lists every file and command it will need, so you approve them at once."><input type="checkbox" data-action="toggle-plan-first"${planFirst ? " checked" : ""}> Plan first</label>`
@@ -807,7 +791,7 @@ export function renderComposerBox({
           ${contextMenu}
           <input type="file" accept=".txt,.md,.csv,.json,.yaml,.yml,.toml,.xml,.html,.css,.js,.ts,.py,.sh,.sql,.log,.pdf" data-action="context-file" hidden>
           <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
-          ${routeSelect}
+          
           ${modelPicker}
           ${planControl}
         </div>
@@ -836,6 +820,10 @@ export function renderBuildPanel({
   modelChoice = "",
   providerChoice = [],
   modelBoxOpen = false,
+  routeMenuOpen = false,
+  modelPickerSearch = "",
+  modelPickerRail = "favorites",
+  modelFavorites = [],
   attachedImages = [],
   contextItems = [],
   contextMenuOpen = false,
@@ -915,6 +903,10 @@ export function renderBuildPanel({
       modelChoice,
       providerChoice,
       modelBoxOpen,
+      routeMenuOpen,
+      modelPickerSearch,
+      modelPickerRail,
+      modelFavorites,
       planFirst,
       attachedImages,
       contextItems,

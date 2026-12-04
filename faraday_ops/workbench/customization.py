@@ -116,6 +116,7 @@ class CustomizationService:
         self._pending: dict[str, PendingCustomization] = {}
         self._lock = threading.Lock()
         self._roster_cache: agents_mod.Roster | None = None
+        self._roster_sig: tuple[int, int] | None = None
         self._ensure_revision_table()
 
     # -- reads -----------------------------------------------------------
@@ -551,10 +552,20 @@ class CustomizationService:
             ) from exc
 
     def _load_roster(self, *, refresh: bool = False) -> agents_mod.Roster:
-        if self._roster_cache is None or refresh:
+        try:
+            info = self.roster_path.stat()
+            sig: tuple[int, int] | None = (info.st_mtime_ns, info.st_size)
+        except OSError as exc:
+            self._roster_cache = None
+            self._roster_sig = None
+            raise WorkbenchError(503, "roster_unavailable", str(exc)) from exc
+        if self._roster_cache is None or refresh or sig != self._roster_sig:
             try:
                 self._roster_cache = agents_mod.load_roster(self.roster_path)
+                self._roster_sig = sig
             except (OSError, agents_mod.RosterError) as exc:
+                self._roster_cache = None
+                self._roster_sig = None
                 raise WorkbenchError(503, "roster_unavailable", str(exc)) from exc
         return self._roster_cache
 
@@ -736,7 +747,8 @@ class CustomizationService:
         self, pending: PendingCustomization, *, label: str = ""
     ) -> dict[str, Any]:
         path = pending.path
-        old_text = self._read_text(path) if path.is_file() else ""
+        existed = path.is_file()
+        old_text = self._read_text(path) if existed else ""
         if hashlib.sha256(old_text.encode("utf-8")).hexdigest() != pending.old_digest:
             raise WorkbenchError(
                 409,
@@ -773,7 +785,7 @@ class CustomizationService:
                 )
             self._atomic_write(path, pending.new_text)
         except Exception as exc:
-            self._cleanup_failed(revision_id, backup, path, old_text)
+            self._cleanup_failed(revision_id, backup, path, old_text, existed=existed)
             if isinstance(exc, WorkbenchError):
                 raise
             raise WorkbenchError(
@@ -784,7 +796,7 @@ class CustomizationService:
         try:
             self._post_write_check(pending.kind, path)
         except Exception as exc:
-            self._cleanup_failed(revision_id, backup, path, old_text)
+            self._cleanup_failed(revision_id, backup, path, old_text, existed=existed)
             if isinstance(exc, WorkbenchError):
                 raise
             raise WorkbenchError(
@@ -798,6 +810,7 @@ class CustomizationService:
                 (revision_id,),
             )
         self._roster_cache = None
+        self._roster_sig = None
         with contextlib.suppress(WorkbenchError):
             self._load_roster(refresh=True)
         if pending.kind == "roster":
@@ -846,11 +859,20 @@ class CustomizationService:
             raise WorkbenchError(500, "post_write_lint_failed", " · ".join(problems))
 
     def _cleanup_failed(
-        self, revision_id: str, backup: Path, path: Path, old_text: str
+        self,
+        revision_id: str,
+        backup: Path,
+        path: Path,
+        old_text: str,
+        *,
+        existed: bool = True,
     ) -> None:
         with contextlib.suppress(Exception):
-            if path.exists():
-                self._atomic_write(path, old_text)
+            if existed:
+                if path.exists():
+                    self._atomic_write(path, old_text)
+            else:
+                path.unlink(missing_ok=True)
         with contextlib.suppress(Exception), self.store.transaction() as connection:
             connection.execute(
                 "DELETE FROM customization_revisions WHERE id = ?", (revision_id,)

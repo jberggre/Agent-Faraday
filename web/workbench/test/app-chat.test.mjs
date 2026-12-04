@@ -158,13 +158,14 @@ test("the build panel starts with a heading and a composer, not a placeholder", 
   assert.doesNotMatch(html, /Workspace|Mode|Permissions/);
 });
 
-test("the route selector has four plain-word choices and defaults to Auto", () => {
-  const html = panel();
-  assert.match(html, /<select[^>]*name="route"/);
-  assert.match(html, /<option value="auto"[^>]*selected[^>]*>Auto<\/option>/);
-  assert.match(html, /<option value="deep" title="[^"]+">Deep think<\/option>/);
-  assert.match(html, /<option value="fast" title="[^"]+">Fast<\/option>/);
-  assert.match(html, /<option value="private" title="[^"]+">Private<\/option>/);
+test("the route menu has four plain-word choices and defaults to Auto", () => {
+  const html = panel({ routeMenuOpen: true });
+  assert.match(html, /data-action="composer-route-mode"[^>]*aria-expanded="true"/);
+  assert.match(html, /<span>Auto<\/span>/);
+  assert.match(html, /data-route="auto" aria-selected="true">Auto</);
+  assert.match(html, /data-route="deep" aria-selected="false">Deep think</);
+  assert.match(html, /data-route="fast" aria-selected="false">Fast</);
+  assert.match(html, /data-route="private" aria-selected="false">Private</);
   assert.match(html, /nothing leaves this computer/i);
 });
 
@@ -172,7 +173,7 @@ test("the route selector restores a stored per-project choice", () => {
   const storage = { getItem: () => JSON.stringify({ [project.path]: "deep" }) };
   const choice = loadRouteChoice(project.path, storage);
   assert.equal(choice, "deep");
-  assert.match(panel({ routeChoice: choice }), /<option value="deep"[^>]*selected/);
+  assert.match(panel({ routeChoice: choice, routeMenuOpen: true }), /data-route="deep" aria-selected="true"/);
 });
 
 test("route preference storage failures safely use Auto", () => {
@@ -182,7 +183,7 @@ test("route preference storage failures safely use Auto", () => {
   };
   assert.equal(loadRouteChoice(project.path, unavailable), "auto");
   assert.doesNotThrow(() => saveRouteChoice(project.path, "private", unavailable));
-  assert.match(panel({ routeChoice: loadRouteChoice(project.path, unavailable) }), /<option value="auto"[^>]*selected/);
+  assert.match(panel({ routeChoice: loadRouteChoice(project.path, unavailable), routeMenuOpen: true }), /data-route="auto" aria-selected="true"/);
 });
 
 test("route preferences are saved per project under one storage key", () => {
@@ -331,17 +332,17 @@ test("the shell names the model chosen for the project", () => {
   assert.match(html, /chosen for this project/);
 });
 
-test("a private project selects Private and disables the route selector", () => {
-  const html = panel({ project: { ...project, private: true } });
-  assert.match(html, /<select[^>]*name="route"[^>]*disabled/);
-  assert.match(html, /<option value="private"[^>]*selected/);
-  assert.doesNotMatch(html, /<option value="auto" selected/);
+test("a private project selects Private and locks the route pill", () => {
+  const html = panel({ project: { ...project, private: true }, routeMenuOpen: true });
+  assert.match(html, /data-action="composer-route-mode"[^>]*disabled/);
+  assert.match(html, /data-route="private" aria-selected="true"/);
+  assert.doesNotMatch(html, /data-route="auto" aria-selected="true"/);
   const shell = renderShell({
     route: { tab: "build", project: project.path },
     projects: [{ ...project, private: true }],
   });
-  assert.match(shell, /<select[^>]*name="route"[^>]*disabled/);
-  assert.match(shell, /<option value="private"[^>]*selected/);
+  assert.match(shell, /data-action="composer-route-mode"[^>]*disabled/);
+  assert.match(shell, /<span>Private<\/span>/);
 });
 
 test("a streaming turn shows the message, answer and plain steps", () => {
@@ -826,4 +827,27 @@ test("a missing sandbox is explained in the server's own plain words", () => {
 test("the Add time button carries no state that a second click could reuse", () => {
   const html = panel({ turns: [turn({ status: "failed", extend: { minutes: 60 } })] });
   assert.equal((html.match(/data-action="build-extend"/g) || []).length, 1);
+});
+
+
+test("Allow all this turn appears only on non-network write and shell approvals", () => {
+  const localWrite = panel({
+    turns: [turn({ approvals: [{ id: "ap-w", run_id: "run-1", kind: "write", tool: "fs_write", target: "a.js", status: "pending" }] })],
+  });
+  assert.match(localWrite, /data-grant-run="true"[^>]*>Allow all this turn/);
+
+  const netShell = panel({
+    turns: [turn({ approvals: [{ id: "ap-n", run_id: "run-1", kind: "shell", tool: "shell_run", target: "curl x", network: true, status: "pending" }] })],
+  });
+  assert.doesNotMatch(netShell, /Allow all this turn/);
+
+  const gpuCard = panel({
+    turns: [turn({ approvals: [{ id: "ap-g", run_id: "run-1", kind: "gpu", target: "gpu", status: "pending" }] })],
+  });
+  assert.doesNotMatch(gpuCard, /Allow all this turn/);
+
+  const autoTurn = panel({
+    turns: [turn({ approvals: [{ id: "ap-a", run_id: "run-1", kind: "shell", target: "npm test", status: "approved", auto: true, auto_reason: "allowed for the rest of this turn" }] })],
+  });
+  assert.match(autoTurn, /Allowed — allowed for the rest of this turn/);
 });

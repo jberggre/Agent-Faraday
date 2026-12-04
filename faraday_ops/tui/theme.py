@@ -267,6 +267,61 @@ Screen.see-through ToolCard,
 Screen.see-through ScrollBar {
     background: ansi_default;
 }
+/* Bare TUI mode: paints a solid black backdrop (overriding any underlay or
+   terminal transparency), removes chrome bars and rounded boxes, and lets the
+   header live at the top of the transcript so it scrolls away naturally as
+   turns advance. */
+Screen.bare,
+Screen.bare #console,
+Screen.bare #shell,
+Screen.bare #frame,
+Screen.bare #views,
+Screen.bare ConsoleView,
+Screen.bare #empty-state,
+Screen.bare #transcript,
+Screen.bare #page-log,
+Screen.bare #live-wrap,
+Screen.bare #live,
+Screen.bare #tool-cards,
+Screen.bare ToolCard,
+Screen.bare DataTable,
+Screen.bare DataTable > .datatable--header,
+Screen.bare DataTable > .datatable--odd-row,
+Screen.bare ScrollBar {
+    background: #000000;
+}
+Screen.bare #header,
+Screen.bare #status,
+Screen.bare #composer-help,
+Screen.bare #art-panel {
+    display: none;
+}
+Screen.bare #live-wrap {
+    border-left: none;
+    padding: 0 1;
+}
+Screen.bare ToolCard {
+    margin: 0;
+    padding: 0 1;
+    min-height: 1;
+    border-left: solid $border;
+}
+Screen.bare ToolCard.running { border-left: solid $accent; }
+Screen.bare ToolCard.ok { border-left: solid $success; }
+Screen.bare ToolCard.refused { border-left: solid $danger; }
+Screen.bare #composer {
+    height: 2;
+    margin: 0 1;
+    padding: 0;
+    background: #000000;
+    border: none;
+    border-top: solid $border;
+    color: $bright;
+}
+Screen.bare #composer:focus {
+    border: none;
+    border-top: solid $accent;
+}
 #overlay-panel {
     width: 86%;
     max-width: 92;
@@ -289,9 +344,22 @@ Screen.see-through ScrollBar {
 #approval-scroll {
     height: auto;
     max-height: 1fr;
-    min-height: 2;
+    min-height: 1;
     overflow-y: auto;
-    margin: 1 0;
+    margin: 1 0 0 0;
+}
+#approval-footer {
+    dock: bottom;
+    height: auto;
+}
+ApprovalScreen #overlay-panel {
+    margin: 1 2;
+    padding: 0 2;
+    max-height: 94%;
+}
+ApprovalScreen #editor-actions {
+    height: auto;
+    margin-top: 1;
 }
 #nav-list, #palette-list, #history-list {
     height: auto;

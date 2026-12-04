@@ -13,6 +13,7 @@ import {
   runStatusForApproval,
 } from "./state.js";
 import { captureScroll, restoreScroll } from "./scroll-preserve.js";
+import { findMark, focusMark } from "./latest.js";
 import { Wallpaper } from "./components/wallpaper.js";
 import { renderNav } from "./components/nav.js";
 import { renderPalette, filterPalette } from "./components/command-palette.js";
@@ -44,6 +45,7 @@ import { SCREEN_POLL_MS, isCaptureRefusal, retryDelay, transportMessage } from "
 import { downloadText, escapeHtml, fmtTime, icon, statusBadge } from "./ui.js";
 
 const MAX_EVENTS = 400;
+const MAX_RUN_POLL_ATTEMPTS = 20;
 const SYSTEM_SECTIONS = new Set(["website", "network", "daemons", "automations", "logs"]);
 const TERMINAL_EVENT_KINDS = new Set(["run.done", "run.failed", "run.cancelled"]);
 let runRenderPending = false;
@@ -183,6 +185,8 @@ const state = {
   mcpToolsRequest: 0,
   conversationRequest: 0,
   runRequest: 0,
+  runPollTimer: 0,
+  runPollAttempts: 0,
   autonomyBusy: false,
   autonomyNotice: "",
   screenPayload: null,
@@ -238,14 +242,39 @@ function captureInputs() {
   if (palette) state.paletteQuery = palette.value;
 }
 
+function captureFocus() {
+  const active = document.activeElement;
+  if (!active || active === state.root || !state.root.contains(active)) return null;
+  const mark = focusMark(state.root, active);
+  try {
+    if (typeof active.selectionStart === "number") {
+      mark.selection = [active.selectionStart, active.selectionEnd];
+    }
+  } catch {
+    // Inputs without a selectable range keep their default caret.
+  }
+  return mark;
+}
+
+function restoreFocus(saved) {
+  if (!saved) return;
+  const next = findMark(state.root, saved, (value) => (globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value));
+  if (!next || next.disabled || !state.root.contains(next) || typeof next.focus !== "function") return;
+  if (document.activeElement !== next) next.focus({ preventScroll: true });
+  if (saved.selection && typeof next.setSelectionRange === "function") {
+    try {
+      next.setSelectionRange(saved.selection[0], saved.selection[1]);
+    } catch {
+      // inputs without a selectable range keep its default caret
+    }
+  }
+}
+
 function render() {
   if (!state.root) return;
   captureInputs();
-  const active = document.activeElement;
-  const focusId = active && state.root.contains(active) ? active.id : "";
-  const selection =
-    focusId && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
-  const scrollRoute = `${state.route.name}:${state.route.project || ""}`;
+  const savedFocus = captureFocus();
+  const scrollRoute = `${state.route.name}:${state.route.id || ""}:${state.route.sub || ""}`;
   const savedScroll = state.scrollRoute === scrollRoute ? captureScroll(state.root) : [];
   state.scrollRoute = scrollRoute;
   const section = activeSection();
@@ -276,19 +305,13 @@ function render() {
     state.wallpaper.canvas = canvas;
     state.wallpaper.setMode(state.preferences.wallpaper, { reducedMotion: state.preferences.reduced_motion });
   }
-  const targetId = state.paletteOpen ? "fw-palette-input" : focusId;
-  if (targetId) {
-    const next = document.getElementById(targetId);
-    if (next && state.root.contains(next) && typeof next.focus === "function") {
-      if (document.activeElement !== next) next.focus({ preventScroll: true });
-      if (targetId === focusId && selection && typeof next.setSelectionRange === "function") {
-        try {
-          next.setSelectionRange(selection[0], selection[1]);
-        } catch {
-          // inputs without a selectable range keep their default caret
-        }
-      }
+  if (state.paletteOpen) {
+    const paletteInput = document.getElementById("fw-palette-input");
+    if (paletteInput && state.root.contains(paletteInput) && typeof paletteInput.focus === "function") {
+      if (document.activeElement !== paletteInput) paletteInput.focus({ preventScroll: true });
     }
+  } else {
+    restoreFocus(savedFocus);
   }
   restoreScroll(state.root, savedScroll, { defaultBottom: ".fw-chat-scroll" });
   if (state.route.name === "screen") applyScreenFrame();
@@ -1838,7 +1861,16 @@ async function loadRun(id) {
   render();
 }
 
+function clearRunPoll() {
+  if (state.runPollTimer) {
+    globalThis.clearTimeout(state.runPollTimer);
+    state.runPollTimer = 0;
+  }
+  state.runPollAttempts = 0;
+}
+
 function closeStream() {
+  clearRunPoll();
   if (state.stream) {
     state.stream.close();
     state.stream = null;
@@ -1865,17 +1897,66 @@ function renderRunImmediately() {
 }
 
 function resetRunView() {
+  state.runRequest += 1;
   closeStream();
   state.run = null;
   state.events = [];
   state.approvals = [];
 }
 
+function setLiveIndicator(mode) {
+  const live = state.root?.querySelector(".fw-live");
+  if (!live) return;
+  live.classList.toggle("is-live", mode === "live");
+  live.innerHTML = `<span class="fw-pulse"></span>${mode === "live" ? "Live" : mode === "reconnecting" ? "Reconnecting" : "Local"}`;
+}
+
+function scheduleRunPoll(id) {
+  if (!id || state.runPollTimer || state.runPollAttempts >= MAX_RUN_POLL_ATTEMPTS) {
+    if (state.runPollAttempts >= MAX_RUN_POLL_ATTEMPTS) setLiveIndicator("local");
+    return;
+  }
+  const reqAtSchedule = state.runRequest;
+  const delay = Math.min(8000, 1500 * 2 ** Math.min(state.runPollAttempts, 3));
+  state.runPollAttempts += 1;
+  state.runPollTimer = globalThis.setTimeout(async () => {
+    state.runPollTimer = 0;
+    if (reqAtSchedule !== state.runRequest) return;
+    try {
+      const payload = await state.api.get(`/workbench/runs/${encodeURIComponent(id)}`);
+      if (reqAtSchedule !== state.runRequest) return;
+      state.run = payload;
+      state.events = payload.events || [];
+      state.approvals = payload.approvals || [];
+      state.seenEvents = new Set(state.events.map((event) => event.id));
+      clearError();
+      if (!isActiveRunStatus(payload.run?.status)) {
+        closeStream();
+        renderRunImmediately();
+        if (state.route.name === "chat" && state.conversation?.session_id) loadConversation(state.conversation.session_id);
+        return;
+      }
+      render();
+    } catch {
+      if (reqAtSchedule !== state.runRequest) return;
+    }
+    if (state.runPollAttempts < MAX_RUN_POLL_ATTEMPTS) {
+      scheduleRunPoll(id);
+    } else {
+      setLiveIndicator("local");
+    }
+  }, delay);
+}
+
 function connectRun(id) {
   closeStream();
-  if (!("EventSource" in globalThis) || !id) return;
-  if (!isActiveRunStatus(state.run?.run?.status)) return;
-  state.stream = new EventSource(state.api.eventSource("/workbench/events", { run_id: id }));
+  if (!id || !isActiveRunStatus(state.run?.run?.status)) return;
+  if (!("EventSource" in globalThis)) {
+    scheduleRunPoll(id);
+    return;
+  }
+  const stream = new EventSource(state.api.eventSource("/workbench/events", { run_id: id }));
+  state.stream = stream;
   const consume = (kind) => (message) => {
     let event;
     try {
@@ -1920,21 +2001,19 @@ function connectRun(id) {
     }
   };
   for (const kind of ["run.started", "run.delta", "run.tool", "run.approval", "run.done", "run.failed", "run.cancelled"]) {
-    state.stream.addEventListener(kind, consume(kind));
+    stream.addEventListener(kind, consume(kind));
   }
-  state.stream.onopen = () => {
-    const live = state.root?.querySelector(".fw-live");
-    if (live) {
-      live.classList.add("is-live");
-      live.innerHTML = `<span class="fw-pulse"></span>Live`;
-    }
+  stream.onopen = () => {
+    if (state.stream !== stream) return;
+    clearRunPoll();
+    setLiveIndicator("live");
   };
-  state.stream.onerror = () => {
-    const live = state.root?.querySelector(".fw-live");
-    if (live) {
-      live.classList.remove("is-live");
-      live.innerHTML = `<span class="fw-pulse"></span>Reconnecting`;
-    }
+  stream.onerror = () => {
+    if (state.stream !== stream) return;
+    stream.close();
+    state.stream = null;
+    setLiveIndicator("reconnecting");
+    scheduleRunPoll(id);
   };
 }
 
@@ -2107,12 +2186,12 @@ async function settleQuestion(runId, approvalId, body) {
   }
 }
 
-async function decideApproval(runId, approvalId, approved) {
+async function decideApproval(runId, approvalId, approved, { grantRun = false } = {}) {
   state.runBusy = true;
   try {
     await state.api.post(
       `/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
-      { approved }
+      grantRun && approved ? { approved, grant_run: true } : { approved }
     );
     await loadRun(runId);
   } catch (error) {
@@ -2216,6 +2295,7 @@ function newChat() {
 function onRoute(route) {
   state.route = route;
   state.paletteOpen = false;
+  if (route.name !== "chat") state.conversationRequest += 1;
   if (route.name !== "screen") {
     // Leaving the panel ends the capture loop and drops the last frame.
     if (state.screenTimer || state.screenWatching) stopScreenWatch();
@@ -2249,7 +2329,10 @@ function onRoute(route) {
       if (!route.id) state.conversation = null;
     }
     if (route.id && state.conversation?.session_id !== route.id) loadConversation(route.id);
-    else render();
+    else {
+      state.conversationRequest += 1;
+      render();
+    }
     if (runId) loadRun(runId);
   } else if (route.name === "runs") {
     loadRun(route.id);
@@ -2384,7 +2467,7 @@ function onClick(event) {
     return;
   }
   if (action === "approve") {
-    decideApproval(target.dataset.run, target.dataset.approvalId, target.dataset.approved === "true");
+    decideApproval(target.dataset.run, target.dataset.approvalId, target.dataset.approved === "true", { grantRun: target.dataset.grantRun === "true" });
     return;
   }
   if (action === "cancel-run") {

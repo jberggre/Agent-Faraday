@@ -37,7 +37,7 @@ test("rejects unknown keys, duplicates, unknown widgets, and bad wallpaper", () 
   assert.throws(() => normalizePreferences({ arbitrary_html: "<b>x</b>" }), /unknown preference key/);
   assert.throws(() => normalizePreferences({ sidebar: ["home", "home"] }), /duplicates/);
   assert.throws(() => normalizePreferences({ home_widgets: ["control", "markdown"] }), /unknown entries/);
-  assert.throws(() => normalizePreferences({ wallpaper: "video" }), /off, nebula, buddy or vesper/);
+  assert.throws(() => normalizePreferences({ wallpaper: "video" }), /off, nebula, buddy, vesper or bare/);
   assert.throws(() => normalizePreferences({ reduced_motion: "yes" }), /boolean/);
 });
 
@@ -55,9 +55,10 @@ test("moveItem reorders and leaves invalid moves unchanged", () => {
   assert.deepEqual(moveItem(["a", "b"], 0, 9), ["a", "b"]);
 });
 
-test("a vesper backdrop saved by the console is accepted, and the browser keeps it", async () => {
+test("a vesper or bare backdrop saved by the console is accepted, and the browser keeps it", async () => {
   const { normalizePreferences } = await import("../state.js");
   assert.equal(normalizePreferences({ wallpaper: "vesper" }).wallpaper, "vesper");
+  assert.equal(normalizePreferences({ wallpaper: "bare" }).wallpaper, "bare");
 });
 
 test("the experience level the App saves is kept, and a made-up one is refused", () => {

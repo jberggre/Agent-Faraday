@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import config as config_mod
+from . import fsutil
 
 EXPERIENCE_CHOICES = ("never_coded", "know_a_little", "developer")
 DEFAULT_EXPERIENCE = "know_a_little"
@@ -30,6 +31,11 @@ def write_secret_env(env_path: Path, updates: dict[str, str]) -> Path:
         existing = ""
 
     pending = {key: value for key, value in updates.items() if value}
+    for key, value in pending.items():
+        if any(ch in key for ch in ("\r", "\n", "\x00", "=")) or any(
+            ch in value for ch in ("\r", "\n", "\x00")
+        ):
+            raise ValueError(f"invalid secret entry for {key!r}")
     lines: list[str] = []
     written: set[str] = set()
     for line in existing.splitlines():
@@ -47,8 +53,11 @@ def write_secret_env(env_path: Path, updates: dict[str, str]) -> Path:
         if key not in written:
             lines.append(f"{key}={value}")
 
-    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
-    path.chmod(0o600)
+    fsutil.atomic_write_text(
+        path,
+        "\n".join(lines) + ("\n" if lines else ""),
+        mode=0o600,
+    )
     return path
 
 

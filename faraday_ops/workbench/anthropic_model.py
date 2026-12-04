@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .. import config as config_mod
+from . import interrupt
 from .model import (
     ModelCancelled,
     ModelError,
@@ -246,7 +247,7 @@ class AnthropicModel:
         usage = {"prompt": 0, "completion": 0, "cache_read": 0, "cache_write": 0}
         deadline = _call_deadline(self.cfg)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with interrupt.opened(request, timeout=self.timeout_s, should_cancel=should_cancel) as (response, _held):
                 for raw in response:
                     if should_cancel is not None and should_cancel():
                         raise ModelCancelled("run cancelled while the model was streaming")
@@ -284,12 +285,12 @@ class AnthropicModel:
                         raise ModelError(f"provider error: {(event.get('error') or {}).get('message') or event.get('error')}")
         except ModelCancelled:
             raise
+        except interrupt.HungUp as exc:
+            raise ModelCancelled("run cancelled while the model was working") from exc
         except urllib.error.HTTPError as exc:
             raise _transport_error(exc, "the Anthropic API") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise _transport_error(exc, "the Anthropic API") from exc
-        finally:
-            pass
         if on_delta is not None:
             tail = reasoning.flush()
             if tail:

@@ -19,10 +19,10 @@ export class Wallpaper {
   }
 
   setMode(mode, { reducedMotion = false } = {}) {
-    this.mode = ["off", "nebula", "buddy", "vesper"].includes(mode) ? mode : "off";
+    this.mode = ["off", "nebula", "buddy", "vesper", "bare"].includes(mode) ? mode : "off";
     this.reducedMotion = Boolean(reducedMotion) || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     this.stop();
-    if (!this.canvas || this.mode === "off") {
+    if (!this.canvas || this.mode === "off" || this.mode === "bare") {
       this.clear();
       return;
     }

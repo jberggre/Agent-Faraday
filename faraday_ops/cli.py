@@ -2002,7 +2002,11 @@ def add_desktop_parser(sub: argparse._SubParsersAction) -> None:
         ],
     )
     desk.add_argument("--minutes", type=float, default=10.0, help="grant length")
-    desk.add_argument("--reason", default="", help="why the grant exists (required)")
+    desk.add_argument(
+        "--reason",
+        default=None,
+        help="why the grant exists (defaults to 'owner cli grant' if omitted)",
+    )
     desk.add_argument("--actor", default="cli", help="who asked; recorded in the grant")
     desk.add_argument(
         "--scope",
@@ -2078,6 +2082,16 @@ def add_desktop_parser(sub: argparse._SubParsersAction) -> None:
         "--no-control",
         action="store_true",
         help="do not start an embedded control server when none is running",
+    )
+    app.add_argument(
+        "--live",
+        action="store_true",
+        help="open Faraday Live voice/camera mode (live.html) instead of the full workbench",
+    )
+    app.add_argument(
+        "--node",
+        action="store_true",
+        help="open Faraday Live directly in full-screen ambient Node mode (live.html?node=1)",
     )
 
     control = sub.add_parser("control", help="the local browser control API over a Unix socket")
@@ -2157,7 +2171,7 @@ def add_setup_parser(sub: argparse._SubParsersAction) -> None:
         "--ask",
         metavar="AGENT",
         default=None,
-        help="send PROMPT to this outside AI tool over ACP (gemini, antigravity, opencode, copilot, hermes)",
+        help="send PROMPT to this outside AI tool over ACP (antigravity, opencode, copilot, hermes)",
     )
     acp.add_argument("--cwd", default=".", help="directory the outside tool works in (default: here)")
     acp.add_argument("--json", action="store_true", help="print the reply as JSON")
@@ -2282,11 +2296,11 @@ def add_setup_parser(sub: argparse._SubParsersAction) -> None:
     )
     repl.add_argument(
         "--backdrop",
-        choices=("off", "nebula", "buddy", "vesper"),
+        choices=("off", "nebula", "buddy", "vesper", "bare"),
         default=None,
         help=(
-            "art under the console: off, the nebula or Buddy (default: the "
-            "stored workbench preference; Ctrl+N cycles)"
+            "art under the console: off, nebula, buddy, vesper or bare "
+            "(default: the stored workbench preference; Ctrl+N cycles)"
         ),
     )
     repl.add_argument(
@@ -2672,10 +2686,11 @@ def cmd_desktop(cfg: dict, args: argparse.Namespace) -> int:
                 (item for item in result["windows"] if item.get("focused")), None
             )
     elif args.action == "grant":
+        grant_reason = "owner cli grant" if args.reason is None else args.reason
         result = desktop_mod.grant(
             cfg,
             args.minutes,
-            args.reason,
+            grant_reason,
             actor=args.actor,
             scopes=args.scope,
             windows=args.allow_window,
@@ -3696,6 +3711,7 @@ def _serve_local_workbench(
     args: argparse.Namespace,
     *,
     app_path: str | None = None,
+    app_query: str = "",
     opener: Callable[[str], object] | None = None,
     cfg: dict | None = None,
 ) -> int:
@@ -3731,11 +3747,16 @@ def _serve_local_workbench(
                     from .workbench.workspaces import WorkspaceService
 
                     WorkspaceService(cfg).add_extra_root(project_dir)
-            route_hash = f"#/build/{quote(str(project_dir), safe='')}"
+            if app_path != "live.html":
+                route_hash = f"#/build/{quote(str(project_dir), safe='')}"
     plain = host.url(launch=False)
+    query = launch.partition("?")[2]
     if app_path:
         plain += app_path
-        query = launch.partition("?")[2]
+    if app_query:
+        plain += f"?{app_query}"
+        launch = f"{plain}&{query}" if query else plain
+    elif app_path:
         launch = plain + (f"?{query}" if query else "")
     if route_hash:
         plain += route_hash
@@ -3833,8 +3854,16 @@ def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_app(cfg: dict, args: argparse.Namespace) -> int:
-    """Serve this checkout's workbench and open its App page."""
-    return _serve_local_workbench(args, app_path=APP_PATH, opener=open_app, cfg=cfg)
+    """Serve this checkout's workbench and open its App, Live, or Node page."""
+    node_mode = bool(getattr(args, "node", False))
+    live_mode = bool(getattr(args, "live", False)) or node_mode
+    return _serve_local_workbench(
+        args,
+        app_path="live.html" if live_mode else APP_PATH,
+        app_query="node=1" if node_mode else "",
+        opener=open_app,
+        cfg=cfg,
+    )
 
 
 def cmd_control(cfg: dict, args: argparse.Namespace) -> int:
@@ -4088,14 +4117,18 @@ def cmd_plan(cfg: dict, args: argparse.Namespace) -> int:
     """Run a plan file task by task."""
     from . import planrun
 
-    results = planrun.run_plan(
-        Path(args.plan),
-        Path(args.workspace),
-        until=args.until,
-        tries=args.tries,
-        runner=planrun.headless_runner(cfg),
-        commit=planrun.git_commit,
-    )
+    try:
+        results = planrun.run_plan(
+            Path(args.plan),
+            Path(args.workspace),
+            until=args.until,
+            tries=args.tries,
+            runner=planrun.headless_runner(cfg),
+            commit=planrun.git_commit,
+        )
+    except (OSError, RuntimeError) as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
     for result in results:
         print(result.note or f"{result.ident} {result.title}: {result.status}")
     last = results[-1].status if results else "ok"

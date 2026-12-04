@@ -2,6 +2,7 @@
 
 import { escapeAttr, escapeHtml } from "../ui.js";
 import { renderMarket } from "./market.js";
+import { renderApiKeys } from "./api-keys.js";
 
 /**
  * Catalog of AI coding assistants and local/free model providers surfaced in Connections.
@@ -28,19 +29,10 @@ export const AI_ASSISTANTS = Object.freeze([
     freeTier: false,
   }),
   Object.freeze({
-    id: "gemini",
-    helpers: ["gemini", "gemini-alt"],
-    name: "Gemini CLI",
-    summary: "Free tier with Google AI Studio",
-    addonId: "connector:gemini",
-    freeTier: true,
-    setupPrompt: "Help me set up the free Gemini CLI provider with Google AI Studio.",
-  }),
-  Object.freeze({
     id: "antigravity",
     helpers: ["antigravity", "antigravity-hydrogen", "antigravity-sonnet", "antigravity-opus", "antigravity-gpt"],
     name: "Antigravity",
-    summary: "Multi-model pool included with Google AI Pro",
+    summary: "Google's agent CLI (replaces Gemini CLI) via Google AI Pro",
     addonId: "connector:antigravity",
     freeTier: false,
     setupPrompt: "Help me check and set up Antigravity so I can use free multi-model capacity.",
@@ -328,12 +320,44 @@ function renderAssistantsPanel(state) {
   </div>`;
 }
 
-function renderToolsPanel() {
+function renderToolsPanel(addonsItems = [], marketFilter = "catalog") {
+  const items = Array.isArray(addonsItems) ? addonsItems : [];
+  const featured = items.find((i) => i?.id && i.state !== "built_in") || {
+    id: "playwright",
+    name: "Browser (Playwright)",
+    summary: "Open live web pages, inspect UI flows, and verify changes automatically.",
+    state: "off",
+  };
+  const isInstalled = featured.state === "on" || featured.state === "built_in";
   return `<div class="fa-connections-tools">
-    <div class="fa-connections-tools-intro">
-      <h2>Apps &amp; Tools</h2>
-      <p>Connect your email, calendar, files, and external services. Faraday asks before taking action.</p>
+    <div class="fa-market-hero-head">
+      <div>
+        <h2>Catalog &amp; Customizations</h2>
+        <p>Browse apps, connectors, MCP servers, and local skills in one place. Faraday asks before taking action.</p>
+      </div>
+      <div class="fa-market-seg" role="tablist" aria-label="Catalog view">
+        <button type="button" role="tab" class="fa-market-seg-btn${marketFilter !== "installed" ? " is-active" : ""}" data-action="market-view-filter" data-filter="catalog" aria-selected="${marketFilter !== "installed"}">Catalog</button>
+        <button type="button" role="tab" class="fa-market-seg-btn${marketFilter === "installed" ? " is-active" : ""}" data-action="market-view-filter" data-filter="installed" aria-selected="${marketFilter === "installed"}">Installed</button>
+      </div>
     </div>
+    ${marketFilter === "installed" && !isInstalled ? "" : `<div class="fa-market-featured">
+      <div class="fa-market-featured-art" aria-hidden="true">
+        <span class="fa-market-art-tile">✦</span>
+        <span class="fa-market-art-tile">⌘</span>
+        <span class="fa-market-art-tile">◆</span>
+      </div>
+      <div class="fa-market-featured-copy">
+        <span class="fa-market-badge">Featured</span>
+        <h3>${escapeHtml(featured.name || "Featured Tool")}</h3>
+        <p>${escapeHtml(featured.summary || "Connect external apps and workflows directly into Faraday.")}</p>
+        <div class="fa-market-featured-actions">
+          ${isInstalled
+            ? `<button type="button" class="fa-app-primary" data-action="addon-feature" data-addon-id="${escapeAttr(featured.id)}" data-mode="manage">Manage</button>`
+            : `<button type="button" class="fa-app-primary" data-action="addon-feature" data-addon-id="${escapeAttr(featured.id)}" data-mode="turn-on">Turn on</button>`}
+          <button type="button" class="fa-app-secondary" data-action="addon-feature" data-addon-id="${escapeAttr(featured.id)}" data-mode="advanced">Advanced</button>
+        </div>
+      </div>
+    </div>`}
     <div id="fa-app-addons"></div>
   </div>`;
 }
@@ -381,7 +405,7 @@ export function renderConnectionsHub(state = {}) {
 
   let panel = "";
   if (activeTab === "tools") {
-    panel = renderToolsPanel();
+    panel = renderToolsPanel(s.addonsItems, s.marketViewFilter || "catalog");
   } else if (activeTab === "developer") {
     panel = renderDeveloperPanel(s.marketState);
   } else {
@@ -398,5 +422,6 @@ export function renderConnectionsHub(state = {}) {
     </header>
     ${renderTabBar(activeTab, showDevTools, isBeginner)}
     <div class="fa-connections-body">${panel}</div>
+    ${activeTab === "assistants" || activeTab === "tools" ? renderApiKeys({ keys: s.apiKeys?.keys ?? [], log: s.apiKeys?.log ?? [], error: s.keysError, editing: s.keyEditing, confirmRemove: s.keyConfirmRemove, notice: s.keysNotice, loaded: s.apiKeys !== null }) : ""}
   </section>`;
 }

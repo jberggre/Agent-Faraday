@@ -69,3 +69,12 @@ test("the live voice implementation does not use browser speech recognition", ()
   const source = readFileSync(new URL("../live/voice.js", import.meta.url), "utf8");
   assert.equal(source.includes(["Speech", "Recognition"].join("")), false);
 });
+
+
+test("live mode allow-run action sends grant_run only on explicit UI button press", () => {
+  assert.deepEqual(approvalPayloadForAction("allow-run", "approval-1"), {
+    approval_id: "approval-1",
+    body: { approved: true, grant_run: true },
+  });
+  assert.equal(approvalPayloadForAction("voice", "approval-1"), null);
+});

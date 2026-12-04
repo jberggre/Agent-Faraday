@@ -109,3 +109,137 @@ test("an empty list without an error says there are no automations", () => {
   const html = renderAppAutomations({ data: { rows: [] } });
   assert.match(html, /No automations/);
 });
+
+// ── Model dropdown tests ───────────────────────────────────────
+
+const catalogue = [
+  { name: "local", hosted: false, models: [{ model: "llama-3.1", available: true }] },
+  { name: "cloud", hosted: true, models: [{ model: "gpt-4o", available: true }] },
+];
+
+test("a runnable job shows a model dropdown with catalogue models", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row()] },
+    catalogue,
+  });
+  assert.match(html, /data-action="app-automation-model"/);
+  assert.match(html, /<optgroup label="This computer">/);
+  assert.match(html, /<optgroup label="Cloud">/);
+  assert.match(html, /llama-3.1/);
+  assert.match(html, /gpt-4o/);
+});
+
+test("the job's current model is selected in the dropdown", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row({ name: "daily-reflection", model: "llama-3.1" })] },
+    catalogue,
+  });
+  assert.match(html, /value="llama-3.1" selected/);
+});
+
+test("the default option is first when no model is set", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row()] },
+    catalogue,
+  });
+  // The first <option tag inside the select should be the default
+  const sel = html.match(/<select[^>]*data-action="app-automation-model"[^>]*>([\s\S]*?)<\/select>/);
+  assert.ok(sel, "model select should exist");
+  const inner = sel[1];
+  // The first <option tag in the select should be the default
+  const firstOpt = inner.match(/<option[^>]*>[^<]*<\/option>/);
+  assert.ok(firstOpt, "should have at least one option");
+  assert.match(firstOpt[0], /value=""/);
+  assert.match(firstOpt[0], /Default \(routing decides\)/);
+});
+
+test("the default option is selected when no model is set", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row()] },
+    catalogue,
+  });
+  assert.match(html, /<option value="" selected>Default \(routing decides\)<\/option>/);
+});
+
+test("a continuous service has no model dropdown", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row({ name: "control", cadence: { tier: "continuous" } })] },
+    catalogue,
+  });
+  assert.doesNotMatch(html, /app-automation-model/);
+});
+
+test("a disabled job has no model dropdown", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row({ enabled: false })] },
+    catalogue,
+  });
+  assert.doesNotMatch(html, /app-automation-model/);
+});
+
+test("names are escaped in the dropdown markup", () => {
+  const html = renderAppAutomations({
+    data: { rows: [row({ name: "<script>alert(1)</script>" })] },
+    catalogue,
+  });
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;/);
+});
+
+// ── the model dropdown must reach the server through preview and a typed phrase ──
+
+import { renderAppAutomations as renderPage } from "../views/app-automations.js";
+import { renderShell } from "../app-shell.js";
+import { readFileSync } from "node:fs";
+
+const modelRows = [{ name: "weekly-tidy", enabled: true, cadence: { tier: "weekly_heavy", at: "03:00" }, unit: "faraday-weekly-tidy", runtime: { active: "inactive" }, model: "qwen3.6:35b-a3b" }];
+const modelCatalogue = [{ id: "ollama", hosted: false, models: [{ id: "ollama:qwen3.6:35b-a3b", model: "qwen3.6:35b-a3b", available: true }] }];
+
+test("the dropdown names its job, lists the catalogue and shows the job's own model", () => {
+  const html = renderPage({ data: { rows: modelRows }, catalogue: modelCatalogue });
+  assert.match(html, /data-action="app-automation-model" data-name="weekly-tidy"/);
+  assert.match(html, /<option value="qwen3.6:35b-a3b" selected>/);
+});
+
+test("the shell hands the model catalogue to the Automations page", () => {
+  const html = renderShell({
+    route: { tab: "dashboard", project: "", section: "automations" },
+    projects: [],
+    automationsData: { rows: modelRows },
+    modelCatalogue,
+  });
+  assert.match(html, /<option value="qwen3\.6:35b-a3b" selected>/);
+});
+
+test("a model change shows the preview with a typed phrase before anything is saved", () => {
+  const html = renderPage({
+    data: { rows: modelRows },
+    catalogue: modelCatalogue,
+    modelPreview: { name: "weekly-tidy", preview: { preview_id: "p1", confirm: "APPLY AUTOMATION", diff: "-model old\n+model <b>new</b>" }, confirm: "", error: "", busy: false },
+  });
+  assert.match(html, /<pre class="fa-auto-diff">/);
+  assert.doesNotMatch(html, /<b>new<\/b>/);
+  assert.match(html, /id="auto-confirm"/);
+  assert.match(html, /data-action="app-automation-model-apply"[^>]*disabled/);
+  const typed = renderPage({ data: { rows: modelRows }, catalogue: modelCatalogue, modelPreview: { name: "weekly-tidy", preview: { preview_id: "p1", confirm: "APPLY AUTOMATION", diff: "x" }, confirm: "APPLY AUTOMATION" } });
+  assert.doesNotMatch(typed, /data-action="app-automation-model-apply"[^>]*disabled/);
+  assert.match(typed, /data-action="app-automation-model-cancel"/);
+});
+
+test("the app sends the model change as a preview, from a change event, and applies with preview_id and the phrase", () => {
+  const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /api\.put\(`\/workbench\/automations/);
+  assert.match(main, /\/workbench\/automations\/preview/);
+  assert.match(main, /\/workbench\/automations\/apply/);
+  const start = main.indexOf('root?.addEventListener("change"');
+  const change = main.slice(start, main.indexOf("root?.addEventListener(", start + 10));
+  assert.match(change, /app-automation-model/);
+});
+
+test("the automation model controls use tokens only and show a visible focus", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const block = css.slice(css.indexOf("/* ── Automations: model dropdown"));
+  assert.doesNotMatch(block, /#[0-9a-fA-F]{3,6}\b|rgba?\(/);
+  assert.match(block, /\.fa-auto-model:focus-visible/);
+  assert.match(block, /max-width: 720px\) \{[\s\S]*\.fa-auto-model-wrap \{\s*width: 100%/);
+});

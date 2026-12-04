@@ -68,7 +68,22 @@ test("a conversation seen for the first time opens at its newest point", () => {
 
 test("nearBottom is true only within the threshold", () => {
   assert.equal(nearBottom(node("chat", { top: 600, height: 900, viewport: 300 })), true);
+  assert.equal(nearBottom(node("chat", { top: 580, height: 900, viewport: 300 })), false);
   assert.equal(nearBottom(node("chat", { top: 100, height: 900, viewport: 300 })), false);
+});
+
+test("scrolling slightly above the bottom stays put across rebuilds and content shifts", () => {
+  const before = node("fa-app-conversation", { top: 580, height: 900, viewport: 300 });
+  const saved = captureScroll(root([before]));
+  assert.equal(saved[0].atBottom, false);
+
+  const grown = node("fa-app-conversation", { top: 0, height: 1500, viewport: 300 });
+  restoreScroll(root([grown]), saved);
+  assert.equal(grown.scrollTop, 580);
+
+  const shrunk = node("fa-app-conversation", { top: 0, height: 890, viewport: 300 });
+  restoreScroll(root([shrunk]), saved);
+  assert.equal(shrunk.scrollTop, 580);
 });
 
 // Every page area that scrolls on its own, as measured by the UI testers on 2026-12-03.
@@ -79,6 +94,12 @@ for (const scroller of [
   "fa-settings-content",
   "fa-app-model-menu",
   "fa-app-changes",
+  "fa-app-diff",
+  "fa-market-text",
+  "fa-app-approval-detail",
+  "fa-app-context-picker",
+  "fw-chat-list",
+  "fw-inspector",
   "fa-modal-body",
   "fa-wizard-body",
   "fa-project-list",

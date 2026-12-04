@@ -150,6 +150,52 @@ def test_cancel_raises_model_cancelled(server, tmp_path: Path) -> None:
         _model(server().url, tmp_path).chat([{"role": "user", "content": "hi"}], [], should_cancel=lambda: True)
 
 
+def test_cancel_closes_blocked_connection_promptly(tmp_path: Path) -> None:
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    release = threading.Event()
+    entered = threading.Event()
+
+    class HangingHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            entered.set()
+            release.wait(timeout=5.0)
+
+        def log_message(self, *a):
+            return
+
+    httpd = HTTPServer(("127.0.0.1", 0), HangingHandler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cancel = threading.Event()
+
+        def flip() -> None:
+            entered.wait(timeout=2.0)
+            time.sleep(0.05)
+            cancel.set()
+
+        threading.Thread(target=flip, daemon=True).start()
+        model = am.AnthropicModel(
+            CFG,
+            "builder",
+            base_url=f"http://127.0.0.1:{httpd.server_port}/v1/messages",
+            model="claude-test",
+            timeout_s=5.0,
+            ledger=SpendLedger(CFG, tmp_path / "s.db"),
+        )
+        started = time.monotonic()
+        with pytest.raises(ModelCancelled):
+            model.chat([{"role": "user", "content": "hi"}], [], should_cancel=cancel.is_set)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0
+    finally:
+        release.set()
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_no_cap_refuses_hosted(tmp_path: Path) -> None:
     ledger = SpendLedger({"spend": {"prices": CFG["spend"]["prices"]}}, tmp_path / "s.db")
     with pytest.raises(SpendRefused, match="monthly_cap_usd"):

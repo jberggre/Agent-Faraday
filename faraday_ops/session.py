@@ -566,7 +566,9 @@ def _argv_rule(argv: list[str]) -> str | None:
                 return "git push --force"
     if name in _SHELLS:
         for position, arg in enumerate(args):
-            if arg == "-c" and position + 1 < len(args):
+            if arg == "--" or not arg.startswith("-"):
+                break
+            if not arg.startswith("--") and "c" in arg[1:] and position + 1 < len(args):
                 inner = denied_reason(args[position + 1])
                 if inner is not None:
                     return inner.rule.removeprefix("deny:")

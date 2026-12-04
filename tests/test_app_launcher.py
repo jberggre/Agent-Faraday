@@ -194,3 +194,18 @@ def test_bare_faraday_opens_the_app_when_configured(monkeypatch):
 
     assert cli.main([]) == 0
     assert calls == ["app"]
+
+
+
+def test_app_live_and_node_flags_print_and_open_live_urls(fake_host, monkeypatch, capsys):
+    opened: list[str] = []
+    monkeypatch.setattr(cli, "open_app", lambda url: opened.append(url) or "chromeless")
+
+    args_live = cli.build_parser().parse_args(["app", "--live", "--no-open"])
+    assert cli.cmd_app({}, args_live) == 0
+    assert opened == []
+    assert "http://127.0.0.1:54321/faraday/live.html?k=launch" in capsys.readouterr().out
+
+    args_node = cli.build_parser().parse_args(["app", "--node"])
+    assert cli.cmd_app({}, args_node) == 0
+    assert opened == ["http://127.0.0.1:54321/faraday/live.html?node=1&k=launch"]

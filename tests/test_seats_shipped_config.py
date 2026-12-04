@@ -33,9 +33,12 @@ def test_off_gpu_fallback_picks_free_hosted_seat_when_key_present(monkeypatch):
     assert result.chat_spec["free_tier"] is True
 
 
-def test_the_shipped_config_sends_nothing_to_a_hosted_chat_model_by_default(monkeypatch):
+def test_the_shipped_config_sends_nothing_to_a_hosted_chat_model_by_default(monkeypatch, tmp_path):
+    cfg = _cfg()
+    cfg["offload"]["secrets_file"] = str(tmp_path / "missing.env")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-key")
-    result = seats.resolve(_cfg(), route="auto", prompt="build it", mode="build", only_off_gpu=True)
+    result = seats.resolve(cfg, route="auto", prompt="build it", mode="build", only_off_gpu=True)
     assert not result.seat or result.chat_spec.get("provider") != "openai"
 
 
@@ -53,6 +56,11 @@ def test_private_is_loopback_with_no_delegate_helpers():
 def test_a_blocked_helper_is_never_offered():
     result = seats.resolve(_cfg(), route="auto", prompt="x")
     assert "freebuff" not in result.delegate_providers
+    assert "gemini" not in result.delegate_providers
+    assert "gemini-alt" not in result.delegate_providers
+    deep = seats.resolve(_cfg(), route="deep", prompt="architecture plan", mode="plan")
+    assert "antigravity" in deep.delegate_providers
+    assert "gemini" not in deep.delegate_providers
 
 
 # Measured 2026-12-01: the owner's "build me my own website" and "move my models" both went to the 12B dispatcher.

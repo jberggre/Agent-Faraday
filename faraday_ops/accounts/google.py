@@ -729,7 +729,7 @@ def disconnect_account(account_id: str) -> dict[str, Any]:
     from . import store
 
     account = store.get_account(account_id)
-    if account.get("_legacy"):
+    if account.get("_legacy") or account.get("id") == "google-legacy":
         raise GoogleError("Disconnect the legacy account with faraday google disconnect.")
     revoke_error = False
     try:

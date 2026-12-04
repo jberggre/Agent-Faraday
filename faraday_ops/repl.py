@@ -61,7 +61,9 @@ HELP = """commands
   /diff [--staged] [path]   review what changed; --stat for the summary
   /shadow [need]            the routing plan a live turn would use; no calls
   /delegate <provider> <task>  run one turn in a transient user unit
+  /desktop [status|grant [min] reason|revoke]  owner desktop grant status & control
   /drive <goal>             supervised desktop driving, inside an owner grant
+  /clear                    clear the screen like a terminal window
   /action <name>            run a DESKTOP_ACTIONS.md playbook
   /cad <reference>          parametric CAD: trace -> OpenSCAD -> gated STL
   /mission [status|plan|run]  bounded self-build mission: status, candidates, conduct
@@ -109,6 +111,11 @@ def command_policy(
         return "shell", target
     if command == "/drive" and args:
         return "shell", target
+    if command == "/desktop":
+        verb = args[0].lower() if args else "status"
+        if verb in ("grant", "revoke"):
+            return "shell", target
+        return None
     if command == "/cad" and args:
         return "write", target
     if command == "/compact":
@@ -995,6 +1002,8 @@ def _handle(
                 }
         if command in ("/quit", "/exit", "/q"):
             return {"ok": True, "output": "", "exit": True}
+        if command in ("/clear", "/cls"):
+            return {"ok": True, "output": "", "clear": True, "exit": False}
         if command == "/help":
             commands = custom_commands_mod.load()
             help_text = HELP
@@ -1150,6 +1159,71 @@ def _handle(
             return {
                 "ok": bool(result.get("ok")),
                 "output": json.dumps(result, indent=2),
+                "exit": False,
+            }
+        if command == "/desktop":
+            from . import desktop as desktop_mod
+
+            verb = args[0].lower() if args else "status"
+            rest = args[1:]
+            if verb == "status":
+                return {
+                    "ok": True,
+                    "output": json.dumps(desktop_mod.status(state.cfg), indent=2, default=str),
+                    "exit": False,
+                }
+            if verb == "revoke":
+                outcome = desktop_mod.revoke(state.cfg, actor="repl")
+                return {
+                    "ok": bool(outcome.get("ok")),
+                    "output": json.dumps(outcome, indent=2, default=str),
+                    "exit": False,
+                }
+            if verb == "grant":
+                minutes = 10.0
+                reason_parts = list(rest)
+                if reason_parts:
+                    try:
+                        parsed_min = float(reason_parts[0])
+                    except ValueError:
+                        parsed_min = None
+                    if parsed_min is not None and parsed_min > 0:
+                        minutes = parsed_min
+                        reason_parts = reason_parts[1:]
+                reason_text = " ".join(reason_parts).strip() or "owner repl desktop grant"
+                # Never create a desktop grant without an explicit interactive approval callback.
+                if approve is None or not callable(approve):
+                    return {
+                        "ok": False,
+                        "output": json.dumps(
+                            {
+                                "ok": False,
+                                "reason": "desktop grant needs interactive owner approval; run `faraday desktop grant` in a terminal",
+                            },
+                            indent=2,
+                        ),
+                        "exit": False,
+                    }
+                if state.session.perms == "auto":
+                    grant_decision = session_mod.Decision(
+                        True,
+                        ask=True,
+                        reason=f"grant {minutes:g}m owner desktop access: {reason_text[:80]}",
+                        rule="desktop.grant",
+                    )
+                    if not approve(grant_decision, "/desktop grant"):
+                        return {"ok": False, "output": "declined desktop grant", "exit": False}
+                outcome = desktop_mod.grant(
+                    state.cfg, minutes, reason_text, actor="repl"
+                )
+                return {
+                    "ok": bool(outcome.get("ok")),
+                    "output": json.dumps(outcome, indent=2, default=str),
+                    "exit": False,
+                }
+            return {
+                "ok": False,
+                "output": "usage: /desktop [status | grant [minutes] <reason> | revoke]",
                 "exit": False,
             }
         if command == "/drive":
@@ -1607,6 +1681,9 @@ def run(
             state.say()
             return 0
         result = handle(state, line, approve=_line_approver)
+        if result.get("clear") and getattr(state.out, "isatty", lambda: False)():
+            state.out.write("\033[2J\033[H")
+            state.out.flush()
         if result["output"]:
             state.say(str(result["output"]))
         for notice in result.get("hooks") or []:

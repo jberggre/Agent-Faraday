@@ -44,3 +44,21 @@ def test_a_forced_push_is_refused_however_git_is_invoked(command: str) -> None:
 )
 def test_ordinary_git_commands_are_not_refused(command: str) -> None:
     assert session_mod.denied_reason(command) is None, command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'bash -ec "rm -rf /"',
+        'sh -lc "rm -rf /"',
+        'bash -e -c "rm -rf /"',
+    ],
+)
+def test_combined_short_shell_flags_with_c_are_inspected(command: str) -> None:
+    decision = session_mod.denied_reason(command)
+    assert decision is not None, command
+    assert decision.rule == "deny:rm -rf /"
+
+
+def test_shell_c_after_double_dash_is_not_treated_as_inline_command() -> None:
+    assert session_mod.denied_reason('bash -- -c "rm -rf /"') is None

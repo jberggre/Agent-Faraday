@@ -32,6 +32,7 @@ import ctypes.util
 import functools
 import os
 import sys
+import time
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
@@ -582,6 +583,7 @@ class X11Underlay:
         self._extents = (0, 0, 0, 0)  # client-side shadow: left, right, top, bottom
         self._mapped = True
         self._hidden = False
+        self._suppressed = False
         self._gone = False
         self._shown = False
         self._disp: Any = None
@@ -599,6 +601,8 @@ class X11Underlay:
         self._painter: FramePainter | None = None
         self._blitter: ShmBlitter | None = None
         self._atoms: dict[str, int] = {}
+        self._last_restack_at: float = 0.0
+        self._needs_gdk_flush: bool = False
 
     # -- Backend --------------------------------------------------------------
 
@@ -685,7 +689,7 @@ class X11Underlay:
 
     def visible(self) -> bool:
         self._pump()
-        return (not self._gone and self._mapped and not self._hidden
+        return (not self._gone and self._mapped and not self._hidden and not self._suppressed
                 and self.target is not None and self._below_terminal())
 
     def _below_terminal(self) -> bool:
@@ -780,10 +784,12 @@ class X11Underlay:
             tx, ty, tw, th = target
             if prev is None or (tx, ty) != prev[:2]:
                 self._win.move(tx, ty)
+                self._needs_gdk_flush = True
             if prev is None or (tw, th) != prev[2:]:
                 self._win.resize(tw, th)
                 self._dirty_redraw = True
                 self._win.queue_draw()
+                self._needs_gdk_flush = True
             self._restack()
 
     def _origin(self) -> tuple[int, int]:
@@ -817,7 +823,9 @@ class X11Underlay:
         win.set_accept_focus(False)
         win.set_focus_on_map(False)
         win.set_can_focus(False)
-        win.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        # Normal-layer hint (with skip-taskbar/no-focus) keeps Mutter/GNOME from
+        # isolating the eye above/apart from normal windows during focus switches.
+        win.set_type_hint(Gdk.WindowTypeHint.NORMAL)
         r, g, b = (c / 255 for c in BACKGROUND)
         # With a compositor the window gets an alpha channel and paints nothing
         # but the glyphs, so a translucent terminal shows the owner's desktop
@@ -887,10 +895,20 @@ class X11Underlay:
         eye.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
         self._disp.flush()
 
+    def set_suppressed(self, suppressed: bool) -> None:
+        """Temporarily withdraw the underlay window (e.g. while TUI bare mode is active)."""
+        flag = bool(suppressed)
+        if flag == self._suppressed:
+            return
+        self._suppressed = flag
+        if flag:
+            self._cloak(True)
+        self._apply_visibility()
+
     def _apply_visibility(self) -> None:
         if self._win is None:
             return
-        want = not self._gone and self._mapped and not self._hidden
+        want = not self._gone and self._mapped and not self._hidden and not self._suppressed
         if want and not self._shown:
             if self.target is not None:
                 x, y, w, h = self.target
@@ -969,6 +987,7 @@ class X11Underlay:
             message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask
         )
         self._disp.flush()
+        self._last_restack_at = time.monotonic()
 
     def _follow_desktop(self) -> None:
         """Keep the eye on the terminal's workspace."""
@@ -1012,11 +1031,44 @@ class X11Underlay:
     def _pump(self) -> None:
         if self._disp is not None:
             try:
+                from Xlib import X
+
+                latest_configure: Any = None
+                restack_needed = False
+                visibility_dirty = False
                 while self._disp.pending_events():
                     event = self._disp.next_event()
                     window = getattr(event, "window", None)
-                    if window is not None and window.id in (self.window_id, self._root.id):
-                        self.handle(event)
+                    if window is None or window.id not in (self.window_id, self._root.id):
+                        continue
+                    kind = event.type
+                    if kind == X.ConfigureNotify and window.id == self.window_id:
+                        latest_configure = event
+                        visibility_dirty = True
+                        continue
+                    if kind == X.PropertyNotify and event.atom == self._atoms.get("_NET_CLIENT_LIST_STACKING"):
+                        self._stacking = self._read_stacking()
+                        restack_needed = True
+                        visibility_dirty = True
+                        continue
+                    self.handle(event)
+                if latest_configure is not None:
+                    self._on_terminal_moved(latest_configure)
+                    visibility_dirty = True
+                # If focus loss or a drag temporarily separated the eye from the
+                # terminal and Mutter dropped or delayed an earlier restack, retry
+                # periodically so the underlay recovers instead of staying paused.
+                want = not self._gone and self._mapped and not self._hidden
+                if self._shown and want and not self._below_terminal():
+                    now = time.monotonic()
+                    if (restack_needed and latest_configure is None) or (now - self._last_restack_at >= 0.12):
+                        self._stacking = self._read_stacking()
+                        self._restack()
+                        visibility_dirty = True
+                elif restack_needed and latest_configure is None:
+                    self._restack()
+                if visibility_dirty:
+                    self._apply_visibility()
             except Exception:  # noqa: BLE001 - the server went away: so did the terminal
                 self._gone = True
         self._pump_gtk()
@@ -1025,11 +1077,18 @@ class X11Underlay:
         gtk = _gtk()
         if gtk is None or self._win is None and not self._shown:
             return
-        Gtk = gtk.Gtk
+        Gtk, Gdk = gtk.Gtk, gtk.Gdk
+        ran = False
         for _ in range(100):  # bounded, so a busy loop never starves the frame
             if not Gtk.events_pending():
                 break
+            ran = True
             Gtk.main_iteration_do(False)
+        if ran or self._needs_gdk_flush:
+            self._needs_gdk_flush = False
+            disp = Gdk.Display.get_default()
+            if disp is not None:
+                disp.flush()
 
 
 class _Geometry:

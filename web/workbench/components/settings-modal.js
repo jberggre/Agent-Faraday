@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml, icon } from "../ui.js";
+import { renderMascotPreview } from "./mascot-tutor.js";
 
 /** Available visual themes for the Faraday workbench. */
 export const THEMES = [
@@ -215,7 +216,7 @@ function renderTutorTab(state) {
   const mascotCards = MASCOT_CHOICES.map((mascot) => {
     const active = mascot.id === selectedMascot;
     return `<button type="button" role="radio" aria-checked="${active}" class="fa-mascot-card${active ? " is-active" : ""}" data-action="pick-tutor-mascot" data-mascot="${escapeAttr(mascot.id)}">
-      <svg class="fa-mascot-svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">${mascot.mark}</svg>
+      ${renderMascotPreview(mascot)}
       <span class="fa-mascot-copy">
         <strong>${escapeHtml(mascot.name)}</strong>
         <small>${escapeHtml(mascot.tagline)}</small>
@@ -486,18 +487,99 @@ function readSettingPath(obj, dotPath) {
   return cur;
 }
 
-function renderSettingControl(field, value) {
+const SETTING_INFO_FALLBACKS = {
+  "models.local_ollama_host": "Web address where your local Ollama model server is listening.",
+  "models.roster.dispatcher.model": "Fast model that reads your prompt first and picks the right specialist.",
+  "models.roster.architect.model": "High-reasoning model that plans architecture and reviews complex changes.",
+  "models.roster.builder.model": "Main coding model that writes files and runs edits.",
+  "models.roster.embedder.model": "Vector embedding model used for local search and memory.",
+  "retention.auto_prune.enabled": "Off by default. Safely deletes untouched, inactive project folders after expiration. Never touches running websites or active projects.",
+};
+
+function renderInfoIcon(description, path = "") {
+  const tip = String(description || SETTING_INFO_FALLBACKS[path] || "").trim();
+  if (!tip) return "";
+  return `<span class="fa-info-tip" tabindex="0" role="note" aria-label="${escapeAttr(tip)}" title="${escapeAttr(tip)}">ⓘ<span class="fa-info-bubble">${escapeHtml(tip)}</span></span>`;
+}
+
+function buildSettingModelSelect(path, attrs, value, models = []) {
+  const catalogue = Array.isArray(models) ? models : [];
+  const current = String(value ?? "");
+  let seenCurrent = false;
+  const groups = catalogue.map((provider) => {
+    const provLabel = String(provider?.label || provider?.id || "Provider");
+    const rows = (Array.isArray(provider?.models) ? provider.models : [])
+      .filter((m) => m?.id || m?.model)
+      .map((m) => {
+        const id = String(m.id || m.model);
+        const label = String(m.label || m.model || id);
+        const isCurrent = id === current;
+        if (isCurrent) seenCurrent = true;
+        const usable = provider.available !== false && m.available !== false;
+        return `<option value="${escapeAttr(id)}"${isCurrent ? " selected" : ""}${usable || isCurrent ? "" : " disabled"}>${escapeHtml(label)}${usable ? "" : " (unavailable)"}</option>`;
+      })
+      .join("");
+    return rows ? `<optgroup label="${escapeAttr(provLabel)}">${rows}</optgroup>` : "";
+  }).filter(Boolean).join("");
+  const customOpt = current && !seenCurrent
+    ? `<option value="${escapeAttr(current)}" selected>${escapeHtml(current)} (current)</option>`
+    : "";
+  const emptyOpt = !current ? `<option value="" selected>Choose a model…</option>` : "";
+  return `<div class="fa-setting-model-row">
+    <select ${attrs}>${emptyOpt}${customOpt}${groups}</select>
+    <button type="button" class="fa-app-secondary fa-setting-shop-btn" data-action="open-model-shop" data-target-setting="${escapeAttr(path)}" title="Browse connected providers and models">Browse</button>
+  </div>`;
+}
+
+function renderModelShopPanel(state, targetPath) {
+  if (!targetPath) return "";
+  const catalogue = Array.isArray(state.models) ? state.models : [];
+  const groups = catalogue.map((provider) => {
+    const provName = String(provider?.label || provider?.id || "Provider");
+    const usableProv = provider?.available !== false;
+    const cards = (Array.isArray(provider?.models) ? provider.models : []).map((m) => {
+      const id = String(m.id || m.model || "");
+      if (!id) return "";
+      const usable = usableProv && m.available !== false;
+      const tier = provider?.hosted ? "Cloud" : "Local";
+      return `<button type="button" class="fa-shop-model-card" data-action="pick-shop-model" data-target-setting="${escapeAttr(targetPath)}" data-model="${escapeAttr(id)}"${usable ? "" : " disabled"}>
+        <strong>${escapeHtml(String(m.label || m.model || id))}</strong>
+        <small>${escapeHtml(tier)} · ${escapeHtml(usable ? "Ready" : String(m.reason || "Unavailable"))}</small>
+      </button>`;
+    }).filter(Boolean).join("");
+    if (!cards) return "";
+    return `<div class="fa-shop-group">
+      <h4>${escapeHtml(provName)}</h4>
+      <div class="fa-shop-grid">${cards}</div>
+    </div>`;
+  }).filter(Boolean).join("");
+
+  return `<div class="fa-shop-drawer" role="region" aria-label="Choose a model for ${escapeAttr(targetPath)}">
+    <div class="fa-shop-head">
+      <div>
+        <strong>Connected Provider Models</strong>
+        <small>${escapeHtml(targetPath)}</small>
+      </div>
+      <button type="button" class="fa-app-secondary" data-action="close-model-shop">Close</button>
+    </div>
+    ${groups || '<p class="fa-app-dash-empty">No connected models found yet. Open Connections to add providers.</p>'}
+  </div>`;
+}
+
+function renderSettingControl(field, value, state = {}) {
   const path = String(field?.path || "");
   if (!path || SECRET_KEY.test(path)) return "";
   const kind = String(field?.type || field?.kind || "string");
   const label = escapeHtml(field?.label || path);
-  const desc = field?.description ? `<small>${escapeHtml(field.description)}</small>` : "";
+  const rawDesc = String(field?.description || SETTING_INFO_FALLBACKS[path] || "");
+  const infoIcon = renderInfoIcon(rawDesc, path);
+  const desc = rawDesc ? `<small class="fa-setting-desc">${escapeHtml(rawDesc)}</small>` : "";
   const shown = value === undefined || value === null ? "" : String(value);
   const attrs = `data-dash-setting="${escapeAttr(path)}" data-dash-kind="${escapeAttr(kind)}" data-dash-was="${escapeAttr(shown)}"`;
   if (kind === "boolean") {
     return `<label class="fa-app-dash-field fa-app-dash-check">
       <input type="checkbox" ${attrs}${value === true ? " checked" : ""}>
-      <span><strong>${label}</strong>${desc}</span>
+      <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
     </label>`;
   }
   if (kind === "enum") {
@@ -505,14 +587,20 @@ function renderSettingControl(field, value) {
       `<option value="${escapeAttr(opt)}"${String(value ?? "") === String(opt) ? " selected" : ""}>${escapeHtml(opt)}</option>`,
     ).join("");
     return `<label class="fa-app-dash-field">
-      <span><strong>${label}</strong>${desc}</span>
+      <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
       <select ${attrs}>${opts}</select>
     </label>`;
   }
   if (kind === "list") return "";
+  if (path.endsWith(".model")) {
+    return `<div class="fa-app-dash-field">
+      <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
+      ${buildSettingModelSelect(path, attrs, value, state.models)}
+    </div>`;
+  }
   const inputType = kind === "integer" || kind === "number" ? "number" : "text";
   return `<label class="fa-app-dash-field">
-    <span><strong>${label}</strong>${desc}</span>
+    <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
     <input type="${escapeAttr(inputType)}" ${attrs} value="${escapeAttr(value ?? "")}">
   </label>`;
 }
@@ -580,17 +668,21 @@ function renderSafetyTab(state) {
 
   const blocks = sections.map((sec) => {
     const fields = (Array.isArray(sec?.fields) ? sec.fields : [])
-      .map((f) => renderSettingControl(f, Object.hasOwn(raw || {}, String(f?.path || "")) ? raw[f.path] : readSettingPath(raw, f?.path)))
+      .map((f) => renderSettingControl(f, Object.hasOwn(raw || {}, String(f?.path || "")) ? raw[f.path] : readSettingPath(raw, f?.path), state))
       .filter(Boolean)
       .join("");
     if (!fields) return "";
-    return `<fieldset class="fa-app-dash-fieldset"><legend>${escapeHtml(sec?.title || sec?.name || "General")}</legend>${fields}</fieldset>`;
+    const secTip = renderInfoIcon(sec?.description || "");
+    return `<fieldset class="fa-app-dash-fieldset"><legend>${escapeHtml(sec?.title || sec?.name || "General")} ${secTip}</legend>${fields}</fieldset>`;
   }).filter(Boolean).join("");
+
+  const shopPanel = renderModelShopPanel(state, state.modelShopTarget || "");
 
   return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
     <section class="fa-settings-group">
       <h3>Safety &amp; System</h3>
       ${notice}${error}
+      ${shopPanel}
       <form class="fa-app-dash-settings" data-action="dash-save-settings">${blocks}
         <div class="fa-app-dash-actions">
           <button type="submit" class="fa-app-primary"${d.settingsBusy ? " disabled" : ""}>${d.settingsBusy ? "Checking…" : "Save changes"}</button>

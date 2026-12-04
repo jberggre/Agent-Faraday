@@ -265,7 +265,7 @@ def test_advance_and_a_full_strip_set_stay_under_20_ms(persona):
     assert mean_ms < 20.0, (persona, round(mean_ms, 2))
 
 
-def test_the_art_column_cycles_off_nebula_buddy_vesper():
+def test_the_art_column_cycles_off_nebula_buddy_vesper_bare():
     assert MODES == ("off", "nebula", "buddy", "vesper")
     for size in ((120, 40), (160, 40)):
         app = _app()
@@ -304,6 +304,16 @@ def test_the_art_column_cycles_off_nebula_buddy_vesper():
 
                 await pilot.press("ctrl+n")
                 await pilot.pause()
+                assert instance.wallpaper_mode == "bare"
+                assert instance.screen.has_class("bare") is True
+                assert panel.mode == "off"
+                assert panel.display is False
+                assert instance._wallpaper_timer is None
+
+                await pilot.press("ctrl+n")
+                await pilot.pause()
+                assert instance.wallpaper_mode == "off"
+                assert instance.screen.has_class("bare") is False
                 assert panel.mode == "off"
                 assert panel.display is False
                 assert instance._wallpaper_timer is None
@@ -555,5 +565,177 @@ def test_editor_restores_previous_view_and_dead_underlay_clears_see_through(monk
             await pilot.pause()
             assert app._underlay_live() is False
             assert app.screen.has_class("see-through") is False
+
+    asyncio.run(exercise())
+
+
+def test_bare_mode_looks_like_terminal_animates_and_floats_banner_away_on_scroll():
+    from faraday_ops.tui.views.chat import BARE_ROWS, ChatView, NebulaHero, TranscriptLog
+
+    app = _app(backdrop="bare")
+
+    async def exercise():
+        async with app.run_test(size=(100, 18)) as pilot:
+            await pilot.pause()
+            chat = app.query_one(ChatView)
+            transcript = chat.query_one("#transcript", TranscriptLog)
+            assert app.wallpaper_mode == "bare"
+            assert app.screen.has_class("bare") is True
+            assert app.screen.has_class("see-through") is False
+            assert app.ansi_color is None
+            assert app.query_one("#header").display is False
+            assert app.query_one("#status").display is False
+            assert app.query_one("#composer-help").display is False
+            assert app.query_one("#art-panel").display is False
+            assert chat.query_one("#empty-state").display is False
+            assert chat.query_one(NebulaHero).display is False
+            assert transcript.display is True
+            assert transcript.bare_header_active is True
+            assert app.query_one("#composer").outer_size.height == 2
+            assert app.query_one("#composer").size.height == 1
+            assert app.query_one("#composer").styles.background.hex == "#000000"
+            assert app.screen.styles.background.hex == "#000000"
+            assert transcript.styles.background.hex == "#000000"
+            assert "> Ask Faraday" in app.query_one("#composer").placeholder
+
+            row0_a = transcript.render_line(0)
+            row1_a = transcript.render_line(1)
+            row2_a = transcript.render_line(2)
+            row3_a = transcript.render_line(3)
+            row4_a = transcript.render_line(4)
+            assert "faraday" in row0_a.text
+            assert all(
+                seg.style is not None
+                and seg.style.bgcolor is not None
+                and seg.style.bgcolor.name == "#000000"
+                for seg in row0_a
+            )
+            assert any(ch in row1_a.text for ch in (":", ".", "(", "o", "O"))
+            assert any(ch in row2_a.text for ch in ("@", "O", "(", ")"))
+            banner_fg = {
+                seg.style.color.name.lower()
+                for row in (row0_a, row1_a, row2_a, row3_a, row4_a)
+                for seg in row
+                if seg.text.strip() and seg.style is not None and seg.style.color is not None
+            }
+            # Extravagant blue and orange palette colors both appear in the bare eye + banner.
+            assert banner_fg & {"#63e6ff", "#3b9eff", "#b8f2ff", "#3385ff"}
+            assert banner_fg & {"#ffb066", "#ff7a1a", "#ffd08f"}
+
+            # Advancing the bare ASCII animation updates the glyphs cleanly.
+            chat._tick_bare()
+            await pilot.pause()
+            row0_b = transcript.render_line(0)
+            assert row0_b.text != row0_a.text
+
+            # Writing more lines than fit on screen scrolls the banner away cleanly.
+            for idx in range(30):
+                chat.write(Text(f"turn output line {idx:02d}"))
+            await pilot.pause()
+            assert transcript.scroll_y >= BARE_ROWS
+            top_after_scroll = transcript.render_line(0).text
+            assert "faraday" not in top_after_scroll
+            assert "turn output line" in top_after_scroll
+
+            # Scrolling back up brings the bare banner back into view at row 0.
+            transcript.scroll_home(animate=False)
+            await pilot.pause()
+            assert "faraday" in transcript.render_line(0).text
+
+            # Cycling past bare returns cleanly to off with chrome restored.
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            assert app.wallpaper_mode == "off"
+            assert app.screen.has_class("bare") is False
+            assert app.query_one("#header").display is True
+            assert app.query_one("#status").display is True
+            assert transcript.bare_header_active is False
+
+    asyncio.run(exercise())
+
+
+def test_bare_mode_reduced_motion_and_clear_keep_terminal_banner_clean():
+    from faraday_ops.tui.views.chat import ChatView, TranscriptLog
+
+    app = _app(backdrop="bare", reduced_motion=True)
+
+    async def exercise():
+        async with app.run_test(size=(90, 20)) as pilot:
+            await pilot.pause()
+            chat = app.query_one(ChatView)
+            transcript = chat.query_one("#transcript", TranscriptLog)
+            assert chat._bare_timer is None
+            chat.write(Text("first reply"))
+            await pilot.pause()
+            app.action_clear_transcript()
+            await pilot.pause()
+            assert transcript.display is True
+            assert chat.query_one("#empty-state").display is False
+            assert "faraday" in transcript.render_line(0).text
+            # Sleeping and thermal alert moods render cleanly and compact width stays intact.
+            chat.set_mood("sleeping")
+            await pilot.pause()
+            assert "( - )" in transcript.render_line(2).text
+            chat.set_mood("thermal_alert")
+            await pilot.pause()
+            assert "( ! )" in transcript.render_line(2).text
+            compact_strips = transcript._bare_strips(60)
+            assert len(compact_strips) == 7
+            assert "faraday" in compact_strips[0].text
+
+    asyncio.run(exercise())
+
+
+def test_bare_mode_turns_backdrop_black_even_with_underlay_or_transparent(monkeypatch):
+    from faraday_ops.eye import launch as eye_launch
+    from faraday_ops.tui import app as app_mod
+
+    sent: list[str] = []
+
+    def publish(mood=None, *, persona=None, **kw):
+        if persona:
+            sent.append(persona)
+        return True
+
+    monkeypatch.setattr(app_mod.nebula_state, "publish", publish)
+    monkeypatch.setattr(eye_launch, "start", lambda cfg: eye_launch.EyeHandle("underlay"))
+
+    app = _app(transparent=True)
+
+    async def exercise():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            # With live underlay on vesper, console is see-through.
+            app._apply_wallpaper("vesper")
+            await pilot.pause()
+            assert app.screen.has_class("see-through") is True
+            assert app.screen.has_class("bare") is False
+
+            # Switching to bare turns the entire screen black and suppresses the eye.
+            app._apply_wallpaper("bare")
+            await pilot.pause()
+            assert app.screen.has_class("bare") is True
+            assert app.screen.has_class("see-through") is False
+            assert app.screen.has_class("transparent") is False
+            assert app.ansi_color is None
+            assert app.screen.styles.background.hex == "#000000"
+            assert sent[-2:] == ["vesper", "bare"]
+            # Every cell rendered in the transcript region carries black (#000000) background.
+            non_black = [
+                (row, seg.style.bgcolor if seg.style else None)
+                for row, strip in enumerate(app.screen._compositor.render_strips()[2:32], start=2)
+                for seg in strip
+                if seg.style is None or seg.style.bgcolor is None or seg.style.bgcolor.name != "#000000"
+            ]
+            assert non_black == []
+
+            # Cycling out of bare back to nebula restores see-through for the underlay.
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            assert app.wallpaper_mode == "nebula"
+            assert app.screen.has_class("bare") is False
+            assert app.screen.has_class("see-through") is True
+            assert app.ansi_color is True
+            assert sent[-1] == "nebula"
 
     asyncio.run(exercise())

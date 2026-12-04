@@ -52,6 +52,7 @@ MANAGER_ENABLED = ("enabled", "static", "alias", "generated")
 # A unit that is doing its job. A restart that is still landing is not drift.
 LIVE_STATES = ("active", "activating", "reloading")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9_.:/@+\-]+$")
 DEFAULT_TIMEOUT_S = 900
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
@@ -87,6 +88,7 @@ class DaemonSpec:
     timeout_s: int = DEFAULT_TIMEOUT_S
     restart: str = "always"
     env: dict[str, str] = field(default_factory=dict)
+    model: str = ""
     # When set, the declared unit body is this directory's `<unit>.service` and
     # `<unit>.timer` instead of a render. The deployed units carry directives
     # the renderer does not model (EnvironmentFile, append logs, timer cadences),
@@ -98,7 +100,7 @@ class DaemonSpec:
         return f"faraday-{self.name}"
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "name": self.name,
             "command": list(self.command),
             "cwd": self.cwd,
@@ -112,6 +114,9 @@ class DaemonSpec:
             "env": dict(self.env),
             "template_dir": self.template_dir,
         }
+        if self.model:
+            data["model"] = self.model
+        return data
 
 
 # --------------------------------------------------------------------------
@@ -277,6 +282,12 @@ def parse_daemon(payload: Any) -> DaemonSpec:
     template_dir = _text(payload.get("template_dir"), f"{name}.template_dir", "")
     if template_dir and ".." in Path(template_dir).parts:
         raise UnitError(f"{name}.template_dir must not contain '..'")
+    model_raw = payload.get("model")
+    model = _text(model_raw, f"{name}.model", "")
+    if model and not MODEL_RE.fullmatch(model):
+        raise UnitError(
+            rf"{name}.model must match A-Za-z0-9_.:/@+- (no spaces or newlines)"
+        )
     return DaemonSpec(
         name=name,
         command=_command(payload.get("command"), f"{name}.command"),
@@ -291,6 +302,7 @@ def parse_daemon(payload: Any) -> DaemonSpec:
         restart=restart,
         env=env,
         template_dir=template_dir,
+        model=model,
     )
 
 
@@ -437,6 +449,15 @@ def render_timer(spec: DaemonSpec) -> str:
     return "\n".join(lines) + "\n"
 
 
+def dropin_files(spec: DaemonSpec) -> dict[str, str]:
+    """Drop-in that sets FARADAY_MODEL for a spec with a model."""
+    if not spec.model:
+        return {}
+    name = f"{spec.unit}.service.d/model.conf"
+    body = "[Service]\nEnvironment=FARADAY_MODEL=" + spec.model + "\n"
+    return {name: body}
+
+
 def units_for(spec: DaemonSpec) -> dict[str, str]:
     """Every file this spec owns. `continuous` is a service; the rest add a timer."""
     files = {f"{spec.unit}.service": render_service(spec)}
@@ -450,6 +471,7 @@ def expected_files(specs: Iterable[DaemonSpec]) -> dict[str, str]:
     out: dict[str, str] = {}
     for spec in specs:
         out.update(units_for(spec))
+        out.update(dropin_files(spec))
     return out
 
 
@@ -640,6 +662,10 @@ def apply(
         expected.update(files)
         if spec.enabled:
             linkable.update(files)
+        dropins = dropin_files(spec)
+        expected.update(dropins)
+        if spec.enabled and dropins:
+            linkable.update(dropins)
     if user_dir is not None:
         install_dir: Path | None = Path(user_dir)
     elif unit_dir is None:
@@ -658,6 +684,9 @@ def apply(
         target = (directory / name).resolve()
         if not _inside(target, directory):
             raise UnitError(f"refusing to write {target}: outside {directory}")
+        # Drop-ins live in a sub-directory of the render directory.
+        if ".service.d/" in name:
+            target.parent.mkdir(parents=True, exist_ok=True)
         existing = target.read_text(encoding="utf-8") if target.is_file() else None
         if existing == body:
             unchanged.append(name)
@@ -678,6 +707,35 @@ def apply(
             candidate.unlink()
             removed.append(candidate.name)
 
+    # Clean stale drop-ins in the render directory.
+    for candidate in sorted(directory.glob("**/model.conf")):
+        if "faraday-" not in str(candidate):
+            continue
+        parent = candidate.parent
+        unit_name = parent.name
+        if not unit_name.endswith(".service.d"):
+            continue
+        # Check if any managed spec still wants this drop-in.
+        has_unit = any(
+            key.startswith(unit_name + "/") for key in managed
+        )
+        if not has_unit:
+            # No managed unit owns this drop-in directory: stale.
+            candidate.unlink()
+            removed.append(candidate.name)
+            if not any(parent.iterdir()):
+                parent.rmdir()
+        else:
+            # The unit is still managed but this spec has no model: remove it.
+            spec_for = next(
+                (s for s in specs if f"{s.unit}.service.d" == unit_name), None
+            )
+            if spec_for and not spec_for.model:
+                candidate.unlink()
+                removed.append(candidate.name)
+                if not any(parent.iterdir()):
+                    parent.rmdir()
+
     # `--dry-run` renders only: exposing files to the manager is a mutation.
     if install_dir is not None and run:
         install_dir.mkdir(parents=True, exist_ok=True)
@@ -693,9 +751,69 @@ def apply(
             temporary = install_dir / f".{name}.tmp"
             if temporary.is_symlink() or temporary.exists():
                 temporary.unlink()
+            # Drop-in names like `faraday-x.service.d/model.conf` need their
+            # parent directory created before the symlink can land.
+            temporary.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(target, temporary)
+            # The target path may live in a sub-directory (drop-in names like
+            # `faraday-x.service.d/model.conf`).  Create that directory so
+            # `os.replace` can land the symlink there.
+            link.parent.mkdir(parents=True, exist_ok=True)
             os.replace(temporary, link)
             linked.append(name)
+
+        # Expose drop-ins: create a real folder and symlink model.conf inside it.
+        for spec in specs:
+            if not spec.model:
+                continue
+            dropin_name = f"{spec.unit}.service.d/model.conf"
+            if dropin_name not in linkable:
+                continue
+            dir_name = f"{spec.unit}.service.d"
+            dropin_dir = install_dir / dir_name
+            dropin_link = dropin_dir / "model.conf"
+            rendered = (directory / dropin_name).resolve()
+            if dropin_link.is_symlink() and Path(os.readlink(dropin_link)) == rendered:
+                continue
+            if not dropin_dir.exists():
+                dropin_dir.mkdir(parents=True, exist_ok=True)
+            if dropin_link.is_symlink() or dropin_link.exists():
+                dropin_link.unlink()
+            temporary = install_dir / f".{dir_name}.tmp"
+            if temporary.is_symlink() or temporary.exists():
+                temporary.unlink()
+            # The temp path lives in a hidden directory (e.g. `.faraday-x.service.d/`)
+            # that may not exist yet; create it before the symlink lands.
+            temporary.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(rendered, temporary)
+            os.replace(temporary, dropin_link)
+            linked.append(dropin_name)
+
+        # Clean stale drop-ins in the install directory.
+        for candidate in sorted(install_dir.glob("**/model.conf")):
+            if "faraday-" not in str(candidate):
+                continue
+            parent = candidate.parent
+            unit_name = parent.name
+            if not unit_name.endswith(".service.d"):
+                continue
+            # Check if any spec still wants this drop-in.
+            has_model = any(
+                s.model and f"{s.unit}.service.d" == unit_name for s in specs
+            )
+            if not has_model:
+                candidate.unlink()
+                removed.append(candidate.name)
+                if not any(parent.iterdir()):
+                    parent.rmdir()
+            else:
+                # The unit is still managed but this link points elsewhere.
+                rel = candidate.relative_to(install_dir)
+                rendered = (directory / rel).resolve()
+                if candidate.is_symlink() and Path(os.readlink(candidate)) != rendered:
+                    candidate.unlink()
+                    removed.append(candidate.name)
+
         for link in sorted(install_dir.glob("faraday-*")):
             # Only links into this render directory are ours to remove; another
             # tool's unit in the same directory is not.

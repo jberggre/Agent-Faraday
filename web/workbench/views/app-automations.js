@@ -42,7 +42,53 @@ function renderHistory(history) {
   </section>`;
 }
 
-function renderRow(row, busyName, historyName) {
+/** Build a model <select> from providers for an automation job. */
+function modelDropdown(providers, currentValue, name = "") {
+  const thisComputer = [];
+  const cloud = [];
+
+  for (const p of providers) {
+    if (p.hosted) {
+      cloud.push(p);
+    } else {
+      thisComputer.push(p);
+    }
+  }
+
+  function buildOptions(group) {
+    return group.flatMap((p) =>
+      p.models.map((m) => {
+        const disabled = !m.available ? ' disabled' : '';
+        const selected = m.model === currentValue ? ' selected' : '';
+        return `<option value="${escapeAttr(m.model)}"${selected}${disabled}>${escapeHtml(m.model)}</option>`;
+      })
+    );
+  }
+
+  const thisComputerOpts = buildOptions(thisComputer).join("\n");
+  const cloudOpts = buildOptions(cloud).join("\n");
+
+  // When no model is set, the first option is selected.
+  const isEmpty = !currentValue || currentValue === "none";
+  const firstOption = isEmpty
+    ? `<option value="" selected>Default (routing decides)</option>`
+    : `<option value="">Default (routing decides)</option>`;
+
+  return `<select class="fa-auto-model" data-action="app-automation-model" data-name="${escapeAttr(name)}" aria-label="Model for ${escapeAttr(name)}">
+${firstOption}
+  <optgroup label="This computer">
+${thisComputerOpts}
+  </optgroup>
+  <optgroup label="Cloud">
+${cloudOpts}
+  </optgroup>
+</select>`;
+}
+
+/**
+ * Render a single automation row with model dropdown.
+ */
+export function renderRowWithModel(row, busyName, historyName, catalogue = [], gpuExempt = []) {
   const name = String(row?.name || "");
   const enabled = row?.enabled === true;
   const tier = String(row?.cadence?.tier || "");
@@ -55,6 +101,18 @@ function renderRow(row, busyName, historyName) {
   const busy = Boolean(busyName);
   const running = busyName === name;
   const nextRun = row?.next_run ? `<span class="fa-auto-muted">Next run ${fmtTime(row.next_run)}</span>` : "";
+  const model = row?.model || "";
+  const countsGpu = !Array.isArray(gpuExempt) || !gpuExempt.includes(name);
+
+  // Model dropdown: only for runnable jobs (not continuous, not disabled).
+  let modelMarkup = "";
+  if (runnable) {
+    modelMarkup = `<div class="fa-auto-model-wrap">
+      <label>Model</label>
+      ${modelDropdown(catalogue, model, name)}
+    </div>`;
+  }
+
   return `<article class="fa-auto-card${enabled ? " is-enabled" : " is-paused"}" data-automation-name="${escapeAttr(name)}">
     <div class="fa-auto-card-main">
       <div class="fa-auto-card-head">
@@ -70,6 +128,11 @@ function renderRow(row, busyName, historyName) {
       ${nextRun}
     </div>
     <div class="fa-auto-card-actions">
+      <label class="fa-job-gpu-toggle" title="Toggle whether this job counts against your daily GPU time budget">
+        <input type="checkbox" data-action="jobs-toggle-gpu" data-job-id="${escapeAttr(name)}"${countsGpu ? " checked" : ""}>
+        <span>Count GPU</span>
+      </label>
+      ${modelMarkup}
       ${runnable
         ? `<button type="button" class="fa-cmd-btn fa-cmd-btn--primary" data-action="app-automation-run" data-name="${escapeAttr(name)}"${busy ? " disabled" : ""}>${icon("play")} ${running ? "Running…" : "Run now"}</button>`
         : ""}
@@ -78,25 +141,101 @@ function renderRow(row, busyName, historyName) {
   </article>`;
 }
 
+function renderRow(row, busyName, historyName) {
+  return renderRowWithModel(row, busyName, historyName, []);
+}
+
 /**
  * data: the GET /workbench/automations answer ({ rows }); error: why it could not be read.
  * busyName: the automation being run right now; history: { name, loading, error, data }.
+ * catalogue: the providers array from GET /v1/workbench/models (for model dropdown).
  */
-export function renderAppAutomations({ data = null, loading = false, error = "", busyName = "", notice = "", history = null } = {}) {
+function renderModelPreview(mp) {
+  if (!mp || !mp.preview) return mp?.error ? `<p class="fa-cmd-error" role="alert">${escapeHtml(mp.error)}</p>` : "";
+  const phrase = String(mp.preview.confirm || "");
+  const ready = String(mp.confirm || "").trim() === phrase && !mp.busy;
+  return `<section class="fa-auto-preview" aria-label="Model change for ${escapeAttr(mp.name)}">
+    <h3>Change the model for ${escapeHtml(mp.name)}</h3>
+    <pre class="fa-auto-diff">${escapeHtml(mp.preview.diff || "")}</pre>
+    ${mp.error ? `<p class="fa-cmd-error" role="alert">${escapeHtml(mp.error)}</p>` : ""}
+    <div class="fa-auto-confirm">
+      <input id="auto-confirm" type="text" autocomplete="off" value="${escapeAttr(mp.confirm || "")}" placeholder="Type ${escapeAttr(phrase)}" aria-label="Type ${escapeAttr(phrase)} to apply">
+      <button type="button" class="fa-cmd-btn fa-cmd-btn--primary" data-action="app-automation-model-apply"${ready ? "" : " disabled"}>Apply</button>
+      <button type="button" class="fa-cmd-btn fa-cmd-btn--ghost" data-action="app-automation-model-cancel">Cancel</button>
+    </div>
+  </section>`;
+}
+
+function renderCustomJobCard(job) {
+  const id = String(job?.id || "");
+  const countsGpu = job?.count_gpu !== false;
+  const metaParts = [String(job?.schedule || "on_demand")];
+  if (job?.website_url) metaParts.push(job.website_url);
+  if (job?.drive_enabled) metaParts.push("/drive");
+  if (job?.walkthrough_mode) metaParts.push("Walkthrough recording");
+  if (job?.observer_model) metaParts.push(`Observer: ${job.observer_model} (${job.gate_mode || "shadow"})`);
+
+  return `<article class="fa-auto-card is-enabled">
+    <div class="fa-auto-card-main">
+      <div class="fa-auto-card-head">
+        <div class="fa-auto-title-wrap">
+          <span class="fa-cmd-status-dot is-running" aria-hidden="true"></span>
+          <h3>${escapeHtml(job?.title || "Job")}</h3>
+          <span class="fa-cmd-kind-badge">${escapeHtml(job?.kind === "day" ? "Day Job" : "Side Job")}</span>
+        </div>
+      </div>
+      <p class="fa-auto-desc">${escapeHtml(job?.prompt || "")}</p>
+      <span class="fa-auto-muted">${escapeHtml(metaParts.join(" · "))}</span>
+    </div>
+    <div class="fa-auto-card-actions">
+      <label class="fa-job-gpu-toggle" title="Toggle whether this job counts against GPU usage">
+        <input type="checkbox" data-action="jobs-toggle-gpu" data-job-id="${escapeAttr(id)}"${countsGpu ? " checked" : ""}>
+        <span>Count GPU</span>
+      </label>
+    </div>
+  </article>`;
+}
+
+export function renderAppAutomations({
+  data = null,
+  loading = false,
+  error = "",
+  busyName = "",
+  notice = "",
+  history = null,
+  catalogue = [],
+  jobsSubtab = "automations",
+  jobsData = null,
+  modelPreview = null,
+} = {}) {
+  const subtab = ["automations", "side", "day"].includes(jobsSubtab) ? jobsSubtab : "automations";
   const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const sideJobs = Array.isArray(jobsData?.side_jobs) ? jobsData.side_jobs : [];
+  const dayJobs = Array.isArray(jobsData?.day_jobs) ? jobsData.day_jobs : [];
+  const gpuExempt = Array.isArray(jobsData?.gpu_exempt) ? jobsData.gpu_exempt : [];
   const enabledCount = rows.filter((row) => row?.enabled === true).length;
   const failed = Boolean(error) && !rows.length;
 
   let list = "";
-  if (rows.length) {
-    list = `<div class="fa-auto-list">${rows.map((row) => renderRow(row, busyName, String(history?.name || ""))).join("")}</div>`;
-  } else if (loading) {
-    list = '<div class="fa-cmd-empty"><p>Loading automations…</p></div>';
-  } else if (!failed) {
-    list = `<div class="fa-cmd-empty">
-      <h3>No automations configured</h3>
-      <p>Scheduled jobs that Faraday declares will be listed here.</p>
-    </div>`;
+  if (subtab === "automations") {
+    if (rows.length) {
+      list = `<div class="fa-auto-list">${rows.map((row) => renderRowWithModel(row, busyName, String(history?.name || ""), catalogue, gpuExempt)).join("")}</div>`;
+    } else if (loading) {
+      list = '<div class="fa-cmd-empty"><p>Loading automations…</p></div>';
+    } else if (!failed) {
+      list = `<div class="fa-cmd-empty">
+        <h3>No automations configured</h3>
+        <p>Single-agent scheduled tasks that Faraday declares will be listed here.</p>
+      </div>`;
+    }
+  } else if (subtab === "side") {
+    list = sideJobs.length
+      ? `<div class="fa-auto-list">${sideJobs.map(renderCustomJobCard).join("")}</div>`
+      : `<div class="fa-cmd-empty"><h3>No Side Jobs yet</h3><p>Use the Job Builder above to map out a smaller multi-agent task with a target website, /drive instructions, or a live walkthrough session.</p></div>`;
+  } else {
+    list = dayJobs.length
+      ? `<div class="fa-auto-list">${dayJobs.map(renderCustomJobCard).join("")}</div>`
+      : `<div class="fa-cmd-empty"><h3>No Day Jobs yet</h3><p>Use the Job Builder above to map complex long-form multi-agent workflows shadowed or gated by a larger reasoning model.</p></div>`;
   }
 
   const kpis = failed
@@ -105,13 +244,53 @@ export function renderAppAutomations({ data = null, loading = false, error = "",
       <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Total</span><strong class="fa-cmd-kpi-value">${rows.length}</strong></div>
       <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Active</span><strong class="fa-cmd-kpi-value">${enabledCount}</strong></div>
       <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Paused</span><strong class="fa-cmd-kpi-value">${rows.length - enabledCount}</strong></div>
+      <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Side Jobs</span><strong class="fa-cmd-kpi-value">${sideJobs.length}</strong></div>
+      <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Day Jobs</span><strong class="fa-cmd-kpi-value">${dayJobs.length}</strong></div>
     </div>`;
 
-  return `<section class="fa-auto-page" aria-label="Automations">
+  const subtabsHtml = `<div class="fa-jobs-subtabs" role="tablist" aria-label="Job types">
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "automations" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="automations" aria-selected="${subtab === "automations"}">Automations</button>
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "side" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="side" aria-selected="${subtab === "side"}">Side Jobs</button>
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "day" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="day" aria-selected="${subtab === "day"}">Day Jobs</button>
+  </div>`;
+
+  const observerOpts = (Array.isArray(catalogue) ? catalogue : []).flatMap((p) =>
+    (Array.isArray(p?.models) ? p.models : []).map((m) => `<option value="${escapeAttr(String(m.id || m.model))}">${escapeHtml(String(m.label || m.model))}</option>`)
+  ).join("");
+
+  const builderHtml = `<form class="fa-jobs-builder" data-action="jobs-build-prompt">
+    <div class="fa-jobs-builder-head">
+      <strong>Job Builder</strong>
+      <span>Describe what agents should do, pick a job type, and toggle GPU budget tracking.</span>
+    </div>
+    <textarea name="prompt" rows="2" placeholder="${subtab === "side" ? "e.g. Open supplier portal with /drive, export today's orders CSV, and summarize changes..." : subtab === "day" ? "e.g. Audit the codebase, run tests on a branch, and have Architect gate any deploys..." : "e.g. Every weekday at 8am, check my inbox and summarize urgent items..."}" required></textarea>
+    <div class="fa-jobs-builder-row">
+      <select name="kind" aria-label="Job type">
+        <option value="automation"${subtab === "automations" ? " selected" : ""}>Automation (single agent, scheduled)</option>
+        <option value="side"${subtab === "side" ? " selected" : ""}>Side Job (websites / /drive / walkthrough)</option>
+        <option value="day"${subtab === "day" ? " selected" : ""}>Day Job (long-form, reasoning observer)</option>
+      </select>
+      <select name="schedule" aria-label="Schedule">
+        <option value="daily">Daily</option>
+        <option value="weekly">Weekly</option>
+        <option value="hourly">Hourly</option>
+        <option value="on_demand">On demand</option>
+      </select>
+      ${subtab === "side" ? `<input type="url" name="website_url" placeholder="Target website URL (optional)">
+      <label class="fa-job-gpu-toggle"><input type="checkbox" name="drive_enabled"> <span>Allow /drive</span></label>
+      <label class="fa-job-gpu-toggle" title="Sit with the agent and perform steps together to train it"><input type="checkbox" name="walkthrough_mode"> <span>Train together</span></label>` : ""}
+      ${subtab === "day" ? `<select name="observer_model" aria-label="Observer reasoning model"><option value="">Observer: Architect (default)</option>${observerOpts}</select>
+      <select name="gate_mode" aria-label="Gate mode"><option value="shadow">Shadow</option><option value="gate">Gate (ask before applying)</option><option value="observe">Observe only</option></select>` : ""}
+      <label class="fa-job-gpu-toggle"><input type="checkbox" name="count_gpu" checked> <span>Count GPU usage</span></label>
+      <button type="submit" class="fa-app-primary">Create Job</button>
+    </div>
+  </form>`;
+
+  return `<section class="fa-auto-page" aria-label="Jobs">
     <header class="fa-cmd-header">
       <div class="fa-cmd-heading">
-        <h1>Automations</h1>
-        <p class="fa-cmd-subtitle">Faraday's scheduled jobs: when they run, run one now, and see what happened.</p>
+        <h1>Jobs</h1>
+        <p class="fa-cmd-subtitle">Automations, Side Jobs, and Day Jobs — schedule, train, and gate multi-agent work.</p>
       </div>
       <div class="fa-cmd-header-actions">
         <button type="button" class="fa-app-secondary" data-action="app-automation-refresh"${loading ? " disabled" : ""}>${icon("rotate")} Refresh</button>
@@ -119,7 +298,10 @@ export function renderAppAutomations({ data = null, loading = false, error = "",
     </header>
     ${notice ? `<p class="fa-cmd-notice" role="status">${escapeHtml(notice)}</p>` : ""}
     ${error ? `<p class="fa-cmd-error" role="alert">${escapeHtml(error)}</p>` : ""}
+    ${subtabsHtml}
+    ${builderHtml}
     ${kpis}
+    ${renderModelPreview(modelPreview)}
     ${list}
     ${renderHistory(history)}
   </section>`;

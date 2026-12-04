@@ -40,6 +40,7 @@ LEGACY = {
 
 
 PERSONAS = ("nebula", "buddy", "vesper", "helix")
+MODES = (*PERSONAS, "bare")
 
 
 class MoodBoard:
@@ -49,8 +50,8 @@ class MoodBoard:
         self._persona = ""
 
     def set_persona(self, name: object) -> None:
-        """The face the console asked for; anything that is not a known face is ignored."""
-        if isinstance(name, str) and name in PERSONAS:
+        """The face or backdrop mode the console asked for; anything unknown is ignored."""
+        if isinstance(name, str) and name in MODES:
             self._persona = name
 
     def persona(self) -> str:

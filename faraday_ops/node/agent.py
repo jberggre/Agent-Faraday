@@ -21,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -224,13 +225,15 @@ def _start_server(directory: Path, port: int, bind: str) -> int:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+    probe_host = bind if bind not in ("", "0.0.0.0", "::") else "127.0.0.1"
+    family = socket.AF_INET6 if ":" in probe_host else socket.AF_INET
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise NodeError(f"the static server exited with {process.returncode}")
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
             probe.settimeout(0.3)
-            if probe.connect_ex(("127.0.0.1", port)) == 0:
+            if probe.connect_ex((probe_host, port)) == 0:
                 return int(process.pid)
         time.sleep(0.1)
     try:
@@ -255,19 +258,33 @@ def deploy_site(
     decoded = _decode(files)
     root = sites_root(home)
     directory = root / name
-    if directory.exists():
-        shutil.rmtree(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    written = 0
-    for relative, data in decoded:
-        target = (directory / relative).resolve()
-        if not target.is_relative_to(directory.resolve()):
+    resolved_dir = directory.resolve()
+    for relative, _data in decoded:
+        if not (directory / relative).resolve().is_relative_to(resolved_dir):
             raise NodeError(f"{relative}: escapes the site directory")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        written += len(data)
-    if not (directory / "index.html").is_file():
+    if not any(relative == "index.html" for relative, _ in decoded):
         raise NodeError("a site needs an index.html at its root")
+
+    root.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(dir=root, prefix=f".{name}-stage-"))
+    written = 0
+    try:
+        resolved_stage = stage.resolve()
+        for relative, data in decoded:
+            target = (stage / relative).resolve()
+            if not target.is_relative_to(resolved_stage):
+                raise NodeError(f"{relative}: escapes the site directory")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            written += len(data)
+        if not (stage / "index.html").is_file():
+            raise NodeError("a site needs an index.html at its root")
+        if directory.exists():
+            shutil.rmtree(directory)
+        stage.rename(directory)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
 
     sites = load_sites(home)
     previous = sites.get(name) or {}

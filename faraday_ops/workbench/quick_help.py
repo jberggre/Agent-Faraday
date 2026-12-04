@@ -9,9 +9,9 @@ from __future__ import annotations
 
 KINDS = ("answer", "search", "code")
 DEFAULT_ORDER = {
-    "search": ["gemini", "gemini-alt", "copilot"],
-    "answer": ["copilot", "gemini", "opencode-zen", "qwen"],
-    "code": ["copilot", "gemini", "opencode-zen", "qwen"],
+    "search": ["copilot", "qwen"],
+    "answer": ["copilot", "opencode-zen", "qwen"],
+    "code": ["copilot", "opencode-zen", "qwen"],
 }
 READ_ONLY_VARIANT = {"copilot": "copilot-review"}
 

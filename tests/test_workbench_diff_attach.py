@@ -69,3 +69,26 @@ def test_diff_rejects_escape_and_attachment_is_sanitized(tmp_path):
     with pytest.raises(WorkbenchError) as error:
         service.attach_image(str(project), "notes.txt", payload)
     assert error.value.status == 400
+
+
+def test_attach_image_rejects_symlinked_dir_and_symlink_targets(tmp_path):
+    service, project = make_service(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    payload = base64.b64encode(b"png-data").decode("ascii")
+
+    (project / ".faraday_attachments").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(WorkbenchError) as error:
+        service.attach_image(str(project), "shot.png", payload)
+    assert error.value.status == 400
+    assert not (outside / "shot.png").exists()
+
+    (project / ".faraday_attachments").unlink()
+    attachments = project / ".faraday_attachments"
+    attachments.mkdir()
+    outside_file = outside / "target.png"
+    (attachments / "shot.png").symlink_to(outside_file)
+    with pytest.raises(WorkbenchError) as error:
+        service.attach_image(str(project), "shot.png", payload)
+    assert error.value.status == 400
+    assert not outside_file.exists()

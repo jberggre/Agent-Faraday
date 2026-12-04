@@ -90,6 +90,15 @@ class SpendLedger:
         if used >= cap:
             raise SpendRefused(f"monthly cap reached: ${used:.2f} of ${cap:.2f} spent this month")
 
+    def record_flat(self, model: str, usd: float) -> float:
+        """One row for a flat per-item price (an image), with no token counts."""
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO spend (month, model, usd, input, output, at) VALUES (?,?,?,?,?,?)",
+                (_month(self._clock()), model, float(usd), 0, 0, self._clock().isoformat()),
+            )
+        return float(usd)
+
     def record(self, model: str, usage: dict[str, int]) -> float:
         price = self.price(model)
         if price is None:

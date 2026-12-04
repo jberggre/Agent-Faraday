@@ -1,4 +1,5 @@
 import { escapeAttr, escapeHtml, icon } from "../ui.js";
+import { renderMascotPreview } from "./mascot-tutor.js";
 import { measuredAssistantState } from "../views/connections-hub.js";
 
 /**
@@ -13,15 +14,9 @@ export const ONBOARDING_ASSISTANTS = [
     aliases: ["claude", "claude-code", "anthropic"],
   },
   {
-    id: "gemini",
-    name: "Gemini",
-    subtitle: "Google Gemini CLI & multimodal reasoning",
-    aliases: ["gemini", "gemini-cli", "google"],
-  },
-  {
     id: "antigravity",
     name: "Antigravity",
-    subtitle: "Antigravity / agy autonomous agent",
+    subtitle: "Antigravity / agy agent CLI (replaces Gemini CLI)",
     aliases: ["antigravity", "agy"],
   },
   {
@@ -185,7 +180,7 @@ export function summarizeAssistantStatus(assistant, addonsItems = [], setupNeeds
 }
 
 function renderMascotBadge(mascot) {
-  return `<svg class="fa-mascot-svg" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">${mascot.mark}</svg>`;
+  return renderMascotPreview(mascot);
 }
 
 function renderWizardHeader(step) {

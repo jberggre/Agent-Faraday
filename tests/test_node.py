@@ -549,3 +549,57 @@ def test_collect_files_refuses_too_many_files(tmp_path, monkeypatch):
         (tmp_path / f"{index}.html").write_text("x")
     with pytest.raises(agent_mod.NodeError):
         agent_mod.collect_files(tmp_path)
+
+
+def test_failed_redeploy_does_not_destroy_existing_site(node_home: Path) -> None:
+    first = agent_mod.deploy_site(
+        site="demo", files=[{"path": "index.html", "text": "live"}], home=node_home
+    )
+    try:
+        with pytest.raises(agent_mod.NodeError, match="index.html"):
+            agent_mod.deploy_site(
+                site="demo", files=[{"path": "style.css", "text": "body{}"}], home=node_home
+            )
+        assert (node_home / "sites" / "demo" / "index.html").read_text() == "live"
+        status, body = _get(f"http://127.0.0.1:{first['port']}/")
+        assert status == 200 and body == b"live"
+    finally:
+        agent_mod.stop_site(site="demo", home=node_home)
+
+
+def test_start_server_probes_non_loopback_bind_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    probed: list[tuple[str, int]] = []
+
+    class FakePopen:
+        pid = 4242
+        returncode = None
+
+        def poll(self):
+            return None
+
+    class FakeSocket:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def settimeout(self, _t):
+            pass
+
+        def connect_ex(self, addr):
+            probed.append(addr)
+            return 0
+
+    monkeypatch.setattr(agent_mod.subprocess, "Popen", lambda *a, **kw: FakePopen())
+    monkeypatch.setattr(agent_mod.socket, "socket", FakeSocket)
+    pid = agent_mod._start_server(tmp_path, 8123, "127.0.0.2")
+    assert pid == 4242
+    assert probed == [("127.0.0.2", 8123)]
+
+    probed.clear()
+    agent_mod._start_server(tmp_path, 8123, "0.0.0.0")
+    assert probed == [("127.0.0.1", 8123)]

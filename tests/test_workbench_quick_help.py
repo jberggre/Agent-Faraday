@@ -108,14 +108,12 @@ def test_first_resting(monkeypatch):
 
 def test_default_order_search(monkeypatch):
     providers = {
-        "gemini": _make_provider("gemini", read_only=True),
-        "gemini-alt": _make_provider("gemini-alt", read_only=True),
+        "qwen": _make_provider("qwen", read_only=True),
         "copilot": _make_provider("copilot", read_only=False),
         "copilot-review": _make_provider("copilot-review", read_only=True),
     }
     states_rows = _make_states_rows([
-        {"name": "gemini", "state": "ready"},
-        {"name": "gemini-alt", "state": "ready"},
+        {"name": "qwen", "state": "ready"},
         {"name": "copilot", "state": "ready"},
         {"name": "copilot-review", "state": "ready"},
     ])
@@ -126,7 +124,7 @@ def test_default_order_search(monkeypatch):
     monkeypatch.setattr("faraday_ops.offload.providers", lambda c: providers)
     names, skipped = plan(cfg, "search")
 
-    assert names == ["gemini", "gemini-alt", "copilot-review"]
+    assert names == ["copilot-review", "qwen"]
     assert skipped == []
 
 
@@ -134,14 +132,12 @@ def test_default_order_answer(monkeypatch):
     providers = {
         "copilot": _make_provider("copilot", read_only=False),
         "copilot-review": _make_provider("copilot-review", read_only=True),
-        "gemini": _make_provider("gemini", read_only=True),
         "opencode-zen": _make_provider("opencode-zen", read_only=False),
         "qwen": _make_provider("qwen", read_only=True),
     }
     states_rows = _make_states_rows([
         {"name": "copilot", "state": "ready"},
         {"name": "copilot-review", "state": "ready"},
-        {"name": "gemini", "state": "ready"},
         {"name": "opencode-zen", "state": "ready"},
         {"name": "qwen", "state": "ready"},
     ])
@@ -152,7 +148,7 @@ def test_default_order_answer(monkeypatch):
     monkeypatch.setattr("faraday_ops.offload.providers", lambda c: providers)
     names, skipped = plan(cfg, "answer")
 
-    assert names == ["copilot-review", "gemini", "qwen"]
+    assert names == ["copilot-review", "qwen"]
     assert skipped == [("opencode-zen", "can write files; not used for quick help")]
 
 
@@ -160,14 +156,12 @@ def test_default_order_code(monkeypatch):
     providers = {
         "copilot": _make_provider("copilot", read_only=False),
         "copilot-review": _make_provider("copilot-review", read_only=True),
-        "gemini": _make_provider("gemini", read_only=True),
         "opencode-zen": _make_provider("opencode-zen", read_only=False),
         "qwen": _make_provider("qwen", read_only=True),
     }
     states_rows = _make_states_rows([
         {"name": "copilot", "state": "ready"},
         {"name": "copilot-review", "state": "ready"},
-        {"name": "gemini", "state": "ready"},
         {"name": "opencode-zen", "state": "ready"},
         {"name": "qwen", "state": "ready"},
     ])
@@ -178,7 +172,7 @@ def test_default_order_code(monkeypatch):
     monkeypatch.setattr("faraday_ops.offload.providers", lambda c: providers)
     names, skipped = plan(cfg, "code")
 
-    assert names == ["copilot-review", "gemini", "qwen"]
+    assert names == ["copilot-review", "qwen"]
     assert skipped == [("opencode-zen", "can write files; not used for quick help")]
 
 

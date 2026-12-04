@@ -439,6 +439,128 @@ def _append_summary(path: Path, payload: dict[str, Any]) -> None:
         raise RuntimeError(f"cannot append retention summary: {exc}") from exc
 
 
+def _auto_prune_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
+    raw = (cfg.get("retention") or {}).get("auto_prune") if isinstance(cfg, dict) else {}
+    raw = raw if isinstance(raw, dict) else {}
+    enabled = bool(raw.get("enabled", False))
+    try:
+        expire_days = max(1, int(raw.get("expire_days", 30)))
+    except (TypeError, ValueError):
+        expire_days = 30
+    schedule = str(raw.get("schedule", "weekly") or "weekly")
+    return {"enabled": enabled, "expire_days": expire_days, "schedule": schedule}
+
+
+def _protected_workspace_paths(cfg: dict[str, Any]) -> set[Path]:
+    protected: set[Path] = set()
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
+        for row in active_agents.active():
+            ws = row.get("workspace") if isinstance(row, dict) else None
+            if ws:
+                protected.add(Path(str(ws)).expanduser().resolve())
+    with contextlib.suppress(OSError, RuntimeError, ValueError, ImportError):
+        from faraday_ops.workbench import site_hub
+
+        class _NullStore:
+            def list_projects(self) -> list[dict[str, Any]]:
+                return []
+
+        raw_home = (cfg.get("workbench") or {}).get("projects_home") if isinstance(cfg, dict) else None
+        home = Path(str(raw_home)).expanduser() if raw_home else paths.home()
+        sites_payload = site_hub.collect_sites(cfg, _NullStore(), home=home)
+        for site in sites_payload.get("sites", []) if isinstance(sites_payload, dict) else []:
+            if not isinstance(site, dict):
+                continue
+            status = str(site.get("status", "")).lower()
+            if status in {"live", "running", "serving"} or site.get("dirty"):
+                raw_path = site.get("path")
+                if raw_path:
+                    protected.add(Path(str(raw_path)).expanduser().resolve())
+    return protected
+
+
+def _newest_mtime(root: Path, cutoff: float) -> float:
+    """Newest modification time of the folder or anything inside it (symlinks are not followed).
+
+    A folder's own mtime changes only when its direct entries do, so editing a file deep inside would
+    leave it looking untouched. Stops early once something newer than `cutoff` is found.
+    """
+    newest = root.stat().st_mtime
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in [*dirnames, *filenames]:
+            try:
+                newest = max(newest, os.lstat(os.path.join(dirpath, name)).st_mtime)
+            except OSError:
+                continue
+            if newest >= cutoff:
+                return newest
+    return newest
+
+
+def prune_stale_workspaces(
+    cfg: dict[str, Any],
+    *,
+    apply: bool = False,
+    now: float | datetime | None = None,
+) -> dict[str, Any]:
+    """Optionally prune untouched, inactive project folders when auto-prune is enabled."""
+    report = _report()
+    settings = _auto_prune_cfg(cfg)
+    report["enabled"] = settings["enabled"]
+    report["expire_days"] = settings["expire_days"]
+    report["schedule"] = settings["schedule"]
+    if not settings["enabled"]:
+        return report
+
+    moment = _moment(now)
+    cutoff = moment - (settings["expire_days"] * 86400.0)
+    protected = _protected_workspace_paths(cfg)
+    raw_home = (cfg.get("workbench") or {}).get("projects_home") if isinstance(cfg, dict) else None
+    if not raw_home:
+        return report
+    root = Path(str(raw_home)).expanduser()
+    if not root.is_dir():
+        return report
+
+    import shutil
+
+    for child in sorted(root.iterdir()):
+        if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+            continue
+        report["examined"] += 1
+        try:
+            resolved = child.resolve()
+        except OSError:
+            continue
+        if resolved in protected:
+            continue
+        try:
+            latest_mtime = _newest_mtime(child, cutoff)
+        except OSError as exc:
+            report["errors"].append(f"{child}: {exc}")
+            continue
+        if latest_mtime >= cutoff:
+            continue
+        size = 0
+        try:
+            for item in child.rglob("*"):
+                if item.is_file() and not item.is_symlink():
+                    size += item.stat().st_size
+        except OSError:
+            pass
+        if apply:
+            try:
+                shutil.rmtree(child)
+                report["removed"] += 1
+                report["bytes"] += size
+            except OSError as exc:
+                report["errors"].append(f"{child}: {exc}")
+        else:
+            report["removed"] += 1
+            report["bytes"] += size
+    return report
+
+
 def run(cfg: dict[str, Any], *, apply: bool = False, now: float | datetime | None = None) -> dict[str, Any]:
     """Apply every configured window to Faraday's own places and journal it."""
     moment = _moment(now)
@@ -497,6 +619,9 @@ def run(cfg: dict[str, Any], *, apply: bool = False, now: float | datetime | Non
                 target, older_than_days=window["audit_journal"], now=moment, apply=apply
             ),
         )
+    auto_prune_report = prune_stale_workspaces(
+        cfg, apply=apply, now=moment
+    )
 
     summary = {
         "at": at,
@@ -519,7 +644,8 @@ def run(cfg: dict[str, Any], *, apply: bool = False, now: float | datetime | Non
         "applied": apply,
         "at": at,
         "categories": categories,
-        "ok": not any(category["errors"] for category in categories.values()),
+        "auto_prune": auto_prune_report,
+        "ok": not any(category["errors"] for category in categories.values()) and not auto_prune_report["errors"],
     }
 
 
@@ -528,6 +654,7 @@ __all__ = [
     "prune_jsonl",
     "prune_old_files",
     "prune_run_events",
+    "prune_stale_workspaces",
     "run",
     "windows",
 ]

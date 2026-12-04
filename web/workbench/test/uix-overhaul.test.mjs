@@ -152,11 +152,12 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
   assert.deepEqual(summarizeAssistantStatus("opencode", [], [], setup), { badge: "Ready", tone: "ok" });
   assert.deepEqual(summarizeAssistantStatus("copilot", [], [], setup), { badge: "Resting", tone: "warn" });
   assert.deepEqual(summarizeAssistantStatus("ollama", [], [], setup), { badge: "Not running", tone: "muted" });
-  // A Google add-on that is on no longer makes the Gemini card "Connected".
+  // A Google add-on that is on no longer makes the Antigravity card "Connected".
   assert.deepEqual(
-    summarizeAssistantStatus("gemini", [{ id: "connector:google-calendar", state: "on" }], [], setup),
+    summarizeAssistantStatus("antigravity", [{ id: "connector:google-calendar", state: "on" }], [], setup),
     { badge: "Not set up", tone: "muted" },
   );
+  assert.equal(ONBOARDING_ASSISTANTS.some((a) => a.id === "gemini"), false);
 
   const s1 = renderOnboardingWizard({ wizardStep: 1, experienceLevel: "never_coded", tutorEnabled: true, tutorMascot: "vesper" });
   assert.match(s1, /Welcome to Faraday/);
@@ -165,12 +166,12 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
 
   const s2 = renderOnboardingWizard({
     wizardStep: 2,
-    addonsItems: [{ id: "connector:gemini", status: "connected" }],
-    setup: { helpers: [{ name: "gemini", state: "ready", reason: "ready" }], local_models: 0 },
+    addonsItems: [{ id: "connector:antigravity", status: "connected" }],
+    setup: { helpers: [{ name: "antigravity", state: "ready", reason: "ready" }], local_models: 0 },
     memorySync: true,
   });
   assert.match(s2, /Claude/);
-  assert.match(s2, /Gemini/);
+  assert.match(s2, /Antigravity/);
   assert.match(s2, /OpenAI Codex/);
   assert.match(s2, /Coming soon/);
   assert.match(s2, />Ready</);

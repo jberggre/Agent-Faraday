@@ -14,6 +14,8 @@ const CONTAINERS = [
   ".fa-app-page",
   ".fw-content",
   ".fw-chat-scroll",
+  ".fw-chat-list",
+  ".fw-inspector",
   // Pages and panels that scroll on their own; each was measured jumping to the top on a poll.
   ".fa-dash-page",
   ".fa-auto-page",
@@ -21,6 +23,10 @@ const CONTAINERS = [
   ".fa-settings-content",
   ".fa-app-model-menu",
   ".fa-app-changes",
+  ".fa-app-diff",
+  ".fa-market-text",
+  ".fa-app-approval-detail",
+  ".fa-app-context-picker",
   ".fa-modal-body",
   ".fa-wizard-body",
   ".fa-project-list",
@@ -56,21 +62,21 @@ function isScroller(node) {
   return Boolean(node) && typeof node.scrollTop === "number" && typeof node.scrollHeight === "number";
 }
 
-export function captureScroll(root, { selector = CONTAINERS } = {}) {
+export function captureScroll(root, { selector = CONTAINERS, threshold = 8 } = {}) {
   const saved = [];
   for (const node of nodesOf(root, selector)) {
     if (!isScroller(node)) continue;
-    const height = node.scrollHeight - (node.clientHeight || 0);
+    const height = Math.max(0, node.scrollHeight - (node.clientHeight || 0));
     saved.push({
       key: containerKey(node),
       top: node.scrollTop,
-      atBottom: height - node.scrollTop <= 48,
+      atBottom: height - node.scrollTop <= threshold,
     });
   }
   return saved;
 }
 
-export function restoreScroll(root, saved, { selector = CONTAINERS, defaultBottom = "", threshold = 48 } = {}) {
+export function restoreScroll(root, saved, { selector = CONTAINERS, defaultBottom = "" } = {}) {
   if (!Array.isArray(saved) || saved.length === 0) {
     if (defaultBottom) scrollToBottom(root, defaultBottom);
     return;
@@ -92,8 +98,7 @@ export function restoreScroll(root, saved, { selector = CONTAINERS, defaultBotto
     const entry = queue.shift();
     seen.add(key);
     const max = Math.max(0, node.scrollHeight - (node.clientHeight || 0));
-    const gap = max - entry.top;
-    node.scrollTop = entry.atBottom || gap <= threshold ? max : Math.min(entry.top, max);
+    node.scrollTop = entry.atBottom ? max : Math.min(entry.top, max);
   }
   if (defaultBottom) {
     for (const node of nodesOf(root, defaultBottom)) {
@@ -109,7 +114,7 @@ function scrollToBottom(root, selector) {
 }
 
 /** True while the reader is within `threshold` of the newest point. */
-export function nearBottom(node, threshold = 48) {
+export function nearBottom(node, threshold = 8) {
   if (!isScroller(node)) return true;
   return node.scrollHeight - node.scrollTop - (node.clientHeight || 0) <= threshold;
 }

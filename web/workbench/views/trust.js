@@ -4,6 +4,7 @@ export class TrustCard {
     this.document = document;
     this.api = api;
     this.answers = new Map();
+    this.currentProject = "";
     this.root = document.createElement("div");
   }
 
@@ -17,11 +18,13 @@ export class TrustCard {
   attach(mount, project) {
     if (!mount) return;
     if (this.root.parentNode !== mount) mount.append(this.root);
-    if (!project) return this.root.replaceChildren();
-    if (this.answers.has(project)) return this.show(project);
+    const target = String(project || "");
+    this.currentProject = target;
+    if (!target) return this.root.replaceChildren();
+    if (this.answers.has(target)) return this.show(target);
     this.root.replaceChildren();
-    this.answers.set(project, null);
-    void this.load(project);
+    this.answers.set(target, null);
+    void this.load(target);
   }
 
   async load(project) {
@@ -32,10 +35,11 @@ export class TrustCard {
       this.answers.delete(project);
       return;
     }
-    this.show(project);
+    if (this.currentProject === project) this.show(project);
   }
 
   show(project) {
+    if (this.currentProject !== project) return;
     const about = this.answers.get(project);
     if (!about || about.trusted || !(about.files || []).length) return this.root.replaceChildren();
     const card = this.node("section", "fa-app-approval fa-app-trust-card");

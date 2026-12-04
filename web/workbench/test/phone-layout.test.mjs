@@ -21,3 +21,10 @@ test("an open sidebar has a scrim that closes it, shown only on a phone", () => 
   assert.doesNotMatch(closed, /fa-sidebar-scrim/);
   assert.match(phoneBlocks(), /\.fa-sidebar-scrim\s*\{[^}]*display:\s*block/);
 });
+
+test("on a phone an open sidebar stays visible and clickable even when the drawer is open", () => {
+  assert.match(
+    phoneBlocks(),
+    /\.fa-app-shell\.has-drawer:not\(\.is-sidebar-collapsed\)\s+\.fa-sidebar\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/,
+  );
+});

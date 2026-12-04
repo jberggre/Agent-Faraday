@@ -695,7 +695,7 @@ class FallbackModel:
                 if streamed:
                     raise
                 errors.append(f"{getattr(model, 'model', '?')}: {exc}")
-        raise ModelError("every provider failed: " + "; ".join(errors))
+        raise ModelUnavailable("every provider failed: " + "; ".join(errors))
 
 
 PROVIDERS = {"ollama": OllamaModel, "openai": OpenAICompatModel, "anthropic": None}
@@ -786,11 +786,12 @@ def build_model(cfg: dict[str, Any], agent: str = "builder") -> Any:
             skipped.append(f"{spec!r}: not a mapping")
             continue
         merged = {"model_timeout_s": section.get("model_timeout_s"), **spec}
-        if _is_hosted(merged, section) and not section.get("allow_hosted"):
+        resolved = effective_spec(cfg, merged)
+        if _is_hosted(resolved, section) and not section.get("allow_hosted"):
             skipped.append(f"{spec.get('provider') or '?'}: hosted fallback needs workbench.runtime.allow_hosted: true")
             continue
         try:
-            chain.append(_one(cfg, agent, merged))
+            chain.append(_one(cfg, agent, resolved))
         except ModelError as exc:
             # A typo in a fallback must not take down a working primary.
             skipped.append(f"{spec.get('provider') or '?'}: {exc}")

@@ -885,11 +885,11 @@ class EgressProxy:
                         if chunk and b"\r\n\r\n" not in top:
                             if len(top) > _COPY_CHUNK_BYTES:
                                 refuse("502 Bad Gateway", "the site's answer could not be read")
-                                return "allow", "answer head too large", host, len(top), sent
+                                return "deny", "answer head too large", host, len(top), sent
                             continue
                         if egress_keys.packed(top.split(b"\r\n\r\n", 1)[0]):
                             refuse("502 Bad Gateway", "the site answered compressed, so it could not be checked for the key")
-                            return "allow", "compressed answer", host, len(top), sent
+                            return "deny", "compressed answer", host, len(top), sent
                         chunk, top, ended = top, None, not chunk
                         if ended:
                             client_sock.sendall(scrub.feed(chunk, end=True))

@@ -5,17 +5,21 @@ import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-
 import { renderConnectionsHub } from "./views/connections-hub.js";
 import { renderAppAutomations } from "./views/app-automations.js";
 import { renderDevicesPanel } from "./views/devices.js";
+import { renderTeamTree } from "./views/team-tree.js";
 import {
   dashboardSection as dashboardSectionId,
   renderDashboardDeploy,
   renderDashboardNav,
   renderDashboardOverview,
   renderDashboardSystem,
+  renderDashboardTeam,
   renderDashboardUsage,
 } from "./views/dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
 import { renderSettingsModal, renderUsageTab } from "./components/settings-modal.js";
 import { renderSigninModal } from "./components/helper-signin.js";
+import { renderSiteStudioModal } from "./components/site-studio.js";
+import { renderWorkspaceBar } from "./components/workspace-bar.js";
 import { normalizeExperience, starterPromptsForLevel, uiLevelFlags } from "./components/experience.js";
 
 const EMPTY_ROUTE = { tab: "build", project: "" };
@@ -87,6 +91,15 @@ export function shellProps(state = {}) {
     modelChoice: state.modelByProject?.[project] || "",
     providerChoice: state.providersByProject?.[project] || [],
     modelBoxOpen: Boolean(state.modelBoxOpen),
+    marketViewFilter: state.marketViewFilter || "catalog",
+    routeMenuOpen: Boolean(state.routeMenuOpen || false),
+    teamEdit: Boolean(state.teamEdit),
+    chatProviders: state.chatProviders || [],
+    teamDraft: state.teamDraft || { changes: [] },
+    teamPreview: state.teamPreview || null,
+    teamPreviewError: state.teamPreviewError || "",
+    teamConfirm: state.teamConfirm || "",
+    teamBusy: Boolean(state.teamBusy),
   };
 }
 
@@ -247,6 +260,15 @@ function renderLandingStage({
   busy = false,
   listening = false,
   routeChoice = "auto",
+  modelCatalogue = [],
+  modelsError = "",
+  modelChoice = "",
+  providerChoice = [],
+  modelBoxOpen = false,
+  routeMenuOpen = false,
+  modelPickerSearch = "",
+  modelPickerRail = "favorites",
+  modelFavorites = [],
   attachedImages = [],
   contextItems = [],
   contextMenuOpen = false,
@@ -285,7 +307,23 @@ function renderLandingStage({
       busy,
       listening,
       routeChoice,
+      modelCatalogue,
+      modelsError,
+      modelChoice,
+      providerChoice,
+      modelBoxOpen,
+      routeMenuOpen,
+      modelPickerSearch,
+      modelPickerRail,
+      modelFavorites,
       attachedImages,
+      modelChoice,
+      providerChoice,
+      modelBoxOpen,
+      routeMenuOpen,
+      modelPickerSearch,
+      modelPickerRail,
+      modelFavorites,
       contextItems,
       contextMenuOpen,
       contextEntryMode,
@@ -296,6 +334,51 @@ function renderLandingStage({
       showTechnical,
       hasProject: false,
     })}
+  </div>`;
+}
+
+function renderContextOverview({
+  projectPath = "",
+  changedFiles = [],
+  preview = null,
+  contextItems = [],
+  busy = false,
+  previewViewport = "desktop",
+} = {}) {
+  const fileCount = Array.isArray(changedFiles) ? changedFiles.length : 0;
+  const ctxCount = Array.isArray(contextItems) ? contextItems.length : 0;
+  const artifactRows = (Array.isArray(contextItems) ? contextItems : []).slice(0, 6).map((item) => {
+    const label = String(item?.path || item?.url || item?.text || item?.type || "Item").split("/").pop();
+    return `<div class="fa-ctx-row fa-ctx-sub"><span>${escapeHtml(label)}</span></div>`;
+  }).join("");
+
+  return `<div class="fa-ctx-overview">
+    <div class="fa-ctx-card">
+      <div class="fa-ctx-head">Overview</div>
+      <button type="button" class="fa-ctx-row" data-action="review-open"${projectPath ? "" : " disabled"}>
+        ${icon("file-lines")} <span>Review</span>
+      </button>
+      <button type="button" class="fa-ctx-row" data-action="side-tab" data-side="changes">
+        ${icon("folder")} <span>Files</span>
+        ${fileCount ? `<span class="fa-ctx-badge">${fileCount}</span>` : ""}
+      </button>
+      <button type="button" class="fa-ctx-row" data-action="open-connections">
+        ${icon("plug")} <span>Plugins</span>
+      </button>
+      <div class="fa-ctx-divider"></div>
+      <div class="fa-ctx-row is-static">
+        <span>Subagents</span>
+        <span class="fa-ctx-badge">${busy ? "1" : "0"}</span>
+      </div>
+      <div class="fa-ctx-row is-static">
+        <span>Background Tasks</span>
+        <span class="fa-ctx-badge">${busy ? "1" : "0"}</span>
+      </div>
+      <div class="fa-ctx-divider"></div>
+      <div class="fa-ctx-head">Artifacts <span class="fa-ctx-badge">${ctxCount}</span></div>
+      ${artifactRows || `<div class="fa-ctx-empty">No artifacts or context items yet.</div>`}
+    </div>
+    <div class="fa-ctx-preview-wrap">${renderPreview(preview, Boolean(projectPath), { viewport: previewViewport })}</div>
   </div>`;
 }
 
@@ -316,6 +399,7 @@ export function renderShell({
   modelChoice = "",
   providerChoice = [],
   modelBoxOpen = false,
+  routeMenuOpen = false,
   devices = null,
   devicesBusy = false,
   devicesError = "",
@@ -349,6 +433,24 @@ export function renderShell({
   automationsHistory = null,
   snapshot = null,
   snapshotError = "",
+  sitesData = null,
+  sitesError = "",
+  siteStudio = null,
+  teamTree = null,
+  teamRoute = "",
+  teamError = "",
+  teamSelected = "",
+  teamDraft = { changes: [] },
+  teamPreview = null,
+  teamPreviewError = "",
+  teamConfirm = "",
+  teamBusy = false,
+  teamAddRole = "",
+  teamNotice = "",
+  automationsModelPreview = null,
+  teamAdvice = [],
+  teamAdviceAll = false,
+  chatProviders = [],
   signin = null,
   previewViewport = "desktop",
   preview = null,
@@ -369,6 +471,7 @@ export function renderShell({
   experienceError = "",
   dashboardData = null,
   marketState = null,
+  marketViewFilter = "catalog",
   sidebarOpen = true,
   drawerOpen = undefined,
   activeModal = "",
@@ -386,6 +489,22 @@ export function renderShell({
   addonsItems = [],
   memorySync = true,
   memorySyncNotice = "",
+  apiKeys = null,
+  keysError = "",
+  keyEditing = "",
+  keyConfirmRemove = "",
+  keysNotice = "",
+  projectGitStatus = null,
+  projectScripts = [],
+  projectScriptOpen = false,
+  workspaceBarBusy = false,
+  workspaceBarNotice = "",
+  modelPickerSearch = "",
+  modelPickerRail = "favorites",
+  modelFavorites = [],
+  modelShopTarget = "",
+  jobsSubtab = "automations",
+  jobsData = null,
   errors = {},
 } = {}) {
   const experienceLevel = normalizeExperience(setup?.experience_level);
@@ -486,7 +605,14 @@ export function renderShell({
         providerChoice,
         modelBoxOpen,
         attachedImages,
-        contextItems,
+        modelChoice,
+      providerChoice,
+      modelBoxOpen,
+      routeMenuOpen,
+      modelPickerSearch,
+      modelPickerRail,
+      modelFavorites,
+      contextItems,
         contextMenuOpen,
         contextEntryMode,
         contextEntryValue,
@@ -506,8 +632,23 @@ export function renderShell({
         busy,
         listening,
         routeChoice,
+        modelCatalogue,
+        modelsError,
+        modelChoice,
+        providerChoice,
+        modelBoxOpen,
+        routeMenuOpen,
+        modelPickerSearch,
+        modelPickerRail,
+        modelFavorites,
         attachedImages,
-        contextItems,
+        modelChoice,
+      providerChoice,
+      modelBoxOpen,
+      modelPickerSearch,
+      modelPickerRail,
+      modelFavorites,
+      contextItems,
         contextMenuOpen,
         contextEntryMode,
         contextEntryValue,
@@ -519,16 +660,16 @@ export function renderShell({
       });
 
   const drawerHtml = showDrawer
-    ? `<aside class="fa-app-changes" aria-label="Preview and changes">
+    ? `<aside class="fa-app-changes" aria-label="Context overview and changes">
         <div class="fa-drawer-head">
           <div class="fa-app-side-tabs" role="tablist">
-            <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${effectiveSideTab === "preview"}">Preview</button>
+            <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${effectiveSideTab === "preview"}">Overview</button>
             <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${effectiveSideTab === "changes"}">${flags.simpleLabels ? "Files" : "Changes"}</button>
           </div>
           <button type="button" class="fa-icon-btn" data-action="close-drawer" aria-label="Close panel">${icon("xmark")}</button>
         </div>
         ${effectiveSideTab === "preview"
-          ? renderPreview(preview, Boolean(projectPath), { viewport: previewViewport })
+          ? renderContextOverview({ projectPath, changedFiles, preview, contextItems, busy, previewViewport })
           : `${changeList}${diffPanel}${copyPanel}${renderReviewPanel(activeReview)}`}
       </aside>`
     : "";
@@ -551,12 +692,19 @@ export function renderShell({
         busyName: automationsBusyName,
         notice: automationsNotice,
         history: automationsHistory,
+        catalogue: modelCatalogue,
+        jobsSubtab,
+        jobsData,
+        modelPreview: automationsModelPreview,
       });
     }
     if (section === "deploy") return renderDashboardDeploy(renderDevicesPanel(devicesProps));
+    if (section === "team") {
+      return renderDashboardTeam(renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
+    }
     if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup });
     if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData }));
-    return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, timeLeftLabel: usageLabel });
+    return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel });
   };
 
   const body = tab === "dashboard"
@@ -569,7 +717,13 @@ export function renderShell({
         addonsItems,
         setup,
         marketState,
+        marketViewFilter,
         memorySyncNotice,
+        apiKeys,
+        keysError,
+        keyEditing,
+        keyConfirmRemove,
+        keysNotice,
         devices,
         devicesBusy,
         devicesError,
@@ -623,9 +777,12 @@ export function renderShell({
       rosterError,
       rosterNotice,
       models,
+      modelShopTarget,
     });
   } else if (activeModal === "signin") {
     modalHtml = renderSigninModal({ signin, setup });
+  } else if (activeModal === "site-studio") {
+    modalHtml = renderSiteStudioModal(siteStudio);
   } else if (activeModal === "import") {
     modalHtml = renderImportModal({
       newName,
@@ -640,7 +797,7 @@ export function renderShell({
     });
   }
 
-  return `<div class="fa-app-shell${sidebarOpen ? "" : " is-sidebar-collapsed"}${showDrawer ? " has-drawer" : ""}" data-wallpaper="${escapeAttr(wallpaper || "off")}" data-reduced-motion="${reducedMotion ? "true" : "false"}">
+  return `<div class="fa-app-shell${sidebarOpen ? "" : " is-sidebar-collapsed"}${showDrawer ? " has-drawer" : ""}" data-tab="${escapeAttr(tab)}" data-wallpaper="${escapeAttr(wallpaper || "off")}" data-reduced-motion="${reducedMotion ? "true" : "false"}">
     <canvas class="fa-app-wallpaper" id="fa-app-wallpaper" aria-hidden="true"></canvas>
     ${sidebarOpen ? '<button type="button" class="fa-sidebar-scrim" data-action="toggle-sidebar" aria-label="Close the menu"></button>' : ""}
     <aside class="fa-sidebar" aria-label="Sidebar">
@@ -657,6 +814,8 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
       <div class="fa-sidebar-section-label"><span>Dashboard</span></div>
       <nav class="fa-dash-nav" aria-label="Dashboard menu">${renderDashboardNav(section, icon)}</nav>
       <nav class="fa-sidebar-foot" aria-label="Workspace menu">
+        <button type="button" class="fa-sidebar-nav-btn" data-action="open-connections">${icon("plug")} <span>Connections</span></button>
+        <a class="fa-sidebar-nav-btn" href="/faraday/live.html">${icon("mic")} <span>Live Voice</span></a>
         <button type="button" class="fa-sidebar-nav-btn" data-action="open-settings">${icon("sliders")} <span>Settings</span></button>
       </nav>
 ` : `      <div class="fa-sidebar-actions">
@@ -682,8 +841,16 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
           <strong class="fa-app-project-title">${selectedProjectName}</strong>
         </div>
         <div class="fa-topbar-right">
+          ${tab === "build" && projectPath ? renderWorkspaceBar({
+            projectPath,
+            gitStatus: projectGitStatus,
+            scripts: projectScripts,
+            scriptOpen: projectScriptOpen,
+            busy: workspaceBarBusy,
+            notice: workspaceBarNotice,
+          }) : ""}
           <button type="button" class="fa-status-dot ${statusTone}" data-action="open-usage" title="View usage & computer time">${escapeHtml(statusLabel)}</button>
-          ${tab === "build" && projectPath ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Preview${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
+          ${tab === "build" && projectPath ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Context${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
         </div>
       </header>
       <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>

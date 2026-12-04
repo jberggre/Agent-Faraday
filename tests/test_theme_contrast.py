@@ -272,7 +272,8 @@ def test_the_eye_underlay_gets_panes_that_paint_no_background():
         assert f"Screen.see-through {pane}" in section, pane
     assert "background: ansi_default" in css[css.index("Screen.see-through #status") :]
     app = (ROOT / "faraday_ops" / "tui" / "app.py").read_text(encoding="utf-8")
-    assert "self._set_see_through(self.transparent or underlay)" in app
+    assert "see_through = (self.transparent or underlay) and not is_bare" in app
+    assert "self._set_see_through(see_through)" in app
 
 
 def test_see_through_cells_reach_the_terminal_with_no_background_at_all():

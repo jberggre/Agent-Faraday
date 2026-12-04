@@ -7,6 +7,7 @@ current behaviour.
 """
 from __future__ import annotations
 
+import os
 import unicodedata
 import re
 from dataclasses import dataclass, field
@@ -78,6 +79,32 @@ def sensitive(cfg: dict[str, Any], text: str) -> bool:
         _fold(word) and _fold(word) in folded
         for word in (_section(cfg).get("private_keywords") or [])
     )
+
+
+def _effective_env_model() -> str:
+    """Return FARADAY_MODEL if set and non-empty."""
+    return os.environ.get("FARADAY_MODEL", "").strip()
+
+
+def _model_matches_provider(pinned: str, spec: dict[str, Any]) -> bool:
+    """Does *spec* run the model named by *pinned*?
+
+    ``pinned`` is either a bare model name or ``provider:model``.
+    We compare against the provider and model fields of *spec*.
+    A prefix before the first colon is treated as a provider name only
+    when it actually matches the spec's provider; otherwise the whole
+    string is compared as a bare model name.
+    """
+    if not pinned:
+        return False
+    pin_provider, _, pin_model = pinned.partition(":")
+    spec_provider = str(spec.get("provider") or "ollama").strip().lower()
+    spec_model = str(spec.get("model") or "").strip()
+    # If the prefix looks like a provider name and matches, use provider:model mode.
+    if pin_provider and pin_provider == spec_provider:
+        return pin_model == spec_model
+    # Otherwise treat the entire pinned string as a bare model name.
+    return pinned == spec_model
 
 
 def _is_private(prompt: str, route: str, project_private: bool, session_private: bool,
@@ -271,6 +298,12 @@ def resolve(
     skipped: list[str] = []
     runtime = _runtime(cfg)
 
+    # When FARADAY_MODEL is set, try to find a seat whose first usable chat
+    # provider runs that model.  If none matches we fall through to the normal
+    # route and let the usual rules (private runs, spend caps, missing keys)
+    # still apply.
+    pinned = _effective_env_model()
+
     # A forced-private turn (keyword, flagged project, locked session) uses the private preset's
     # seats whatever the selector says, so it lands on a seat meant for private work.
     order_route = "private" if private else ("auto" if only_off_gpu else route)
@@ -314,6 +347,12 @@ def resolve(
         except (TypeError, ValueError):
             context = None
         delegates = _delegate_providers(cfg, seat.get("delegate") or [], private, skipped)
+        # When a pinned model is set via FARADAY_MODEL, only return from this
+        # seat if its primary chat provider runs that model.  Otherwise keep
+        # looking; if nothing matches we fall through to the normal fallback.
+        if pinned and not _model_matches_provider(pinned, primary):
+            skipped.append(f"{seat_name}: primary does not run {pinned}")
+            continue
         return Resolution(
             route=route, seat=seat_name, private=private, chat_spec=chat_spec,
             context_tokens=context, think=think,
@@ -322,4 +361,51 @@ def resolve(
             reason=f"{route}: seat {seat_name} via {str(members[0]) if members else 'no chat provider'}",
             skipped=skipped,
         )
+
+    # No seat in the primary route matched a pinned model.  Try every other
+    # preset's seats so that FARADAY_MODEL can reach any configured provider.
+    if pinned:
+        presets = section.get("presets") or {}
+        seen: set[str] = set()
+        for preset_name, seat_names in presets.items():
+            if not isinstance(seat_names, list):
+                continue
+            for seat_name in seat_names:
+                if seat_name in seen:
+                    continue
+                seen.add(seat_name)
+                seat = seats.get(seat_name) or {}
+                members = seat.get("chat") or [] if isinstance(seat, dict) else []
+                for member in members:
+                    name = str(member)
+                    if not name.startswith("chat:"):
+                        continue
+                    key = name[5:]
+                    spec = providers.get(key)
+                    if not isinstance(spec, dict):
+                        continue
+                    merged = dict(spec)
+                    merged.setdefault("provider", "ollama")
+                    merged.setdefault("model_timeout_s", runtime.get("model_timeout_s"))
+                    if _model_matches_provider(pinned, merged):
+                        # Private runs must never use a hosted model, even when
+                        # FARADAY_MODEL names one.
+                        if private and str(merged.get("provider") or "ollama").strip().lower() != "ollama":
+                            continue
+                        # Build a minimal Resolution for this cross-preset match.
+                        chat_spec = {**runtime, **merged}
+                        chat_spec.pop("fallbacks", None)
+                        chat_spec["fallbacks"] = []
+                        if private:
+                            chat_spec["allow_hosted"] = False
+                        return Resolution(
+                            route=route, seat=seat_name, private=private,
+                            chat_spec=chat_spec, context_tokens=context,
+                            think=think,
+                            vision_input=vision or bool(seat.get("vision")) or bool(merged.get("sees_images")),
+                            delegate_providers=[],
+                            reason=f"{route}: seat {seat_name} (cross-preset) via {name}",
+                            skipped=skipped,
+                        )
+
     return _unchanged(cfg, private, prompt, "no usable seat; workbench.runtime unchanged", skipped)

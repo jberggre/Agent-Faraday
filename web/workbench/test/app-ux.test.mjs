@@ -132,3 +132,17 @@ test("landing context entry preserves links/notes, shell applies wallpaper and m
   const onboarding = readFileSync(new URL("../components/onboarding.js", import.meta.url), "utf8");
   assert.match(onboarding, /class="fa-app-secondary fa-app-found-add"/);
 });
+
+test("theme cards carry their own text color and app-main guards races, popovers, and clipboard", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  assert.match(css, /\.fa-theme-card\s*\{[^}]*background:\s*var\(--fa-surface\);\s*color:\s*var\(--fa-text\);/);
+
+  const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  assert.match(main, /scrollRoute\s*=.*\$\{state\.activeModal \|\| ""\}:\$\{state\.settingsTab \|\| ""\}:\$\{state\.sideTab \|\| ""\}/);
+  assert.match(main, /chatBusyByProject/);
+  assert.match(main, /if \(state\.creating\) return;/);
+  assert.match(main, /sameJson\(state\.status, nextStatus\)/);
+  assert.match(main, /sameJson\(state\.setup, nextSetup\)/);
+  assert.match(main, /Type a project name first\./);
+  assert.match(main, /execCommand\?\.\("copy"\)/);
+});

@@ -961,6 +961,49 @@ def test_eight_start_failures_ends_with_wrap_up_report(tmp_path: Path) -> None:
     assert terminal["data"]["text"] == "wrap-up report"
 
 
+# ---------------------------------------------------------------------------
+# J3 — FARADAY_MODEL support in runtime.start / _effective_model
+# ---------------------------------------------------------------------------
+
+
+def test_FARADAY_MODEL_is_used_when_request_has_no_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """When FARADAY_MODEL is set and the request has no model, the run uses it."""
+    monkeypatch.setenv("FARADAY_MODEL", "ollama:gemma4:12b")
+    runtime, fake, workspace, _store, _bus = make_runtime(tmp_path, [ModelReply(text="done")])
+    started = runtime.start(RunRequest("use env model", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert payload["run"]["status"] == "succeeded"
+    # The model name should appear in the run's chat_spec / provider info
+    assert any(
+        "gemma4:12b" in str(item.get("data", ""))
+        for item in payload["events"]
+    ), f"expected gemma4:12b in events: {payload['events']}"
+
+
+def test_request_model_wins_over_FARADAY_MODEL(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A request that names its own model overrides FARADAY_MODEL."""
+    monkeypatch.setenv("FARADAY_MODEL", "ollama:gemma4:12b")
+    runtime, fake, workspace, _store, _bus = make_runtime(tmp_path, [ModelReply(text="done")])
+    started = runtime.start(RunRequest("use request model", str(workspace), model="openai:gpt-5"))
+    payload = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert payload["run"]["status"] == "succeeded"
+    # The run should reference gpt-5, not gemma4:12b
+    assert any(
+        "gpt-5" in str(item.get("data", ""))
+        for item in payload["events"]
+    ), f"expected gpt-5 in events: {payload['events']}"
+
+
+def test_unset_FARADAY_MODEL_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """When FARADAY_MODEL is unset the run behaves normally (no model pinning)."""
+    monkeypatch.delenv("FARADAY_MODEL", raising=False)
+    runtime, fake, workspace, _store, _bus = make_runtime(tmp_path, [ModelReply(text="done")])
+    started = runtime.start(RunRequest("normal run", str(workspace)))
+    payload = wait_for(runtime, started["run_id"], {"succeeded", "failed"})
+    assert payload["run"]["status"] == "succeeded"
+
+
+
 def test_red_test_call_neither_counts_nor_resets_streak(tmp_path: Path) -> None:
     """Seven start-failures with a red test in the middle do not stop the run.
 

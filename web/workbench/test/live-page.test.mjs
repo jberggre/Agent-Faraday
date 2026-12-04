@@ -45,3 +45,15 @@ test("Space on a control works that control and never starts the microphone", ()
   const guard = source.slice(from, source.indexOf("startRecording()", from));
   for (const control of ["button", "summary", "select", "a"]) assert.match(guard, new RegExp(`closest\\("[^"]*\\b${control}\\b`));
 });
+
+test("quick prompt chips, prompt, send, and hold-to-talk start disabled until a project is chosen", () => {
+  const html = readFileSync(new URL("../live.html", import.meta.url), "utf8");
+  assert.match(html, /<textarea id="live-prompt"[^>]*\bdisabled\b/);
+  assert.match(html, /<button type="submit" id="live-send"[^>]*\bdisabled\b/);
+  assert.match(html, /<button type="button" id="live-talk"[^>]*\bdisabled\b/);
+  const ideas = [...html.matchAll(/<button\b[^>]*data-live-idea="[^"]*"[^>]*>/g)];
+  assert.equal(ideas.length, 3);
+  for (const [tag] of ideas) {
+    assert.match(tag, /\bdisabled\b/);
+  }
+});

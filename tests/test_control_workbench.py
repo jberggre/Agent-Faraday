@@ -679,6 +679,108 @@ def test_task8b_customization_routes_validate_preview_apply_and_revert(tmp_path:
         server.server_close()
         thread.join(timeout=2)
 
+
+def _team_service(tmp_path: Path) -> WorkbenchService:
+    """A service over a one-position roster and a config that offers one chat model."""
+    skills = tmp_path / "repo" / "skills"
+    (skills / "demo").mkdir(parents=True)
+    roster_path = tmp_path / "repo" / "config" / "agents.yaml"
+    roster_path.parent.mkdir()
+    roster_path.write_text(
+        'version: "1.0"\n'
+        'policy:\n  unknown_task: "refuse"\n  owner_only_tools: [ops_notify]\n'
+        "agents:\n"
+        "  demo:\n"
+        '    display_name: "Demo"\n'
+        '    kind: "model"\n'
+        '    model: "none"\n'
+        '    status: "cold"\n'
+        '    mandate: "One demo task."\n'
+        "    tools: [ops_health]\n"
+        "    skills: [demo-skill]\n"
+        '    escalation: "owner"\n'
+        "    max_attempts: 1\n"
+        "    tasks:\n"
+        '      - id: "demo_task"\n'
+        '        trigger: "test"\n'
+        "        tools: [ops_health]\n"
+        '        done_when: "answered"\n',
+        encoding="utf-8",
+    )
+    (skills / "demo" / "demo-skill.md").write_text(
+        "---\nskill: demo-skill\nagent: demo\ntasks: [demo_task]\ntools: [ops_health]\n"
+        'stop_when: "answered"\n---\n# Demo\n\nRead the health result.\n',
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "repo" / "config.yaml"
+    config_path.write_text("seats:\n  seats: {}\n", encoding="utf-8")
+    store = WorkbenchStore(tmp_path / "task_team.db")
+    store.migrate()
+    cfg = {
+        "_source_path": str(config_path),
+        "seats": {
+            "chat_providers": {"local-demo": {"provider": "ollama", "model": "qwen3:8b"}},
+            "seats": {"demo": {"chat": ["chat:local-demo"], "delegate": []}},
+            "presets": {},
+        },
+        "offload": {"providers": [{"name": "nebula", "mode": "batch", "command": ["ollama", "{prompt}"]}]},
+    }
+    return WorkbenchService(
+        cfg,
+        store=store,
+        conversations=ConversationIndex(store, tmp_path / "sessions"),
+        customization=CustomizationService(
+            roster_path=roster_path,
+            skills_dir=skills,
+            store=store,
+            revisions_dir=tmp_path / "customization-revisions",
+        ),
+    )
+
+
+def test_team_preview_route_refuses_an_empty_draft(tmp_path: Path) -> None:
+    server, socket_path, token, thread = start(tmp_path, _team_service(tmp_path))
+    try:
+        status, payload = request(
+            socket_path, "/v1/workbench/team/preview", token, "POST", {"changes": []}
+        )
+        assert status == 400
+        assert "nothing changed" in payload["error"]["message"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_team_apply_route_needs_the_typed_phrase(tmp_path: Path) -> None:
+    server, socket_path, token, thread = start(tmp_path, _team_service(tmp_path))
+    agents_file = tmp_path / "repo" / "config" / "agents.yaml"
+    before = agents_file.read_text(encoding="utf-8")
+    try:
+        status, payload = request(
+            socket_path,
+            "/v1/workbench/team/preview",
+            token,
+            "POST",
+            {"changes": [{"op": "model", "position": "demo", "model": "qwen3:8b"}]},
+        )
+        assert status == 200, payload
+        status, payload = request(
+            socket_path,
+            "/v1/workbench/team/apply",
+            token,
+            "POST",
+            {"preview_id": payload["preview_id"], "confirm": "apply team"},
+        )
+        assert status == 403
+        assert payload["error"]["code"] == "confirmation_mismatch"
+        assert agents_file.read_text(encoding="utf-8") == before
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_the_models_route_lists_providers_and_local_models(tmp_path, monkeypatch) -> None:
     from faraday_ops.workbench import catalogue
 
@@ -718,3 +820,78 @@ def test_the_devices_route_reports_honestly_and_refuses_unknown_projects(tmp_pat
         thread.join(timeout=3)
     assert status == 400
     assert payload["error"]["code"] == "unknown_project"
+
+
+def test_run_approval_route_forwards_grant_run_through_service_to_runtime(tmp_path) -> None:
+    import time
+    from faraday_ops import budget
+    from faraday_ops.workbench.events import EventBus
+    from faraday_ops.workbench.model import FakeModel, ModelReply
+    from faraday_ops.workbench.runtime import AgentRuntime
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    store = WorkbenchStore(paths.workbench_db())
+    store.migrate()
+    events = EventBus(store)
+    runtime = AgentRuntime(
+        {},
+        store=store,
+        bus=events,
+        model_factory=lambda _cfg, _agent: FakeModel(
+            [
+                ModelReply(tool_calls=[{"name": "fs_write", "arguments": {"path": "one.txt", "content": "1\n"}}]),
+                ModelReply(tool_calls=[{"name": "fs_write", "arguments": {"path": "two.txt", "content": "2\n"}}]),
+                ModelReply(text="both written"),
+            ]
+        ),
+        gpu_sampler=lambda: budget.GpuSample(util_pct=0, temp_c=40, measured=True),
+        budget_path=tmp_path / "daemon_budget.json",
+    )
+    service = WorkbenchService({}, store=store, runtime=runtime, home=tmp_path)
+    server, socket_path, token, thread = start(tmp_path, service=service)
+    try:
+        status, started = request(
+            socket_path,
+            "/v1/workbench/runs",
+            token,
+            "POST",
+            {"prompt": "write two files", "workspace": str(ws)},
+        )
+        assert status in (200, 202), started
+        run_id = started["run_id"]
+
+        deadline = time.monotonic() + 5.0
+        inspected = None
+        while time.monotonic() < deadline:
+            _, inspected = request(socket_path, f"/v1/workbench/runs/{run_id}", token)
+            if inspected["run"]["status"] == "awaiting_approval":
+                break
+            time.sleep(0.02)
+        assert inspected and inspected["run"]["status"] == "awaiting_approval", inspected
+        approval_id = inspected["approvals"][0]["id"]
+
+        status, decided = request(
+            socket_path,
+            f"/v1/workbench/runs/{run_id}/approvals/{approval_id}",
+            token,
+            "POST",
+            {"approved": True, "grant_run": True},
+        )
+        assert status == 200, decided
+        assert decided["grant_run"] is True
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            _, inspected = request(socket_path, f"/v1/workbench/runs/{run_id}", token)
+            if inspected["run"]["status"] == "succeeded":
+                break
+            time.sleep(0.02)
+        assert inspected["run"]["status"] == "succeeded", inspected
+        assert (ws / "one.txt").read_text(encoding="utf-8") == "1\n"
+        assert (ws / "two.txt").read_text(encoding="utf-8") == "2\n"
+        assert inspected["approvals"][1].get("auto") is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

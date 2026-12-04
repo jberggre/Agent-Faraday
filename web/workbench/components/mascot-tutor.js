@@ -1,8 +1,10 @@
 /**
  * Compact onboarding mascot tutor component for the Faraday workbench.
  * Uses only createElement + textContent (no innerHTML) and degrades cleanly
- * to a styled orb when Canvas/2D rendering is unavailable.
+ * to particle ASCII art when Canvas/2D rendering is unavailable.
  */
+
+import { escapeAttr } from "../ui.js";
 
 export const MASCOTS = Object.freeze({
   nebula: Object.freeze({
@@ -56,10 +58,39 @@ export const TUTOR_TIPS = Object.freeze({
 });
 
 const ORB_GRADIENTS = Object.freeze({
-  nebula: "radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 52%, #1e1b4b 100%)",
-  buddy: "radial-gradient(circle at 35% 30%, #bae6fd, #38bdf8 52%, #0f172a 100%)",
-  vesper: "radial-gradient(circle at 35% 30%, #e9d5ff, #a855f7 52%, #1e1033 100%)",
+  nebula: "radial-gradient(circle at 48% 48%, rgba(255,176,102,0.28), rgba(56,189,248,0.18) 54%, #05070e 95%)",
+  buddy: "radial-gradient(circle at 48% 48%, rgba(255,146,51,0.28), rgba(59,158,255,0.2) 54%, #05070e 95%)",
+  vesper: "radial-gradient(circle at 48% 48%, rgba(99,230,255,0.24), rgba(168,85,247,0.18) 54%, #05070e 95%)",
 });
+
+const FALLBACK_ASCII = Object.freeze({
+  nebula: [
+    "  . * .--===-. *  ",
+    " * .=/ .*@Oo*. \\. ",
+    " .=( ( ( (O) ) )= ",
+    " * .\\  `*o@*' /.  ",
+    "  . + `--===-` .  ",
+  ].join("\n"),
+  buddy: [
+    "   . * _/\\_/\\_ *  ",
+    "  * /  (o) (o) \\  ",
+    "   |    .-^-.   | ",
+    "  * \\   \\___/  /  ",
+    "   . `-=======-`  ",
+  ].join("\n"),
+  vesper: [
+    "   /\\   . * .  /\\ ",
+    "  (  \\_/-----\\_/  )",
+    "   \\ (O)  v  (O) / ",
+    "  * \\   /___\\   / ",
+    "   . `--=*=*=--`  ",
+  ].join("\n"),
+});
+
+export function renderMascotPreview(mascot) {
+  const id = typeof mascot === "string" ? mascot : mascot?.id || "nebula";
+  return `<span class="fa-mascot-preview" aria-hidden="true"><canvas class="fa-mascot-canvas" data-mascot-canvas="${escapeAttr(id)}" width="80" height="80"></canvas></span>`;
+}
 
 function noop() {}
 
@@ -148,10 +179,10 @@ export class MascotTutor {
 
     const canvas = this.doc.createElement("canvas");
     canvas.className = "fa-tutor-canvas";
-    canvas.width = 52;
-    canvas.height = 52;
-    canvas.setAttribute?.("width", "52");
-    canvas.setAttribute?.("height", "52");
+    canvas.width = 120;
+    canvas.height = 120;
+    canvas.setAttribute?.("width", "120");
+    canvas.setAttribute?.("height", "120");
     canvas.setAttribute?.("aria-hidden", "true");
     if (canvas.style) {
       canvas.style.width = "100%";
@@ -159,13 +190,13 @@ export class MascotTutor {
     }
     setDisplay(canvas, false);
 
-    const orb = this.doc.createElement("div");
-    orb.className = "fa-tutor-orb";
+    const orb = this.doc.createElement("pre");
+    orb.className = "fa-tutor-orb fa-tutor-ascii-orb";
     orb.setAttribute?.("aria-hidden", "true");
+    orb.textContent = FALLBACK_ASCII.nebula;
     if (orb.style) {
       orb.style.width = "100%";
       orb.style.height = "100%";
-      orb.style.borderRadius = "999px";
       orb.style.background = ORB_GRADIENTS.nebula;
       orb.style.flexShrink = "0";
     }
@@ -245,8 +276,11 @@ export class MascotTutor {
   #applyFallbackOrb() {
     setDisplay(this.canvas, false);
     setDisplay(this.orb, true);
-    if (this.orb?.style) {
-      this.orb.style.background = ORB_GRADIENTS[this.state.mascot] || ORB_GRADIENTS.nebula;
+    if (this.orb) {
+      this.orb.textContent = FALLBACK_ASCII[this.state.mascot] || FALLBACK_ASCII.nebula;
+      if (this.orb.style) {
+        this.orb.style.background = ORB_GRADIENTS[this.state.mascot] || ORB_GRADIENTS.nebula;
+      }
     }
   }
 
@@ -256,13 +290,14 @@ export class MascotTutor {
       this.face.reducedMotion = Boolean(this.state.reducedMotion);
       this.face.setPersona?.(this.state.mascot);
       this.face.setMood?.(this.state.mood);
+      setDisplay(this.orb, false);
+      setDisplay(this.canvas, true);
       if (this.state.enabled && this.currentTip) {
+        this.face.resize?.();
         this.face.resume?.();
       } else {
         this.face.pause?.();
       }
-      setDisplay(this.orb, false);
-      setDisplay(this.canvas, true);
     } catch {
       this.faceFailed = true;
       this.#applyFallbackOrb();
@@ -282,6 +317,11 @@ export class MascotTutor {
         const face = new mod.NebulaFace(this.canvas, {
           reducedMotion: Boolean(this.state.reducedMotion),
           autostart: true,
+          persist: false,
+          persona: this.state.mascot,
+          fontPx: 4.1,
+          minCellW: 2.5,
+          minCellH: 4.2,
         });
         if (this.destroyed) {
           face.destroy?.();

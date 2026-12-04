@@ -31,7 +31,7 @@ from .errors import WorkbenchError
 CONFIRM_APPLY = "APPLY AUTOMATIONS"
 AUTOMATION_TTL_S = 90.0
 CALENDAR_TIERS = ("daily_light", "weekly_heavy", "cron")
-EDITABLE_FIELDS = {"name", "description", "enabled", "cadence"}
+EDITABLE_FIELDS = {"name", "description", "enabled", "cadence", "model"}
 MAX_HISTORY = 50
 PROTECTED_NAMES = frozenset({"control", "site"})
 
@@ -64,6 +64,7 @@ class AutomationService:
         audit_path: str | os.PathLike[str] | None = None,
         ttl_s: float = AUTOMATION_TTL_S,
         clock: Callable[[], float] = time.monotonic,
+        cfg: dict[str, Any] | None = None,
     ) -> None:
         self.daemons_path = (
             Path(daemons_path).expanduser() if daemons_path else paths.daemons_file()
@@ -78,6 +79,7 @@ class AutomationService:
         self.ttl_s = max(10.0, float(ttl_s))
         self._pending: dict[str, PendingAutomation] = {}
         self._lock = threading.Lock()
+        self.cfg = cfg
 
     # -- read ------------------------------------------------------------
     def list(self) -> dict[str, Any]:
@@ -450,7 +452,7 @@ class AutomationService:
             raise WorkbenchError(
                 400,
                 "field_not_editable",
-                f"only description, enabled and cadence are editable; refused: {', '.join(unknown)}",
+                f"only description, enabled, cadence and model are editable; refused: {', '.join(unknown)}",
             )
         name = str(body.get("name") or "").strip()
         if not name:
@@ -486,6 +488,32 @@ class AutomationService:
                     400, "invalid_cadence", "cadence must be an object"
                 )
             payload["cadence"] = body["cadence"]
+        if "model" in body:
+            model_raw = body["model"]
+            if not isinstance(model_raw, str):
+                raise WorkbenchError(
+                    400, "invalid_model", f"model must be a string; got {type(model_raw).__name__}"
+                )
+            model_val = model_raw.strip()
+            # "" means default (routing decides)
+            if model_val:
+                # Validate against catalogue
+                if self.cfg is not None:
+                    from . import catalogue as catalogue_mod
+
+                    cat = catalogue_mod.catalogue(self.cfg, probe=False)
+                    valid_models: set[str] = set()
+                    for provider in cat.get("providers", []):
+                        for m in provider.get("models", []):
+                            valid_models.add(str(m.get("model") or ""))
+                            valid_models.add(str(m.get("id") or ""))
+                    if model_val not in valid_models:
+                        raise WorkbenchError(
+                            400,
+                            "invalid_model",
+                            f"{model_val!r} is not a known model; must be one of the catalogue models",
+                        )
+            payload["model"] = model_val
         try:
             new_spec = units.parse_daemon(payload)
         except units.UnitError as exc:
@@ -559,6 +587,7 @@ class AutomationService:
             "description": spec.description,
             "enabled": spec.enabled,
             "cadence": spec.cadence.as_dict(),
+            "model": spec.model,
             "approval": spec.approval,
             "gpu_policy": spec.gpu_policy,
             "timeout_s": spec.timeout_s,
@@ -571,7 +600,7 @@ class AutomationService:
         after = AutomationService._safe_spec(new)
         return {
             key: {"before": before.get(key), "after": after.get(key)}
-            for key in ("description", "enabled", "cadence")
+            for key in ("description", "enabled", "cadence", "model")
             if before.get(key) != after.get(key)
         }
 
@@ -585,7 +614,7 @@ class AutomationService:
 
     @staticmethod
     def _redact_unit(body: str) -> str:
-        return re.sub(r"(?m)^(Environment=)([^=\n]+)=.*$", r"\1\2=<redacted>", body)
+        return re.sub(r"(?m)^(Environment=)(?!FARADAY_MODEL=)([^=\n]+)=.*$", r"\1\2=<redacted>", body)
 
     @staticmethod
     def _redact_values(text: str, spec: units.DaemonSpec) -> str:

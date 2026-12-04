@@ -207,3 +207,43 @@ def test_a_terminal_that_advertises_truecolor_is_not_downgraded(character):
     assert depths["truecolor"] > 100, depths
     measured = shot.measure()
     assert measured["mean"] >= 0.10, measured
+
+
+def test_capture_waits_for_a_slow_console_start(monkeypatch) -> None:
+    """A loaded machine can take longer than a few seconds to import and start the console.
+
+    The capture used to give up on a fixed six-second window and decode an empty frame, so the
+    whole file failed under `pytest -n auto`. It must wait for the child to finish instead.
+    """
+    slow_child = (
+        "import json, time\n"
+        "time.sleep(12)\n"
+        "json.dump({{'x': 1, 'y': 1, 'width': 2, 'height': 2}}, open({meta_path!r}, 'w'))\n"
+        "# {root} {character} {state}\n"
+    )
+    monkeypatch.setattr(art_preview, "_CHILD", slow_child)
+    captured = art_preview.capture("nebula", "idle")
+    assert captured.meta.get("width") == 2
+
+
+@pytest.mark.parametrize("name", ["HOME", "FARADAY_HOME", "FARADAY_DATA_DIR", "FARADAY_CONFIG"])
+def test_capture_ignores_environment_a_neighbouring_test_may_have_left_behind(monkeypatch, name) -> None:
+    """A HOME or FARADAY_* variable pointing nowhere crashed the console child before it painted.
+
+    The capture now gives the child a private home of its own.
+    """
+    monkeypatch.setenv(name, "/proc/faraday-missing/home")  # a path nothing can create
+    captured = art_preview.capture("nebula", "idle", term="xterm-256color", colorterm="truecolor")
+    assert captured.meta.get("width"), "the console did not start"
+    assert captured.measure()["cells"] > 100
+
+
+def test_capture_uses_the_pseudo_terminal_size_not_a_COLUMNS_and_LINES_left_in_the_environment(monkeypatch) -> None:
+    """pytest-xdist workers run with COLUMNS=80 and LINES=24; the child inherited them and drew an 80x24
+    console, so the art panel (which starts at column 90) was off the frame and fourteen tests failed,
+    only under `-n auto`."""
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
+    captured = art_preview.capture("nebula", "idle", term="xterm-256color", colorterm="truecolor")
+    assert captured.meta.get("width"), "the console did not start"
+    assert captured.measure()["cells"] > 100

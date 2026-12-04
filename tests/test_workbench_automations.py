@@ -442,3 +442,107 @@ def test_the_apps_own_service_cannot_be_edited_here(tmp_path: Path):
     with pytest.raises(WorkbenchError) as exc_info:
         automation2.preview({"name": "site", "description": "x"})
     assert "terminal" in str(exc_info.value).lower()
+
+
+# ---------------------------------------------------------------------------
+# Model field tests (plan J2)
+# ---------------------------------------------------------------------------
+
+def _make_cfg_with_models(tmp_path: Path) -> dict:
+    """Build a minimal cfg that has catalogue models so model validation works."""
+    return {
+        "workbench": {"runtime": {"model": "gpt-4o"}},
+        "seats": {
+            "seats": {"default": {"chat": ["chat:openai"]}},
+            "chat_providers": {
+                "openai": {
+                    "provider": "openai",
+                    "model": "gpt-4o",
+                    "api_key_env": "OPENAI_API_KEY",
+                }
+            },
+        },
+    }
+
+
+def test_invalid_model_is_refused_with_400(tmp_path: Path):
+    cfg = _make_cfg_with_models(tmp_path)
+    automation, _path, _system, _analyze = service(tmp_path, cfg=cfg)
+    with pytest.raises(WorkbenchError) as exc_info:
+        automation.validate(
+            {"name": "ticker", "model": "nonexistent-model"}
+        )
+    assert exc_info.value.status == 400
+    assert exc_info.value.code == "invalid_model"
+    assert "nonexistent-model" in str(exc_info.value)
+
+
+def test_catalogue_model_is_accepted_and_appears_in_preview(tmp_path: Path):
+    cfg = _make_cfg_with_models(tmp_path)
+    automation, _path, _system, _analyze = service(tmp_path, cfg=cfg)
+    preview = automation.validate(
+        {"name": "ticker", "model": "gpt-4o"}
+    )
+    assert preview["automation"]["model"] == "gpt-4o"
+    assert "model" in preview["changes"]
+    assert preview["changes"]["model"]["after"] == "gpt-4o"
+
+
+def test_clearing_model_with_empty_string_works(tmp_path: Path):
+    cfg = _make_cfg_with_models(tmp_path)
+    automation, path, system, _analyze = service(tmp_path, cfg=cfg)
+    # First set a model via preview + apply
+    preview = automation.preview(
+        {"name": "ticker", "model": "gpt-4o"}
+    )
+    automation.apply({"preview_id": preview["preview_id"], "confirm": CONFIRM_APPLY})
+    # Now clear it with empty string
+    preview2 = automation.preview(
+        {"name": "ticker", "model": ""}
+    )
+    assert "model" in preview2["changes"]
+    assert preview2["changes"]["model"]["after"] == ""
+    automation.apply({"preview_id": preview2["preview_id"], "confirm": CONFIRM_APPLY})
+    # Verify the row shows empty model
+    rows = automation.list()["rows"]
+    ticker_row = next(r for r in rows if r["name"] == "ticker")
+    assert ticker_row.get("model") == ""
+
+
+def test_model_with_newline_is_refused(tmp_path: Path):
+    cfg = _make_cfg_with_models(tmp_path)
+    automation, _path, _system, _analyze = service(tmp_path, cfg=cfg)
+    with pytest.raises(WorkbenchError) as exc_info:
+        automation.validate(
+            {"name": "ticker", "model": "gpt-4o\nbad"}
+        )
+    assert exc_info.value.status == 400
+    assert exc_info.value.code == "invalid_model"
+
+
+def test_protected_automation_refuses_model_change(tmp_path: Path):
+    # Build a declaration that includes 'control' (protected)
+    specs = units.load(tmp_path / "daemons.json")
+    control_spec = units.parse_daemon(
+        {
+            "name": "control",
+            "command": ["/bin/true"],
+            "cadence": {"tier": "continuous"},
+        }
+    )
+    specs.append(control_spec)
+    units.save(specs, tmp_path / "daemons.json")
+
+    cfg = _make_cfg_with_models(tmp_path)
+    automation, _path, _system, _analyze = service(tmp_path, cfg=cfg)
+    with pytest.raises(WorkbenchError) as exc_info:
+        automation.preview({"name": "control", "model": "gpt-4o"})
+    assert "terminal" in str(exc_info.value).lower()
+
+
+def test_the_preview_shows_the_model_but_still_hides_other_environment_values(tmp_path: Path):
+    cfg = _make_cfg_with_models(tmp_path)
+    automation, _path, _system, _analyze = service(tmp_path, cfg=cfg)
+    preview = automation.preview({"name": "ticker", "model": "gpt-4o"})
+    assert "Environment=FARADAY_MODEL=gpt-4o" in preview["diff"]
+    assert SECRET not in preview["diff"]

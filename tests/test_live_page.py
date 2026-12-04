@@ -59,3 +59,19 @@ def test_live_page_references_only_local_assets():
             assert dependency.is_relative_to(WORKBENCH.resolve())
             assert dependency.is_file()
             pending.append(dependency)
+
+
+def test_live_page_launch_nonce_grants_session_and_preserves_node_query(served, app_root):
+    (app_root / "live.html").write_text(
+        '<!doctype html><html><body><main id="faraday-live"></main></body></html>',
+        encoding="utf-8",
+    )
+    instance, _ = served
+
+    status, headers, _ = _request(
+        instance.port, "GET", f"/faraday/live.html?node=1&k={instance.nonce}"
+    )
+
+    assert status == 302
+    assert headers["location"] == "/faraday/live.html?node=1"
+    assert "httponly" in headers["set-cookie"].lower()

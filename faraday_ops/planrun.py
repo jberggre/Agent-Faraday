@@ -99,6 +99,8 @@ def run_plan(
 ) -> list[Result]:
     plan = Path(plan)
     workspace = Path(workspace)
+    if not plan.is_file():
+        raise FileNotFoundError(f"plan file not found: {plan}")
     results_path = plan.parent / "PLAN-RESULTS.md"
     tasks = parse_plan(plan.read_text(encoding="utf-8"))
     done = _done(results_path)
@@ -185,7 +187,9 @@ def git_commit(workspace: Path, title: str) -> str:
             timeout=120,
         )
 
-    git("add", "-A")
+    added = git("add", "-A")
+    if added.returncode != 0:
+        raise RuntimeError("git add failed: " + (added.stderr or added.stdout).strip())
     if git("diff", "--cached", "--quiet").returncode == 0:
         return ""
     done = git("commit", "-q", "-m", title)

@@ -135,8 +135,8 @@ body.fw-standalone .fw-app { min-height: 100vh; }
 .is-sidebar-collapsed .fw-nav-link span,
 .is-sidebar-collapsed .fw-sidebar-note { display: none; }
 .is-sidebar-collapsed .fw-nav-link { justify-content: center; }
-.is-sidebar-collapsed .fw-brand { justify-content: center; }
-.is-sidebar-collapsed .fw-sidebar-toggle { display: none; }
+.is-sidebar-collapsed .fw-brand { flex-direction: column; justify-content: center; gap: 8px; }
+.is-sidebar-collapsed .fw-sidebar-toggle { margin-left: 0; }
 
 .fw-nav { display: grid; gap: 3px; }
 .fw-nav--foot { margin-top: auto; border-top: 1px solid var(--fw-line); padding-top: 12px; }
@@ -200,8 +200,8 @@ body.fw-standalone .fw-app { min-height: 100vh; }
 .fw-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--fw-muted); }
 .fw-live.is-live .fw-pulse { background: var(--fw-ok); box-shadow: 0 0 0 3px rgba(134, 239, 172, 0.12); }
 
-.fw-content { flex: 1; min-height: 0; overflow: auto; padding: 24px; }
-.fw-page, .fw-home, .fw-customize, .fw-run { max-width: 1120px; margin: 0 auto; }
+.fw-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 24px; }
+.fw-page, .fw-home, .fw-customize, .fw-run { width: 100%; min-width: 0; max-width: 1120px; margin: 0 auto; }
 .fw-home-hero, .fw-page-head, .fw-run-head {
   display: flex;
   align-items: flex-end;
@@ -223,6 +223,8 @@ body.fw-standalone .fw-app { min-height: 100vh; }
 
 .fw-widget-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .fw-widget, .fw-card {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--fw-line);
   border-radius: var(--fw-radius);
   background: var(--fw-panel);
@@ -384,7 +386,7 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 .fw-page-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .fw-page-grid .fw-card { min-width: 0; }
 .fw-page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.fw-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; margin: 4px 0 8px; }
+.fw-table-wrap { display: block; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; margin: 4px 0 8px; }
 .fw-table { width: 100%; border-collapse: collapse; font-size: 0.6875rem; }
 .fw-table th { padding: 6px 8px; color: var(--fw-muted); font-size: 0.6875rem; font-weight: 600; text-align: left; white-space: nowrap; }
 .fw-table td { max-width: 260px; padding: 6px 8px; border-top: 1px solid var(--fw-line); vertical-align: top; overflow-wrap: break-word; }
@@ -434,15 +436,17 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   body.fw-standalone #faraday-view.fw-mounted { margin: 0; }
   .fw-mobile-nav { display: inline-grid; }
   body.fw-standalone .fw-chat { height: calc(100vh - 116px); }
-  .fw-app, .fw-app.is-sidebar-collapsed, .fw-app.is-inspector-hidden { display: flex; flex-direction: column; min-height: 100vh; }
+  .fw-app, .fw-app.is-sidebar-collapsed, .fw-app.is-inspector-hidden { display: flex; flex-direction: column; min-height: 100vh; width: 100%; max-width: 100%; }
   .fw-sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: 232px; background: var(--fw-panel-strong); transform: translateX(-100%); visibility: hidden; pointer-events: none; transition: transform 0.18s ease, visibility 0.18s ease; z-index: 15; }
   .fw-app.is-sidebar-collapsed .fw-sidebar { transform: none; visibility: visible; pointer-events: auto; }
+  .fw-app.is-sidebar-collapsed .fw-sidebar .fw-brand { flex-direction: row; justify-content: flex-start; }
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-brand-copy,
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-nav-link span,
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-sidebar-note { display: block; }
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-nav-link { justify-content: flex-start; }
-  .fw-app.is-sidebar-collapsed .fw-sidebar .fw-sidebar-toggle { display: grid; }
+  .fw-app.is-sidebar-collapsed .fw-sidebar .fw-sidebar-toggle { display: grid; margin-left: auto; }
   .fw-content { padding: 14px; }
+  .fw-card-body, .fw-widget-body { padding: 10px 12px 12px; }
   .fw-home-hero, .fw-page-head, .fw-run-head, .fw-chat-head { align-items: flex-start; flex-direction: column; }
   .fw-page-actions { justify-content: flex-start; }
   .fw-chat { display: flex; flex-direction: column; height: calc(100vh - 178px); min-height: 0; min-width: 0; max-width: 100%; }

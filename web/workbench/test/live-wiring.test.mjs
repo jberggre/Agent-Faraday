@@ -79,3 +79,38 @@ test("the last event of a run ends communing", () => {
   self.applyEvent({ id: 2, kind: "run.done", data: {} });
   assert.deepEqual(self.calls.filter(([kind]) => kind === "commune").at(-1), ["commune", false]);
 });
+
+test("quick prompt chips and Hold to talk stay disabled until a project is selected", () => {
+  const self = Object.create(LiveApp.prototype);
+  let project = "";
+  Object.assign(self, {
+    projectSelect: { get value() { return project; }, disabled: false },
+    prompt: { disabled: false },
+    sendButton: { disabled: false, textContent: "" },
+    stopButton: { disabled: false },
+    talkButton: { disabled: false },
+    ideaButtons: [{ disabled: false }, { disabled: false }, { disabled: false }],
+    active: null,
+    turns: [],
+  });
+
+  self.renderProjectState();
+  assert.equal(self.prompt.disabled, true);
+  assert.equal(self.sendButton.disabled, true);
+  assert.equal(self.talkButton.disabled, true);
+  assert.deepEqual(self.ideaButtons.map((b) => b.disabled), [true, true, true]);
+
+  project = "/work/demo";
+  self.renderProjectState();
+  assert.equal(self.prompt.disabled, false);
+  assert.equal(self.sendButton.disabled, false);
+  assert.equal(self.talkButton.disabled, false);
+  assert.deepEqual(self.ideaButtons.map((b) => b.disabled), [false, false, false]);
+
+  project = "";
+  self.updateControls();
+  assert.equal(self.prompt.disabled, true);
+  assert.equal(self.sendButton.disabled, true);
+  assert.equal(self.talkButton.disabled, true);
+  assert.deepEqual(self.ideaButtons.map((b) => b.disabled), [true, true, true]);
+});

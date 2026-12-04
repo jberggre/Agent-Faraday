@@ -83,17 +83,33 @@ def test_a_run_carries_it_to_the_next_step(tmp_path):
     assert sent["tool_calls"][0]["extra_content"] == SIG
 
 
-def test_google_is_offered_but_no_seat_uses_it_until_the_owner_says_so():
+def test_google_flash_lite_is_fallback_only_with_key_and_never_private(tmp_path, monkeypatch):
     from pathlib import Path
 
     import yaml
 
-    seats = yaml.safe_load((Path(__file__).parents[1] / "config" / "config.yaml").read_text())["seats"]
-    google = seats["chat_providers"]["google-flash-lite"]
+    from faraday_ops import seats as seats_mod
+
+    cfg = yaml.safe_load((Path(__file__).parents[1] / "config" / "config.yaml").read_text())
+    seats_cfg = cfg["seats"]
+    google = seats_cfg["chat_providers"]["google-flash-lite"]
     assert google["private_ok"] is False
     assert google["free_tier"] is True
     assert m._is_google(google["base_url"])
-    assert "google-flash-lite" not in str(seats["seats"])
+    assert seats_cfg["seats"]["vision"]["chat"] == ["chat:local-vision"]
+    assert seats_cfg["seats"]["dispatcher"]["chat"][-1] == "chat:google-flash-lite"
+
+    cfg["offload"]["secrets_file"] = str(tmp_path / "missing.env")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    no_key = seats_mod.resolve(cfg, route="auto", prompt="hello", mode="build", only_off_gpu=True)
+    assert no_key.chat_spec.get("provider") != "openai"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    with_key = seats_mod.resolve(cfg, route="auto", prompt="hello", mode="build", only_off_gpu=True)
+    assert with_key.chat_spec["model"] == "gemini-3.5-flash-lite"
+    private_res = seats_mod.resolve(cfg, route="private", prompt="hello", mode="build")
+    assert private_res.chat_spec["allow_hosted"] is False
+    assert private_res.delegate_providers == []
 
 
 def test_a_used_up_limit_is_said_plainly_and_still_hands_over():

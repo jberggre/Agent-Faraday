@@ -111,3 +111,34 @@ def test_local_tags_can_use_a_shared_lookup() -> None:
 
     result2 = catalogue.local_tags(cfg, installed=raises_os)
     assert result2 == []
+
+
+def test_local_tags_filters_embedding_only_models(monkeypatch) -> None:
+    import io
+    import json
+
+    payload = {
+        "models": [
+            {"name": "qwen3:8b", "details": {"family": "qwen3"}, "capabilities": ["completion"]},
+            {"name": "nomic-embed-text:latest", "details": {"family": "nomic-bert"}},
+            {"name": "custom-embed:latest", "details": {"family": "llama"}, "capabilities": ["embedding"]},
+            {"name": "dual-model:latest", "details": {"family": "llama"}, "capabilities": ["completion", "embedding"]},
+            {"name": "mxbai-embed-large:latest", "details": {"family": "bert"}},
+            {"name": "bge-m3:latest"},
+        ]
+    }
+
+    class FakeResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(
+        catalogue.urllib.request,
+        "urlopen",
+        lambda _url, timeout=1.0: FakeResponse(json.dumps(payload).encode("utf-8")),
+    )
+    cfg = {"models": {"local_ollama_host": "http://127.0.0.1:11434"}}
+    assert catalogue.local_tags(cfg) == ["qwen3:8b", "dual-model:latest"]

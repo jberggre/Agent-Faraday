@@ -170,3 +170,45 @@ def test_rotated_refresh_token_is_saved_locally(tmp_path, monkeypatch):
     saved = store.get_secret(account["id"])
     assert saved["refresh_token"] == "rotated-refresh"
     assert saved["access_token"] == "new-access"
+
+
+@pytest.mark.parametrize("bad_expires", [None, "not-a-number"])
+def test_non_numeric_expires_at_triggers_refresh_cleanly(tmp_path, monkeypatch, bad_expires):
+    monkeypatch.setenv("FARADAY_HOME", str(tmp_path / "home"))
+    account = store.create_account(
+        "microsoft",
+        "Work account",
+        ["calendar", "tasks", "mail"],
+        {
+            "client_id": "public-client",
+            "access_token": "old-access",
+            "refresh_token": "old-refresh",
+            "expires_at": bad_expires,
+            "scope": SCOPES,
+        },
+    )
+    monkeypatch.setattr(
+        microsoft,
+        "_token_request",
+        lambda _fields: {
+            "access_token": "refreshed-access",
+            "refresh_token": "refreshed-token",
+            "expires_in": 3600,
+            "scope": SCOPES,
+        },
+    )
+    monkeypatch.setattr(
+        microsoft,
+        "_graph_brief",
+        lambda _secret, _now: {
+            "ok": True,
+            **{
+                part: {"ok": True, "items": [], "error": ""}
+                for part in ("calendar", "tasks", "mail")
+            },
+        },
+    )
+    result = microsoft.brief_account(account, datetime(2026, 11, 30, tzinfo=UTC))
+    assert result["ok"] is True
+    saved = store.get_secret(account["id"])
+    assert saved["access_token"] == "refreshed-access"

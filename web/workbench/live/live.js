@@ -1,6 +1,7 @@
 import { WorkbenchApi } from "../api.js";
 import { approvalWarnings, applyRunEvent, buildRunRequest, mergeRunApprovals, pickActiveRun, turnFromRun } from "../app-chat.js";
 import { isActiveRunStatus } from "../state.js";
+import { openMicrophoneStream, pickRecorderMimeType } from "./ambient.js";
 import { daySections, spokenDay } from "./day.js";
 import { OutboxView } from "../views/outbox.js";
 import { ImproveView } from "../views/improve.js";
@@ -8,7 +9,7 @@ import { NebulaFace } from "./nebula-face.js";
 import { NodeView } from "./node.js";
 import { caption, expressionForEvent, isDelegating, MoodBoard, moodForEvent } from "./mood.js";
 import { Sight } from "./sight.js";
-import { Voice } from "./voice.js";
+import { takeReadySpeech, Voice } from "./voice.js";
 
 const BUILD_EVENT_KINDS = [
   "run.started",
@@ -27,6 +28,7 @@ const TERMINAL_KINDS = new Set(["run.done", "run.failed", "run.cancelled"]);
 export function approvalPayloadForAction(action, approvalId) {
   if (!approvalId) return null;
   if (action === "allow") return { approval_id: approvalId, body: { approved: true } };
+  if (action === "allow-run") return { approval_id: approvalId, body: { approved: true, grant_run: true } };
   if (action === "not-now") return { approval_id: approvalId, body: { approved: false } };
   return null;
 }
@@ -111,6 +113,7 @@ export class LiveApp {
     this.stopButton = doc.querySelector("#live-stop");
     this.speakButton = doc.querySelector("#live-speak");
     this.talkButton = doc.querySelector("#live-talk");
+    this.ideaButtons = Array.from(doc.querySelectorAll("[data-live-idea]") || []);
     this.nodeButton = doc.querySelector("#live-node");
     this.nodeApprovalsClose = doc.querySelector("#node-approvals-close");
     this.lastSubmit = null;
@@ -124,6 +127,8 @@ export class LiveApp {
     this.lastActivity = Date.now();
     this.spokenRun = "";
     this.speakHere = false;
+    this.voiceTouched = false;
+    this.announcedApprovalFor = "";
     this.options = doc.querySelector("#live-options");
     this.dayButton = doc.querySelector("#live-day");
     this.dayCard = doc.querySelector("#live-day-card");
@@ -161,10 +166,12 @@ export class LiveApp {
       request: (text) => this.sayPart(text),
       onLevel: (level) => {
         this.face.setSpeechLevel(level);
+        this.nodeView?.setMeterLevel?.(level);
         if (level > 0) this.board.report("voice", "speaking");
         else this.board.report("voice", "idle");
       },
       onStatus: (message) => { this.note.textContent = message; },
+      onSpeakingChange: (speaking) => this.nodeView?.onSpeakingChange?.(speaking),
     });
     this.sight = new Sight({
       api,
@@ -177,6 +184,7 @@ export class LiveApp {
     this.turns = [];
     this.active = null;
     this.pictureData = null;
+    this.pendingNodeAttachment = "";
     this.reconnectDelay = 750;
     this.recordingRequest = 0;
     this.nodeView = doc.querySelector("#node-view")
@@ -193,15 +201,29 @@ export class LiveApp {
       this.face.setMood(this.board.current());
     }, 250);
     this.bind();
+    this.renderProjectState();
     void this.outbox?.load();
     void this.improve?.load();
     void this.loadProjects();
     void this.loadVoiceStatus();
     void this.loadDayStatus();
+    const wantsNode = new URLSearchParams(globalThis.location?.search || "").get("node") === "1";
+    if (wantsNode && this.nodeView) this.nodeView.enter();
   }
 
   wake() {
     this.lastActivity = Date.now();
+  }
+
+  setVoiceEnabled(enabled, { manual = true } = {}) {
+    if (manual) this.voiceTouched = true;
+    const active = this.voice.setEnabled(enabled);
+    if (this.speakButton) {
+      this.speakButton.setAttribute("aria-pressed", String(active));
+      this.speakButton.textContent = active ? "Turn speech off" : "Turn speech on";
+    }
+    this.nodeView?.sync?.();
+    return active;
   }
 
   buildNodeAdapter() {
@@ -223,6 +245,25 @@ export class LiveApp {
       },
       openApprovals: () => app.openNodeApprovals(),
       setRate: (fps) => app.face.setRate(fps),
+      voiceEnabled: () => app.voice.enabled,
+      voiceAvailable: () => Boolean(app.voice.serverVoice || app.voice.localReady || app.voice.synthesis),
+      setVoiceEnabled: (enabled, options) => app.setVoiceEnabled(enabled, options),
+      autoEnableVoice: () => {
+        if (!app.voiceTouched && !app.voice.enabled && (app.voice.serverVoice || app.voice.localReady)) {
+          return app.setVoiceEnabled(true, { manual: false });
+        }
+        return app.voice.enabled;
+      },
+      stopSpeaking: () => app.voice.stop(),
+      isSpeaking: () => app.voice.isSpeaking(),
+      speakText: (text) => (app.voice.enabled ? app.voice.speak(text) : false),
+      setFaceSpeechLevel: (level) => app.face.setSpeechLevel(level),
+      transcribeAudio: (blob) => app.transcribeBlob(blob),
+      takePicture: (source = "camera") => app.takePicture(source),
+      attachPicture: (promptText) => app.attachPicture({ submitTextPrompt: promptText }),
+      discardPicture: () => app.discardPicture(),
+      showDay: () => app.showDay(),
+      dayAvailable: () => !app.dayButton?.hidden,
     };
   }
 
@@ -243,7 +284,10 @@ export class LiveApp {
   }
 
   async submitFromNode(text) {
-    this.prompt.value = String(text || "");
+    const clean = String(text || "").trim();
+    const attachment = String(this.pendingNodeAttachment || "").trim();
+    this.pendingNodeAttachment = "";
+    this.prompt.value = attachment && clean ? `${attachment}\n${clean}` : clean || attachment;
     this.lastSubmit = null;
     const EventCtor = globalThis.Event;
     if (EventCtor && this.promptForm?.dispatchEvent) {
@@ -309,8 +353,9 @@ export class LiveApp {
     });
     this.document.addEventListener("pointerdown", () => this.wake());
     this.document.addEventListener("keydown", () => this.wake());
-    for (const idea of this.document.querySelectorAll("[data-live-idea]")) {
+    for (const idea of this.ideaButtons) {
       idea.addEventListener("click", () => {
+        if (!this.selectedProject()) return;
         if (!this.prompt.value.trim()) this.prompt.value = idea.dataset.liveIdea;
         this.prompt.focus();
       });
@@ -327,12 +372,10 @@ export class LiveApp {
     });
     this.stopButton.addEventListener("click", () => void this.stopRun());
     this.speakButton.addEventListener("click", () => {
-      const enabled = !this.voice.enabled;
-      this.voice.setEnabled(enabled);
-      this.speakButton.setAttribute("aria-pressed", String(this.voice.enabled));
-      this.speakButton.textContent = this.voice.enabled ? "Turn speech off" : "Turn speech on";
+      this.setVoiceEnabled(!this.voice.enabled, { manual: true });
     });
     const startTalking = (event) => {
+      if (!this.selectedProject() || this.talkButton.disabled) return;
       if (event.type === "pointerdown") {
         event.preventDefault();
         // Releasing anywhere must stop the microphone, not only over the button.
@@ -348,7 +391,7 @@ export class LiveApp {
     globalThis.addEventListener("keydown", (event) => {
       if (event.code !== "Space" || event.repeat || isEditable(event.target)) return;
       if (event.target instanceof Element && event.target.closest("button, summary, select, a") && event.target !== this.talkButton) return;
-      if (this.nodeView?.active) return;
+      if (this.nodeView?.active || !this.selectedProject() || this.talkButton?.disabled) return;
       event.preventDefault();
       void this.startRecording();
     });
@@ -418,6 +461,7 @@ export class LiveApp {
     } catch {
       this.dayButton.hidden = true;
     }
+    this.nodeView?.sync?.();
   }
 
   /** No model is involved, and it is spoken only by the voice on this computer. */
@@ -426,8 +470,9 @@ export class LiveApp {
     this.board.report("day", "thinking");
     try {
       const brief = await this.api.get("/accounts/brief", undefined, { timeoutMs: 40000 });
+      const sections = daySections(brief);
       const nodes = [];
-      for (const section of daySections(brief)) {
+      for (const section of sections) {
         const title = this.document.createElement("h2");
         title.textContent = section.title;
         const list = this.document.createElement("ul");
@@ -440,14 +485,19 @@ export class LiveApp {
       }
       this.dayCard.replaceChildren(...nodes);
       this.dayCard.hidden = false;
+      this.nodeView?.setDaySummary?.(sections);
       this.board.report("day", brief?.ok ? "pleased" : "concerned");
+      const spoken = spokenDay(brief);
       if (this.voice.enabled) {
         this.speakHere = true;
-        void this.voice.speak(spokenDay(brief));
+        void this.voice.speak(spoken);
       }
+      return { ok: true, sections, spoken };
     } catch (error) {
       this.board.report("day", "concerned");
-      this.note.textContent = error?.message || "Your day could not be read.";
+      const message = error?.message || "Your day could not be read.";
+      this.note.textContent = message;
+      return { ok: false, reason: message };
     } finally {
       this.dayButton.disabled = false;
     }
@@ -460,6 +510,9 @@ export class LiveApp {
       this.voice.localReady = status?.speak_ready === true;
       this.voiceChoice.hidden = status?.google_ready !== true;
       this.voice.setServerVoice(status?.speak_ready === true || status?.google_ready === true);
+      if (this.nodeView?.active && !this.voiceTouched && !this.voice.enabled && (status?.speak_ready === true || status?.google_ready === true)) {
+        this.setVoiceEnabled(true, { manual: false });
+      }
     } catch {
       this.voiceReady = false;
     }
@@ -502,6 +555,7 @@ export class LiveApp {
           stream: null,
           stopped: false,
           timer: 0,
+          spokenLength: String(turn?.text || "").length,
         };
         this.updateControls();
         this.nodeView?.handle("runStarted");
@@ -557,14 +611,21 @@ export class LiveApp {
         approvals: [],
         sessionId: String(result.session_id || ""),
       }];
-      this.active = { id: runId, project, seen: new Set(), stream: null, stopped: false, timer: 0 };
+      this.active = {
+        id: runId,
+        project,
+        seen: new Set(),
+        stream: null,
+        stopped: false,
+        timer: 0,
+        spokenLength: 0,
+      };
       this.updateControls();
       this.nodeView?.handle("runStarted");
       await this.syncRun();
     } catch (error) {
       this.sayCaption(error?.message || "Faraday could not start the run.");
-      this.prompt.disabled = false;
-      this.sendButton.disabled = false;
+      this.renderProjectState();
       throw error;
     }
   }
@@ -668,10 +729,30 @@ export class LiveApp {
     this.turns = applyRunEvent(this.turns, event);
     const sessionId = this.turns[this.turns.length - 1]?.sessionId;
     if (sessionId) this.sessionIdsByProject[active.project] = String(sessionId);
-    if (String(event.kind || "") === "run.done" && this.voice.enabled) {
-      this.spokenRun = active.id;
-      this.speakHere = false;
-      void this.voice.speak(this.turns[this.turns.length - 1]?.text || "");
+    const eventKind = String(event.kind || "");
+    const replyText = String(this.turns[this.turns.length - 1]?.text || "");
+    if (this.voice.enabled) {
+      if (eventKind === "run.delta") {
+        const ready = takeReadySpeech(replyText, active.spokenLength || 0, { flush: false });
+        if (ready.text) {
+          active.spokenLength = ready.nextOffset;
+          this.spokenRun = active.id;
+          this.speakHere = false;
+          void this.voice.enqueue(ready.text);
+        }
+      } else if (eventKind === "run.done") {
+        this.spokenRun = active.id;
+        this.speakHere = false;
+        if ((active.spokenLength || 0) === 0) {
+          void this.voice.speak(replyText);
+        } else {
+          const tail = takeReadySpeech(replyText, active.spokenLength || 0, { flush: true });
+          if (tail.text) {
+            active.spokenLength = tail.nextOffset;
+            void this.voice.enqueue(tail.text);
+          }
+        }
+      }
     }
     const delegating = isDelegating(event);
     if (delegating !== null) this.face.setCommuning(delegating);
@@ -700,9 +781,21 @@ export class LiveApp {
     const turn = this.turns[this.turns.length - 1];
     const replyText = String(turn?.text || "");
     this.replyNode.textContent = replyText;
-    this.nodeView?.setReply?.(replyText);
+    this.nodeView?.setReply?.(replyText, {
+      finished: Boolean(turn) && !isActiveRunStatus(turn?.status),
+      prompt: String(turn?.prompt || ""),
+    });
     const approvals = Array.isArray(turn?.approvals) ? turn.approvals : [];
     const pendingCount = pendingApprovals(turn);
+    const approvalWaveKey = pendingCount > 0 ? `${turn?.runId || turn?.id || ""}:${pendingCount}` : "";
+    if (approvalWaveKey && approvalWaveKey !== this.announcedApprovalFor) {
+      this.announcedApprovalFor = approvalWaveKey;
+      if (this.nodeView?.active && this.voice.enabled) {
+        void this.voice.enqueue("I need your permission on screen.");
+      }
+    } else if (!pendingCount) {
+      this.announcedApprovalFor = "";
+    }
     this.nodeView?.handle("waiting", pendingCount);
     if (pendingCount === 0 && this.document?.body?.classList?.contains("node-approvals-open")) {
       this.closeNodeApprovals();
@@ -776,7 +869,11 @@ export class LiveApp {
         actions.append(skip);
       } else {
         const allowLabel = approval.kind === "gpu" ? "Add time" : screen ? "Allow once" : "Allow";
-        for (const [action, label] of [["allow", allowLabel], ["not-now", "Not now"]]) {
+        const pairs = [["allow", allowLabel], ["not-now", "Not now"]];
+        if (!screen && !approval.network && ["write", "shell"].includes(String(approval.kind || ""))) {
+          pairs.push(["allow-run", "Allow all this turn"]);
+        }
+        for (const [action, label] of pairs) {
           const button = element("button", "", label);
           button.type = "button";
           button.dataset.liveAction = action;
@@ -790,19 +887,39 @@ export class LiveApp {
     this.approvalsNode.append(card);
   }
 
+  showApprovalError(message, card = null) {
+    const text = String(message || "Could not answer the approval.");
+    this.sayCaption(text);
+    const host = card || this.approvalsNode;
+    if (!host || typeof host.querySelector !== "function") return;
+    let err = host.querySelector(".live-approval-error");
+    if (!err) {
+      err = element("p", "live-error live-approval-error", text);
+      err.setAttribute("role", "alert");
+      host.append(err);
+    } else {
+      err.textContent = text;
+    }
+  }
+
   async onAction(event) {
     const button = event.target?.closest?.("button[data-live-action]");
     if (!button || !this.approvalsNode.contains(button)) return;
     const action = button.dataset.liveAction || "";
     const runId = button.dataset.runId || "";
     const approvalId = button.dataset.approvalId || "";
-    if (action === "allow" || action === "not-now") {
+    const card = button.closest?.(".live-card") || null;
+    const prevErr = (card || this.approvalsNode).querySelector?.(".live-approval-error");
+    if (prevErr) prevErr.remove();
+    if (action === "allow" || action === "allow-run" || action === "not-now") {
       const payload = approvalPayloadForAction(action, approvalId);
       if (!payload) return;
+      button.disabled = true;
       try {
         await this.api.post(`/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, payload.body);
       } catch (error) {
-        this.sayCaption(error?.message || "Could not answer the approval.");
+        button.disabled = false;
+        this.showApprovalError(error?.message || "Could not answer the approval.", card);
       }
       return;
     }
@@ -814,10 +931,12 @@ export class LiveApp {
       body = { answer: input.value.trim() };
     } else if (action === "skip-question") body = { approved: "skip" };
     if (!body) return;
+    button.disabled = true;
     try {
       await this.api.post(`/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, body);
     } catch (error) {
-      this.sayCaption(error?.message || "Could not send your answer.");
+      button.disabled = false;
+      this.showApprovalError(error?.message || "Could not send your answer.", card);
     }
   }
 
@@ -855,11 +974,14 @@ export class LiveApp {
 
   updateControls() {
     const running = Boolean(this.active);
+    const hasProject = Boolean(this.selectedProject());
     this.stopButton.disabled = !running;
     this.sendButton.textContent = running ? "Send note" : "Start run";
     if (running && pendingQuestion(this.turns[this.turns.length - 1])) this.sendButton.textContent = "Answer";
-    this.sendButton.disabled = !this.selectedProject();
-    this.prompt.disabled = !this.selectedProject();
+    this.sendButton.disabled = !hasProject;
+    this.prompt.disabled = !hasProject;
+    if (this.talkButton) this.talkButton.disabled = !hasProject;
+    for (const idea of this.ideaButtons || []) idea.disabled = !hasProject;
     this.projectSelect.disabled = running;
   }
 
@@ -889,12 +1011,13 @@ export class LiveApp {
         }
         return;
       }
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      stream = await openMicrophoneStream(navigator.mediaDevices);
       if (requestId !== this.recordingRequest) {
         for (const track of stream.getTracks()) track.stop();
         return;
       }
-      const recorder = new MediaRecorder(stream);
+      const mimeType = pickRecorderMimeType(globalThis.MediaRecorder);
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       const chunks = [];
       const take = { stream, recorder, chunks, discarded: false };
       this.recording = take;
@@ -982,17 +1105,43 @@ export class LiveApp {
     }
   }
 
+  async transcribeBlob(blob) {
+    try {
+      if (!blob?.size) return { ok: false, text: "", reason: "No audio captured." };
+      const status = await this.api.get("/voice/status");
+      if (status?.ready !== true) {
+        return { ok: false, text: "", reason: "Local speech recognition is not installed." };
+      }
+      const response = await this.api.post("/voice/transcribe", {
+        audio_base64: await toBase64(blob),
+        mime_type: blob.type || "audio/webm",
+      });
+      return {
+        ok: true,
+        text: String(response.text || response.transcript || "").trim(),
+        reason: "",
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        text: "",
+        reason: error?.message || "The recording could not be transcribed.",
+      };
+    }
+  }
+
   showPicture(picture) {
     this.discardPicture();
     this.pictureData = picture;
     this.picture.src = picture.url;
     this.confirmation.hidden = false;
+    this.nodeView?.setPicture?.(picture);
   }
 
-  async attachPicture() {
+  async attachPicture({ submitTextPrompt = "" } = {}) {
     if (!this.pictureData || !this.selectedProject()) {
       this.note.textContent = "Choose a project before attaching a picture.";
-      return;
+      return false;
     }
     try {
       const payload = await this.api.post("/workbench/projects/attach", {
@@ -1001,11 +1150,27 @@ export class LiveApp {
         data_base64: await toBase64(this.pictureData.blob),
       });
       if (!payload?.path) throw new Error("The picture could not be attached.");
+      const line = imageLine(String(payload.path));
+      if (submitTextPrompt) {
+        this.pendingNodeAttachment = "";
+        this.discardPicture();
+        await this.submitFromNode(`${line}\n${String(submitTextPrompt).trim()}`);
+        return true;
+      }
+      if (this.nodeView?.active) {
+        this.pendingNodeAttachment = line;
+        this.note.textContent = "Picture attached for your next message.";
+        this.nodeView?.onPictureAttached?.(line);
+        this.discardPicture();
+        return true;
+      }
       appendToDraft(this.prompt, imageLine(String(payload.path)), "\n");
       this.note.textContent = "Picture added to the message.";
       this.discardPicture();
+      return true;
     } catch (error) {
       this.note.textContent = error?.message || "The picture could not be attached.";
+      return false;
     }
   }
 
@@ -1014,11 +1179,15 @@ export class LiveApp {
     this.pictureData = null;
     this.picture.removeAttribute("src");
     this.confirmation.hidden = true;
+    this.nodeView?.setPicture?.(null);
   }
 
   renderProjectState() {
-    this.prompt.disabled = !this.selectedProject();
-    this.sendButton.disabled = !this.selectedProject();
+    const hasProject = Boolean(this.selectedProject());
+    this.prompt.disabled = !hasProject;
+    this.sendButton.disabled = !hasProject;
+    if (this.talkButton) this.talkButton.disabled = !hasProject;
+    for (const idea of this.ideaButtons || []) idea.disabled = !hasProject;
   }
 }
 

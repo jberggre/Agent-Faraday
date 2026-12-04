@@ -143,6 +143,7 @@ export class AddonsView {
     this.loadError = "";
     this.query = "";
     this.openIds = new Set();
+    this.viewFilter = "catalog";
     this.setupById = new Map();
     this.supportById = new Map();
     this.supportSeqById = new Map();
@@ -159,6 +160,34 @@ export class AddonsView {
 
     this.root = this.node("div", "fa-app-addons");
     this.buildShell();
+  }
+
+  setViewFilter(value) {
+    if (value === "installed" || value === "catalog") {
+      this.viewFilter = value;
+    } else {
+      this.viewFilter = "catalog";
+    }
+    this.filter();
+  }
+
+  /** Opens one add-on's card (the featured card's Manage, Advanced and Turn on buttons). False when there is no such add-on. */
+  focusItem(id, mode = "manage") {
+    const itemId = String(id || "");
+    const entry = this.entries.find((candidate) => String(candidate.item?.id || "") === itemId);
+    if (!entry) return false;
+    const installed = entry.item?.state === "on" || entry.item?.state === "built_in";
+    if (this.viewFilter === "installed" && !installed) {
+      this.setViewFilter("catalog");
+      this.onShowCatalog?.("catalog");
+    }
+    entry.open?.();
+    if (mode === "advanced" && entry.detailsEl) entry.detailsEl.open = true;
+    if (mode === "turn-on" && isActionableConnector(entry.item) && entry.item.state === "off") {
+      void this.handleTurnOn(entry);
+    }
+    entry.card.scrollIntoView?.({ block: "center" });
+    return true;
   }
 
   node(tag, className = "", text = "") {
@@ -360,7 +389,11 @@ export class AddonsView {
     if (this.foundSkills > 0) {
       const row = this.node("div", "fa-app-addon-found");
       const noun = this.foundSkills === 1 ? "skill" : "skills";
-      row.append(this.node("p", "fa-app-addon-found-text", `${this.foundSkills} ${noun} found on this computer. They are under Advanced, below.`));
+      row.append(this.node("p", "fa-app-addon-found-text", `${this.foundSkills} ${noun} found on this computer. They are under Advanced & Skills.`));
+      const openAdv = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Open Advanced & Skills");
+      openAdv.type = "button";
+      openAdv.setAttribute("data-action", "open-advanced-skills");
+      row.append(openAdv);
       children.push(row);
     }
 
@@ -378,6 +411,7 @@ export class AddonsView {
     let visibleCount = 0;
     for (const entry of this.entries) {
       if (!matches(entry.item, this.query)) continue;
+      if (this.viewFilter === "installed" && entry.item?.state !== "on" && entry.item?.state !== "built_in") continue;
       visibleCount += 1;
       const groupKey = String(entry.item?.group || "");
       if (!grouped.has(groupKey)) {
@@ -401,17 +435,29 @@ export class AddonsView {
     this.groupsEl.replaceChildren(...groupNodes);
 
     if (this.items.length > 0 && visibleCount === 0) {
-      const msg = this.node("p", "fa-app-addon-empty-text", "Nothing matches that search.");
-      const clear = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Clear search");
-      clear.type = "button";
-      clear.addEventListener("click", () => {
-        this.query = "";
-        this.searchInput.value = "";
-        this.filter();
-        this.searchInput.focus();
-      });
-      this.emptyEl.replaceChildren(msg, clear);
-      this.emptyEl.hidden = false;
+      if (this.viewFilter === "installed" && !this.query.trim()) {
+        const msg = this.node("p", "fa-app-addon-empty-text", "Nothing is installed yet. Turn something on from the catalog.");
+        const showCatalog = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Show the catalog");
+        showCatalog.type = "button";
+        showCatalog.addEventListener("click", () => {
+          this.setViewFilter("catalog");
+          this.onShowCatalog?.("catalog");
+        });
+        this.emptyEl.replaceChildren(msg, showCatalog);
+        this.emptyEl.hidden = false;
+      } else {
+        const msg = this.node("p", "fa-app-addon-empty-text", "Nothing matches that search.");
+        const clear = this.node("button", "fa-app-addon-btn fa-app-addon-btn--secondary", "Clear search");
+        clear.type = "button";
+        clear.addEventListener("click", () => {
+          this.query = "";
+          this.searchInput.value = "";
+          this.filter();
+          this.searchInput.focus();
+        });
+        this.emptyEl.replaceChildren(msg, clear);
+        this.emptyEl.hidden = false;
+      }
     } else {
       this.emptyEl.replaceChildren();
       this.emptyEl.hidden = true;
@@ -489,6 +535,11 @@ export class AddonsView {
       openPanel.hidden = !isOpen;
     };
     syncOpen();
+    entry.open = () => {
+      if (this.openIds.has(itemId)) return;
+      this.openIds.add(itemId);
+      syncOpen();
+    };
     btn.addEventListener("click", () => {
       if (this.openIds.has(itemId)) this.openIds.delete(itemId);
       else this.openIds.add(itemId);

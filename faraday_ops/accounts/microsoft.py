@@ -314,7 +314,12 @@ def brief_account(account: dict[str, Any], now: datetime) -> dict[str, Any]:
     secret = store.get_secret(account["id"])
     if not isinstance(secret.get("client_id"), str):
         raise oauth.NetworkError("Microsoft sign-in is required again.")
-    if float(secret.get("expires_at", 0)) - time.time() < 60:
+    raw_exp = secret.get("expires_at")
+    try:
+        expires_at = float(raw_exp) if raw_exp is not None else 0.0
+    except (TypeError, ValueError):
+        expires_at = 0.0
+    if expires_at - time.time() < 60:
         refresh = secret.get("refresh_token")
         if not isinstance(refresh, str) or not refresh:
             raise oauth.NetworkError("Microsoft sign-in is required again.")

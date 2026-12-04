@@ -134,6 +134,19 @@ REWRITE_LIMIT = 3  # writes to one path beyond this many are not progress
 WRITE_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch"})
 
 
+def _effective_model(request: RunRequest) -> str:
+    """Return the model to use for a run.
+
+    The request's own ``model`` wins; when it is empty the environment
+    variable ``FARADAY_MODEL`` is consulted as a fallback.  When neither
+    is set the string is empty and routing proceeds normally.
+    """
+    if request.model:
+        return request.model
+    env = os.environ.get("FARADAY_MODEL", "").strip()
+    return env
+
+
 def made_progress(calls: Iterable[Any], writes: dict[str, int] | None = None) -> bool:
     """Did these calls write something new or hand work to someone who will?
 
@@ -425,6 +438,8 @@ class _Control:
     # Exact (kind, target) requests the owner approved with the plan. Only
     # file changes and commands without the network can be here.
     planned: frozenset[tuple[str, str]] = frozenset()
+    # Non-network local kinds ("write", "shell") granted for the rest of this turn.
+    grant_run_kinds: set[str] = field(default_factory=set)
     # The owner's reply to a pending question, and how many were asked.
     answer_text: str = ""
     questions: int = 0
@@ -753,8 +768,28 @@ class AgentRuntime:
 
         # The owner can aim the run at one model; the pin replaces the seat's
         # choice and is checked against the same private/hosted rules.
-        if request.model:
-            pinned = catalogue.pin(self.cfg, request.model)
+        effective = _effective_model(request)
+        if effective:
+            # If *effective* looks like ``provider:model`` but the prefix is not
+            # a known provider, treat it as a bare model name and resolve it
+            # against the config's chat_providers so catalogue.pin gets a proper
+            # ``provider:model`` id.
+            _known = {"ollama", "openai", "anthropic"}
+            if ":" in effective:
+                prefix, _, _rest = effective.partition(":")
+                if prefix.strip().lower() not in _known:
+                    effective = effective  # keep the full string as bare model
+            if ":" not in effective or effective.partition(":")[0].strip().lower() not in _known:
+                seat_section = config_mod.get(self.cfg, "seats", default={}) or {}
+                providers = seat_section.get("chat_providers") or {}
+                for _key, spec in providers.items():
+                    if not isinstance(spec, dict):
+                        continue
+                    if str(spec.get("model") or "").strip() == effective:
+                        provider_name = str(spec.get("provider") or "ollama").strip().lower()
+                        effective = f"{provider_name}:{effective}"
+                        break
+            pinned = catalogue.pin(self.cfg, effective)
             if pinned is None:
                 raise WorkbenchError(
                     400, "unknown_model", "That model is not one Faraday can use."
@@ -777,7 +812,7 @@ class AgentRuntime:
                 resolution,
                 chat_spec=pinned,
                 seat="pinned",
-                reason=f"pinned to {request.model}",
+                reason=f"pinned to {effective}",
             )
             chat_spec = pinned
         if request.providers:
@@ -1259,6 +1294,10 @@ class AgentRuntime:
                     "sandbox": str(payload.get("sandbox") or ""),
                     "sandbox_note": str(payload.get("sandbox_note") or ""),
                     **(
+                        {"auto": True, "auto_reason": str(payload.get("auto_reason") or "")}
+                        if payload.get("auto") else {}
+                    ),
+                    **(
                         {"waiting": True, "waiting_note": str(payload.get("waiting_note") or "")}
                         if payload.get("waiting") else {}
                     ),
@@ -1495,8 +1534,10 @@ class AgentRuntime:
         *,
         remember: bool = False,
         owner_press: bool = False,
+        grant_run: bool = False,
     ) -> dict[str, Any]:
-        # `remember` is delegate consent; screen approvals use a separate owner_press.
+        # `remember` is delegate consent; `grant_run` covers non-network local
+        # writes and shell runs for this single turn only; screen approvals use owner_press.
         # "skip" declines this one call and lets the run continue: the model is
         # told the call was refused. False still ends the run (the owner said stop).
         if not isinstance(approved, bool) and approved != "skip":
@@ -1525,6 +1566,15 @@ class AgentRuntime:
             from . import consent as consent_mod
 
             consent_mod.grant(self.cfg, str(self._home(control)), str(row["target"]).split(":", 1)[1])
+        run_granted = False
+        if grant_run and approved is True and row["kind"] in planned_mod.PLANNABLE:
+            try:
+                row_payload = json.loads(row["payload"] or "{}")
+            except (TypeError, ValueError):
+                row_payload = {}
+            if not bool(row_payload.get("network")):
+                control.grant_run_kinds.update(planned_mod.PLANNABLE)
+                run_granted = True
         if approved is True or approved == "skip":
             self._set_status(run_id, "running")
         with contextlib.suppress(StoreError):
@@ -1536,6 +1586,7 @@ class AgentRuntime:
         return {
             "ok": True,
             "approved": approved,
+            "grant_run": run_granted,
             "run_id": run_id,
             "approval_id": approval_id,
         }
@@ -3063,11 +3114,21 @@ class AgentRuntime:
                 "text_so_far": str(screen_preview.get("text_so_far") or "")[:12_000],
                 "screen_text": str(screen_preview.get("screen_text") or "")[:12_000],
             }
-        # The owner approved this exact request with the plan, so it is recorded
-        # and goes ahead without stopping. Anything else still asks.
-        trusted = planned_mod.covers(
+        # The owner approved this request with the plan or for the rest of this turn,
+        # so it is recorded and goes ahead without stopping. Anything else still asks.
+        planned_ok = planned_mod.covers(
             getattr(control, "planned", frozenset()), approval_kind, preview.target, network=network, tool=name
         )
+        run_ok = (
+            not network
+            and approval_kind in getattr(control, "grant_run_kinds", ())
+            and name in planned_mod.COVERED_TOOLS.get(approval_kind, frozenset())
+        )
+        trusted = planned_ok or run_ok
+        auto_reason = "in the plan you approved" if planned_ok else "allowed for the rest of this turn"
+        if trusted:
+            payload["auto"] = True
+            payload["auto_reason"] = auto_reason
         status = "approved" if trusted else "pending"
         with self.store.transaction() as connection:
             connection.execute(
@@ -3095,7 +3156,8 @@ class AgentRuntime:
                     "kind": approval_kind,
                     "target": preview.target,
                     "auto": True,
-                    "reason": "in the plan you approved",
+                    "auto_reason": auto_reason,
+                    "reason": auto_reason,
                 },
             )
             return "approved"

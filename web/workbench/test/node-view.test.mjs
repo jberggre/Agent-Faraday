@@ -253,15 +253,26 @@ test("a dropped connection says so, keeps the words, reconnects, and sends nothi
   h.view.handle("runEnded");
   assert.match(h.caption(), /Ready/i);
 });
-test("without a microphone there is a text box with a reason, and Enter sends once", async () => {
+test("without a microphone there is a text box with a visible Send button, and clicking Send or Enter submits", async () => {
   const h = harness({ microphone: false });
   h.view.enter();
   assert.equal(h.el["node-talk"].disabled, true);
   assert.match(h.caption(), /microphone/i);
   assert.equal(h.el["node-text"].hidden, false);
+  assert.equal(h.el["node-send"].hidden, false);
+  assert.equal(h.el["node-send"].disabled, true);
+
+  h.el["node-text"].value = "typed via button";
+  await h.fire("node-text", "input");
+  assert.equal(h.el["node-send"].disabled, false);
+  await h.fire("node-send", "click", { button: 0 });
+  assert.deepEqual(named(h.calls, "submit"), [["submit", "typed via button"]]);
+  assert.equal(h.el["node-text"].value, "");
+  h.view.handle("runEnded");
+
   h.el["node-text"].value = "typed words";
   await h.fire("node-text", "keydown", { key: "Enter", code: "Enter" });
-  assert.deepEqual(named(h.calls, "submit"), [["submit", "typed words"]]);
+  assert.deepEqual(named(h.calls, "submit"), [["submit", "typed via button"], ["submit", "typed words"]]);
 });
 test("with no project chosen it asks which, with large choices, and choosing one unlocks Talk", async () => {
   const projects = [{ path: "/a", name: "Alpha" }, { path: "/b", name: "Beta" }];

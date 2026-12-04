@@ -37,9 +37,16 @@ export function adaptScale(scale, frameMs) {
   return scale;
 }
 
-export function gridFor(width, height, scale) {
-  let font = FONT_PX * scale;
-  const cellOf = (size) => ({ cellW: Math.max(5.5, size * 0.62), cellH: Math.max(9.5, size * 1.06) });
+export function gridFor(
+  width,
+  height,
+  scale,
+  { fontPx = FONT_PX, minCellW = 5.5, minCellH = 9.5 } = {},
+) {
+  let font = Math.max(2.5, Number(fontPx) || FONT_PX) * scale;
+  const floorW = Math.max(1.5, Number(minCellW) || 5.5);
+  const floorH = Math.max(2.5, Number(minCellH) || 9.5);
+  const cellOf = (size) => ({ cellW: Math.max(floorW, size * 0.62), cellH: Math.max(floorH, size * 1.06) });
   let cell = cellOf(font);
   let cols = Math.ceil(width / cell.cellW);
   let rows = Math.ceil(height / cell.cellH);
@@ -66,14 +73,22 @@ export class NebulaFace {
     reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
     autostart = true,
     storage = attempt(() => globalThis.localStorage),
+    persist = true,
+    persona = null,
+    fontPx = FONT_PX,
+    minCellW = 5.5,
+    minCellH = 9.5,
   } = {}) {
     this.canvas = canvas;
     this.context = canvas?.getContext?.("2d", { alpha: false }) || null;
-    this.storage = storage;
+    this.persist = Boolean(persist);
+    this.storage = this.persist ? storage : null;
+    this.gridOpts = { fontPx, minCellW, minCellH };
     this.reducedMotion = Boolean(reducedMotion);
-    const kept = attempt(() => this.storage?.getItem(STORAGE_KEY));
-    this.persona = PERSONA_ORDER.includes(kept) ? kept : "nebula";
-    this.fromPersona = this.persona;
+    const kept = this.persist ? attempt(() => this.storage?.getItem(STORAGE_KEY)) : null;
+    const chosen = PERSONA_ORDER.includes(persona) ? persona : PERSONA_ORDER.includes(kept) ? kept : "nebula";
+    this.persona = chosen;
+    this.fromPersona = chosen;
     this.morph = 1;
     this.mood = "idle";
     this.level = 0;
@@ -340,7 +355,7 @@ export class NebulaFace {
     glow.addColorStop(1, "rgba(5, 7, 12, 0)");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, width, height);
-    const { font, cols, rows, cellW, cellH } = gridFor(width, height, this.scale);
+    const { font, cols, rows, cellW, cellH } = gridFor(width, height, this.scale, this.gridOpts);
     ctx.font = `500 ${font.toFixed(2)}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
