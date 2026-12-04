@@ -26,6 +26,9 @@ from .. import init_wizard
 from .. import offload
 from .. import quota_pools
 from .. import usage_widget as usage_widget_mod
+from . import site_labels as site_labels_mod
+from . import site_live as site_live_mod
+from . import site_stage as site_stage_mod
 from .. import runner as agent_runner_mod
 from . import discover as discover_mod
 from . import gitsafe
@@ -347,31 +350,131 @@ class WorkbenchService:
         telemetry = site_hub_mod.collect_telemetry(
             self.cfg, snapshot=snap, include_logs=include_logs
         )
+        labels = site_labels_mod.load()
+        for card in sites:
+            card["folder"] = Path(str(card.get("path") or "")).name
+            label = labels.get(str(card.get("path")))
+            if label:
+                card["name"] = label
+                card["label"] = label
         return {"ok": True, "at": _now(), "sites": sites, "telemetry": telemetry}
 
-    def site_page(self, project: str) -> dict[str, Any]:
+    def site_page(self, project: str, staging: bool = False) -> dict[str, Any]:
         """Return editable HTML/CSS source and built preview for a site or web project."""
         discover_fn = self.discover_projects if self.workspace_service is not None else None
-        return site_hub_mod.read_site_page(
+        override = self._staging_root(project) if staging else None
+        page = site_hub_mod.read_site_page(
             self.cfg,
             self.store,
             self.workspace_service,
             self.home,
             project,
             discover_fn=discover_fn,
+            root_override=override,
+        )
+        page["staging"] = bool(override)
+        return page
+
+    def _site_root(self, project: str) -> Path:
+        discover_fn = self.discover_projects if self.workspace_service is not None else None
+        return site_hub_mod.resolve_site_root(
+            self.cfg, self.store, self.workspace_service, self.home, project, discover_fn
         )
 
+    def _staging_root(self, project: str) -> Path:
+        """The site's staging folder, which must already exist."""
+        try:
+            info = site_stage_mod.status(self._site_root(project))
+        except site_stage_mod.StageError as exc:
+            raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+        if info is None:
+            raise WorkbenchError(409, "no_staging", "Start a staging branch first; edits are not saved to the live site.")
+        return Path(info["path"])
+
+    def rename_site(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Give a site or app a display name. The folder keeps its name; an empty name puts the folder's back."""
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        root = self._site_root(str(body.get("project") or ""))
+        label = site_labels_mod.clean(body.get("name"))
+        site_labels_mod.save(str(root), label)
+        folder = root.name
+        return {"ok": True, "project": str(root), "name": label or folder, "label": label, "folder": folder}
+
+    def site_live(self, project: str) -> dict[str, Any]:
+        """A self-contained copy of the page a local site is serving, for the sandboxed preview frame."""
+        root = self._site_root(project)
+        card = next(
+            (c for c in self.sites_overview(probe_http=False, include_logs=False)["sites"] if c.get("path") == str(root)),
+            {},
+        )
+        serve = card.get("serve") or {}
+        hint = str((card.get("dev_server") or {}).get("command") or "")
+        return site_live_mod.build(str(serve.get("local_url") or ""), name=str(card.get("name") or root.name), start_hint=hint)
+
+    def site_stage_start(self, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            info = site_stage_mod.start(self._site_root(str((body or {}).get("project") or "")))
+        except site_stage_mod.StageError as exc:
+            raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+        return {"ok": True, **info}
+
+    def site_stage_status(self, project: str) -> dict[str, Any]:
+        root = self._site_root(project)
+        try:
+            info = site_stage_mod.status(root)
+            return {"ok": True, "active": info is not None, **(info or {})}
+        except site_stage_mod.StageError as exc:
+            raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+
+    def site_stage_diff(self, project: str) -> dict[str, Any]:
+        root = self._site_root(project)
+        try:
+            site_stage_mod.commit(root, "Studio edit")
+            return {"ok": True, **site_stage_mod.diff(root)}
+        except site_stage_mod.StageError as exc:
+            raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+
+    def site_stage_merge(self, body: dict[str, Any]) -> dict[str, Any]:
+        root = self._site_root(str((body or {}).get("project") or ""))
+        try:
+            return site_stage_mod.merge(root, str((body or {}).get("digest") or ""), confirmed=(body or {}).get("confirm") is True)
+        except site_stage_mod.StageError as exc:
+            raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+
+    def site_stage_discard(self, body: dict[str, Any]) -> dict[str, Any]:
+        root = self._site_root(str((body or {}).get("project") or ""))
+        try:
+            site_stage_mod.discard(root)
+        except site_stage_mod.StageError as exc:
+            raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+        return {"ok": True}
+
     def save_site_page(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Persist visual or code edits to an editable HTML/CSS file inside a known site."""
+        """Persist visual or code edits to an editable HTML/CSS file inside a known site.
+
+        With `staging: true` the edit goes to the site's staging branch, never to the live folder.
+        """
         discover_fn = self.discover_projects if self.workspace_service is not None else None
-        return site_hub_mod.save_site_page(
+        staging = isinstance(body, dict) and body.get("staging") is True
+        override = self._staging_root(str(body.get("project") or "")) if staging else None
+        saved = site_hub_mod.save_site_page(
             self.cfg,
             self.store,
             self.workspace_service,
             self.home,
             body,
             discover_fn=discover_fn,
+            root_override=override,
         )
+        if staging:
+            root = self._site_root(str(body.get("project") or ""))
+            try:
+                site_stage_mod.commit(root, "Studio edit")
+            except site_stage_mod.StageError as exc:
+                raise WorkbenchError(409, "staging_unavailable", str(exc)) from exc
+            saved["branch"] = site_stage_mod.STAGING_BRANCH
+        return saved
 
     def open_site(self, body: dict[str, Any]) -> dict[str, Any]:
         """Register a site folder cleanly into workbench projects so prompts can target it."""
@@ -1681,6 +1784,45 @@ class WorkbenchService:
         self._save_jobs_doc(doc)
         return {"ok": True, "job": job, **doc}
 
+    def usage_hub(self) -> dict[str, Any]:
+        """Dashboard -> Usage: free sources read now, paid checks only as last kept. Never asks a provider."""
+        from . import usage_hub
+
+        return usage_hub.snapshot(self.cfg)
+
+    def usage_refresh(self, body: dict[str, Any]) -> dict[str, Any]:
+        """The one paid check the owner clicked."""
+        from . import usage_hub
+
+        provider = str((body or {}).get("provider") or "")
+        if not provider:
+            raise WorkbenchError(400, "invalid_provider", "a provider is required")
+        return usage_hub.refresh(self.cfg, provider)
+
+    def system_refresh(self) -> dict[str, Any]:
+        """Dashboard -> System Refresh: probe accounts and model lists now, then read helpers again."""
+        from . import system_checks
+
+        report = system_checks.refresh(self.cfg)
+        return {"ok": True, **report, "setup": self.setup()}
+
+    def system_fix_plan(self, body: dict[str, Any]) -> dict[str, Any]:
+        from . import system_checks
+
+        check_id = str((body or {}).get("id") or "")
+        if not check_id:
+            raise WorkbenchError(400, "invalid_check", "a check id is required")
+        return system_checks.fix_plan(self.cfg, check_id)
+
+    def system_fix(self, body: dict[str, Any]) -> dict[str, Any]:
+        from . import system_checks
+
+        check_id = str((body or {}).get("id") or "")
+        if not check_id:
+            raise WorkbenchError(400, "invalid_check", "a check id is required")
+        result = system_checks.apply_fix(self.cfg, check_id, confirmed=(body or {}).get("confirm") is True)
+        return {**result, "setup": self.setup()}
+
     def toggle_job_gpu(self, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(body, dict):
             raise WorkbenchError(400, "invalid_body", "send a JSON object")
@@ -1704,3 +1846,89 @@ class WorkbenchService:
             doc["gpu_exempt"] = sorted(exempt)
         self._save_jobs_doc(doc)
         return {"ok": True, **doc}
+
+    def chats(self) -> dict[str, Any]:
+        rows = self.store.list_chats()
+        return {"ok": True, "chats": rows}
+
+    def create_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        title = str(body.get("title") or "").strip()
+        chat_id = uuid.uuid4().hex[:16]
+        self.store.add_chat(chat_id, title=title)
+        return {
+            "created": self.store.get_chat(chat_id),
+            "chats": self.store.list_chats(),
+        }
+
+    def update_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        chat_id = str(body.get("id") or "").strip()
+        if not chat_id:
+            raise WorkbenchError(400, "invalid_chat_id", "id is required")
+        row = self.store.get_chat(chat_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", "chat not found")
+        updates: dict[str, Any] = {}
+        title = str(body.get("title") or "").strip()
+        if title:
+            updates["title"] = title
+        session_id = str(body.get("session_id") or "").strip()
+        if session_id:
+            updates["session_id"] = session_id
+        if updates:
+            self.store.update_chat(chat_id, **updates)
+            row = self.store.get_chat(chat_id)
+        return {"updated": row, "chats": self.store.list_chats()}
+
+    def move_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        chat_id = str(body.get("id") or "").strip()
+        if not chat_id:
+            raise WorkbenchError(400, "invalid_chat_id", "id is required")
+        row = self.store.get_chat(chat_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", "chat not found")
+        project_path = str(body.get("project") or "").strip()
+        if project_path:
+            listed = {r["path"] for r in self.store.list_projects()}
+            if project_path not in listed:
+                raise WorkbenchError(404, "project_not_found", "choose one of your projects")
+        self.store.update_chat(chat_id, project=project_path)
+        row = self.store.get_chat(chat_id)
+        return {"moved": row, "chats": self.store.list_chats()}
+
+    def remove_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        chat_id = str(body.get("id") or "").strip()
+        if not chat_id:
+            raise WorkbenchError(400, "invalid_chat_id", "id is required")
+        self.store.remove_chat(chat_id)
+        return {"chats": self.store.list_chats()}
+
+    def chat_workspace(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        chat_id = str(body.get("id") or "").strip()
+        if not chat_id:
+            raise WorkbenchError(400, "invalid_chat_id", "id is required")
+        row = self.store.get_chat(chat_id)
+        if row is None:
+            raise WorkbenchError(404, "not_found", "chat not found")
+        project_path = str(row.get("project") or "").strip()
+        if project_path:
+            workspace = project_path
+        else:
+            store_parent = self.store.path.parent
+            workspace = str((store_parent / "chats" / chat_id).resolve())
+            Path(workspace).mkdir(parents=True, exist_ok=True)
+            if self.workspace_service is not None:
+                try:
+                    self.workspace_service.register_internal_root(Path(workspace))
+                except WorkspaceError:
+                    pass
+        return {"ok": True, "workspace": workspace, "chat": row}

@@ -142,6 +142,7 @@ class WorkspaceService:
         self._runner = runner or _default_runner
         self._roots = self._resolve_roots(self.configured)
         self._by_id = {workspace_id(path): path for path in self._roots}
+        self._internal_roots: list[Path] = []
         self.refresh_extra_roots()
 
     def _extra_roots_path(self) -> Path:
@@ -299,6 +300,16 @@ class WorkspaceService:
             self._by_id[workspace_id(resolved)] = resolved
         return resolved
 
+    def register_internal_root(self, path: Path) -> None:
+        """Register a private/internal root that survives refresh_extra_roots.
+
+        Internal roots are always allowed by ``resolve()`` but never appear in
+        ``scan_roots()`` or as discovered projects.
+        """
+        resolved = Path(path).resolve(strict=True)
+        if resolved not in self._internal_roots:
+            self._internal_roots.append(resolved)
+
     def scan_roots(self) -> list[Path]:
         if self.projects_home is None:
             return self.roots
@@ -346,7 +357,7 @@ class WorkspaceService:
             raise WorkspaceError(f"workspace is not available: {text}: {exc}") from exc
         if not path.is_dir():
             raise WorkspaceError("workspace must be a directory")
-        for root in self._roots:
+        for root in [*self._roots, *self._internal_roots]:
             if path == root or path.is_relative_to(root):
                 return path
         raise WorkspaceError("workspace is outside the configured roots")

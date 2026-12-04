@@ -132,9 +132,10 @@ body.fw-standalone .fw-app { min-height: 100vh; }
 .fw-brand-copy span { color: var(--fw-muted); font-size: 0.6875rem; }
 .fw-sidebar-toggle { margin-left: auto; }
 .is-sidebar-collapsed .fw-brand-copy,
-.is-sidebar-collapsed .fw-nav-link span,
 .is-sidebar-collapsed .fw-sidebar-note { display: none; }
-.is-sidebar-collapsed .fw-nav-link { justify-content: center; }
+/* The icon rail keeps a short label under each icon, so no tab needs a hover to be read. */
+.is-sidebar-collapsed .fw-nav-link { flex-direction: column; justify-content: center; gap: 2px; min-height: 46px; padding: 4px 2px; }
+.is-sidebar-collapsed .fw-nav-link span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.625rem; line-height: 1.1; text-align: center; }
 .is-sidebar-collapsed .fw-brand { flex-direction: column; justify-content: center; gap: 8px; }
 .is-sidebar-collapsed .fw-sidebar-toggle { margin-left: 0; }
 
@@ -416,13 +417,14 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
 .fw-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 @media (max-width: 1180px) {
-  .fw-app, .fw-app.is-sidebar-collapsed { grid-template-columns: 68px minmax(0, 1fr) 260px; }
-  .fw-sidebar .fw-brand-copy, .fw-sidebar .fw-nav-link span, .fw-sidebar .fw-sidebar-note { display: none; }
-  .fw-sidebar .fw-nav-link { justify-content: center; }
+  .fw-app, .fw-app.is-sidebar-collapsed { grid-template-columns: 76px minmax(0, 1fr) 260px; }
+  .fw-sidebar .fw-brand-copy, .fw-sidebar .fw-sidebar-note { display: none; }
+  .fw-sidebar .fw-nav-link { flex-direction: column; justify-content: center; gap: 2px; min-height: 46px; padding: 4px 2px; }
+  .fw-sidebar .fw-nav-link span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.625rem; line-height: 1.1; text-align: center; }
   .fw-sidebar .fw-sidebar-toggle { display: none; }
 }
 @media (max-width: 940px) {
-  .fw-app, .fw-app.is-sidebar-collapsed { grid-template-columns: 68px minmax(0, 1fr); }
+  .fw-app, .fw-app.is-sidebar-collapsed { grid-template-columns: 76px minmax(0, 1fr); }
   .fw-inspector { position: fixed; top: 52px; right: 0; bottom: 0; width: min(300px, 82vw); z-index: 12; background: var(--fw-panel-strong); box-shadow: -16px 0 40px rgba(0,0,0,0.4); }
   .fw-app.is-inspector-hidden .fw-inspector { display: none; }
   .fw-widget-grid, .fw-page-grid, .fw-run-grid, .fw-customize-grid { grid-template-columns: 1fr; }
@@ -443,7 +445,8 @@ kbd { display: inline-block; margin-right: 2px; padding: 1px 4px; border: 1px so
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-brand-copy,
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-nav-link span,
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-sidebar-note { display: block; }
-  .fw-app.is-sidebar-collapsed .fw-sidebar .fw-nav-link { justify-content: flex-start; }
+  .fw-app.is-sidebar-collapsed .fw-sidebar .fw-nav-link { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 36px; padding: 0 10px; }
+  .fw-app.is-sidebar-collapsed .fw-sidebar .fw-nav-link span { font-size: inherit; text-align: left; }
   .fw-app.is-sidebar-collapsed .fw-sidebar .fw-sidebar-toggle { display: grid; margin-left: auto; }
   .fw-content { padding: 14px; }
   .fw-card-body, .fw-widget-body { padding: 10px 12px 12px; }

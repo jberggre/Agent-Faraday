@@ -1,136 +1,84 @@
-"""On Linux the backdrop control changes the eye's background, not the side column."""
+"""The console keeps a solid black backdrop and header emblem instead of an eye underlay or side column.
+
+Replaces the earlier eye-underlay / Ctrl+N backdrop-cycle assertions: full-screen TUI
+art backdrops are retired, so legacy backdrop commands and stored web wallpaper
+preferences must stay harmless and never launch the underlay or mutate web preferences.
+"""
+
 from __future__ import annotations
 
 import asyncio
 
 from faraday_ops import repl
-from faraday_ops.eye.launch import EyeHandle
+from faraday_ops.eye import launch as eye_launch
 from faraday_ops.tui import app as app_mod
 from faraday_ops.tui.app import FaradayConsole
+from faraday_ops.tui.widgets.emblem import EmblemWidget
 
-CFG = {"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}, "eye": {"enabled": False}}
+CFG = {"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}, "eye": {"enabled": True}}
 
 
-def _app(monkeypatch, *, backend="underlay", accept=True):
+def _app(monkeypatch):
     sent: list[str] = []
+    started: list[dict] = []
 
     def publish(mood=None, *, persona=None, **kw):
         if persona:
             sent.append(persona)
-        return accept
+        return True
 
     monkeypatch.setattr(app_mod.nebula_state, "publish", publish)
+    monkeypatch.setattr(eye_launch, "start", lambda cfg: started.append(cfg) or eye_launch.EyeHandle())
     console = FaradayConsole(repl.ReplState(cfg=CFG))
-    return console, sent, backend
+    return console, sent, started
 
 
-def _run(console, backend, body):
+def test_console_never_starts_eye_underlay_or_mounts_art_column(monkeypatch):
+    console, sent, started = _app(monkeypatch)
+
     async def go():
         async with console.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
-            console._eye = EyeHandle(backend)
-            await body(pilot)
+            assert not console.query("#art-panel")
+            assert console.query_one("#emblem", EmblemWidget) is not None
+            assert console.wallpaper_mode == "off"
+            assert console.screen.has_class("see-through") is False
+            assert console.screen.has_class("transparent") is False
 
     asyncio.run(go())
+    assert started == []
+    assert sent == []
 
 
-def test_ctrl_n_cycles_the_background_persona_and_keeps_the_side_column_hidden(monkeypatch):
-    console, sent, backend = _app(monkeypatch)
+def test_legacy_backdrop_slash_commands_stay_solid_black_and_never_publish_persona(monkeypatch):
+    console, sent, _started = _app(monkeypatch)
 
-    async def body(pilot):
-        for _ in range(5):
-            await pilot.press("ctrl+n")
+    async def go():
+        async with console.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
-            assert console._panel().display is False
-            assert console._panel().scene.mode == "off"
-        assert sent == ["nebula", "buddy", "vesper", "bare", "nebula"]
-        assert console.wallpaper_mode == "nebula"
-        assert console.screen.has_class("bare") is False
+            for line in ("/vesper", "/buddy", "/bare", "/nebula on", "/wallpaper vesper", "/wallpaper off"):
+                console.query_one("#composer").value = line
+                await pilot.press("enter")
+                await pilot.pause()
+                assert console.wallpaper_mode == "off"
+                assert not console.query("#art-panel")
+            assert "solid black" in console.query_one(app_mod.StatusLine).message.lower()
 
-    _run(console, backend, body)
+    asyncio.run(go())
+    assert sent == []
 
 
-def test_the_slash_commands_pick_the_background_persona(monkeypatch):
-    console, sent, backend = _app(monkeypatch)
+def test_saved_web_wallpaper_preference_does_not_bring_back_backdrop_or_underlay(monkeypatch):
+    console, sent, _started = _app(monkeypatch)
 
-    async def body(pilot):
-        for line in ("/vesper", "/buddy", "/bare", "/nebula on", "/wallpaper vesper"):
-            console.query_one("#composer").value = line
-            await pilot.press("enter")
+    async def go():
+        async with console.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
-        assert sent == ["vesper", "buddy", "bare", "nebula", "vesper"]
+            console._apply_preferences({"wallpaper": "buddy"})
+            await pilot.pause()
+            assert console.wallpaper_mode == "off"
+            assert not console.query("#art-panel")
+            assert console.screen.has_class("see-through") is False
 
-    _run(console, backend, body)
-
-
-def test_off_is_refused_with_a_plain_message_when_the_background_is_the_eye(monkeypatch):
-    console, sent, backend = _app(monkeypatch)
-
-    async def body(pilot):
-        console.query_one("#composer").value = "/wallpaper off"
-        await pilot.press("enter")
-        await pilot.pause()
-        assert sent == []
-        assert "background" in console.query_one(app_mod.StatusLine).message.lower()
-
-    _run(console, backend, body)
-
-
-def test_without_an_underlay_the_side_column_still_works_and_nothing_is_sent(monkeypatch):
-    console, sent, backend = _app(monkeypatch, backend="cells")
-
-    async def body(pilot):
-        await pilot.press("ctrl+n")
-        await pilot.pause()
-        assert console.wallpaper_mode == "nebula" and console._panel().scene.mode == "nebula"
-        assert sent == []
-
-    _run(console, backend, body)
-
-
-def test_a_persona_the_eye_was_not_yet_listening_for_is_retried(monkeypatch):
-    monkeypatch.setattr(app_mod, "PERSONA_RETRY_S", 0.02)
-    attempts: list[str] = []
-
-    def publish(mood=None, *, persona=None, **kw):
-        if persona:
-            attempts.append(persona)
-        return len(attempts) >= 3
-
-    monkeypatch.setattr(app_mod.nebula_state, "publish", publish)
-    console = FaradayConsole(repl.ReplState(cfg=CFG))
-
-    async def body(pilot):
-        await pilot.press("ctrl+n")
-        for _ in range(40):
-            await pilot.pause(0.02)
-            if len(attempts) >= 3:
-                break
-        assert attempts[:3] == ["nebula"] * 3
-
-    _run(console, "underlay", body)
-
-
-def test_a_saved_backdrop_preference_lands_on_the_background(monkeypatch):
-    console, sent, backend = _app(monkeypatch)
-
-    async def body(pilot):
-        console._apply_preferences({"wallpaper": "buddy"})
-        await pilot.pause()
-        assert sent == ["buddy"] and console._panel().display is False
-
-    _run(console, backend, body)
-
-
-def test_an_eye_that_starts_after_the_panel_was_chosen_takes_over(monkeypatch):
-    console, sent, _ = _app(monkeypatch, backend="cells")
-
-    async def body(pilot):
-        console._apply_wallpaper("vesper", announce=False, save=False)  # side column, no underlay yet
-        await pilot.pause()
-        console._eye = EyeHandle("underlay")
-        console._adopt_underlay()
-        await pilot.pause()
-        assert sent == ["vesper"] and console._panel().display is False
-
-    _run(console, "cells", body)
+    asyncio.run(go())
+    assert sent == []

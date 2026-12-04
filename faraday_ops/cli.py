@@ -1302,6 +1302,7 @@ _COMMAND_ORDER = [
     "probe",
     "desktop",
     "dashboard",
+    "workbench",
     "app",
     "control",
     "eye",
@@ -2036,7 +2037,7 @@ def add_desktop_parser(sub: argparse._SubParsersAction) -> None:
 
     dashboard = sub.add_parser(
         "dashboard",
-        help="serve this repository's workbench web app on loopback (or the Textual plane)",
+        help="open the App Dashboard view on loopback (or run the Textual plane with --textual)",
     )
     dashboard.add_argument(
         "--textual",
@@ -2066,6 +2067,19 @@ def add_desktop_parser(sub: argparse._SubParsersAction) -> None:
         default=None,
         metavar="ID",
         help="resume a saved session, or the most recent one when ID is omitted",
+    )
+
+    workbench = sub.add_parser(
+        "workbench",
+        help="serve the older workbench page on loopback",
+    )
+    workbench.add_argument(
+        "--no-open",
+        action="store_true",
+        help="print the workbench URL without launching a browser",
+    )
+    workbench.add_argument(
+        "--port", type=int, default=0, help="port for the loopback host (0 picks a free one)"
     )
 
     app = sub.add_parser("app", help="serve and open the App in a browser window")
@@ -3712,6 +3726,7 @@ def _serve_local_workbench(
     *,
     app_path: str | None = None,
     app_query: str = "",
+    app_hash: str = "",
     opener: Callable[[str], object] | None = None,
     cfg: dict | None = None,
 ) -> int:
@@ -3761,6 +3776,9 @@ def _serve_local_workbench(
     if route_hash:
         plain += route_hash
         launch += route_hash
+    elif app_hash:
+        plain += app_hash
+        launch += app_hash
     print(
         json.dumps(
             {
@@ -3801,6 +3819,11 @@ def _serve_local_workbench(
             with contextlib.suppress(Exception):
                 server.server_close()
     return 0
+
+
+def cmd_workbench(cfg: dict, args: argparse.Namespace) -> int:
+    """Serve the older workbench page on loopback."""
+    return _serve_local_workbench(args, cfg=cfg)
 
 
 def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
@@ -3850,7 +3873,7 @@ def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:
         )
         return 0 if opened or no_open else 1
 
-    return _serve_local_workbench(args, cfg=cfg)
+    return _serve_local_workbench(args, cfg=cfg, app_path=APP_PATH, app_hash="#/dashboard")
 
 
 def cmd_app(cfg: dict, args: argparse.Namespace) -> int:
@@ -4729,6 +4752,7 @@ def cmd_skills(cfg: dict, args: argparse.Namespace) -> int:
 
 _COMMANDS = {
     "dashboard": cmd_dashboard,
+    "workbench": cmd_workbench,
     "app": cmd_app,
     "cadence": cmd_cadence,
     "connectors": cmd_connectors,

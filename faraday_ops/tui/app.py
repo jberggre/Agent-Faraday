@@ -51,6 +51,7 @@ from .views.work import WorkView
 from .widgets.approval import ApprovalScreen
 from .widgets.command_palette import CommandPalette
 from .widgets.composer import ComposerInput
+from .widgets.emblem import EmblemWidget
 from .widgets.header import ConsoleHeader
 from .widgets.history_search import HistorySearch
 from .widgets.status import StatusLine, system_text
@@ -480,7 +481,6 @@ class FaradayConsole(App[None]):
         Binding("ctrl+e", "toggle_editor", "Editor", priority=True),
         Binding("ctrl+k", "open_palette", "Palette", priority=True),
         Binding("ctrl+o", "search_history", "History", priority=True),
-        Binding("ctrl+n", "cycle_wallpaper", "Wallpaper", priority=True),
         Binding("ctrl+x", "cancel_turn", "Cancel", priority=True),
         Binding("ctrl+l", "clear_transcript", "Clear", priority=False),
         Binding("ctrl+q", "quit_app", "Quit", priority=True),
@@ -535,19 +535,13 @@ class FaradayConsole(App[None]):
             if reduced_motion is not None
             else bool(self._preferences.get("reduced_motion"))
         )
-        # The backdrop is off by default. An explicit flag pins it for this run;
-        # otherwise the stored preference is applied once the console is
-        # mounted, so the console and the web agree on what runs underneath.
-        explicit = backdrop if backdrop in BACKDROP_MODES else wallpaper if wallpaper in BACKDROP_MODES else None
-        if explicit is None and nebula is True:
-            explicit = "nebula"
-        self._wallpaper_pinned = explicit is not None
-        self.wallpaper_mode = explicit or "off"
+        # The TUI uses a solid black backdrop with the cycling header emblem;
+        # full-screen art columns and eye underlays are no longer mounted.
+        self._wallpaper_pinned = True
+        self.wallpaper_mode = "off"
         self._wallpaper_timer: Any = None
-        self._wallpaper_chosen = False  # set once the owner picks a backdrop
-        # No background is painted at all, so a translucent terminal profile
-        # shows the desktop through the console.
-        self.transparent = bool(transparent)
+        self._wallpaper_chosen = False
+        self.transparent = False
         self.active_view = "chat"
         self._busy = False
         self._status_busy = False
@@ -577,9 +571,9 @@ class FaradayConsole(App[None]):
 
     # -- shell -------------------------------------------------------------
     def compose(self) -> ComposeResult:
-        yield ConsoleHeader(id="header")
-        # The art column sits beside the conversation, never under it: the text
-        # keeps every cell it needs and the picture keeps its own.
+        with Horizontal(id="topbar"):
+            yield EmblemWidget(id="emblem", reduced_motion=self._reduced_motion)
+            yield ConsoleHeader(id="header")
         with Horizontal(id="shell"):
             with Vertical(id="frame"):
                 with Vertical(id="views"):
@@ -599,14 +593,9 @@ class FaradayConsole(App[None]):
                     suggester=Completer(self._cwd),
                 )
                 yield Static(
-                    "Ctrl+B nav · Ctrl+R inspect · Ctrl+E edit · Ctrl+K palette · Ctrl+N backdrop",
+                    "Ctrl+B nav · Ctrl+R inspect · Ctrl+E edit · Ctrl+K palette",
                     id="composer-help",
                 )
-            yield WallpaperPanel(
-                id="art-panel",
-                mode=self.wallpaper_mode if self.wallpaper_mode in MODES else "off",
-                reduced_motion=self._reduced_motion,
-            )
 
     def on_mount(self) -> None:
         self._set_view("chat", refresh=False)
@@ -620,10 +609,6 @@ class FaradayConsole(App[None]):
         self.set_interval(4.0, self._refresh_status)
         self.set_interval(0.05, self._drain_stream)
         self._sync_screen_classes()
-        self._fit_art_panel()
-        stored = str(self._preferences.get("wallpaper") or "off")
-        initial = self.wallpaper_mode if self._wallpaper_pinned else stored
-        self._apply_wallpaper(initial if initial in BACKDROP_MODES else "off", announce=False, save=False)
         if self.gateway.client is not None:
             # Read on a worker: a wedged control socket blocks for its whole
             # timeout. The in-process service stays lazy and only opens when a
@@ -635,7 +620,6 @@ class FaradayConsole(App[None]):
                 thread=True,
                 exit_on_error=False,
             )
-        self._start_eye()
         self._apply_mood(self._mood.mood)
         self.set_interval(self._mood_interval, self._tick_mood)
 
@@ -652,57 +636,21 @@ class FaradayConsole(App[None]):
         self._preferences = {**self._preferences, **prefs}
         if not self._reduced_motion_pinned and "reduced_motion" in prefs:
             self._reduced_motion = bool(self._preferences.get("reduced_motion"))
-            panel = self._panel()
-            if panel is not None:
-                panel.scene.reduced_motion = self._reduced_motion
-                panel.refresh()
+            with contextlib.suppress(NoMatches):
+                self.query_one("#emblem", EmblemWidget).set_reduced_motion(self._reduced_motion)
             with contextlib.suppress(Exception):
                 self.query_one(ChatView)._reduced_motion = self._reduced_motion
                 self.query_one(ChatView).refresh_hero()
-            if self._reduced_motion and self._wallpaper_timer is not None:
-                self._wallpaper_timer.stop()
-                self._wallpaper_timer = None
-            elif (
-                not self._reduced_motion
-                and self.wallpaper_mode not in ("off", "bare")
-                and self._wallpaper_timer is None
-                and self.is_running
-                and not self._underlay_live()
-            ):
-                self._wallpaper_timer = self.set_interval(
-                    1.0 / WallpaperPanel.FPS, self._tick_wallpaper
-                )
-        if self._wallpaper_pinned:
-            return
-        if self._wallpaper_chosen:
-            return  # the owner changed it while the preference was loading
-        stored = str(self._preferences.get("wallpaper") or "off")
-        if stored in ALL_BACKDROPS and stored != self.wallpaper_mode:
-            self._apply_wallpaper(stored, announce=False, save=False)
 
     def _start_eye(self) -> None:
-        """Start `faraday eye` when configured. Never blocks and never raises."""
-        try:
-            self._eye = eye_launch.start(self.state.cfg)
-        except Exception as exc:  # noqa: BLE001 - the eye must never take the console down
-            self._eye = eye_launch.EyeHandle("off", "", f"eye did not start: {exc}")
-        # The underlay is a window beneath the terminal; a console that paints its
-        # own background hides it completely. With it running the console paints
-        # only a scrim behind text (the `transparent` rules), so the eye shows through.
-        with contextlib.suppress(Exception):
-            self._sync_screen_classes()
-            self.query_one(ChatView).refresh_hero()
-        self._adopt_underlay()
+        """No-op: the console keeps a solid black backdrop instead of launching the eye underlay."""
+        self._eye = eye_launch.EyeHandle()
 
     def _sync_screen_classes(self, *, bare: bool | None = None) -> None:
-        """Keep `bare`, `transparent`, and `see-through` screen classes consistent."""
-        is_bare = (self.wallpaper_mode == "bare") if bare is None else bool(bare)
-        underlay = self._underlay_live()
-        # Bare mode paints opaque black (#000000), so disable see-through while it is active.
-        see_through = (self.transparent or underlay) and not is_bare
-        self.screen.set_class(is_bare, "bare")
-        self.screen.set_class(see_through, "transparent")
-        self._set_see_through(see_through)
+        """Keep the console on its solid black backdrop (never transparent or see-through)."""
+        self.screen.set_class(False, "bare")
+        self.screen.set_class(False, "transparent")
+        self._set_see_through(False)
 
     def _set_see_through(self, on: bool) -> None:
         """Panes that paint no background, so the desktop or the eye shows through.
@@ -1133,78 +1081,25 @@ class FaradayConsole(App[None]):
             self._hide_side_column()
 
     def _apply_wallpaper(self, mode: str, *, announce: bool = True, save: bool = True) -> None:
-        """The one place a backdrop change lands: panel, timer, preference, disk."""
-        if self._underlay_live():
-            self._apply_background(mode, announce=announce, save=save)
-            return
-        chosen = mode if mode in BACKDROP_MODES else "off"
-        panel = self._panel()
-        panel_mode = chosen if chosen in MODES else "off"
-        if panel is not None:
-            panel.set_mode(panel_mode)
-        self.wallpaper_mode = chosen
-        self._preferences["wallpaper"] = chosen
-        self._fit_art_panel()
-        if panel is not None:
-            panel.refresh()
-        timer = self._wallpaper_timer
-        if timer is not None and (chosen in ("off", "bare") or self._reduced_motion):
-            timer.stop()
-            self._wallpaper_timer = None
-        if (
-            self._wallpaper_timer is None
-            and chosen not in ("off", "bare")
-            and not self._reduced_motion
-            and self.is_running
-        ):
-            self._wallpaper_timer = self.set_interval(
-                1.0 / WallpaperPanel.FPS, self._tick_wallpaper
-            )
-        self._apply_bare_chrome(chosen == "bare")
+        """The console stays on a solid black backdrop; never mutates the web wallpaper preference."""
+        del mode, save
+        self.wallpaper_mode = "off"
         if announce:
             with contextlib.suppress(Exception):
-                msg = (
-                    "bare terminal mode"
-                    if chosen == "bare"
-                    else f"backdrop {chosen}"
-                    if chosen != "off"
-                    else "backdrop off"
+                self.query_one(StatusLine).set_message(
+                    "console uses solid black backdrop; header emblem cycles nebula, buddy and vesper"
                 )
-                self.query_one(StatusLine).set_message(msg)
-        self._apply_mood(self._mood.mood)
-        if save:
-            self._wallpaper_chosen = True
-            self._save_wallpaper()
 
     def _tick_wallpaper(self) -> None:
-        if self.wallpaper_mode in ("off", "bare"):
-            return
-        panel = self._panel()
-        if panel is not None:
-            panel.advance()
+        return
 
     def _save_wallpaper(self) -> None:
-        """A preference, not state: a lost write must never interrupt a turn."""
-        if self.gateway.client is None and self.gateway.service is None:
-            return
-        patch = {"wallpaper": self.wallpaper_mode}
-
-        def save() -> None:
-            with contextlib.suppress(Exception):
-                self.gateway.save_preferences(patch)
-
-        # Off the loop: a wedged socket would otherwise freeze Ctrl+N.
-        self.run_worker(
-            save, name="save-preferences", group="preferences", thread=True, exit_on_error=False
-        )
+        """No-op: the TUI never writes the shared web wallpaper preference."""
+        return
 
     def action_cycle_wallpaper(self) -> None:
-        if self._underlay_live():
-            now = self.wallpaper_mode if self.wallpaper_mode in UNDERLAY_PERSONAS else UNDERLAY_PERSONAS[-1]
-            self._apply_wallpaper(UNDERLAY_PERSONAS[(UNDERLAY_PERSONAS.index(now) + 1) % len(UNDERLAY_PERSONAS)])
-            return
-        current = self.wallpaper_mode if self.wallpaper_mode in BACKDROP_MODES else "off"
-        self._apply_wallpaper(BACKDROP_MODES[(BACKDROP_MODES.index(current) + 1) % len(BACKDROP_MODES)])
+        with contextlib.suppress(NoMatches):
+            self.query_one("#emblem", EmblemWidget).advance()
 
     def action_clear_transcript(self) -> None:
         if self.active_view != "chat":

@@ -1,6 +1,7 @@
 import { renderCopyButton, renderCopyPanel, renderDiffLines, renderTreeChoice } from "./components/copy.js";
 import { renderReviewPanel } from "./components/review.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
+import { chatHash, chatHashId, chatIdOf, chatKey, chatRoute, chatTitle, isChatKey, renderChatRows, renderMoveMenu } from "./components/chats.js";
 import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-chat.js";
 import { renderConnectionsHub } from "./views/connections-hub.js";
 import { renderAppAutomations } from "./views/app-automations.js";
@@ -38,6 +39,10 @@ export function parseAppRoute(hash = "") {
   if (raw === "/automations") return { tab: "dashboard", project: "", section: "automations" };
   const dash = raw.match(/^\/dashboard\/([a-z]+)$/);
   if (dash && dashboardSectionId(dash[1]) === dash[1]) return { tab: "dashboard", project: "", section: dash[1] };
+  if (raw.startsWith("/chat/")) {
+    const id = chatHashId(`#${raw}`);
+    return id ? chatRoute(id) : { ...EMPTY_ROUTE };
+  }
   if (raw === "/addons" || raw === "/connections") return { tab: "connections", project: "" };
   if (raw === "/build") return { ...EMPTY_ROUTE };
   const match = raw.match(/^\/build\/([^/]+)$/);
@@ -58,6 +63,7 @@ export function appRouteHash({ tab, project, section } = {}) {
   }
   if (tab === "addons" || tab === "connections") return "#/connections";
   const path = String(project || "");
+  if (isChatKey(path)) return chatHash(path);
   return path ? `#/build/${encodeURIComponent(path)}` : "#/build";
 }
 
@@ -433,10 +439,20 @@ export function renderShell({
   automationsHistory = null,
   snapshot = null,
   snapshotError = "",
+  systemChecks = null,
+  systemChecksBusy = false,
+  systemChecksError = "",
+  systemFixPlan = null,
+  systemFixBusyId = "",
+  usageHub = null,
+  usageHubBusy = "",
+  usageHubError = "",
+  siteRename = null,
   sitesData = null,
   sitesError = "",
   siteStudio = null,
   teamTree = null,
+  teamPick = "",
   teamRoute = "",
   teamError = "",
   teamSelected = "",
@@ -470,6 +486,8 @@ export function renderShell({
   approvals = [],
   experienceError = "",
   dashboardData = null,
+  chats = [],
+  chatMoveId = "",
   marketState = null,
   marketViewFilter = "catalog",
   sidebarOpen = true,
@@ -479,6 +497,11 @@ export function renderShell({
   dashboardSection = "",
   wizardStep = 1,
   theme = "nebula-dark",
+  customTheme = null,
+  customDraft = null,
+  customSlot = "primary",
+  customHsv = null,
+  customHsvSlot = "",
   wallpaper = "off",
   reducedMotion = false,
   tutorEnabled = true,
@@ -517,8 +540,12 @@ export function renderShell({
       : "build";
   const section = route?.tab === "automations" ? "automations" : dashboardSectionId(route?.section);
   const projectPath = String(route?.project || "");
-  const project = projects.find((item) => item?.path === projectPath);
-  const projectName = project ? String(project.name ?? "") : projectPath;
+  const onChat = isChatKey(projectPath);
+  const chat = onChat ? (Array.isArray(chats) ? chats : []).find((item) => chatKey(item?.id) === projectPath) : null;
+  // A chat has no folder of its own until it is moved into a project.
+  const workspacePath = onChat ? String(chat?.project || "") : projectPath;
+  const project = projects.find((item) => item?.path === (onChat ? workspacePath : projectPath));
+  const projectName = onChat ? chatTitle(chat) : project ? String(project.name ?? "") : projectPath;
   const selectedTurns = Array.isArray(turns) ? turns : [];
   const selectedProjectName = tab === "dashboard"
     ? "Dashboard"
@@ -530,7 +557,7 @@ export function renderShell({
     ? projects.map((item) => {
         const path = String(item?.path ?? "");
         const name = String(item?.name ?? "");
-        const active = path === projectPath && tab === "build";
+        const active = !onChat && path === projectPath && tab === "build";
         return `<div class="fa-app-project-row">
           <button type="button" class="fa-app-project${active ? " is-active" : ""}" data-project-path="${escapeAttr(path)}" title="${escapeAttr(path)}">
             ${icon("folder")}
@@ -540,7 +567,10 @@ export function renderShell({
           <button type="button" class="fa-app-project-remove" data-action="remove-project" data-path="${escapeAttr(path)}" aria-label="Remove ${escapeAttr(name)}">×</button>
         </div>`;
       }).join("")
-    : '<p class="fa-app-project-empty">Start typing to create your first project automatically.</p>';
+    : '<p class="fa-app-project-empty">No projects yet. Add a folder, or ask Faraday to start one.</p>';
+  const chatRows = renderChatRows(chats, { activeKey: tab === "build" ? projectPath : "", projects });
+  const moveChat = chatMoveId ? (Array.isArray(chats) ? chats : []).find((item) => String(item?.id) === String(chatMoveId)) : null;
+  const moveMenu = moveChat ? renderMoveMenu(moveChat, projects) : "";
 
   const remaining = status && status.remaining !== undefined && status.remaining !== null
     ? Number(status.remaining)
@@ -584,7 +614,7 @@ export function renderShell({
   const effectiveDrawerOpen = drawerOpen === undefined
     ? Boolean(diffFile || activeCopy || activeReview || sideTab === "changes" || (effectiveSideTab === "preview" && preview?.found))
     : Boolean(drawerOpen);
-  const showDrawer = tab === "build" && Boolean(projectPath) && effectiveDrawerOpen;
+  const showDrawer = tab === "build" && Boolean(projectPath) && (!onChat || Boolean(workspacePath)) && effectiveDrawerOpen;
 
   const buildMain = projectPath
     ? renderBuildPanel({
@@ -702,9 +732,9 @@ export function renderShell({
     if (section === "team") {
       return renderDashboardTeam(renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
     }
-    if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup });
-    if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData }));
-    return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel });
+    if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup, checks: systemChecks, checksBusy: systemChecksBusy, checksError: systemChecksError, fixPlan: systemFixPlan, fixBusyId: systemFixBusyId });
+    if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData, usageHub, usageHubBusy, usageHubError }));
+    return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename });
   };
 
   const body = tab === "dashboard"
@@ -765,17 +795,27 @@ export function renderShell({
       experienceError,
       showTechnical,
       theme,
+      customTheme,
+      customDraft,
+      customSlot,
+      customHsv,
+      customHsvSlot,
       wallpaper,
       reducedMotion,
       tutorEnabled,
       tutorMascot,
       quotas,
+      usageHub,
+      usageHubBusy,
+      usageHubError,
       dashboardData,
       roster,
       rosterPreview,
       rosterBusy,
       rosterError,
       rosterNotice,
+      teamTree,
+      teamPick,
       models,
       modelShopTarget,
     });
@@ -821,6 +861,9 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
 ` : `      <div class="fa-sidebar-actions">
         <button type="button" class="fa-new-chat-btn" data-action="go-home">${icon("plus")} New chat</button>
       </div>
+      <div class="fa-sidebar-section-label"><span>Chats</span></div>
+      <div class="fa-chat-list">${chatRows}</div>
+      ${moveMenu}
       <div class="fa-sidebar-section-label">
         <span>Projects</span>
         <button type="button" class="fa-sidebar-import-link" data-action="open-import-modal">Add project</button>
@@ -841,8 +884,8 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
           <strong class="fa-app-project-title">${selectedProjectName}</strong>
         </div>
         <div class="fa-topbar-right">
-          ${tab === "build" && projectPath ? renderWorkspaceBar({
-            projectPath,
+          ${tab === "build" && workspacePath ? renderWorkspaceBar({
+            projectPath: workspacePath,
             gitStatus: projectGitStatus,
             scripts: projectScripts,
             scriptOpen: projectScriptOpen,
@@ -850,7 +893,7 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
             notice: workspaceBarNotice,
           }) : ""}
           <button type="button" class="fa-status-dot ${statusTone}" data-action="open-usage" title="View usage & computer time">${escapeHtml(statusLabel)}</button>
-          ${tab === "build" && projectPath ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Context${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
+          ${tab === "build" && projectPath && (!onChat || workspacePath) ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Context${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
         </div>
       </header>
       <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>

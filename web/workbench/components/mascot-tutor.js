@@ -1,10 +1,14 @@
 /**
- * Compact onboarding mascot tutor component for the Faraday workbench.
- * Uses only createElement + textContent (no innerHTML) and degrades cleanly
- * to particle ASCII art when Canvas/2D rendering is unavailable.
+ * The mascot tutor: tips in context from the active persona.
+ *
+ * The mascot itself is the roaming particle ASCII canvas in mascot-roamer.js.
+ * This class owns the tip bubble beside it. With helpers on, a tip shows in free
+ * space next to the mascot; with helpers off the mascot roams silently and no
+ * bubble ever appears. Uses only createElement + textContent (no innerHTML).
  */
 
 import { escapeAttr } from "../ui.js";
+import { MascotRoamer } from "./mascot-roamer.js";
 
 export const MASCOTS = Object.freeze({
   nebula: Object.freeze({
@@ -57,36 +61,6 @@ export const TUTOR_TIPS = Object.freeze({
   }),
 });
 
-const ORB_GRADIENTS = Object.freeze({
-  nebula: "radial-gradient(circle at 48% 48%, rgba(255,176,102,0.28), rgba(56,189,248,0.18) 54%, #05070e 95%)",
-  buddy: "radial-gradient(circle at 48% 48%, rgba(255,146,51,0.28), rgba(59,158,255,0.2) 54%, #05070e 95%)",
-  vesper: "radial-gradient(circle at 48% 48%, rgba(99,230,255,0.24), rgba(168,85,247,0.18) 54%, #05070e 95%)",
-});
-
-const FALLBACK_ASCII = Object.freeze({
-  nebula: [
-    "  . * .--===-. *  ",
-    " * .=/ .*@Oo*. \\. ",
-    " .=( ( ( (O) ) )= ",
-    " * .\\  `*o@*' /.  ",
-    "  . + `--===-` .  ",
-  ].join("\n"),
-  buddy: [
-    "   . * _/\\_/\\_ *  ",
-    "  * /  (o) (o) \\  ",
-    "   |    .-^-.   | ",
-    "  * \\   \\___/  /  ",
-    "   . `-=======-`  ",
-  ].join("\n"),
-  vesper: [
-    "   /\\   . * .  /\\ ",
-    "  (  \\_/-----\\_/  )",
-    "   \\ (O)  v  (O) / ",
-    "  * \\   /___\\   / ",
-    "   . `--=*=*=--`  ",
-  ].join("\n"),
-});
-
 export function renderMascotPreview(mascot) {
   const id = typeof mascot === "string" ? mascot : mascot?.id || "nebula";
   return `<span class="fa-mascot-preview" aria-hidden="true"><canvas class="fa-mascot-canvas" data-mascot-canvas="${escapeAttr(id)}" width="80" height="80"></canvas></span>`;
@@ -100,8 +74,10 @@ function setDisplay(node, shown) {
   if (node.style) node.style.display = shown ? "" : "none";
 }
 
+const BUBBLE_SIZE = { width: 268, height: 168 };
+
 /**
- * Floating/docked tutor widget pairing a compact mascot avatar with contextual hints.
+ * The tip bubble and the roaming mascot it speaks for.
  */
 export class MascotTutor {
   /**
@@ -124,9 +100,6 @@ export class MascotTutor {
     this.onPause = typeof onPause === "function" ? onPause : noop;
 
     this.el = null;
-    this.avatarWrap = null;
-    this.canvas = null;
-    this.orb = null;
     this.bubble = null;
     this.titleEl = null;
     this.mascotEl = null;
@@ -135,10 +108,7 @@ export class MascotTutor {
     this.dismissBtn = null;
     this.pauseBtn = null;
 
-    this.face = null;
-    this.facePromise = null;
-    this.faceFailed = false;
-    this.frameId = 0;
+    this.roamer = new MascotRoamer({ document: this.doc });
     this.destroyed = false;
     this.currentTip = null;
     this.state = {
@@ -148,6 +118,7 @@ export class MascotTutor {
       tipId: "",
       open: true,
       mood: "pleased",
+      shown: true,
     };
 
     this.#handleLearn = () => {
@@ -173,36 +144,6 @@ export class MascotTutor {
     root.setAttribute?.("aria-label", "Faraday tutor");
     root.hidden = true;
     if (root.style) root.style.display = "none";
-
-    const avatarWrap = this.doc.createElement("div");
-    avatarWrap.className = "fa-tutor-avatar";
-
-    const canvas = this.doc.createElement("canvas");
-    canvas.className = "fa-tutor-canvas";
-    canvas.width = 120;
-    canvas.height = 120;
-    canvas.setAttribute?.("width", "120");
-    canvas.setAttribute?.("height", "120");
-    canvas.setAttribute?.("aria-hidden", "true");
-    if (canvas.style) {
-      canvas.style.width = "100%";
-      canvas.style.height = "100%";
-    }
-    setDisplay(canvas, false);
-
-    const orb = this.doc.createElement("pre");
-    orb.className = "fa-tutor-orb fa-tutor-ascii-orb";
-    orb.setAttribute?.("aria-hidden", "true");
-    orb.textContent = FALLBACK_ASCII.nebula;
-    if (orb.style) {
-      orb.style.width = "100%";
-      orb.style.height = "100%";
-      orb.style.background = ORB_GRADIENTS.nebula;
-      orb.style.flexShrink = "0";
-    }
-
-    avatarWrap.appendChild(canvas);
-    avatarWrap.appendChild(orb);
 
     const bubble = this.doc.createElement("div");
     bubble.className = "fa-tutor-bubble";
@@ -236,14 +177,9 @@ export class MascotTutor {
     bubble.appendChild(head);
     bubble.appendChild(bodyEl);
     bubble.appendChild(actions);
-
-    root.appendChild(avatarWrap);
     root.appendChild(bubble);
 
     this.el = root;
-    this.avatarWrap = avatarWrap;
-    this.canvas = canvas;
-    this.orb = orb;
     this.bubble = bubble;
     this.titleEl = titleEl;
     this.mascotEl = mascotEl;
@@ -263,83 +199,24 @@ export class MascotTutor {
     return btn;
   }
 
-  #canUseCanvas() {
-    if (typeof globalThis.HTMLCanvasElement === "undefined") return false;
-    if (!this.canvas || typeof this.canvas.getContext !== "function") return false;
-    try {
-      return Boolean(this.canvas.getContext("2d"));
-    } catch {
-      return false;
+  /** Put the bubble in free space next to the mascot, never over a control. */
+  #placeBubble() {
+    if (!this.el || !this.roamer.canvas) return true;
+    const size = {
+      width: this.el.offsetWidth || BUBBLE_SIZE.width,
+      height: this.el.offsetHeight || BUBBLE_SIZE.height,
+    };
+    const spot = this.roamer.freeBoxFor(size);
+    if (!spot) return false;
+    if (this.el.style) {
+      this.el.style.left = `${Math.round(spot.x)}px`;
+      this.el.style.top = `${Math.round(spot.y)}px`;
     }
-  }
-
-  #applyFallbackOrb() {
-    setDisplay(this.canvas, false);
-    setDisplay(this.orb, true);
-    if (this.orb) {
-      this.orb.textContent = FALLBACK_ASCII[this.state.mascot] || FALLBACK_ASCII.nebula;
-      if (this.orb.style) {
-        this.orb.style.background = ORB_GRADIENTS[this.state.mascot] || ORB_GRADIENTS.nebula;
-      }
-    }
-  }
-
-  #syncFaceState() {
-    if (!this.face) return;
-    try {
-      this.face.reducedMotion = Boolean(this.state.reducedMotion);
-      this.face.setPersona?.(this.state.mascot);
-      this.face.setMood?.(this.state.mood);
-      setDisplay(this.orb, false);
-      setDisplay(this.canvas, true);
-      if (this.state.enabled && this.currentTip) {
-        this.face.resize?.();
-        this.face.resume?.();
-      } else {
-        this.face.pause?.();
-      }
-    } catch {
-      this.faceFailed = true;
-      this.#applyFallbackOrb();
-    }
-  }
-
-  #ensureFace() {
-    if (this.destroyed || this.face || this.facePromise || this.faceFailed) return;
-    if (!this.#canUseCanvas()) {
-      this.#applyFallbackOrb();
-      return;
-    }
-    this.facePromise = (async () => {
-      try {
-        const mod = await import("../live/nebula-face.js");
-        if (this.destroyed || !mod?.NebulaFace) return;
-        const face = new mod.NebulaFace(this.canvas, {
-          reducedMotion: Boolean(this.state.reducedMotion),
-          autostart: true,
-          persist: false,
-          persona: this.state.mascot,
-          fontPx: 4.1,
-          minCellW: 2.5,
-          minCellH: 4.2,
-        });
-        if (this.destroyed) {
-          face.destroy?.();
-          return;
-        }
-        this.face = face;
-        this.#syncFaceState();
-      } catch {
-        this.faceFailed = true;
-        this.#applyFallbackOrb();
-      } finally {
-        this.facePromise = null;
-      }
-    })();
+    return true;
   }
 
   /**
-   * Attaches the tutor element into a parent DOM node.
+   * Attaches the tip bubble into a parent DOM node.
    * @param {Element | null | undefined} mount
    */
   attach(mount) {
@@ -352,7 +229,11 @@ export class MascotTutor {
   }
 
   /**
-   * Updates visibility, active mascot, motion preference, and current tip.
+   * Updates the mascot, the motion preference and the current tip.
+   *
+   * `enabled` is the helpers switch. On, a tip may speak; off, the mascot roams
+   * silently and nothing pops up. `shown` hides the mascot altogether (a dialog
+   * is open).
    * @param {{
    *   enabled?: boolean,
    *   mascot?: string,
@@ -360,6 +241,7 @@ export class MascotTutor {
    *   tipId?: string,
    *   open?: boolean,
    *   mood?: string,
+   *   shown?: boolean,
    * }} [next]
    */
   update({
@@ -369,13 +251,14 @@ export class MascotTutor {
     tipId = "",
     open = true,
     mood = "pleased",
+    shown = true,
   } = {}) {
     if (this.destroyed) return;
     if (!this.el) this.#build();
 
     const mascotMeta = MASCOTS[String(mascot || "")] || MASCOTS.nebula;
     const tip = tipId ? TUTOR_TIPS[String(tipId)] || null : null;
-    const isVisible = Boolean(enabled && tip);
+    const isVisible = Boolean(enabled && tip && shown);
 
     this.state = {
       enabled: Boolean(enabled),
@@ -384,33 +267,39 @@ export class MascotTutor {
       tipId: tip ? tip.id : "",
       open: open !== false,
       mood: String(mood || "pleased"),
+      shown: Boolean(shown),
     };
     this.currentTip = isVisible ? tip : null;
+
+    // The mascot stays put while it is talking.
+    this.roamer.update({
+      mascot: mascotMeta.id,
+      reducedMotion,
+      shown,
+      pinned: isVisible,
+      ignore: this.el,
+    });
 
     if (!this.el) return;
 
     if (!isVisible) {
       setDisplay(this.el, false);
       this.el.setAttribute?.("aria-hidden", "true");
-      this.face?.pause?.();
       return;
     }
 
-    setDisplay(this.el, true);
-    this.el.removeAttribute?.("aria-hidden");
     this.el.setAttribute?.("data-mascot", mascotMeta.id);
     this.el.setAttribute?.("data-tip-id", tip.id);
-
     this.titleEl.textContent = tip.title;
     this.mascotEl.textContent = mascotMeta.name;
     this.bodyEl.textContent = tip.body;
     setDisplay(this.bubble, this.state.open);
-
-    if (this.face) {
-      this.#syncFaceState();
-    } else {
-      this.#applyFallbackOrb();
-      this.#ensureFace();
+    setDisplay(this.el, true);
+    this.el.removeAttribute?.("aria-hidden");
+    // No free room beside the mascot: hold the tip back rather than cover a control.
+    if (!this.#placeBubble()) {
+      setDisplay(this.el, false);
+      this.el.setAttribute?.("aria-hidden", "true");
     }
   }
 
@@ -420,17 +309,11 @@ export class MascotTutor {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.frameId) {
-      globalThis.cancelAnimationFrame?.(this.frameId);
-      this.frameId = 0;
-    }
     try {
-      this.face?.destroy?.();
+      this.roamer.destroy();
     } catch {
       // Ignore renderer teardown failures.
     }
-    this.face = null;
-    this.facePromise = null;
     this.learnBtn?.removeEventListener?.("click", this.#handleLearn);
     this.dismissBtn?.removeEventListener?.("click", this.#handleDismiss);
     this.pauseBtn?.removeEventListener?.("click", this.#handlePause);

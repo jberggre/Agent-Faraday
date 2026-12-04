@@ -129,14 +129,15 @@ test("there is one list of routes: app-chat.js reads it from the model picker", 
   assert.match(chat, /import \{[^}]*ROUTE_OPTIONS[^}]*\} from "\.\/components\/model-picker\.js"/);
 });
 
-test("the mascot tip does not sit over the Connections and Dashboard header buttons on a mid-width screen", async () => {
-  const { renderShell } = await import("../app-shell.js");
-  for (const tab of ["connections", "dashboard"]) {
-    const html = renderShell({ route: { tab, project: "" }, projects: [] });
-    assert.match(html, new RegExp(`class="fa-app-shell[^"]*" data-tab="${tab}"`));
-  }
+test("the mascot tip is placed by script in free space, not pinned to a corner over the buttons", async () => {
   const css = read("app.css");
-  assert.match(css, /@media \(max-width: 1359px\)[\s\S]*?\.fa-app-shell:is\(\[data-tab="connections"\], \[data-tab="dashboard"\]\) \.fa-tutor\s*\{[^}]*bottom:\s*14px[^}]*top:\s*auto/);
+  const rule = css.match(/\.fa-tutor\s*\{[^}]*\}/)?.[0] || "";
+  // The old rule pinned the tip bottom-right, where it covered Send; the tip now takes left/top from the placement code.
+  assert.match(rule, /position:\s*fixed/);
+  assert.doesNotMatch(rule, /\b(right|bottom)\s*:/);
+  assert.doesNotMatch(css, /\.fa-app-shell:is\(\[data-tab="connections"\], \[data-tab="dashboard"\]\) \.fa-tutor/);
+  const tutor = read("components/mascot-tutor.js");
+  assert.match(tutor, /freeBoxFor/);
 });
 
 test("on a phone the composer menus stay inside the screen", () => {

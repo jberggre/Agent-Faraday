@@ -4,6 +4,8 @@ import { revertTurnFlow } from "./components/revert.js";
 import { openReview } from "./components/review.js";
 import { bringCopy, dropCopy, openCopy } from "./components/copy.js";
 import { AddonsView } from "./views/addons.js";
+import { clickTarget } from "./click-target.js";
+import { toggleJobGpu } from "./jobs-gpu.js";
 import { closeComposerMenusOnOutsideClick } from "./components/menu-state.js";
 import { DirectoriesView } from "./views/directories.js";
 import { LessonsView } from "./views/lessons.js";
@@ -12,9 +14,12 @@ import { TrustCard } from "./views/trust.js";
 import { GUIDED_GOALS } from "./components/onboarding.js";
 import { MascotTutor } from "./components/mascot-tutor.js";
 import { STUDIO_BLOCKS, buildDesignerSrcdoc, stripDesignerHtml } from "./components/site-studio.js";
-import { Wallpaper } from "./components/wallpaper.js";
+import { Wallpaper, WALLPAPER_MODES, normalizeWallpaper } from "./components/wallpaper.js";
+import { chatKey, createChatController, isChatKey } from "./components/chats.js";
+import { applyCustomTheme, normalizeTheme, sanitizeCustom } from "./components/theme-builder.js";
+import { bindThemeBuilder } from "./components/theme-builder-ui.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
-import { applyChange, applyRequest, editHands, emptyDraft, editChat } from "./team-draft.js";
+import { applyChange, applyRequest, editHands, emptyDraft, editChat, useAdvice, withoutAdvice } from "./team-draft.js";
 import {
   applyRunEvent,
   buildRunRequest,
@@ -43,8 +48,8 @@ let automationHistoryRequest = 0;
 let forceChatBottom = false;
 
 const UI_PREFS_KEY = "faraday.app.ui.v1";
-const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "system"]);
-const VALID_WALLPAPERS = new Set(["off", "nebula", "buddy", "vesper", "bare"]);
+const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "custom"]);
+const VALID_WALLPAPERS = new Set(WALLPAPER_MODES);
 const VALID_MASCOTS = new Set(["nebula", "buddy", "vesper"]);
 
 const BUILD_EVENT_KINDS = [
@@ -68,7 +73,9 @@ function loadUiPrefs() {
     const raw = JSON.parse(globalThis.localStorage?.getItem(UI_PREFS_KEY) || "{}");
     const obj = raw && typeof raw === "object" ? raw : {};
     return {
-      theme: VALID_THEMES.has(obj.theme) ? obj.theme : "nebula-dark",
+      // "Match system" was replaced by Custom; a saved "system" moves to the default.
+      theme: normalizeTheme(obj.theme, VALID_THEMES),
+      customTheme: sanitizeCustom(obj.customTheme),
       wallpaper: VALID_WALLPAPERS.has(obj.wallpaper) ? obj.wallpaper : "off",
       reducedMotion: Boolean(obj.reducedMotion),
       tutorEnabled: typeof obj.tutorEnabled === "boolean" ? obj.tutorEnabled : true,
@@ -82,6 +89,7 @@ function loadUiPrefs() {
   } catch {
     return {
       theme: "nebula-dark",
+      customTheme: sanitizeCustom(null),
       wallpaper: "off",
       reducedMotion: false,
       tutorEnabled: true,
@@ -101,6 +109,7 @@ function saveUiPrefs(state) {
       UI_PREFS_KEY,
       JSON.stringify({
         theme: state.theme,
+        customTheme: state.customTheme,
         wallpaper: state.wallpaper,
         reducedMotion: state.reducedMotion,
         tutorEnabled: state.tutorEnabled,
@@ -117,19 +126,20 @@ function saveUiPrefs(state) {
   }
 }
 
-function applyThemeToDocument(theme, wallpaper = "off", reducedMotion = false) {
+function applyThemeToDocument(theme, wallpaper = "off", reducedMotion = false, customTheme = null) {
   const chosen = VALID_THEMES.has(theme) ? theme : "nebula-dark";
   const chosenWallpaper = VALID_WALLPAPERS.has(wallpaper) ? wallpaper : "off";
   if (globalThis.document?.documentElement) {
     const el = globalThis.document.documentElement;
     el.dataset.theme = chosen;
+    applyCustomTheme(el, chosen, customTheme);
     el.dataset.wallpaper = chosenWallpaper;
     el.dataset.reducedMotion = reducedMotion ? "true" : "false";
   }
 }
 
 const savedUi = loadUiPrefs();
-applyThemeToDocument(savedUi.theme, savedUi.wallpaper, savedUi.reducedMotion);
+applyThemeToDocument(savedUi.theme, savedUi.wallpaper, savedUi.reducedMotion, savedUi.customTheme);
 const appWallpaper = new Wallpaper(null);
 globalThis.addEventListener?.("resize", () => {
   if (appWallpaper.canvas && appWallpaper.mode !== "off") {
@@ -153,6 +163,8 @@ const trust = new TrustCard({ document, api });
 const state = {
   route: parseAppRoute(globalThis.location?.hash || ""),
   projects: [],
+  chats: [],
+  chatMoveId: "",
   projectsLoaded: false,
   status: null,
   setup: null,
@@ -187,6 +199,15 @@ const state = {
   automationsModelPreview: null,
   snapshot: null,
   snapshotError: "",
+  systemChecks: null,
+  systemChecksBusy: false,
+  systemChecksError: "",
+  systemFixPlan: null,
+  systemFixBusyId: "",
+  usageHub: null,
+  usageHubBusy: "",
+  usageHubError: "",
+  siteRename: null,
   sitesData: null,
   sitesError: "",
   siteStudio: null,
@@ -210,6 +231,11 @@ const state = {
   settingsTab: "general",
   wizardStep: 1,
   theme: savedUi.theme,
+  customTheme: savedUi.customTheme,
+  customDraft: null,
+  customSlot: "primary",
+  customHsv: null,
+  customHsvSlot: "",
   wallpaper: savedUi.wallpaper,
   reducedMotion: savedUi.reducedMotion,
   tutorEnabled: savedUi.tutorEnabled,
@@ -277,6 +303,7 @@ const state = {
   teamError: "",
   teamEdit: false,
   teamSelected: "",
+  teamPick: "",
   teamAdvice: [],
   teamAdviceAll: false,
   teamDraft: { changes: [] },
@@ -486,7 +513,7 @@ async function copyTextToClipboard(text) {
 
 function render() {
   if (!root) return;
-  applyThemeToDocument(state.theme, state.wallpaper, state.reducedMotion);
+  applyThemeToDocument(state.theme, state.wallpaper, state.reducedMotion, state.customTheme);
   const projectPath = String(state.route.project || "");
   state.chatBusy = isProjectBusy(projectPath);
   if (state.contextUiProject !== projectPath) {
@@ -575,7 +602,9 @@ function render() {
   if (tutorMount) {
     tutor.attach(tutorMount);
     tutor.update({
-      enabled: state.tutorEnabled && !state.activeModal,
+      // Helpers on: the mascot may speak. Off: it roams silently. A dialog hides it.
+      enabled: state.tutorEnabled,
+      shown: !state.activeModal,
       mascot: state.tutorMascot,
       reducedMotion: state.reducedMotion,
       tipId: state.activeTutorTip,
@@ -678,6 +707,21 @@ async function createAndOpenProject(name, template = "") {
   return path;
 }
 
+/** Start a standalone chat: one stored row, no project and no folder. */
+async function startChat(title = "") {
+  const key = await chatCtl.create(String(title || "").slice(0, 60));
+  state.onboardingDone = true;
+  saveUiPrefs(state);
+  closeBuildRunForProject(key);
+  state.route = { tab: "build", project: key };
+  state.lastProject = key;
+  state.preview = null;
+  state.drawerOpen = false;
+  clearActionErrors();
+  navigate(state.route);
+  return key;
+}
+
 async function loadProjects() {
   try {
     const payload = await api.get("/workbench/projects");
@@ -732,7 +776,7 @@ async function loadPreferences() {
   try {
     const payload = await api.get("/workbench/preferences");
     const prefs = payload?.preferences || {};
-    if (typeof prefs.wallpaper === "string") state.wallpaper = prefs.wallpaper;
+    if (typeof prefs.wallpaper === "string") state.wallpaper = normalizeWallpaper(prefs.wallpaper);
     if (typeof prefs.reduced_motion === "boolean") state.reducedMotion = prefs.reduced_motion;
     render();
   } catch {
@@ -786,7 +830,8 @@ async function copyStep(step, details) {
   render();
 }
 
-async function loadWorkspaceMeta(project) {
+async function loadWorkspaceMeta(key) {
+  const project = isChatKey(key) ? chatCtl.projectOf(key) : key;
   if (!project) {
     state.projectGitStatus = null;
     state.projectScripts = [];
@@ -797,7 +842,7 @@ async function loadWorkspaceMeta(project) {
       api.get("/workbench/projects/git-status", { project }).catch(() => null),
       api.get("/workbench/projects/scripts", { project }).catch(() => null),
     ]);
-    if (project !== String(state.route.project || "")) return;
+    if (key !== String(state.route.project || "")) return;
     if (gitRes && gitRes.ok !== false) state.projectGitStatus = gitRes;
     if (scriptsRes && Array.isArray(scriptsRes.scripts)) state.projectScripts = scriptsRes.scripts;
     render();
@@ -809,7 +854,8 @@ async function loadWorkspaceMeta(project) {
 async function loadPreview(autoOpen = false) {
   const project = String(state.route.project || "");
   const request = ++state.previewRequest;
-  if (!project) {
+  const target = isChatKey(project) ? chatCtl.projectOf(project) : project;
+  if (!target) {
     state.preview = null;
     state.projectGitStatus = null;
     state.projectScripts = [];
@@ -819,7 +865,7 @@ async function loadPreview(autoOpen = false) {
   void loadWorkspaceMeta(project);
   let next;
   try {
-    next = await api.get("/workbench/preview", { project });
+    next = await api.get("/workbench/preview", { project: target });
   } catch (error) {
     next = { error: `The preview is unavailable: ${requestError(error)}` };
   }
@@ -1067,6 +1113,95 @@ async function loadSnapshot() {
   render();
 }
 
+// Dashboard -> System Refresh: probe accounts and model lists now. Nothing is cached here.
+async function refreshSystem() {
+  if (state.systemChecksBusy) return;
+  state.systemChecksBusy = true;
+  state.systemChecksError = "";
+  state.systemFixPlan = null;
+  render();
+  try {
+    const payload = await api.post("/workbench/system/refresh", {}, { timeoutMs: 60000 });
+    state.systemChecks = payload && typeof payload === "object" ? payload : null;
+    if (payload?.setup) state.setup = payload.setup;
+  } catch (error) {
+    state.systemChecksError = `The live check did not finish: ${requestError(error)}`;
+  } finally {
+    state.systemChecksBusy = false;
+    render();
+  }
+}
+
+async function planSystemFix(id) {
+  if (state.systemChecksBusy) return;
+  state.systemChecksBusy = true;
+  state.systemFixBusyId = id;
+  state.systemChecksError = "";
+  render();
+  try {
+    const plan = await api.post("/workbench/system/fix-plan", { id });
+    if (plan && plan.ok) state.systemFixPlan = plan;
+    else state.systemChecksError = String(plan?.reason || "There is no automatic fix for this warning.");
+  } catch (error) {
+    state.systemChecksError = `Could not work out the fix: ${requestError(error)}`;
+  } finally {
+    state.systemChecksBusy = false;
+    state.systemFixBusyId = "";
+    render();
+  }
+}
+
+async function runSystemFix(id) {
+  if (state.systemChecksBusy) return;
+  state.systemChecksBusy = true;
+  state.systemFixBusyId = id;
+  state.systemChecksError = "";
+  render();
+  try {
+    const result = await api.post("/workbench/system/fix", { id, confirm: true }, { timeoutMs: 60000 });
+    if (result && result.ok) {
+      state.systemChecks = { ...(state.systemChecks || {}), checks: result.checks, at: result.at };
+      if (result.setup) state.setup = result.setup;
+      state.systemFixPlan = null;
+    } else {
+      state.systemChecksError = String(result?.reason || "The fix did not run.");
+    }
+  } catch (error) {
+    state.systemChecksError = `The fix did not run: ${requestError(error)}`;
+  } finally {
+    state.systemChecksBusy = false;
+    state.systemFixBusyId = "";
+    render();
+  }
+}
+
+// Provider usage: free sources are read on open. A paid check runs only from its own Refresh button.
+async function refreshUsageProvider(provider) {
+  if (!provider || state.usageHubBusy) return;
+  state.usageHubBusy = provider;
+  render();
+  try {
+    const payload = await api.post("/workbench/usage/refresh", { provider }, { timeoutMs: 90000 });
+    if (payload && payload.rows) state.usageHub = payload;
+    else await loadUsageHub();
+  } catch (error) {
+    state.usageHubError = `That check did not finish: ${requestError(error)}`;
+  } finally {
+    state.usageHubBusy = "";
+    render();
+  }
+}
+
+async function loadUsageHub() {
+  try {
+    state.usageHub = await api.get("/workbench/usage");
+    state.usageHubError = "";
+  } catch (error) {
+    state.usageHubError = `Provider usage could not be read: ${requestError(error)}`;
+  }
+  render();
+}
+
 let sitesOverviewRequest = 0;
 async function loadDashboardSites() {
   const reqId = ++sitesOverviewRequest;
@@ -1155,14 +1290,33 @@ async function openSiteStudio(sitePath) {
     promptBusy: false,
     promptStatus: "",
     promptError: "",
+    live: null,
+    stage: null,
   };
   state.activeModal = "site-studio";
   render();
   try {
-    const page = await api.get("/workbench/sites/page", { project: sitePath });
+    let stage = null;
+    try {
+      const info = await api.get("/workbench/sites/stage", { project: sitePath });
+      if (info?.ok) stage = { active: Boolean(info.active), branch: String(info.branch || ""), path: String(info.path || ""), review: null, confirm: "", busy: false, error: "" };
+    } catch {
+      stage = null; // not a git folder: the studio simply offers no staging
+    }
+    const page = await api.get("/workbench/sites/page", stage?.active ? { project: sitePath, staging: "1" } : { project: sitePath });
+    let live = null;
+    if (!page?.found) {
+      try {
+        live = await api.get("/workbench/sites/live", { project: sitePath });
+      } catch (error) {
+        live = { found: false, note: `The live page could not be read: ${requestError(error)}` };
+      }
+    }
     if (state.activeModal !== "site-studio" || state.siteStudio?.project !== sitePath) return;
     state.siteStudio = {
       ...state.siteStudio,
+      live,
+      stage,
       loading: false,
       found: Boolean(page?.found),
       name: String(page?.name || state.siteStudio.name),
@@ -1184,6 +1338,80 @@ async function openSiteStudio(sitePath) {
   render();
 }
 
+async function reloadStudioPage(studio) {
+  const staging = studio.stage?.active;
+  const fresh = await api.get("/workbench/sites/page", staging ? { project: studio.project, staging: "1" } : { project: studio.project });
+  studio.found = Boolean(fresh?.found);
+  studio.entry = String(fresh?.entry || studio.entry);
+  studio.html = String(fresh?.html || "");
+  studio.cssFile = String(fresh?.css_file || "");
+  studio.css = String(fresh?.css || "");
+  studio.selected = null;
+  studio.dirty = false;
+}
+
+async function studioStage(action) {
+  const studio = state.siteStudio;
+  if (!studio || !studio.stage || studio.stage.busy) return;
+  const stage = studio.stage;
+  stage.busy = true;
+  stage.error = "";
+  render();
+  try {
+    if (action === "start") {
+      const info = await api.post("/workbench/sites/stage/start", { project: studio.project });
+      Object.assign(stage, { active: true, branch: String(info?.branch || ""), path: String(info?.path || ""), review: null, confirm: "" });
+      await reloadStudioPage(studio);
+      studio.notice = "Staging branch started. Changes go there; the live site is not changed.";
+    } else if (action === "review") {
+      if (studio.dirty) await saveSiteStudio();
+      const diff = await api.get("/workbench/sites/stage", { project: studio.project, diff: "1" });
+      stage.review = { files: diff?.files || [], diff: String(diff?.diff || ""), digest: String(diff?.digest || "") };
+      stage.confirm = "";
+    } else if (action === "discard") {
+      if (typeof globalThis.confirm === "function" && !globalThis.confirm("Discard the staging branch? The changes made there are removed. The live site is not touched.")) return;
+      await api.post("/workbench/sites/stage/discard", { project: studio.project });
+      Object.assign(stage, { active: false, branch: "", path: "", review: null, confirm: "" });
+      await reloadStudioPage(studio);
+      studio.notice = "Staging branch discarded. The live site was not changed.";
+    } else if (action === "merge") {
+      if (!stage.review?.digest) {
+        stage.error = "Review the diff first. Nothing was merged.";
+        return;
+      }
+      if (typeof globalThis.confirm === "function" && !globalThis.confirm("Merge these staging changes into the live folder? Nothing is pushed to any remote.")) {
+        return;
+      }
+      const done = await api.post("/workbench/sites/stage/merge", { project: studio.project, digest: stage.review.digest, confirm: true });
+      Object.assign(stage, { active: false, branch: "", path: "", review: null, confirm: "" });
+      await reloadStudioPage(studio);
+      studio.notice = `Merged into the live folder${done?.commit ? ` (${String(done.commit).slice(0, 7)})` : ""}. Nothing was pushed to any remote.`;
+      void loadDashboardSites();
+    }
+  } catch (error) {
+    stage.error = requestError(error);
+  } finally {
+    stage.busy = false;
+    render();
+  }
+}
+
+async function saveSiteRename() {
+  const rename = state.siteRename;
+  if (!rename || rename.busy) return;
+  rename.busy = true;
+  render();
+  try {
+    await api.post("/workbench/sites/rename", { project: rename.path, name: rename.value });
+    state.siteRename = null;
+    await loadDashboardSites();
+  } catch (error) {
+    rename.busy = false;
+    rename.error = requestError(error);
+    render();
+  }
+}
+
 async function saveSiteStudio() {
   const studio = state.siteStudio;
   if (!studio || studio.saving || !studio.found) return;
@@ -1197,6 +1425,7 @@ async function saveSiteStudio() {
       project: studio.project,
       entry: studio.entry || "index.html",
       html: cleanHtml,
+      ...(studio.stage?.active ? { staging: true } : {}),
       ...(studio.cssFile ? { css_file: studio.cssFile, css: studio.css || "" } : {}),
     });
     studio.html = cleanHtml;
@@ -1232,7 +1461,10 @@ async function submitStudioPrompt() {
   studio.notice = "";
   render();
   try {
-    const opened = await api.post("/workbench/sites/open", { project: studio.project, name: studio.site?.name || studio.name });
+    // On a staging branch the run works inside the staging folder, so the live folder is not touched.
+    const opened = studio.stage?.active && studio.stage.path
+      ? { ...(await api.post("/workbench/projects", { path: studio.stage.path })), project: studio.stage.path }
+      : await api.post("/workbench/sites/open", { project: studio.project, name: studio.site?.name || studio.name });
     if (Array.isArray(opened?.projects)) state.projects = opened.projects;
     const projectPath = String(opened?.project || studio.project);
     studio.promptStatus = "Starting Faraday run…";
@@ -1262,7 +1494,7 @@ async function submitStudioPrompt() {
         break;
       }
     }
-    const fresh = await api.get("/workbench/sites/page", { project: projectPath });
+    const fresh = await api.get("/workbench/sites/page", studio.stage?.active ? { project: studio.project, staging: "1" } : { project: projectPath });
     if (state.activeModal === "site-studio" && state.siteStudio?.project === studio.project) {
       studio.found = Boolean(fresh?.found);
       studio.entry = String(fresh?.entry || studio.entry);
@@ -1329,9 +1561,11 @@ function loadDashboardSection(section) {
   } else if (section === "system") {
     void loadSnapshot();
     void loadSetup();
+    if (!state.systemChecks) void refreshSystem();
   } else if (section === "usage") {
     void loadDashboard();
     void loadQuotas();
+    void loadUsageHub();
   } else {
     void loadSnapshot();
     void loadSetup();
@@ -1393,6 +1627,14 @@ function navigate(route) {
   globalThis.location.hash = hash;
   return true;
 }
+
+const chatCtl = createChatController({
+  state,
+  api,
+  render: () => render(),
+  navigate: (route) => navigate(route),
+  describe: (error) => requestError(error),
+});
 
 function clearActionErrors() {
   state.errors.add = "";
@@ -1601,10 +1843,15 @@ async function reattachProjectRun(path) {
   if (state.activeRun?.project === project) return;
   const seq = (reattachSeqByProject[project] = (reattachSeqByProject[project] || 0) + 1);
   try {
-    const payload = await api.get("/workbench/runs", { workspace: project, limit: 5 });
+    // A chat's runs live in its own folder, which is only asked for once it has run something.
+    const workspace = isChatKey(project)
+      ? (chatCtl.find(project.slice(5))?.session_id ? await chatCtl.workspaceOf(project) : "")
+      : project;
+    if (!workspace) return;
+    const payload = await api.get("/workbench/runs", { workspace, limit: 5 });
     if (reattachSeqByProject[project] !== seq || state.route.project !== project || state.activeRun?.project === project) return;
     const runs = Array.isArray(payload?.runs) ? payload.runs : Array.isArray(payload?.recent_runs) ? payload.recent_runs : [];
-    const picked = pickActiveRun(runs, project);
+    const picked = pickActiveRun(runs, workspace);
     if (!picked) return;
     let detail = { run: picked, events: [] };
     try {
@@ -1688,20 +1935,23 @@ async function attachImageFiles(files) {
   if (!files?.length) return;
   if (!path) {
     try {
-      path = await createAndOpenProject("Workspace");
+      const draft = currentDraft("");
+      path = await startChat("");
+      if (draft) setDraft(draft, path);
     } catch (error) {
       state.errors.chat = friendlyCreateError(error);
       render();
       return;
     }
   }
+  const attachTo = await chatCtl.workspaceOf(path);
   for (const file of Array.from(files)) {
     const name = String(file?.name || "");
     if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
     try {
       const dataBase64 = await fileToBase64(file);
       const payload = await api.post("/workbench/projects/attach", {
-        project: path,
+        project: attachTo,
         name,
         data_base64: dataBase64,
       });
@@ -1727,13 +1977,16 @@ async function attachContextFiles(files) {
   if (!files?.length) return;
   if (!path) {
     try {
-      path = await createAndOpenProject("Workspace");
+      const draft = currentDraft("");
+      path = await startChat("");
+      if (draft) setDraft(draft, path);
     } catch (error) {
       state.errors.chat = friendlyCreateError(error);
       render();
       return;
     }
   }
+  const attachTo = await chatCtl.workspaceOf(path);
   for (const file of Array.from(files)) {
     const name = String(file?.name || "");
     if (/\.(png|jpe?g|webp)$/i.test(name)) {
@@ -1743,7 +1996,7 @@ async function attachContextFiles(files) {
     try {
       const dataBase64 = await fileToBase64(file);
       const payload = await api.post("/workbench/projects/attach-file", {
-        project: path,
+        project: attachTo,
         name,
         data_base64: dataBase64,
       });
@@ -1834,8 +2087,9 @@ async function sendBuildMessage(worktree = "") {
       state.creating = true;
       render();
       const nameSeed = rawDraft || contextPromptLines(contextItems)[0] || "";
-      path = await createAndOpenProject(suggestProjectName(nameSeed));
-      // The model and route picked on the landing page belong to the project this message just created.
+      // A message on the landing page starts a chat. Projects are made on purpose.
+      path = await startChat(nameSeed.replace(/\s+/g, " ").trim().slice(0, 60));
+      // The model and route picked on the landing page belong to the chat this message just created.
       if (state.modelByProject[""]) {
         state.modelByProject[path] = state.modelByProject[""];
         if (state.providersByProject[""]) state.providersByProject[path] = state.providersByProject[""];
@@ -1868,7 +2122,8 @@ async function sendBuildMessage(worktree = "") {
     return;
   }
   const turns = state.turnsByProject[path] || [];
-  const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId || "";
+  const previousSession = [...turns].reverse().find((item) => item?.sessionId)?.sessionId
+    || (isChatKey(path) ? String(chatCtl.find(path.slice(5))?.session_id || "") : "");
   setDraft("", path);
   setProjectBusy(path, true);
   state.errors.chat = "";
@@ -1876,11 +2131,12 @@ async function sendBuildMessage(worktree = "") {
   state.activeCopy = null;
   render();
   try {
+    const workspace = await chatCtl.workspaceOf(path);
     const payload = await api.post(
       "/workbench/runs",
       buildRunRequest({
         prompt,
-        workspace: path,
+        workspace,
         sessionId: previousSession,
         route: selectedRoute(path),
         worktree,
@@ -1894,6 +2150,7 @@ async function sendBuildMessage(worktree = "") {
     );
     const runId = String(payload.run_id || "");
     if (!runId) throw new Error("Faraday could not start the work.");
+    if (isChatKey(path) && payload.session_id) void chatCtl.remember(path, { session_id: String(payload.session_id) });
     state.attachedImagesByProject[path] = [];
     state.contextItemsByProject[path] = [];
     state.untilByProject[path] = "";
@@ -2611,6 +2868,14 @@ root?.addEventListener("input", (event) => {
     const path = String(state.route.project || "");
     void refreshProjectFiles(path, input.value);
   }
+  if (input?.dataset?.siteRenameInput !== undefined && state.siteRename) {
+    state.siteRename.value = input.value;
+  }
+  if (state.siteStudio?.stage && input?.id === "fa-studio-merge-confirm") {
+    state.siteStudio.stage.confirm = input.value.trim();
+    const mergeBtn = root.querySelector('[data-action="studio-stage-merge"]');
+    if (mergeBtn) mergeBtn.disabled = state.siteStudio.stage.confirm !== "MERGE";
+  }
   if (state.siteStudio) {
     if (input?.id === "fa-studio-html-code") {
       state.siteStudio.html = input.value;
@@ -2626,6 +2891,17 @@ root?.addEventListener("input", (event) => {
 
 root?.addEventListener("change", (event) => {
   const target = event.target;
+  if (target?.dataset?.action === "jobs-toggle-gpu") {
+    void toggleJobGpu({
+      state,
+      api,
+      render,
+      id: String(target.dataset.jobId || ""),
+      countGpu: Boolean(target.checked),
+      requestError,
+    });
+    return;
+  }
   if (target?.dataset?.action === "app-automation-model") {
     const name = String(target.dataset.name || "");
     const model = String(target.value || "");
@@ -3030,7 +3306,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = event.target?.closest?.('[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -3125,12 +3401,8 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "jobs-toggle-gpu") {
-    const id = String(target.dataset.jobId || "");
-    const count_gpu = Boolean(target.checked);
-    if (!id) return;
-    api.post("/workbench/jobs/toggle-gpu", { id, count_gpu })
-      .then((res) => { state.jobsData = res; render(); })
-      .catch((err) => { state.automationsError = requestError(err); render(); });
+    // The save happens on the change event below; a click here must not reach any row or page handler.
+    event.stopPropagation();
     return;
   }
   if (target.dataset.action === "app-automation-refresh") {
@@ -3171,12 +3443,39 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "dashboard-refresh") {
+    if ((state.route.section || "overview") === "system") {
+      void refreshSystem();
+      void loadSnapshot();
+      return;
+    }
     loadDashboardSection(state.route.section || "overview");
     return;
   }
   if (target.dataset.action === "open-site-studio") {
     const sitePath = String(target.dataset.sitePath || "");
     if (sitePath) void openSiteStudio(sitePath);
+    return;
+  }
+  if (target.dataset.action === "site-rename") {
+    const path = String(target.dataset.sitePath || "");
+    const card = (state.sitesData?.sites || []).find((site) => site.path === path);
+    state.siteRename = { path, value: String(card?.label || card?.name || ""), busy: false, error: "" };
+    render();
+    root.querySelector("[data-site-rename-input]")?.focus();
+    return;
+  }
+  if (target.dataset.action === "site-rename-save") {
+    void saveSiteRename();
+    return;
+  }
+  if (target.dataset.action === "site-rename-cancel") {
+    state.siteRename = null;
+    render();
+    return;
+  }
+  if (target.dataset.action === "studio-stage-start" || target.dataset.action === "studio-stage-review"
+    || target.dataset.action === "studio-stage-discard" || target.dataset.action === "studio-stage-merge") {
+    void studioStage(target.dataset.action.slice("studio-stage-".length));
     return;
   }
   if (target.dataset.action === "studio-mode" && state.siteStudio) {
@@ -3477,8 +3776,33 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "settings-tab") {
     state.settingsTab = target.dataset.settingsTab || "general";
     if (["usage", "safety"].includes(state.settingsTab)) void loadDashboard();
+    if (state.settingsTab === "usage") void loadUsageHub();
     if (state.settingsTab === "team" && !state.roster) void loadRoster();
+    if (state.settingsTab === "team" && !state.teamTree) void loadTeam();
     render();
+    return;
+  }
+  if (target.dataset.action === "settings-team-pick") {
+    const position = String(target.dataset.position || "");
+    state.teamPick = state.teamPick === position ? "" : position;
+    render();
+    return;
+  }
+  if (target.dataset.action === "system-fix-plan") {
+    void planSystemFix(target.dataset.checkId || "");
+    return;
+  }
+  if (target.dataset.action === "system-fix-confirm") {
+    void runSystemFix(target.dataset.checkId || "");
+    return;
+  }
+  if (target.dataset.action === "system-fix-cancel") {
+    state.systemFixPlan = null;
+    render();
+    return;
+  }
+  if (target.dataset.action === "usage-refresh") {
+    void refreshUsageProvider(target.dataset.provider || "");
     return;
   }
   if (target.dataset.action === "team-reload") {
@@ -3602,8 +3926,15 @@ root?.addEventListener("click", (event) => {
     const index = Number(target.dataset.adviceIndex);
     if (!Number.isInteger(index)) return;
     const advice = state.teamAdvice?.[index];
-    if (!advice || !advice.change) return;
-    state.teamDraft = applyChange(state.teamDraft, advice.change);
+    if (!advice) return;
+    const result = useAdvice(state.teamTree, state.teamDraft, advice);
+    if (result.ok) {
+      state.teamDraft = result.draft;
+      state.teamAdvice = withoutAdvice(state.teamAdvice, index);
+      state.teamNotice = "";
+    } else {
+      state.teamNotice = result.error;
+    }
     state.teamPreview = null;
     state.teamPreviewError = "";
     render();
@@ -4247,6 +4578,12 @@ root?.addEventListener("toggle", (event) => {
 }, true);
 
 root?.addEventListener("click", (event) => {
+  chatCtl.onClick(event);
+});
+
+bindThemeBuilder({ root, state, render: () => render(), save: () => saveUiPrefs(state) });
+
+root?.addEventListener("click", (event) => {
   if (closeComposerMenusOnOutsideClick(state, event.composedPath())) render();
 });
 
@@ -4255,6 +4592,7 @@ render();
 if (state.route.tab === "dashboard") loadDashboardSection(state.route.section);
 if (state.route.tab === "connections") void loadAddonsSummary();
 void loadProjects();
+void chatCtl.load();
 void loadStatus();
 void loadSetup();
 void loadPreferences();

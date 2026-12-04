@@ -400,7 +400,7 @@ it("chatOptions returns empty for unknown position", () => {
 // ── modelLabel ──
 
 it("modelLabel returns 'local' for a non-hosted provider match", () => {
-  assert.strictEqual(T.modelLabel("qwen3.6:35b-a3b", providers), "qwen3.6 · local");
+  assert.strictEqual(T.modelLabel("qwen3.6:35b-a3b", providers), "Qwen 3.6 · 35B MoE (3B active) · local");
 });
 
 it("modelLabel returns 'cloud' for a hosted provider match", () => {
@@ -489,6 +489,6 @@ it("modelLabel reads the catalogue as the server sends it (providers holding mod
     { id: "openai", hosted: true, models: [{ id: "openai:deepseek-flash", model: "deepseek-flash" }] },
   ];
   assert.equal(T.modelLabel("deepseek-flash", providers), "deepseek-flash · cloud");
-  assert.equal(T.modelLabel("qwen3.6:35b-a3b", providers), "qwen3.6 · local");
+  assert.equal(T.modelLabel("qwen3.6:35b-a3b", providers), "Qwen 3.6 · 35B MoE (3B active) · local");
   assert.equal(T.modelLabel("deepseek-flash", [{ model: "deepseek-flash", hosted: true }]), "deepseek-flash · cloud");
 });

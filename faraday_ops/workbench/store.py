@@ -15,6 +15,11 @@ from typing import Any
 from .. import paths
 
 SCHEMA_VERSION = 2
+CHATS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', "
+    "project TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '', "
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+)
 PROJECTS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, name TEXT NOT NULL, "
     "pinned INTEGER NOT NULL DEFAULT 0, added_at TEXT NOT NULL, last_opened_at TEXT)"
@@ -217,6 +222,8 @@ class WorkbenchStore:
             # Added without a new version, so a database this code opened still opens in the code before it.
             if not any(row[1] == "worktree" for row in connection.execute("PRAGMA table_info(runs)")):
                 connection.execute("ALTER TABLE runs ADD COLUMN worktree TEXT NOT NULL DEFAULT ''")
+        with self.transaction() as connection:
+            connection.execute(CHATS_SCHEMA)
         return self.schema_version
 
     def _project(self, path: str) -> dict[str, Any] | None:
@@ -278,6 +285,79 @@ class WorkbenchStore:
                 (1 if pinned else 0, resolved),
             ).rowcount
         return self._project(resolved) if changed else None
+
+    def _chat_row(self, row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        return {
+            "id": row["id"],
+            "title": row["title"],
+            "project": row["project"],
+            "session_id": row["session_id"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def add_chat(self, id: str, title: str = "", session_id: str = "") -> dict[str, Any]:
+        now = _now()
+        with self.transaction() as connection:
+            connection.execute(
+                "INSERT INTO chats (id, title, project, session_id, created_at, updated_at) "
+                "VALUES (?, ?, '', ?, ?, ?)",
+                (id, title, session_id, now, now),
+            )
+        return self.get_chat(id)
+
+    def list_chats(self) -> list[dict[str, Any]]:
+        rows = (
+            self.connection()
+            .execute(
+                "SELECT id, title, project, session_id, created_at, updated_at FROM chats "
+                "ORDER BY created_at DESC"
+            )
+            .fetchall()
+        )
+        return [self._chat_row(row) for row in rows]
+
+    def get_chat(self, id: str) -> dict[str, Any] | None:
+        row = (
+            self.connection()
+            .execute("SELECT * FROM chats WHERE id = ?", (id,))
+            .fetchone()
+        )
+        return self._chat_row(row)
+
+    def update_chat(self, id: str, title: str | None = None, session_id: str | None = None, project: str | None = None) -> dict[str, Any] | None:
+        now = _now()
+        parts: list[str] = []
+        params: list[Any] = []
+        if title is not None:
+            parts.append("title = ?")
+            params.append(title)
+        if session_id is not None:
+            parts.append("session_id = ?")
+            params.append(session_id)
+        if project is not None:
+            parts.append("project = ?")
+            params.append(project)
+        if not parts:
+            return self.get_chat(id)
+        parts.append("updated_at = ?")
+        params.append(now)
+        params.append(id)
+        with self.transaction() as connection:
+            changed = connection.execute(
+                f"UPDATE chats SET {', '.join(parts)} WHERE id = ?",
+                params,
+            ).rowcount
+        return self.get_chat(id) if changed else None
+
+    def remove_chat(self, id: str) -> bool:
+        with self.transaction() as connection:
+            changed = connection.execute(
+                "DELETE FROM chats WHERE id = ?", (id,)
+            ).rowcount
+        return bool(changed)
 
     def list_runs(self, *, workspace: str = "", limit: int = 10) -> list[dict[str, Any]]:
         """Newest runs first, for one workspace or across all (indexed on workspace and time)."""

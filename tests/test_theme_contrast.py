@@ -264,68 +264,34 @@ def test_workbench_body_and_noscript_use_the_tokens():
     assert "var(--fw-text)" in _css_block(".fw-standalone-noscript")
 
 
-def test_the_eye_underlay_gets_panes_that_paint_no_background():
-    """A terminal cell with a background is opaque, so the scrim hides the eye."""
-    css = (ROOT / "faraday_ops" / "tui" / "theme.py").read_text(encoding="utf-8")
-    section = css[css.index("Screen.see-through,") :].split("}", 1)[0]
-    for pane in ("#frame", "#views", "#empty-state", "#transcript", "#live-wrap", "#status"):
-        assert f"Screen.see-through {pane}" in section, pane
-    assert "background: ansi_default" in css[css.index("Screen.see-through #status") :]
-    app = (ROOT / "faraday_ops" / "tui" / "app.py").read_text(encoding="utf-8")
-    assert "see_through = (self.transparent or underlay) and not is_bare" in app
-    assert "self._set_see_through(see_through)" in app
+def test_console_keeps_solid_black_backdrop_and_aa_contrast():
+    """The TUI uses a solid #000000 backdrop with high-contrast foreground tokens."""
+    for name in ("TEXT", "BRIGHT", "MUTED", "ACCENT", "WARNING", "DANGER", "SUCCESS", "VIOLET"):
+        ratio = _ratio(getattr(theme, name), "#000000")
+        assert ratio >= 4.5, (name, round(ratio, 2))
 
 
-def test_see_through_cells_reach_the_terminal_with_no_background_at_all():
-    """Textual paints `transparent` as its own dark grey; only the terminal's
-    default background lets a translucent window show the desktop."""
+def test_console_stays_solid_black_even_with_transparent_flag_or_no_color(monkeypatch):
+    """Retiring the eye underlay keeps the terminal solid black regardless of flags."""
     import asyncio
 
     from faraday_ops import repl
     from faraday_ops.tui.app import FaradayConsole
 
     cfg = {"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}}
-    app = FaradayConsole(repl.ReplState(cfg=cfg), transparent=True)
+    for no_color in (False, True):
+        if no_color:
+            monkeypatch.setenv("NO_COLOR", "1")
+        else:
+            monkeypatch.delenv("NO_COLOR", raising=False)
+        app = FaradayConsole(repl.ReplState(cfg=cfg), transparent=True)
 
-    async def exercise():
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            await pilot.pause(0.05)
-            assert app.ansi_color is True
-            opaque: dict[str, int] = {}
-            for row, strip in enumerate(app.screen._compositor.render_strips()[3:30], start=3):
-                for segment in strip:
-                    bg = segment.style.bgcolor if segment.style else None
-                    if bg is not None and bg.type.name != "DEFAULT":
-                        key = f"{bg.name} rows from {row}"
-                        opaque[key] = opaque.get(key, 0) + len(segment.text)
-            return opaque
+        async def exercise(instance=app):
+            async with instance.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                assert instance.screen.has_class("transparent") is False
+                assert instance.screen.has_class("see-through") is False
+                assert instance.ansi_color is None
+                assert instance.screen.styles.background.hex.lower() == "#000000"
 
-    assert asyncio.run(exercise()) == {}
-
-
-def test_no_color_in_the_environment_does_not_turn_see_through_black(monkeypatch):
-    """`faraday --no-color` sets NO_COLOR for the rest of the process, and Textual
-    then installs its Monochrome filter, which paints the terminal-default
-    background as solid black. See-through must still send no background."""
-    import asyncio
-
-    from faraday_ops import repl
-    from faraday_ops.tui.app import FaradayConsole
-
-    cfg = {"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}}
-    monkeypatch.setenv("NO_COLOR", "1")
-    app = FaradayConsole(repl.ReplState(cfg=cfg), transparent=True)
-
-    async def exercise():
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            opaque = 0
-            for strip in app.screen._compositor.render_strips()[3:30]:
-                for segment in strip:
-                    bg = segment.style.bgcolor if segment.style else None
-                    if bg is not None and bg.type.name != "DEFAULT":
-                        opaque += len(segment.text)
-            return opaque
-
-    assert asyncio.run(exercise()) == 0
+        asyncio.run(exercise())

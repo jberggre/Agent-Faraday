@@ -1,5 +1,9 @@
 import { escapeAttr, escapeHtml, icon } from "../ui.js";
 import { renderMascotPreview } from "./mascot-tutor.js";
+import { renderThemeBuilder } from "./theme-builder-ui.js";
+import { sanitizeCustom } from "./theme-builder.js";
+import { renderMiniTeamTree } from "../views/team-tree.js";
+import { renderUsageHub } from "../views/usage-hub.js";
 
 /** Available visual themes for the Faraday workbench. */
 export const THEMES = [
@@ -28,10 +32,10 @@ export const THEMES = [
     swatches: ["#0f1115", "#7dd3fc", "#fb923c"],
   },
   {
-    id: "system",
-    label: "Match System",
-    subtitle: "Follows your computer light/dark mode",
-    swatches: ["#0b0e14", "#f8f9fb", "#5cc8ff"],
+    id: "custom",
+    label: "Custom",
+    subtitle: "Your own three colours, set below",
+    swatches: ["#0b0e14", "#5cc8ff", "#ff8c42"],
   },
 ];
 
@@ -66,7 +70,6 @@ const EXPERIENCE_LEVELS = [
 const WALLPAPERS = [
   { id: "off", label: "Off", description: "Solid theme background" },
   { id: "nebula", label: "Nebula", description: "Soft cosmic backdrop" },
-  { id: "buddy", label: "Buddy", description: "Subtle warm ambient glow" },
 ];
 
 const MASCOT_CHOICES = [
@@ -164,9 +167,11 @@ function renderAppearanceTab(state) {
   const reducedMotion = Boolean(state.reducedMotion);
   const currentWallpaper = WALLPAPERS.some((w) => w.id === state.wallpaper) ? state.wallpaper : "off";
 
+  const customColors = sanitizeCustom(state.customTheme);
   const themeCards = THEMES.map((theme) => {
     const active = theme.id === currentTheme;
-    const swatches = theme.swatches
+    const swatchList = theme.id === "custom" ? [customColors.primary, customColors.secondary, customColors.tertiary] : theme.swatches;
+    const swatches = swatchList
       .map((hex) => `<span class="fa-theme-swatch" style="background:${escapeAttr(hex)}" aria-hidden="true"></span>`)
       .join("");
     return `<button type="button" aria-pressed="${active}" class="fa-theme-card${active ? " is-active" : ""}" data-action="pick-theme" data-theme="${escapeAttr(theme.id)}">
@@ -191,6 +196,7 @@ function renderAppearanceTab(state) {
       <h3>Color theme</h3>
       <div class="fa-theme-grid">${themeCards}</div>
     </section>
+    ${renderThemeBuilder(state)}
     <section class="fa-settings-group">
       <h3>Wallpaper &amp; backdrop</h3>
       <div class="fa-choice-grid" role="radiogroup" aria-label="Wallpaper backdrop">${wallpaperButtons}</div>
@@ -368,6 +374,10 @@ export function renderUsageTab(state) {
       ${quotasHtml}
     </section>
     <section class="fa-settings-group">
+      <h3>Provider usage</h3>
+      ${state.usageHub ? renderUsageHub(state.usageHub, { busy: state.usageHubBusy, error: state.usageHubError }) : ''}
+    </section>
+    <section class="fa-settings-group">
       <h3>Activity</h3>
       <p class="fa-settings-summary">${escapeHtml(runsCount)} runs · ${escapeHtml(convCount)} conversations</p>
       ${runRows ? `<div class="fa-app-dash-runs">${runRows}</div>` : '<p class="fa-app-dash-empty">No recent runs yet.</p>'}
@@ -444,7 +454,10 @@ function renderTeamTab(state) {
   }
   const agents = Array.isArray(roster.agents) ? roster.agents : [];
   const lint = Array.isArray(roster.lint) ? roster.lint : [];
-  const cards = agents.map((agent) => {
+  const hasTree = Boolean(state.teamTree && Array.isArray(state.teamTree.positions));
+  const picked = hasTree ? String(state.teamPick || "") : "";
+  const shownAgents = hasTree ? agents.filter((agent) => agent.name === picked) : agents;
+  const cards = shownAgents.map((agent) => {
     const tasks = Array.isArray(agent.tasks) ? agent.tasks : [];
     const skills = Array.isArray(agent.skills) ? agent.skills : [];
     return `<article class="fa-team-card" aria-label="${escapeAttr(String(agent.display_name || agent.name))}">
@@ -468,7 +481,9 @@ function renderTeamTab(state) {
       <p class="fa-settings-summary">Each position owns one kind of job. The front desk picks who handles a request; a pinned model always answers with that model. A change here sets the default for every project that has not pinned its own model.</p>
       ${error}${notice}
       ${lint.length ? `<ul class="fa-team-warnings" role="alert">${lint.map((item) => `<li>${escapeHtml(String(item))}</li>`).join("")}</ul>` : ""}
-      ${cards ? `<div class="fa-team-grid">${cards}</div>` : '<p class="fa-settings-summary">No positions are declared yet.</p>'}
+      ${hasTree ? renderMiniTeamTree({ tree: state.teamTree, selected: picked }) : ""}
+      ${hasTree && !cards ? '<p class="fa-settings-summary">Pick someone in the tree to choose the model that answers for them. Nodes marked i are run by the background workers.</p>' : ""}
+      ${cards ? `<div class="fa-team-grid">${cards}</div>` : hasTree ? "" : '<p class="fa-settings-summary">No positions are declared yet.</p>'}
       <div class="fa-form-actions">
         <button type="button" class="fa-app-primary" data-action="team-preview"${busy ? " disabled" : ""}>Review change</button>
       </div>
@@ -601,7 +616,7 @@ function renderSettingControl(field, value, state = {}) {
   const inputType = kind === "integer" || kind === "number" ? "number" : "text";
   return `<label class="fa-app-dash-field">
     <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
-    <input type="${escapeAttr(inputType)}" ${attrs} value="${escapeAttr(value ?? "")}">
+    <input type="${escapeAttr(inputType)}" ${attrs}${kind === "number" ? ' step="any"' : ""} value="${escapeAttr(value ?? "")}">
   </label>`;
 }
 

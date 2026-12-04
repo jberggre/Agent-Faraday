@@ -42,7 +42,7 @@ test("a card is a button holding name, model line, dot and count badge", () => {
   const html = renderTeamTree({ tree });
   assert.match(html, /<button type="button" class="fa-team-card"[^>]*data-position="builder"[^>]*aria-label="Open settings for Builder">/);
   assert.match(html, />Builder</);
-  assert.match(html, /qwen3\.6 · local/);
+  assert.match(html, /Qwen 3\.6 · 35B MoE \(3B active\) · local/);
   // dot present
   assert.match(html, /class="fa-team-dot is-ready"/);
 });
@@ -97,10 +97,10 @@ test("the route badge and is-on-route stay on cards", () => {
   assert.match(html, /class="fa-team-step">1<\/span>/);
 });
 
-test("the owner card is a plain non-button card", () => {
+test("the owner card shows the owner and opens its own panel", () => {
   const tree = makeTree();
   const html = renderTeamTree({ tree });
-  assert.doesNotMatch(html, /<button.*data-position="owner"/);
+  assert.match(html, /<button[^>]*data-position="owner"/);
   assert.match(html, />owner</);
 });
 
@@ -156,7 +156,7 @@ test("the model row in Fallbacks has no buttons", () => {
   const tree = makeTree();
   const html = renderTeamTree({ tree, selected: "builder", chatProviders: makeProviders() });
   // The first li should be the model name without up/down/remove buttons
-  assert.match(html, /<li class="fa-team-fallback-model">qwen3\.6 · local<\/li>/);
+  assert.match(html, /<li class="fa-team-fallback-model">Qwen 3\.6 · 35B MoE \(3B active\) · local<\/li>/);
 });
 
 test("chat fallback rows have up/down/remove buttons with correct data attributes", () => {
@@ -485,4 +485,90 @@ test("the role panel has a Close button that says Close", () => {
   const tree = makeTree();
   const html = renderTeamTree({ tree, selected: "builder", catalogue: makeProviders() });
   assert.match(html, /<button type="button" data-action="tt-close">Close<\/button>/);
+});
+
+// ── Lane B: owner panel, worker-managed nodes, suggestions that leave once used ──
+
+function managedTree() {
+  const tree = makeTree();
+  tree.positions.push(
+    { id: "cluster_sentinel", name: "Cluster Health Sentinel", model: "none", mandate: "Watch temperature.", reports_to: "architect", reports: [], chat: [], hands_to: [], tasks: [], vision: false, managed_by: "workers" },
+    { id: "images", name: "Images", model: "", mandate: "", reports_to: "architect", reports: [], chat: [], hands_to: ["a"], tasks: [], vision: false, kind: "images", managed_by: "workers" },
+  );
+  return tree;
+}
+
+test("the owner node is a button that opens its own panel", () => {
+  const tree = makeTree();
+  const closed = renderTeamTree({ tree });
+  assert.match(closed, /<button type="button" class="fa-team-card fa-team-owner"[^>]*data-action="tt-open"[^>]*data-position="owner"/);
+  const open = renderTeamTree({ tree, selected: "owner" });
+  assert.match(open, /<aside class="fa-team-panel" aria-label="The owner">/);
+  assert.match(open, /sits at the top of the team/);
+  assert.doesNotMatch(open, /<select/);
+});
+
+test("worker-managed nodes carry an info badge with a tooltip", () => {
+  const html = renderTeamTree({ tree: managedTree() });
+  const badges = html.match(/class="fa-team-managed"[^>]*title="Managed by the Front Desk and the background workers[^"]*"/g) || [];
+  assert.equal(badges.length, 2);
+  // an ordinary node has none
+  const builder = html.match(/<button[^>]*data-position="builder"[\s\S]*?<\/button>/)[0];
+  assert.doesNotMatch(builder, /fa-team-managed/);
+});
+
+for (const id of ["cluster_sentinel", "images"]) {
+  test(`opening ${id} shows a plain notice and hides the settings`, () => {
+    const html = renderTeamTree({ tree: managedTree(), selected: id, chatProviders: makeProviders(), catalogue: makeProviders() });
+    const panel = html.slice(html.indexOf('<aside class="fa-team-panel"'));
+    assert.match(panel, /A worker manages this node/);
+    assert.doesNotMatch(panel, /<select/);
+    assert.doesNotMatch(panel, /Reports to/);
+    assert.doesNotMatch(panel, /Fallbacks|Image providers/);
+    assert.doesNotMatch(panel, /Add a role under this one/);
+  });
+}
+
+test("a normal node still shows its model and reporting settings", () => {
+  const html = renderTeamTree({ tree: managedTree(), selected: "builder", chatProviders: makeProviders(), catalogue: makeProviders() });
+  assert.match(html, /Reports to/);
+  assert.doesNotMatch(html, /A worker manages this node/);
+});
+
+test("every node opens a panel in app-main, not the overview", () => {
+  const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  assert.match(main, /data-action="tt-open"|target\.dataset\.action === "tt-open"/);
+});
+
+const { useAdvice, withoutAdvice } = await import("../team-draft.js");
+
+test("Use this applies the change and the suggestion leaves the list", () => {
+  const tree = makeTree();
+  const advice = [
+    { position: "builder", kind: "model_too_big", text: "a", change: { op: "model", position: "builder", model: "deepseek-r1:14b" } },
+    { position: "architect", kind: "x", text: "b", change: null },
+  ];
+  const result = useAdvice(tree, emptyDraft(), advice[0]);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.draft.changes, [advice[0].change]);
+  assert.deepEqual(withoutAdvice(advice, 0), [advice[1]]);
+});
+
+test("Use this keeps the suggestion when the change cannot be applied", () => {
+  const tree = makeTree();
+  const bad = { position: "ghost", text: "c", change: { op: "model", position: "ghost", model: "m" } };
+  const draft = emptyDraft();
+  const result = useAdvice(tree, draft, bad);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /ghost/);
+  assert.equal(result.draft, draft);
+  const noChange = useAdvice(tree, draft, { position: "builder", text: "d", change: null });
+  assert.equal(noChange.ok, false);
+});
+
+test("app-main removes the card only when useAdvice succeeds", () => {
+  const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  const block = main.slice(main.indexOf('target.dataset.action === "tt-use-advice"'), main.indexOf('target.dataset.action === "tt-advice-all"'));
+  assert.match(block, /useAdvice\(/);
+  assert.match(block, /if \(result\.ok\)[\s\S]*withoutAdvice\(/);
 });

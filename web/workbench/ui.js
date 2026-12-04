@@ -23,6 +23,7 @@ const ICON_PATHS = {
     '<rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 5V2.8"/><circle cx="8" cy="2" r="0.7" fill="currentColor" stroke="none"/><path d="M6 9h.01M10 9h.01M6.5 11.5h3"/>',
   bolt: '<path d="M9 1.5L3.5 9H7l-1 5.5L12.5 7H9z"/>',
   folder: '<path d="M2 4.5h4l1.2 1.5H14v6.5H2z"/>',
+  chat: '<path d="M3 3.5h10v7H7.5L4.5 13v-2.5H3z"/>',
   "arrow-up": '<path d="M8 13V3M4 7l4-4 4 4"/>',
   "arrow-down": '<path d="M8 3v10M4 9l4 4 4-4"/>',
   bars: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>',

@@ -64,6 +64,12 @@ def _moment(value: Any) -> datetime | None:
 
 def _percent(window: dict[str, Any]) -> float | None:
     value = window.get("percent")
+    if value is None:
+        # Request-count windows carry used and limit and leave percent empty.
+        used, limit = window.get("used"), window.get("limit")
+        numbers = (used, limit)
+        if all(isinstance(n, int | float) and not isinstance(n, bool) and math.isfinite(n) for n in numbers) and limit > 0:
+            value = 100.0 * used / limit
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         return None
     return float(value) if 0 <= value <= 1000 else None

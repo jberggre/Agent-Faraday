@@ -5,6 +5,14 @@
 
 const NEBULA_IMAGE = "/faraday/assets/media/nebula-wallpaper.webp";
 
+/** The web wallpapers. The Buddy wallpaper (the smiley with horns) was removed; the mascots are animated instead. */
+export const WALLPAPER_MODES = Object.freeze(["off", "nebula"]);
+
+/** A saved or remote choice, with retired ones (buddy, vesper, bare) mapped to Off. */
+export function normalizeWallpaper(value) {
+  return WALLPAPER_MODES.includes(value) ? value : "off";
+}
+
 export class Wallpaper {
   constructor(canvas) {
     this.canvas = canvas || null;
@@ -19,10 +27,10 @@ export class Wallpaper {
   }
 
   setMode(mode, { reducedMotion = false } = {}) {
-    this.mode = ["off", "nebula", "buddy", "vesper", "bare"].includes(mode) ? mode : "off";
+    this.mode = normalizeWallpaper(mode);
     this.reducedMotion = Boolean(reducedMotion) || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     this.stop();
-    if (!this.canvas || this.mode === "off" || this.mode === "bare") {
+    if (!this.canvas || this.mode === "off") {
       this.clear();
       return;
     }
@@ -107,8 +115,6 @@ export class Wallpaper {
     const context = this.context;
     context.clearRect(0, 0, this.width, this.height);
     if (this.mode === "nebula") this.drawNebula(context, time);
-    else if (this.mode === "buddy") this.drawBuddy(context, time);
-    else if (this.mode === "vesper") this.drawVesper(context, time);
   }
 
   drawNebula(context, time) {
@@ -175,67 +181,5 @@ export class Wallpaper {
       context.fillStyle = `rgba(214, 232, 255, ${0.12 + (index % 5) * 0.045})`;
       context.fillRect(x, y, index % 7 === 0 ? 2 : 1, index % 7 === 0 ? 2 : 1);
     }
-  }
-
-  drawBuddy(context, time) {
-    const bg = context.createRadialGradient(this.width * 0.62, this.height * 0.38, 20, this.width * 0.62, this.height * 0.38, this.width * 0.7);
-    bg.addColorStop(0, "#10182a");
-    bg.addColorStop(1, "#070a12");
-    context.fillStyle = bg;
-    context.fillRect(0, 0, this.width, this.height);
-    const bob = Math.sin(time * 0.7) * 3;
-    const x = this.width * 0.68;
-    const y = this.height * 0.42 + bob;
-    context.save();
-    context.globalAlpha = 0.22;
-    context.fillStyle = "#ffd166";
-    context.beginPath();
-    context.moveTo(x - 62, y - 44);
-    context.lineTo(x - 30, y - 122);
-    context.lineTo(x + 4, y - 54);
-    context.closePath();
-    context.fill();
-    context.beginPath();
-    context.moveTo(x + 24, y - 54);
-    context.lineTo(x + 62, y - 122);
-    context.lineTo(x + 88, y - 38);
-    context.closePath();
-    context.fill();
-    context.fillStyle = "#8be9fd";
-    context.beginPath();
-    context.arc(x + 4, y, 96, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = "#0b1020";
-    context.beginPath();
-    context.arc(x - 22, y - 10, 12, 0, Math.PI * 2);
-    context.arc(x + 42, y - 10, 12, 0, Math.PI * 2);
-    context.fill();
-    context.strokeStyle = "#0b1020";
-    context.lineWidth = 5;
-    context.beginPath();
-    context.arc(x + 10, y + 18, 26, 0.1, Math.PI - 0.1);
-    context.stroke();
-    context.restore();
-  }
-
-  drawVesper(context, time) {
-    const motion = this.reducedMotion ? 0 : time;
-    const bg = context.createRadialGradient(this.width * 0.65, this.height * 0.36, 24, this.width * 0.65, this.height * 0.36, Math.max(this.width, this.height) * 0.72);
-    bg.addColorStop(0, "#17112b");
-    bg.addColorStop(0.55, "#0b0b1a");
-    bg.addColorStop(1, "#05070e");
-    context.fillStyle = bg;
-    context.fillRect(0, 0, this.width, this.height);
-    context.save();
-    for (let index = 0; index < 36; index += 1) {
-      const x = ((index * 151.3) % Math.max(1, this.width) + motion * (index % 2 ? 0.5 : -0.35) + this.width) % Math.max(1, this.width);
-      const y = (index * 97.7) % Math.max(1, this.height);
-      const radius = index % 6 === 0 ? 1.8 : 1;
-      context.fillStyle = index % 5 === 0
-        ? `rgba(255, 196, 120, ${0.14 + (index % 4) * 0.04})`
-        : `rgba(176, 152, 255, ${0.13 + (index % 4) * 0.045})`;
-      context.fillRect(x, y, radius, radius);
-    }
-    context.restore();
   }
 }

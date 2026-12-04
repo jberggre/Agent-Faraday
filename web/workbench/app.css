@@ -1799,44 +1799,15 @@
 }
 .fa-market-text { max-height: 300px; overflow: auto; padding: 10px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); background: var(--fa-bg); font-family: var(--fa-font-mono); font-size: 0.75rem; }
 
-/* Corner Mascot Tutor (Nebula / Buddy / Vesper) */
+/* Mascot tip (Nebula / Buddy / Vesper). The roaming mascot is a canvas in app-nav.css;
+ * the tip is placed by script in free space beside it, never over a control. */
 .fa-tutor {
   position: fixed;
-  right: 14px;
-  bottom: 14px;
+  left: 0;
+  top: 0;
   z-index: 22;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
-  gap: 8px;
-  width: min(260px, calc(100vw - 28px));
+  width: min(268px, calc(100vw - 28px));
   pointer-events: none;
-}
-
-.fa-app-shell.has-drawer .fa-tutor {
-  right: calc(clamp(280px, 42%, 520px) + 14px);
-}
-
-@media (max-width: 1359px) {
-  .fa-tutor {
-    top: 60px;
-    bottom: auto;
-    right: 14px;
-    flex-direction: column;
-    width: min(244px, calc(100vw - 28px));
-  }
-  .fa-app-shell.has-drawer .fa-tutor {
-    right: calc(min(440px, 42vw) + 14px);
-  }
-  /* These pages keep their action buttons in the top right corner; the tip must not cover them. */
-  .fa-app-shell:is([data-tab="connections"], [data-tab="dashboard"]) .fa-tutor {
-    bottom: 14px;
-    top: auto;
-    flex-direction: column-reverse;
-  }
-  .fa-tutor-bubble {
-    border-radius: var(--fa-radius-lg) 4px var(--fa-radius-lg) var(--fa-radius-lg);
-  }
 }
 
 .fa-tutor > * { pointer-events: auto; }
@@ -1872,37 +1843,6 @@
   gap: 5px;
 }
 
-.fa-tutor-avatar {
-  flex: 0 0 120px;
-  width: 120px;
-  height: 120px;
-  border-radius: 18px;
-  border: 1px solid var(--fa-border-strong);
-  background: #05070e;
-  box-shadow: 0 0 26px var(--fa-accent-soft), var(--fa-shadow-md);
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.fa-tutor-canvas {
-  width: 120px;
-  height: 120px;
-  display: block;
-}
-
-.fa-tutor-ascii-orb {
-  margin: 0;
-  display: grid;
-  place-items: center;
-  font-family: var(--fa-font-mono);
-  font-size: 7px;
-  line-height: 1.25;
-  color: var(--fa-accent);
-  white-space: pre;
-  text-align: center;
-}
 
 .fa-mascot-preview {
   flex: 0 0 68px;
@@ -1950,10 +1890,6 @@
     width: min(440px, 92vw);
     z-index: 25;
     box-shadow: var(--fa-shadow-lg);
-  }
-  .fa-app-shell.has-drawer .fa-tutor {
-    right: 14px;
-    z-index: 20;
   }
 }
 
@@ -2696,33 +2632,6 @@
   font-size: 0.72rem;
   font-style: normal;
   color: var(--fa-text-secondary);
-}
-
-
-.fa-app-model-row {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: 0.84rem;
-  cursor: pointer;
-}
-
-.fa-app-model-row em {
-  grid-column: 2;
-  font-size: 0.72rem;
-  font-style: normal;
-  color: var(--fa-text-secondary);
-}
-
-.fa-app-model-row:hover {
-  background: var(--fa-surface-raised, rgba(255, 255, 255, 0.06));
-}
-
-.fa-app-model-row.is-off {
-  opacity: 0.5;
-  cursor: default;
 }
 
 
@@ -4537,47 +4446,6 @@
   font-size: 1rem;
   cursor: pointer;
 }
-.fa-mp-body {
-  display: flex;
-  max-height: 320px;
-}
-.fa-mp-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 44px;
-  padding: 8px 4px;
-  border-right: 1px solid var(--fa-border);
-  background: var(--fa-surface);
-}
-.fa-mp-rail-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--fa-radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fa-text-secondary);
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-.fa-mp-rail-btn.is-active {
-  background: var(--fa-accent-soft);
-  border-color: var(--fa-accent);
-  color: var(--fa-accent);
-}
-.fa-mp-rail-btn.is-dim { opacity: 0.45; }
-.fa-mp-rail-sep { width: 22px; height: 1px; background: var(--fa-border); margin: 4px 0; }
-.fa-mp-content {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.fa-mp-search-wrap {
-  padding: 8px;
-  border-bottom: 1px solid var(--fa-border);
-}
 .fa-mp-search {
   width: 100%;
   padding: 6px 10px;
@@ -5174,3 +5042,98 @@
     overflow: auto;
   }
 }
+
+/* Worker-managed team nodes: a small info badge on the card and a plain notice in the panel. */
+.fa-team-managed {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--fa-border);
+  border-radius: 50%;
+  color: var(--fa-text-secondary);
+  font: italic 600 11px/1 serif;
+  cursor: help;
+}
+.fa-team-managed-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--fa-accent);
+  background: var(--fa-surface-hover);
+  color: var(--fa-text);
+  font-size: 13px;
+}
+
+/* Settings -> Team: the compact org tree. Lines are drawn with borders on each list item. */
+.fa-mini-tree { overflow-x: auto; padding: 8px 0 12px; }
+.fa-mini-root, .fa-mini-children { margin: 0; padding: 0; list-style: none; display: flex; justify-content: center; }
+.fa-mini-children { padding-top: 14px; position: relative; }
+.fa-mini-children::before {
+  content: ""; position: absolute; top: 0; left: 50%; height: 14px; border-left: 1px solid var(--fa-border);
+}
+.fa-mini-node { position: relative; display: flex; flex-direction: column; align-items: center; padding: 14px 6px 0; }
+.fa-mini-root > .fa-mini-node { padding-top: 0; }
+.fa-mini-node::before, .fa-mini-node::after {
+  content: ""; position: absolute; top: 0; width: 50%; height: 14px; border-top: 1px solid var(--fa-border);
+}
+.fa-mini-node::before { right: 50%; border-right: 1px solid var(--fa-border); }
+.fa-mini-node::after { left: 50%; border-left: 1px solid var(--fa-border); }
+.fa-mini-node:first-child::before, .fa-mini-node:last-child::after { border-top: 0; }
+.fa-mini-node:first-child::before { border-right: 0; }
+.fa-mini-node:only-child::before, .fa-mini-node:only-child::after { display: none; }
+.fa-mini-root > .fa-mini-node::before, .fa-mini-root > .fa-mini-node::after { display: none; }
+.fa-mini-card {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 84px; padding: 6px 4px; border: 1px solid transparent; border-radius: var(--fa-radius-md);
+  background: none; color: var(--fa-text); font: inherit; text-align: center;
+}
+button.fa-mini-card { cursor: pointer; }
+button.fa-mini-card:hover { background: var(--fa-surface-hover); }
+.fa-mini-card.is-selected { border-color: var(--fa-accent); }
+.fa-mini-avatar {
+  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  border-radius: 50%; border: 1px solid var(--fa-border); background: var(--fa-surface);
+  font-size: 11px; font-weight: 600;
+}
+.fa-mini-avatar.is-ready { border-color: var(--fa-accent); }
+.fa-mini-role { font-size: 11px; line-height: 1.2; color: var(--fa-text-secondary); overflow-wrap: anywhere; }
+.fa-mini-managed {
+  position: absolute; top: 2px; right: 6px; width: 12px; height: 12px; border: 1px solid var(--fa-border);
+  border-radius: 50%; font: italic 600 9px/10px serif; color: var(--fa-text-secondary); text-align: center;
+}
+
+/* Dashboard -> Usage: the provider table sits on a card, like the other dashboard pages. */
+.fa-dash-usage .fa-settings-panel {
+  padding: 16px 20px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-lg);
+  background: var(--fa-surface); color: var(--fa-text);
+}
+
+/* Site Studio: the staging bar and the diff stay inside the canvas column. */
+.fa-studio-canvas-col { min-width: 0; }
+.fa-studio-stage { display: grid; gap: 8px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-md); }
+.fa-studio-stage.is-active { border-color: var(--fa-accent); }
+.fa-studio-stage p { margin: 0; }
+.fa-studio-stage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fa-studio-diff {
+  margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--fa-radius-md);
+  background: var(--fa-bg); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+.fa-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  margin-right: 5px;
+  animation: fa-spin 0.7s linear infinite;
+}
+@keyframes fa-spin { to { transform: rotate(360deg); } }
+[data-reduced-motion="true"] .fa-spinner { animation: none; }
+@media (prefers-reduced-motion: reduce) { .fa-spinner { animation: none; } }

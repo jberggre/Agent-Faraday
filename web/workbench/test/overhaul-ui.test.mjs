@@ -8,7 +8,7 @@ import { renderAppAutomations } from "../views/app-automations.js";
 import { renderShell } from "../app-shell.js";
 import { renderSettingsModal } from "../components/settings-modal.js";
 
-test("renderModelPickerPopover renders provider rail, search, favorites shortcuts, and routing pill", () => {
+test("renderModelPickerPopover renders grouped rows, search, favorites shortcuts, and routing pill", () => {
   const html = renderModelPickerPopover({
     models: [
       { id: "ollama", label: "Ollama", hosted: false, available: true, models: [{ id: "gemma4:12b", label: "Gemma 4 12B" }] },
@@ -21,10 +21,11 @@ test("renderModelPickerPopover renders provider rail, search, favorites shortcut
     activeRail: "favorites",
   });
   assert.match(html, /data-action="composer-route-mode"/);
-  assert.match(html, /data-action="model-rail-pick"/);
+  assert.doesNotMatch(html, /data-action="model-rail-pick"/); // the cryptic icon rail was replaced by named groups
+  assert.match(html, /fa-mp-group-title">Favorites</);
   assert.match(html, /data-action="model-picker-search"/);
   assert.match(html, /Ctrl\+1/);
-  assert.match(html, /Gemma 4 12B/);
+  assert.match(html, /Gemma 4 · 12B dense/);
 });
 
 test("renderWorkspaceBar renders Open in VS Code, project script, and git commit & push", () => {

@@ -397,49 +397,51 @@ class _NoClient:
 
 
 def test_the_status_line_shows_the_eye_mood_and_backend_and_the_eye_stops_on_exit(monkeypatch):
+    """A6 retired the console eye underlay: mount never calls eye_launch.start, status shows off,
+    and StatusLine.set_eye still formats mood and backend when driven directly."""
     import asyncio
 
+    from faraday_ops.tui import app as app_mod
     from faraday_ops.tui.widgets.status import StatusLine
 
-    app, stopped = _console(monkeypatch, launch.EyeHandle("underlay", "x"))
+    started: list[dict] = []
+    app, _stopped = _console(monkeypatch, launch.EyeHandle("underlay", "x"))
+    monkeypatch.setattr(app_mod.eye_launch, "start", lambda cfg: started.append(cfg) or launch.EyeHandle("underlay", "x"))
 
     async def exercise():
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            assert "◉ listening · underlay" in app.query_one(StatusLine).render().plain
+            status = app.query_one(StatusLine)
+            assert "◉ listening · off" in status.render().plain
+            status.set_eye("listening", "underlay", "")
+            assert "◉ listening · underlay" in status.render().plain
 
     asyncio.run(exercise())
-    assert stopped == [True]
+    assert started == []
 
 
 def test_a_launch_notice_reaches_the_status_line_and_a_crash_does_not(monkeypatch):
     import asyncio
 
+    from faraday_ops.tui import app as app_mod
     from faraday_ops.tui.widgets.status import StatusLine
 
-    app, _ = _console(monkeypatch, launch.EyeHandle("cells", "", "eye did not start: boom"))
-
-    async def exercise():
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            assert "eye did not start: boom" in app.query_one(StatusLine).render().plain
-
-    asyncio.run(exercise())
-
-    app2, _ = _console(monkeypatch, launch.EyeHandle())
-    from faraday_ops.tui import app as app_mod
+    app, _ = _console(monkeypatch, launch.EyeHandle())
 
     def explode(cfg):
         raise RuntimeError("probe blew up")
 
     monkeypatch.setattr(app_mod.eye_launch, "start", explode)
 
-    async def exercise2():
-        async with app2.run_test(size=(120, 40)) as pilot:
+    async def exercise():
+        async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            assert "eye did not start" in app2.query_one(StatusLine).render().plain
+            status = app.query_one(StatusLine)
+            assert "◉ listening · off" in status.render().plain
+            status.set_eye("listening", "cells", "eye did not start: boom")
+            assert "eye did not start: boom" in status.render().plain
 
-    asyncio.run(exercise2())
+    asyncio.run(exercise())
 
 
 # -- fix round 1 ---------------------------------------------------------

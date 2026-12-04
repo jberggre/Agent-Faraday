@@ -60,7 +60,7 @@ def test_stop_kills_the_group_including_children(tmp_path: Path) -> None:
     assert _wait(marker.exists)
     child = int(marker.read_text())
     table.stop(pid)
-    assert _wait(lambda: not Path(f"/proc/{child}").exists() or "Z" in Path(f"/proc/{child}/stat").read_text().split(")")[1][:3])
+    assert _wait(lambda: not _alive(child))
 
 
 def test_cap_of_four_is_enforced(tmp_path: Path) -> None:
@@ -195,9 +195,22 @@ def test_stop_kills_descendants_even_after_the_parent_shell_has_exited(tmp_path:
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except (ProcessLookupError, FileNotFoundError):
         return False
-    return Path(f"/proc/{pid}/stat").exists() and ") Z" not in Path(f"/proc/{pid}/stat").read_text()
+    return not stat.rsplit(")", 1)[1].lstrip().startswith("Z")
+
+
+def test_alive_treats_proc_stat_disappearing_mid_check_as_gone(monkeypatch) -> None:
+    """Process exiting between exists() and read_text() must count as gone, not raise."""
+    monkeypatch.setattr(os, "kill", lambda _pid, _sig: None)
+    monkeypatch.setattr(Path, "exists", lambda self: True)
+
+    def vanished(self, *args, **kwargs):
+        raise FileNotFoundError(str(self))
+
+    monkeypatch.setattr(Path, "read_text", vanished)
+    assert _alive(999999) is False
 
 
 def test_stop_still_works_when_signalling_the_group_is_refused(tmp_path: Path, monkeypatch) -> None:

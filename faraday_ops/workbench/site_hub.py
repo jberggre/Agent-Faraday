@@ -538,9 +538,10 @@ def read_site_page(
     home: Path,
     raw_project: str,
     discover_fn: Any = None,
+    root_override: Path | None = None,
 ) -> dict[str, Any]:
     """Read editable HTML and CSS source + built preview for a website or app."""
-    root = resolve_site_root(cfg, store, workspace_service, home, raw_project, discover_fn)
+    root = root_override or resolve_site_root(cfg, store, workspace_service, home, raw_project, discover_fn)
     entry = preview_mod.find_entry(root)
     built = preview_mod.build(root)
     if entry is None:
@@ -613,11 +614,16 @@ def save_site_page(
     home: Path,
     body: dict[str, Any],
     discover_fn: Any = None,
+    root_override: Path | None = None,
 ) -> dict[str, Any]:
-    """Save visual/code edits to a site's HTML (and optional stylesheet) safely inside its folder."""
+    """Save visual/code edits to a site's HTML (and optional stylesheet) safely inside its folder.
+
+    `root_override` is the site's staging folder: the edit lands there, on its own branch, and the
+    controlled-branch checkout of the live folder is skipped.
+    """
     if not isinstance(body, dict):
         raise WorkbenchError(400, "invalid_body", "send a JSON object")
-    root = resolve_site_root(
+    root = root_override or resolve_site_root(
         cfg, store, workspace_service, home, str(body.get("project") or ""), discover_fn
     )
     html_raw = body.get("html")
@@ -625,7 +631,7 @@ def save_site_page(
         raise WorkbenchError(400, "invalid_html", "html must be a string up to 512 KiB")
     entry_rel = str(body.get("entry") or "").strip() or "index.html"
     entry_target = _contained_file(root, entry_rel, (".html", ".htm"))
-    controlled = body.get("controlled_branch", True) is not False
+    controlled = body.get("controlled_branch", True) is not False and root_override is None
     branch = _ensure_controlled_branch(root) if controlled else (
         _run_git(root, ["rev-parse", "--abbrev-ref", "HEAD"]) if (root / ".git").exists() else ""
     )

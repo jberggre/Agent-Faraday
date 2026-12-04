@@ -73,6 +73,7 @@ from . import active_agents
 from . import config as config_mod
 from . import helper_state
 from . import quota_pools
+from . import helper_overrides as helper_overrides_mod
 from . import usage_widget as usage_widget_mod
 from . import watchlog
 
@@ -348,6 +349,10 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
         if not isinstance(login_hint, str):
             raise OffloadError(f"provider {name}: login_hint must be a string")
         probe = spec.get("probe")
+        # A fix the owner confirmed on Dashboard -> System sits beside the config, not in it.
+        command, blocked_reason = helper_overrides_mod.apply(
+            name, command, str(spec.get("blocked_reason") or "").strip()[:300]
+        )
         parsed[name] = Provider(
             name=name,
             mode=mode,
@@ -372,7 +377,7 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             strengths=_task_list(name, "strengths", spec.get("strengths")),
             weak_at=_task_list(name, "weak_at", spec.get("weak_at")),
             read_only=bool(spec.get("read_only", False)),
-            blocked_reason=str(spec.get("blocked_reason") or "").strip()[:300],
+            blocked_reason=blocked_reason,
             local_gpu=bool(spec.get("local_gpu", False)),
             counts_against_cap=bool(spec.get("counts_against_cap", True)),
             optional=bool(spec.get("optional", False)),

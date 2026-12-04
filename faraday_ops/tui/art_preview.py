@@ -300,7 +300,7 @@ import json, os, sys
 sys.path.insert(0, {root!r})
 from faraday_ops import repl
 from faraday_ops.tui.app import FaradayConsole
-from faraday_ops.tui.widgets.wallpaper import WallpaperPanel
+from faraday_ops.tui.widgets.emblem import EmblemWidget
 
 character, state, meta_path = {character!r}, {state!r}, {meta_path!r}
 CFG = {{"models": {{"roster": {{}}}}, "offload": {{"providers": []}}, "daemon": {{}}}}
@@ -309,7 +309,7 @@ CFG = {{"models": {{"roster": {{}}}}, "offload": {{"providers": []}}, "daemon": 
 class Client:
     def get(self, path):
         if path.endswith("/preferences"):
-            return {{"ok": True, "preferences": {{"wallpaper": character, "sidebar": ["home"]}}}}
+            return {{"ok": True, "preferences": {{"wallpaper": "off", "sidebar": ["home"]}}}}
         return {{"ok": True, "rows": [], "recent_runs": []}}
 
     def post(self, path, body):
@@ -319,14 +319,12 @@ class Client:
 class CaptureApp(FaradayConsole):
     def on_mount(self):
         super().on_mount()
-        panel = self.query_one("#art-panel", WallpaperPanel)
-        # Pin the face, not just paint it once: the mood tick would otherwise
-        # relax back to listening before the frame is captured.
+        emblem = self.query_one("#emblem", EmblemWidget)
+        emblem.select(character)
         self._mood.select(state)
-        panel.set_mood(state)
 
         def report():
-            region = panel.region
+            region = emblem.region
             meta = {{
                 "x": region.x, "y": region.y, "width": region.width, "height": region.height,
                 "color_system": str(app.console.color_system),
@@ -338,7 +336,7 @@ class CaptureApp(FaradayConsole):
         self.set_timer(1.4, self.exit)
 
 
-app = CaptureApp(repl.ReplState(cfg=CFG), client=Client(), wallpaper=character)
+app = CaptureApp(repl.ReplState(cfg=CFG), client=Client(), reduced_motion=True)
 app.run()
 """
 

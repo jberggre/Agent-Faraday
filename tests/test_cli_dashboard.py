@@ -1,4 +1,4 @@
-"""`faraday dashboard` serves this checkout's web workbench; mounts and Textual stay optional."""
+"""`faraday dashboard` opens the App's Dashboard view; `faraday workbench` keeps the older Workbench; mounts and Textual stay optional."""
 from __future__ import annotations
 
 import argparse
@@ -61,10 +61,30 @@ def test_dashboard_serves_the_local_bundle_and_opens_it(fake_host, monkeypatch):
 
     assert cli.cmd_dashboard({}, _args()) == 0
 
-    assert opened == ["http://127.0.0.1:54321/faraday/?k=launch"]
+    # The Dashboard view of the App, not the older Workbench page.
+    assert opened == ["http://127.0.0.1:54321/faraday/app.html?k=launch#/dashboard"]
     instance = fake_host.instances[-1]
     assert instance.waited is True
     assert instance.closed is True
+
+
+def test_workbench_command_still_opens_the_older_workbench(fake_host, monkeypatch):
+    opened: list[str] = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
+    assert cli.cmd_workbench({}, _args()) == 0
+
+    assert opened == ["http://127.0.0.1:54321/faraday/?k=launch"]
+    assert fake_host.instances[-1].closed is True
+
+
+def test_workbench_is_a_subcommand_and_dashboard_help_names_the_dashboard():
+    parser = cli.build_parser()
+    namespace = parser.parse_args(["workbench", "--no-open"])
+    assert namespace.command == "workbench"
+    assert cli._COMMANDS["workbench"] is cli.cmd_workbench
+    text = parser.parse_args(["dashboard", "--no-open"])
+    assert text.command == "dashboard"
 
 
 def test_the_local_url_is_the_repository_bundle(fake_host, monkeypatch, capsys):
@@ -74,7 +94,8 @@ def test_the_local_url_is_the_repository_bundle(fake_host, monkeypatch, capsys):
 
     printed = capsys.readouterr().out
     assert '"mode": "local"' in printed
-    assert "http://127.0.0.1:54321/faraday/" in printed
+    assert "http://127.0.0.1:54321/faraday/app.html" in printed
+    assert printed.count("#/dashboard") >= 1
 
 
 def test_no_open_does_not_launch_a_browser(fake_host, monkeypatch):

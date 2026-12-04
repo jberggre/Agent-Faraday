@@ -263,3 +263,17 @@ def test_the_helper_check_says_what_is_left_and_what_is_old(widget, monkeypatch,
     reply[0] = (500, b"")
     assert offload.doctor({**cfg(url), "data_dir": str(tmp_path)})["allowance"] == ["usage widget: the widget is not answering"]
     assert offload.doctor({"data_dir": str(tmp_path)})["allowance"] == []
+
+
+def test_a_window_with_only_used_and_limit_still_gives_a_percent(widget):
+    """CodeMode sends `percent: null` with `used` and `limit` for request-count windows (measured against its own
+    snapshot code, 2026-12-04); that used to read as 'not known'."""
+    url, _seen, reply, _extra = widget
+    reply[0] = (200, json.dumps({
+        "app": "CodeMode", "version": 2, "generated_at": NOW,
+        "providers": [{"provider_id": "copilot", "label": "GitHub Copilot", "captured_at": NOW, "from_cache": False,
+                       "windows": [{"label": "Premium requests", "percent": None, "used": 120, "limit": 300,
+                                    "resets_at": "2027-01-01T00:00:00+00:00"}]}],
+    }).encode())
+    rows = usage_widget.read(cfg(url))["rows"]
+    assert rows[0]["used_percent"] == 40.0

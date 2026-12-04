@@ -292,18 +292,19 @@ test("the model picker offers Auto and greys out what cannot answer", () => {
   const html = panel({ modelCatalogue: catalogue, modelBoxOpen: true });
   assert.match(html, /data-action="model-box"/);
   assert.match(html, /the front desk picks/);
-  assert.match(html, /name="build-model"[^>]*value=""[^>]*checked/);
+  // Auto is a row of its own, selected while no model is chosen.
+  assert.match(html, /fa-mp-row fa-mp-auto is-selected[\s\S]*?data-action="pick-composer-model" data-model=""/);
   assert.match(html, /data-action="toggle-provider" data-provider="ollama" checked/);
   assert.match(html, /data-action="toggle-provider" data-provider="anthropic" checked/);
   assert.match(html, /No API key is set for this provider/);
-  assert.match(html, /value="ollama:old"[^>]*disabled/);
-  assert.match(html, /value="anthropic:claude"[^>]*disabled/);
+  assert.match(html, /data-model="ollama:old"[^>]*disabled/);
+  assert.match(html, /data-model="anthropic:claude"[^>]*disabled/);
   assert.doesNotMatch(panel({ modelCatalogue: catalogue }), /fa-app-model-menu/);
 });
 
 test("a switched-off provider cannot be picked", () => {
   const html = panel({ modelCatalogue: catalogue, modelBoxOpen: true, providerChoice: ["anthropic"] });
-  assert.match(html, /value="ollama:qwen3:8b"[^>]*disabled/);
+  assert.match(html, /data-model="ollama:qwen3:8b"[^>]*disabled/);
   assert.match(html, /data-action="toggle-provider" data-provider="ollama">/);
 });
 
@@ -328,7 +329,7 @@ test("the shell names the model chosen for the project", () => {
     modelChoice: "ollama:qwen3:8b",
     modelCatalogue: catalogue,
   });
-  assert.match(html, /This computer · qwen3:8b/);
+  assert.match(html, /Qwen 3 · 8B dense/);
   assert.match(html, /chosen for this project/);
 });
 

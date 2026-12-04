@@ -72,6 +72,9 @@ def build(
             "tasks": [t["id"] for t in agent.get("tasks", [])],
             "vision": aid == "vision",
         }
+        if agent.get("kind") == "sentinel":
+            # A deterministic watcher the background workers run; it has no model to choose.
+            pos["managed_by"] = "workers"
         positions.append(pos)
 
     # Second pass: wire the ``reports`` lists.
@@ -104,6 +107,7 @@ def build(
             "tasks": [],
             "vision": False,
             "kind": "images",
+            "managed_by": "workers",
             "options": provider_ids,
         }
         positions.append(images_pos)

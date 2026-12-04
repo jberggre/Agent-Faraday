@@ -358,3 +358,25 @@ class TestTeamTreeTrace:
         assert steps[1]["position"] == "images"
         # Images has no seat delegates so then is empty
         assert steps[1]["then"] == []
+
+
+class TestWorkerManagedPositions:
+    """Positions that background workers run, not a model the owner picks."""
+
+    def test_sentinel_and_images_are_marked_worker_managed(self):
+        from faraday_ops.workbench import team_tree
+
+        agents = {
+            "dispatcher": {"display_name": "Front Desk", "model": "m", "escalation": "owner"},
+            "cluster_sentinel": {
+                "display_name": "Cluster Health Sentinel",
+                "kind": "sentinel",
+                "model": "none",
+                "escalation": "dispatcher",
+            },
+        }
+        tree = team_tree.build(agents, {}, [], {"providers": {"x": {}}, "order": ["x"]})
+        by_id = {p["id"]: p for p in tree["positions"]}
+        assert by_id["cluster_sentinel"]["managed_by"] == "workers"
+        assert by_id["images"]["managed_by"] == "workers"
+        assert not by_id["dispatcher"].get("managed_by")

@@ -78,6 +78,7 @@ READ_ROUTES = {
     "/v1/workbench/jobs",
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
+    "/v1/workbench/chats",
     "/v1/workbench/projects/files",
     "/v1/workbench/projects/discover",
     "/v1/workbench/projects/instructions",
@@ -94,9 +95,12 @@ READ_ROUTES = {
     "/v1/accounts/brief",
     "/v1/accounts/list",
     "/v1/workbench/quotas",
+    "/v1/workbench/usage",
     "/v1/workbench/preview",
     "/v1/workbench/sites",
     "/v1/workbench/sites/page",
+    "/v1/workbench/sites/live",
+    "/v1/workbench/sites/stage",
     "/v1/workbench/agents",
     "/v1/workbench/mcp",
     "/v1/workbench/plugins",
@@ -152,13 +156,26 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/touch",
     "/v1/workbench/projects/trust",
     "/v1/workbench/projects/pin",
+    "/v1/workbench/chats/create",
+    "/v1/workbench/chats/update",
+    "/v1/workbench/chats/move",
+    "/v1/workbench/chats/remove",
+    "/v1/workbench/chats/workspace",
     "/v1/workbench/projects/open-editor",
     "/v1/workbench/projects/git-commit-push",
     "/v1/workbench/projects/scripts/add",
     "/v1/workbench/projects/scripts/run",
     "/v1/workbench/jobs/create",
     "/v1/workbench/jobs/toggle-gpu",
+    "/v1/workbench/usage/refresh",
+    "/v1/workbench/system/refresh",
+    "/v1/workbench/system/fix-plan",
+    "/v1/workbench/system/fix",
     "/v1/workbench/sites/save",
+    "/v1/workbench/sites/rename",
+    "/v1/workbench/sites/stage/start",
+    "/v1/workbench/sites/stage/merge",
+    "/v1/workbench/sites/stage/discard",
     "/v1/workbench/sites/open",
     "/v1/workbench/runs",
     "/v1/workbench/devices/start",
@@ -493,17 +510,21 @@ class ControlHandler(BaseHTTPRequestHandler):
         "/v1/workbench/preview": "_get_workbench_preview",
         "/v1/workbench/sites": "_get_workbench_sites",
         "/v1/workbench/sites/page": "_get_workbench_sites_page",
+        "/v1/workbench/sites/live": "_get_workbench_sites_live",
+        "/v1/workbench/sites/stage": "_get_workbench_sites_stage",
         "/v1/workbench/projects/instructions": "_get_workbench_projects_instructions",
         "/v1/workbench/diff": "_get_workbench_diff",
         "/v1/workbench/models": "_get_workbench_models",
         "/v1/workbench/devices": "_get_workbench_devices",
         "/v1/workbench/quotas": "_get_workbench_quotas",
+        "/v1/workbench/usage": "_get_workbench_usage",
         "/v1/workbench/runs": "_get_workbench_runs",
         "/v1/workbench/conversations": "_get_workbench_conversations",
         "/v1/workbench/automations": "_get_workbench_automations",
         "/v1/workbench/jobs": "_get_workbench_jobs",
         "/v1/workbench/workspaces": "_get_workbench_workspaces",
         "/v1/workbench/projects": "_get_workbench_projects",
+        "/v1/workbench/chats": "_get_workbench_chats",
         "/v1/workbench/projects/files": "_get_workbench_projects_files",
         "/v1/workbench/projects/discover": "_get_workbench_projects_discover",
         "/v1/workbench/projects/git-status": "_get_workbench_projects_git_status",
@@ -761,7 +782,20 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def _get_workbench_sites_page(self, path, query) -> None:
         project = (query.get("project") or [""])[0]
-        self._workbench_call(lambda: self.server.workbench.site_page(project))
+        staging = (query.get("staging") or [""])[0] in ("1", "true")
+        self._workbench_call(lambda: self.server.workbench.site_page(project, staging=staging))
+        return
+
+    def _get_workbench_sites_live(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        self._workbench_call(lambda: self.server.workbench.site_live(project))
+        return
+
+    def _get_workbench_sites_stage(self, path, query) -> None:
+        project = (query.get("project") or [""])[0]
+        want_diff = (query.get("diff") or [""])[0] in ("1", "true")
+        service = self.server.workbench
+        self._workbench_call(lambda: service.site_stage_diff(project) if want_diff else service.site_stage_status(project))
         return
 
     def _get_workbench_projects_instructions(self, path, query) -> None:
@@ -786,6 +820,10 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def _get_workbench_quotas(self, path, query) -> None:
         self._workbench_call(self.server.workbench.quotas)
+        return
+
+    def _get_workbench_usage(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.usage_hub)
         return
 
     def _get_workbench_runs(self, path, query) -> None:
@@ -828,6 +866,10 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def _get_workbench_projects(self, path, query) -> None:
         self._workbench_call(self.server.workbench.projects)
+        return
+
+    def _get_workbench_chats(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.chats)
         return
 
     def _get_workbench_projects_files(self, path, query) -> None:
@@ -1116,6 +1158,11 @@ class ControlHandler(BaseHTTPRequestHandler):
         "/v1/autonomy": "_post_autonomy",
         "/v1/gpu/extend": "_post_gpu_extend",
         "/v1/chat/stream": "_post_chat_stream",
+        "/v1/workbench/chats/create": "_post_chats_create",
+        "/v1/workbench/chats/update": "_post_chats_update",
+        "/v1/workbench/chats/move": "_post_chats_move",
+        "/v1/workbench/chats/remove": "_post_chats_remove",
+        "/v1/workbench/chats/workspace": "_post_chats_workspace",
     }
 
     def _post_improve_apply(self, path, body) -> None:
@@ -1260,6 +1307,31 @@ class ControlHandler(BaseHTTPRequestHandler):
         self._stream_chat(body)
         return
 
+    def _post_chats_create(self, path, body) -> None:
+        payload = self.server.workbench.create_chat(body)
+        self._json(200, payload)
+        return
+
+    def _post_chats_update(self, path, body) -> None:
+        payload = self.server.workbench.update_chat(body)
+        self._json(200, payload)
+        return
+
+    def _post_chats_move(self, path, body) -> None:
+        payload = self.server.workbench.move_chat(body)
+        self._json(200, payload)
+        return
+
+    def _post_chats_remove(self, path, body) -> None:
+        payload = self.server.workbench.remove_chat(body)
+        self._json(200, payload)
+        return
+
+    def _post_chats_workspace(self, path, body) -> None:
+        payload = self.server.workbench.chat_workspace(body)
+        self._json(200, payload)
+        return
+
     def _handle_mutation(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
@@ -1346,8 +1418,24 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.create_job(body)
             elif path == "/v1/workbench/jobs/toggle-gpu":
                 payload = self.server.workbench.toggle_job_gpu(body)
+            elif path == "/v1/workbench/usage/refresh":
+                payload = self.server.workbench.usage_refresh(body)
+            elif path == "/v1/workbench/system/refresh":
+                payload = self.server.workbench.system_refresh()
+            elif path == "/v1/workbench/system/fix-plan":
+                payload = self.server.workbench.system_fix_plan(body)
+            elif path == "/v1/workbench/system/fix":
+                payload = self.server.workbench.system_fix(body)
             elif path == "/v1/workbench/sites/save":
                 payload = self.server.workbench.save_site_page(body)
+            elif path == "/v1/workbench/sites/rename":
+                payload = self.server.workbench.rename_site(body)
+            elif path == "/v1/workbench/sites/stage/start":
+                payload = self.server.workbench.site_stage_start(body)
+            elif path == "/v1/workbench/sites/stage/merge":
+                payload = self.server.workbench.site_stage_merge(body)
+            elif path == "/v1/workbench/sites/stage/discard":
+                payload = self.server.workbench.site_stage_discard(body)
             elif path == "/v1/workbench/sites/open":
                 payload = self.server.workbench.open_site(body)
             elif path == "/v1/workbench/automations/validate":

@@ -91,7 +91,7 @@ function formatBytes(raw) {
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function renderSiteCard(site) {
+function renderSiteCard(site, rename = null) {
   const serve = site?.serve || {};
   const repo = site?.repo || {};
   const liveHref = safeHref(serve.public_url) || safeHref(serve.local_url);
@@ -105,6 +105,7 @@ function renderSiteCard(site) {
         : "Workspace";
   const statusTone = serve.live ? "ok" : site.designable ? "warn" : "muted";
   const latency = serve.latency_ms !== null && serve.latency_ms !== undefined ? `${serve.latency_ms} ms` : "";
+  const renaming = Boolean(rename && rename.path === site.path);
   const unitInfo = [serve.unit_name, serve.port ? `:${serve.port}` : "", latency].filter(Boolean).join(" · ");
   const repoInfo = repo.is_git
     ? `${repo.branch || "HEAD"}${repo.dirty ? ` · ${repo.changes} changed` : " · clean"}`
@@ -113,12 +114,20 @@ function renderSiteCard(site) {
   return `<article class="fa-site-card" data-action="open-site-studio" data-site-path="${escapeAttr(site.path || "")}" tabindex="0" role="button" aria-label="Open ${escapeAttr(site.name || "site")} studio">
     <div class="fa-site-card-head">
       <div class="fa-site-card-title">
-        <strong>${escapeHtml(site.name || "Untitled")}</strong>
+        ${renaming
+          ? `<span class="fa-site-rename" role="group" aria-label="Rename ${escapeAttr(site.name || "site")}">
+              <input type="text" class="fa-site-rename-input" data-site-rename-input data-site-path="${escapeAttr(site.path || "")}" value="${escapeAttr(rename.value ?? site.name ?? "")}" maxlength="80" autocomplete="off" aria-label="Display name">
+              <button type="button" class="fa-app-primary" data-action="site-rename-save" data-site-path="${escapeAttr(site.path || "")}">Save</button>
+              <button type="button" class="fa-dash-btn" data-action="site-rename-cancel">Cancel</button>
+              <small class="fa-dash-quiet">Only the name shown here changes. The folder is not renamed.</small>
+            </span>`
+          : `<strong>${escapeHtml(site.name || "Untitled")}</strong>
+              <button type="button" class="fa-site-rename-btn" data-action="site-rename" data-site-path="${escapeAttr(site.path || "")}" aria-label="Rename ${escapeAttr(site.name || "site")}" title="Rename">Rename</button>`}
         <span class="fa-site-kind">${escapeHtml(site.kind === "hosted-site" ? "Hosted Site" : site.kind === "registered-site" ? "Registered Site" : "App / Site")}</span>
       </div>
       ${stateBadge(statusWord, statusTone)}
     </div>
-    <p class="fa-site-path" title="${escapeAttr(site.path || "")}">${escapeHtml(site.path || "")}</p>
+    <p class="fa-site-path" title="${escapeAttr(site.path || "")}">${escapeHtml(site.path || "")}${site.label && site.folder ? ` <span class="fa-dash-quiet">(folder ${escapeHtml(site.folder)})</span>` : ""}</p>
     <div class="fa-site-meta-grid">
       <span class="fa-site-meta-item"><strong>Serve:</strong> ${escapeHtml(unitInfo || (site.dev_server?.command || "Static HTML preview"))}</span>
       <span class="fa-site-meta-item"><strong>Repo:</strong> ${escapeHtml(repoInfo)}</span>
@@ -201,7 +210,7 @@ function renderVpnNetworkCard(network, snapshot) {
   </section>`;
 }
 
-export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "" } = {}) {
+export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null } = {}) {
   const units = services(snapshot);
   const running = units.filter((row) => row?.active === "active").length;
   const helperRows = helpers(setup);
@@ -227,7 +236,7 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
   const sites = rows(sitesData?.sites);
   const telemetry = sitesData?.telemetry || {};
   const websitesHtml = sites.length
-    ? `<div class="fa-sites-grid">${sites.map(renderSiteCard).join("")}</div>`
+    ? `<div class="fa-sites-grid">${sites.map((site) => renderSiteCard(site, siteRename)).join("")}</div>`
     : sitesData
       ? '<p class="fa-dash-quiet">No websites or apps found yet. Create a site project from the sidebar to see it here.</p>'
       : '<p class="fa-dash-quiet">Discovering websites, git repos, and live serves…</p>';
@@ -261,7 +270,59 @@ function stateBadge(word, tone) {
   return `<span class="fa-dash-badge fa-dash-badge--${escapeAttr(tone)}">${escapeHtml(word)}</span>`;
 }
 
-export function renderDashboardSystem({ snapshot = null, snapshotError = "", setup = null } = {}) {
+function fmtChecked(value) {
+  const t = Date.parse(value || "");
+  return Number.isFinite(t) ? new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+/** One warning with a known fix gets a button; one without gets plain how-to text. */
+function renderCheckRow(row, fixPlan, busy, fixBusyId) {
+  const id = String(row?.id || "");
+  const tone = row?.state === "bad" ? "bad" : row?.state === "ok" ? "ok" : "warn";
+  const planning = fixPlan && fixPlan.id === id;
+  const rowBusy = busy && fixBusyId === id;
+  let action = "";
+  if (row?.fix) {
+    action = planning
+      ? ""
+      : `<button type="button" class="fa-dash-btn" data-action="system-fix-plan" data-check-id="${escapeAttr(id)}"${busy ? " disabled" : ""}>${rowBusy ? '<span class="fa-spinner" aria-hidden="true"></span> Checking…' : "Fix it"}</button>`;
+  } else if (row?.how_to) {
+    action = `<p class="fa-check-howto"><strong>How to fix</strong> ${escapeHtml(row.how_to)}</p>`;
+  }
+  const plan = planning
+    ? `<div class="fa-check-plan" role="group" aria-label="What Faraday will do">
+        <strong>What Faraday will do</strong>
+        <ol>${(Array.isArray(fixPlan.steps) ? fixPlan.steps : []).map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+        <div class="fa-dash-actions">
+          <button type="button" class="fa-app-primary" data-action="system-fix-confirm" data-check-id="${escapeAttr(id)}"${busy ? " disabled" : ""}>${busy ? '<span class="fa-spinner" aria-hidden="true"></span> Working…' : "Do it"}</button>
+          <button type="button" class="fa-dash-btn" data-action="system-fix-cancel"${busy ? " disabled" : ""}>Cancel</button>
+        </div>
+      </div>`
+    : "";
+  return `<li class="fa-check fa-check--${tone}" data-check-id="${escapeAttr(id)}">
+    <div class="fa-check-head">${stateBadge(tone === "bad" ? "Problem" : tone === "ok" ? "Fine" : "Warning", tone)} <strong>${escapeHtml(row?.label || id)}</strong></div>
+    <p class="fa-dash-quiet">${escapeHtml(row?.detail || "")}</p>
+    ${action}${plan}
+  </li>`;
+}
+
+function renderChecksCard(checks, fixPlan, busy, error, fixBusyId) {
+  const rowsList = rows(checks?.checks);
+  const when = checks?.at ? `Checked live at ${fmtChecked(checks.at)}.` : "";
+  const body = !checks
+    ? '<p class="fa-dash-quiet">Choose Refresh to probe accounts and model lists now.</p>'
+    : rowsList.length
+      ? `<ul class="fa-checks">${rowsList.map((row) => renderCheckRow(row, fixPlan, busy, fixBusyId)).join("")}</ul>`
+      : '<p class="fa-dash-quiet">No warnings. Accounts and model lists look as configured.</p>';
+  return `<section class="fa-dash-card">
+    <h2>Warnings and fixes</h2>
+    ${when ? `<p class="fa-dash-quiet">${escapeHtml(when)} Refresh asks again every time; nothing here is cached.</p>` : ""}
+    ${error ? `<p class="fa-dash-error" role="alert">${escapeHtml(error)}</p>` : ""}
+    ${body}
+  </section>`;
+}
+
+export function renderDashboardSystem({ snapshot = null, snapshotError = "", setup = null, checks = null, checksBusy = false, checksError = "", fixPlan = null, fixBusyId = "" } = {}) {
   const units = services(snapshot);
   const daemon = snapshot?.daemon && typeof snapshot.daemon === "object" ? snapshot.daemon : null;
   const serviceRows = units.map((row) => {
@@ -290,8 +351,9 @@ export function renderDashboardSystem({ snapshot = null, snapshotError = "", set
     : "";
   return `<section class="fa-dash-page fa-dash-system" aria-label="System">
     ${header("System", "Faraday's services and the helpers it hands work to, as they are right now.",
-      '<button type="button" class="fa-dash-btn" data-action="dashboard-refresh">Refresh</button>')}
+      `<button type="button" class="fa-dash-btn" data-action="dashboard-refresh"${checksBusy ? " disabled" : ""}>${checksBusy ? "Checking" : "Refresh"}</button>`)}
     ${snapshotError ? `<p class="fa-dash-error" role="alert">${escapeHtml(snapshotError)}</p>` : ""}
+    ${renderChecksCard(checks, fixPlan, checksBusy, checksError, fixBusyId)}
     <section class="fa-dash-card">
       <h2>Services</h2>
       ${worker}

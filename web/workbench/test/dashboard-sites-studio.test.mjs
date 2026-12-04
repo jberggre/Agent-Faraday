@@ -65,10 +65,13 @@ test("Nebula, Buddy, and Vesper popup avatars use high-density particle grids wi
   };
   const tutor = new MascotTutor({ document: doc });
   tutor.attach({ children: [], appendChild() {}, removeChild() {} });
+  // The tip bubble no longer carries its own avatar: the mascot is the roaming particle canvas.
   tutor.update({ enabled: true, mascot: "vesper", tipId: "welcome_done", open: true });
-  assert.match(tutor.orb.textContent, /\\_\//);
+  assert.equal(tutor.el.getAttribute("data-mascot"), "vesper");
+  assert.equal(tutor.orb, undefined);
+  assert.equal(tutor.roamer.mascot, "vesper");
   tutor.update({ enabled: true, mascot: "buddy", tipId: "welcome_done", open: true });
-  assert.match(tutor.orb.textContent, /\(o\) \(o\)/);
+  assert.equal(tutor.roamer.mascot, "buddy");
 });
 
 test("Dashboard Overview renders Websites & Apps with GitHub links, live serves, orders, and VPN telemetry", () => {

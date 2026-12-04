@@ -57,7 +57,7 @@ __all__ = [
 # the viewport; overlays use 90% and a sensible maximum instead.
 CSS = Template("""
 Screen {
-    background: $ink;
+    background: #000000;
     color: $text;
     overflow-x: hidden;
 }
@@ -65,13 +65,30 @@ Screen {
     width: 100%;
     height: 100%;
     overflow-x: hidden;
+    background: #000000;
+}
+#topbar {
+    width: 100%;
+    height: auto;
+    max-height: 5;
+    padding: 0 1;
+    background: #000000;
+    align-vertical: middle;
+}
+#emblem {
+    width: 12;
+    height: auto;
+    max-height: 5;
+    padding: 0 1 0 0;
+    background: #000000;
 }
 #header {
+    width: 1fr;
     height: 1;
     min-height: 1;
     max-height: 1;
     padding: 0 1;
-    background: $ink;
+    background: #000000;
     color: $accent;
     text-wrap: nowrap;
     overflow: hidden;
@@ -80,30 +97,25 @@ Screen {
     width: 100%;
     height: 1fr;
     overflow-x: hidden;
+    background: #000000;
 }
 #frame {
     width: 1fr;
     height: 1fr;
     overflow-x: hidden;
-}
-#art-panel {
-    width: 36;
-    height: 100%;
-    padding: 0 0 0 1;
-    background: $ink;
-    color: $border;
-    border-left: solid $border;
-    overflow: hidden;
+    background: #000000;
 }
 #views {
     width: 100%;
     height: 1fr;
     overflow-x: hidden;
+    background: #000000;
 }
 ConsoleView {
     width: 100%;
     height: 1fr;
     overflow-x: hidden;
+    background: #000000;
 }
 #empty-state {
     width: 100%;
@@ -111,14 +123,14 @@ ConsoleView {
     padding: 1 4;
     content-align: center middle;
     text-align: center;
-    background: $ink;
+    background: #000000;
     color: $muted;
 }
 #transcript, #page-log {
     width: 100%;
     height: 1fr;
     padding: 0 1;
-    background: $ink;
+    background: #000000;
     color: $text;
     border: none;
 }
@@ -126,14 +138,14 @@ ConsoleView {
     height: auto;
     max-height: 9;
     padding: 0 1;
-    background: $ink;
+    background: #000000;
     border-left: thick $accent;
     color: $text;
 }
 #live {
     height: auto;
     color: $text;
-    background: $ink;
+    background: #000000;
 }
 #tool-cards {
     height: auto;
@@ -176,7 +188,7 @@ ToolCard.refused { border-left: thick $danger; }
     height: 1;
     padding: 0 1;
     color: $muted;
-    background: $ink;
+    background: #000000;
     text-wrap: nowrap;
     overflow: hidden;
 }
@@ -185,7 +197,7 @@ ConsoleHeader { color: $accent; }
 DataTable {
     width: 100%;
     height: 1fr;
-    background: $ink;
+    background: #000000;
 }
 DataTable > .datatable--header {
     background: $panel_raised;
@@ -208,7 +220,7 @@ DataTable > .datatable--odd-row { background: $panel; }
     padding: 0 1 1 1;
     color: $muted;
 }
-ModalScreen, Screen {
+ModalScreen {
     background: $ink 94%;
 }
 /* Terminal transparency. The desktop shows through the shell, but the text

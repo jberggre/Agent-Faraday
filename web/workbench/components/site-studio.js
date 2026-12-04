@@ -405,6 +405,31 @@ export function renderSiteStudioModal(studio = null) {
   const styles = selected?.styles || {};
   const srcdoc = studio.found ? buildDesignerSrcdoc(studio.html, studio.css, studio.inlinedCss || "") : "";
 
+  const stage = studio.stage || null;
+  const review = stage?.review || null;
+  const stageBar = !stage
+    ? ""
+    : !stage.active
+      ? `<div class="fa-studio-stage">
+          <p class="fa-dash-quiet">Edits change the live folder directly. Start a staging branch to try changes first; the live site is not changed until you merge.</p>
+          <button type="button" class="fa-app-secondary" data-action="studio-stage-start"${stage.busy ? " disabled" : ""}>Start a staging branch</button>
+          ${stage.error ? `<p class="fa-dash-error" role="alert">${escapeHtml(stage.error)}</p>` : ""}
+        </div>`
+      : `<div class="fa-studio-stage is-active">
+          <p><strong>Staging</strong> <code>${escapeHtml(stage.branch || "")}</code>. Saves and prompts go to this branch; the live site is not changed.</p>
+          <div class="fa-studio-stage-actions">
+            <button type="button" class="fa-app-secondary" data-action="studio-stage-review"${stage.busy ? " disabled" : ""}>Review and merge</button>
+            <button type="button" class="fa-dash-btn" data-action="studio-stage-discard"${stage.busy ? " disabled" : ""}>Discard branch</button>
+          </div>
+          ${stage.error ? `<p class="fa-dash-error" role="alert">${escapeHtml(stage.error)}</p>` : ""}
+          ${review ? `<div class="fa-studio-review">
+            <p>${(review.files || []).length ? `Changed: ${(review.files || []).map((f) => escapeHtml(f)).join(", ")}` : "No file differs from the live site yet."}</p>
+            <pre class="fa-studio-diff" aria-label="Diff">${escapeHtml(review.diff || "")}</pre>
+            ${(review.files || []).length ? `<p class="fa-dash-quiet">Merging updates the live folder only. Nothing is pushed to any remote.</p>
+            <button type="button" class="fa-app-primary" data-action="studio-stage-merge"${stage.busy ? " disabled" : ""}>Merge into live</button>` : ""}
+          </div>` : ""}
+        </div>`;
+
   const toolbox = STUDIO_BLOCKS.map((blk) =>
     `<button type="button" class="fa-studio-block-btn" draggable="true" data-action="studio-insert-block" data-block-id="${escapeAttr(blk.id)}" data-drag-block="${escapeAttr(blk.id)}">
       <strong>${escapeHtml(blk.label)}</strong>
@@ -502,9 +527,19 @@ export function renderSiteStudioModal(studio = null) {
                 <button type="button" class="fa-app-secondary" data-action="studio-undo" ${(studio.history || []).length ? "" : "disabled"}>Undo edit</button>
                 <button type="button" class="fa-app-secondary" data-action="studio-reload">Reload</button>
               </div>
+              ${stageBar}
               ${studio.found
                 ? `<div class="fa-app-preview-frame fa-studio-frame" data-viewport="${viewport}">
                     <iframe id="fa-studio-canvas" class="fa-app-preview fa-studio-iframe" title="Site Studio canvas" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(srcdoc)}"></iframe>
+                  </div>`
+                : studio.live?.found
+                ? `<div class="fa-app-preview-frame fa-studio-frame" data-viewport="${viewport}">
+                    <iframe id="fa-studio-live" class="fa-app-preview fa-studio-iframe" title="Live preview of ${escapeAttr(site.name || "this site")}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(studio.live.html)}"></iframe>
+                  </div>
+                  <p class="fa-dash-quiet">This is a read-only copy of the page the site is serving now${studio.live.note ? `. ${escapeHtml(studio.live.note)}` : ""}.${studio.stage?.active ? " Prompt edits go to the staging branch and show here after you merge." : " To change it, describe the change in the prompt."}</p>`
+                : studio.live && studio.live.found === false
+                ? `<div class="fa-studio-empty">
+                    <p class="fa-dash-quiet">${escapeHtml(studio.live.note || studio.live.reason || "There is no page to show.")}</p>
                   </div>`
                 : `<div class="fa-studio-empty">
                     <p class="fa-dash-quiet">${studio.devServer

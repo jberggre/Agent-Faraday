@@ -1,3 +1,4 @@
+import { modelText } from "./components/model-name.js";
 import { renderReviewButton } from "./components/review.js";
 import { ROUTE_OPTIONS, renderModelPickerPopover } from "./components/model-picker.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
@@ -565,7 +566,7 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
     const seat = String(routed.seat || "").trim();
     const fellBackTo = String(routed.fellBackTo || "").trim();
     const answerParts = model
-      ? `Answered by ${escapeHtml(model)}${seat ? ` (${escapeHtml(seat)})` : ""}`
+      ? `Answered by ${escapeHtml(modelText(model))}${seat ? ` (${escapeHtml(seat)})` : ""}`
       : seat
         ? `Answered by ${escapeHtml(seat)}`
         : "";

@@ -1,3 +1,4 @@
+import { describeModel } from "./components/model-name.js";
 /** Pure functions for building and applying a team-draft on a tree. */
 
 /** @returns {{ changes: Array }} */
@@ -229,16 +230,16 @@ export function chatOptions(tree, positionId, providers) {
 
 /** Derive a human-readable label for *model* using the catalogue (providers array).
  *
- * - "qwen3.6 · local" — strip everything after the first ":", append "local"
- *   when the model is found under a provider with hosted=false, or when it is not
- *   found in the catalogue at all.
- * - "qwen3.6 · cloud" — when the model is found under a provider with hosted=true.
+ * - "Qwen 3.6 · 35B MoE (3B active) · local" — the family, size and dense/MoE
+ *   kind from describeModel, then "local" when the model is found under a
+ *   provider with hosted=false, or when it is not found in the catalogue at all.
+ * - "... · cloud" — when the model is found under a provider with hosted=true.
  * - "no model" — for "" or "none".
  */
 export function modelLabel(model, catalogue) {
   if (!model || model === "none") return "no model";
 
-  const base = model.split(":")[0];
+  const base = describeModel(model).text || model.split(":")[0];
   // The catalogue is either the server's providers (each holding models) or a flat list of model rows.
   const rows = (Array.isArray(catalogue) ? catalogue : []).flatMap((p) =>
     Array.isArray(p.models) ? p.models.map((m) => ({ ...m, hosted: p.hosted })) : [p],
@@ -266,4 +267,29 @@ export function applyRequest(preview, confirm) {
   const phrase = String(confirm || "").trim();
   if (!id || !phrase) return null;
   return { preview_id: id, confirm: phrase };
+}
+
+/**
+ * Apply a suggestion's change to the draft.
+ * Returns `{ ok, draft, error }`; when the change cannot be applied the draft comes back unchanged.
+ */
+export function useAdvice(tree, draft, advice) {
+  const change = advice && typeof advice === "object" ? advice.change : null;
+  if (!change || typeof change !== "object") {
+    return { ok: false, draft, error: "This suggestion has no change to apply." };
+  }
+  const ids = new Set((tree?.positions || []).map((p) => p.id));
+  if (change.op !== "add_position" && !ids.has(change.position)) {
+    return { ok: false, draft, error: `The position ${String(change.position)} is not in the team.` };
+  }
+  try {
+    return { ok: true, draft: applyChange(draft, change), error: "" };
+  } catch (error) {
+    return { ok: false, draft, error: `The change could not be applied: ${error?.message || error}` };
+  }
+}
+
+/** The advice list without the item at *index* (a new list). */
+export function withoutAdvice(advice, index) {
+  return (Array.isArray(advice) ? advice : []).filter((_, i) => i !== index);
 }

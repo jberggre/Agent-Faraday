@@ -155,9 +155,11 @@ test("Connections route without modal does not render the add-project form", () 
   assert.ok(!html.includes('data-action="add-project"'));
 });
 
-test("Build empty state stays prompt-first and allows auto-creating a project", () => {
+test("Build empty state stays prompt-first and starts a chat, not a project", () => {
   const html = renderShell({ route: { tab: "build", project: "" }, projects: [] });
-  assert.match(html, /Start typing to create your first project automatically\./);
+  // A message on the landing page starts a chat; it no longer creates a project folder.
+  assert.doesNotMatch(html, /create your first project automatically/);
+  assert.match(html, /No projects yet\./);
   assert.match(html, /What would you like to build today\?/);
   assert.match(html, /data-action="build-send"/);
   assert.ok(!html.includes('data-action="add-project"'));

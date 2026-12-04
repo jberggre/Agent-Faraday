@@ -104,10 +104,10 @@ def test_every_persona_and_mood_is_visible_but_never_outshines_text(
 def test_nebula_is_visible_in_the_decoded_frame(state):
     shot = _capture("nebula", state)
     measured = shot.measure()
-    assert measured["cells"] > 100, measured
-    assert 0.14 <= measured["mean"] <= 0.34, measured
-    assert 0.45 <= measured["peak"] <= 0.60, measured
-    assert measured["dim"] == 0, "the art must not be dimmed by an SGR attribute"
+    assert measured["cells"] >= 10, measured
+    assert 0.30 <= measured["mean"] <= 0.75, measured
+    assert 0.30 <= measured["peak"] <= 0.75, measured
+    assert measured["dim"] == 0, "the emblem must not be dimmed by an SGR attribute"
     # The frame really did arrive as 24-bit, not a downgraded approximation.
     assert shot.frame.depths()["truecolor"] > 100
 
@@ -116,12 +116,9 @@ def test_nebula_is_visible_in_the_decoded_frame(state):
 def test_buddy_is_visible_in_the_decoded_frame(state):
     shot = _capture("buddy", state)
     measured = shot.measure()
-    assert measured["cells"] > 100, measured
-    # Buddy's face is solid glyphs, so its mean sits above the nebula's by
-    # design; the bar is that it is bright, and that its peak stays under the
-    # text. Pushing the mean too low is what made the sun dark in the first place.
-    assert 0.30 <= measured["mean"] <= 0.40, measured
-    assert 0.45 <= measured["peak"] <= 0.60, measured
+    assert measured["cells"] >= 10, measured
+    assert 0.30 <= measured["mean"] <= 0.75, measured
+    assert 0.30 <= measured["peak"] <= 0.75, measured
     assert measured["dim"] == 0
     assert shot.frame.depths()["truecolor"] > 100
 
@@ -130,21 +127,19 @@ def test_buddy_is_visible_in_the_decoded_frame(state):
 def test_vesper_is_visible_in_the_decoded_frame(state):
     shot = _capture("vesper", state)
     measured = shot.measure()
-    assert measured["cells"] > 100, measured
-    assert 0.28 <= measured["mean"] <= 0.40, measured
-    assert 0.45 <= measured["peak"] <= 0.60, measured
+    assert measured["cells"] >= 10, measured
+    assert 0.30 <= measured["mean"] <= 0.75, measured
+    assert 0.30 <= measured["peak"] <= 0.75, measured
     assert measured["dim"] == 0
     assert shot.frame.depths()["truecolor"] > 100
 
 
 def test_the_256_colour_fallback_is_not_a_mud_puddle():
-    """A terminal without truecolor still gets a visible picture."""
+    """A terminal without truecolor still gets a visible header emblem."""
     cases = (
         ("nebula", "idle"),
-        ("nebula", "sleeping"),
         ("buddy", "coding"),
         ("vesper", "idle"),
-        ("vesper", "sleeping"),
     )
     for character, state in cases:
         shot = _capture(character, state, depth="256")
@@ -152,23 +147,23 @@ def test_the_256_colour_fallback_is_not_a_mud_puddle():
         depths = shot.frame.depths()
         assert depths["256"] > 100, depths
         assert depths["truecolor"] == 0
-        assert measured["mean"] >= 0.10, (character, state, measured)
-        assert measured["peak"] >= 0.45, (character, state, measured)
-        assert measured["peak"] <= 0.60, (character, state, measured)
+        assert measured["cells"] >= 10, (character, state, measured)
+        assert measured["mean"] >= 0.25, (character, state, measured)
+        assert measured["peak"] <= 0.80, (character, state, measured)
 
 
 def test_the_16_colour_fallback_still_shows_the_art():
-    """ANSI-16 is coarse, not invisible: the faces still read."""
+    """ANSI-16 is coarse, not invisible: the header emblems still read."""
     for character in PERSONAS:
         shot = _capture(character, "idle", depth="16")
         measured = shot.measure()
         assert shot.frame.depths()["16"] > 100
-        assert measured["mean"] >= 0.15, (character, measured)
-        assert measured["peak"] >= 0.45, (character, measured)
+        assert measured["cells"] >= 10, (character, measured)
+        assert measured["mean"] >= 0.25, (character, measured)
 
 
 def test_text_is_still_the_brightest_thing_on_screen():
-    """The ceiling is real in the decoded frame: no art cell outshines body text."""
+    """The ceiling is real in the decoded frame: no emblem cell outshines body text."""
     brightest_art = 0.0
     brightest_text = 0.0
     for character, state in (
@@ -195,7 +190,7 @@ def test_text_is_still_the_brightest_thing_on_screen():
     assert body_text >= 0.85, body_text
     assert brightest_text >= 0.85, brightest_text
     assert brightest_art < brightest_text, (brightest_art, brightest_text)
-    assert brightest_art <= 0.60
+    assert brightest_art <= 0.75
 
 
 @pytest.mark.parametrize("character", PERSONAS)
@@ -206,7 +201,8 @@ def test_a_terminal_that_advertises_truecolor_is_not_downgraded(character):
     assert shot.meta.get("color_system") == "truecolor", shot.meta
     assert depths["truecolor"] > 100, depths
     measured = shot.measure()
-    assert measured["mean"] >= 0.10, measured
+    assert measured["cells"] >= 10, measured
+    assert measured["mean"] >= 0.25, measured
 
 
 def test_capture_waits_for_a_slow_console_start(monkeypatch) -> None:
@@ -235,15 +231,14 @@ def test_capture_ignores_environment_a_neighbouring_test_may_have_left_behind(mo
     monkeypatch.setenv(name, "/proc/faraday-missing/home")  # a path nothing can create
     captured = art_preview.capture("nebula", "idle", term="xterm-256color", colorterm="truecolor")
     assert captured.meta.get("width"), "the console did not start"
-    assert captured.measure()["cells"] > 100
+    assert captured.measure()["cells"] >= 10
 
 
 def test_capture_uses_the_pseudo_terminal_size_not_a_COLUMNS_and_LINES_left_in_the_environment(monkeypatch) -> None:
-    """pytest-xdist workers run with COLUMNS=80 and LINES=24; the child inherited them and drew an 80x24
-    console, so the art panel (which starts at column 90) was off the frame and fourteen tests failed,
-    only under `-n auto`."""
+    """pytest-xdist workers run with COLUMNS=80 and LINES=24; the child inherited them instead
+    of using the pseudo-terminal's own 120x40 dimensions."""
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("LINES", "24")
     captured = art_preview.capture("nebula", "idle", term="xterm-256color", colorterm="truecolor")
     assert captured.meta.get("width"), "the console did not start"
-    assert captured.measure()["cells"] > 100
+    assert captured.measure()["cells"] >= 10

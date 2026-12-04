@@ -43,6 +43,10 @@ export function traceRoute(tree, route) {
 
 // ── Compact card helpers ─────────────────────────────────────
 
+/** Why some nodes have no settings of their own. */
+export const MANAGED_TIP = "Managed by the Front Desk and the background workers. Nothing here needs setting by hand.";
+export const MANAGED_NOTICE = "A worker manages this node. The Front Desk and the background workers run it, so it has no model or reporting line for you to set.";
+
 /** Determine the status dot class for a position. */
 function dotClass(pos) {
   if (!pos.model || pos.model === "none") return "none";
@@ -98,8 +102,12 @@ function renderCompactCard(pos, routeSet, routeIds, helpers, catalogue = [], sel
     ? `<span class="fa-team-dept">${helperCount} helper${helperCount === 1 ? "" : "s"}</span>`
     : (pos.kind === "images" ? `<span class="fa-team-dept">Media</span>` : "");
 
+  const managed = pos.managed_by === "workers"
+    ? `<span class="fa-team-managed" role="img" title="${escapeAttr(MANAGED_TIP)}" aria-label="${escapeAttr(MANAGED_TIP)}">i</span>`
+    : "";
+
   return `<button type="button" class="${cardClass}" data-action="tt-open" data-position="${escapeAttr(pos.id)}" aria-label="Open settings for ${escapeHtml(pos.name)}">
-  <span class="fa-team-avatar is-${dotCls}" aria-hidden="true">${initials}</span>
+  ${managed}<span class="fa-team-avatar is-${dotCls}" aria-hidden="true">${initials}</span>
   <h3>${escapeHtml(pos.name)}</h3>
   ${badgeMarkup}
   <p>${modelLine}</p>
@@ -421,9 +429,31 @@ function renderTeamTreeInner({ tree = null, selected = "", error = "", route = "
 
   // ── Panel for selected position ────────────────────────────
   let panelHtml = "";
-  if (selected) {
+  if (selected && selected === root && !posMap.has(selected)) {
+    panelHtml = `
+<aside class="fa-team-panel" aria-label="The ${escapeAttr(root)}">
+  <div class="fa-team-panel-head">
+    <h2>${escapeHtml(root)}</h2>
+    <button type="button" data-action="tt-close">Close</button>
+  </div>
+  <div class="fa-team-panel-section"><p>The ${escapeHtml(root)} sits at the top of the team. Every position reports up to you, and nothing here is changed without your say-so.</p></div>
+</aside>`;
+  } else if (selected) {
     const pos = posMap.get(selected);
-    if (pos) {
+    if (pos && pos.managed_by === "workers") {
+      const mandate = pos.mandate
+        ? `<div class="fa-team-mandate"><h3>What it is for</h3><p>${escapeHtml(pos.mandate)}</p></div>`
+        : "";
+      panelHtml = `
+<aside class="fa-team-panel" aria-label="Settings for ${escapeHtml(pos.name)}">
+  <div class="fa-team-panel-head">
+    <h2>${escapeHtml(pos.name)}</h2>
+    <button type="button" data-action="tt-close">Close</button>
+  </div>
+  <p class="fa-team-managed-notice" role="note">${escapeHtml(MANAGED_NOTICE)}</p>
+  ${mandate}
+</aside>`;
+    } else if (pos) {
       const editTree = draftedTree(tree, draft || { changes: [] });
       const epos = editTree.positions.find((p) => p.id === selected) || pos;
 
@@ -532,11 +562,11 @@ function renderTeamTreeInner({ tree = null, selected = "", error = "", route = "
   </div>
 </div>`;
 
-  const ownerCard = `<div class="fa-team-card fa-team-owner" data-position="${escapeAttr(root)}">
+  const ownerCard = `<button type="button" class="fa-team-card fa-team-owner${selected === root ? " is-selected" : ""}" data-action="tt-open" data-position="${escapeAttr(root)}" aria-label="Open the ${escapeAttr(root)} panel">
   <span class="fa-team-avatar is-ready" aria-hidden="true">${escapeHtml(roleInitials(root, root))}</span>
   <h3>${escapeHtml(root)}</h3>
   <span class="fa-team-dept">Executive</span>
-</div>`;
+</button>`;
 
   const treeBody = renderCompactSubtree(tree, "owner", routeSet, routeIds, helpers, catalogue, selected);
 
@@ -596,4 +626,37 @@ export function renderTeamTree(opts = {}) {
   const notice = String((opts && opts.notice) || "");
   if (!notice) return html;
   return html.replace('<section class="fa-team-page">', `<section class="fa-team-page"><p class="fa-team-notice">${escapeHtml(notice)}</p>`);
+}
+
+// ── Mini tree (Settings → Team) ─────────────────────────────
+
+function renderMiniNode(tree, pos, selected, helpers) {
+  const dot = dotClass({ ...pos, _helpers: helpers });
+  const kids = (tree.positions || []).filter((p) => p.reports_to === pos.id);
+  const sub = kids.length
+    ? `<ul class="fa-mini-children">${kids.map((kid) => renderMiniNode(tree, kid, selected, helpers)).join("")}</ul>`
+    : "";
+  const managed = pos.managed_by === "workers"
+    ? `<span class="fa-mini-managed" title="${escapeAttr(MANAGED_TIP)}" aria-hidden="true">i</span>`
+    : "";
+  return `<li class="fa-mini-node"><button type="button" class="fa-mini-card${selected === pos.id ? " is-selected" : ""}" data-action="settings-team-pick" data-position="${escapeAttr(pos.id)}" aria-pressed="${selected === pos.id}" aria-label="${escapeAttr(pos.name)}">
+<span class="fa-mini-avatar is-${dot}" aria-hidden="true">${escapeHtml(roleInitials(pos.name, pos.id))}</span>
+<span class="fa-mini-role">${escapeHtml(pos.name)}</span>${managed}</button>${sub}</li>`;
+}
+
+/**
+ * A compact version of the Dashboard team tree: small initial nodes joined by hierarchy lines.
+ * It shares the card helpers above; nodes are buttons so the caller can show a node's settings.
+ */
+export function renderMiniTeamTree({ tree = null, selected = "" } = {}) {
+  if (!tree || !Array.isArray(tree.positions)) {
+    return `<p class="fa-settings-summary">The team has not loaded yet.</p>`;
+  }
+  const root = tree.root || "owner";
+  const helpers = tree.helpers || [];
+  const kids = tree.positions.filter((p) => p.reports_to === root);
+  const rootNode = `<li class="fa-mini-node"><span class="fa-mini-card fa-mini-owner"><span class="fa-mini-avatar is-ready" aria-hidden="true">${escapeHtml(roleInitials(root, root))}</span><span class="fa-mini-role">${escapeHtml(root)}</span></span>${
+    kids.length ? `<ul class="fa-mini-children">${kids.map((kid) => renderMiniNode(tree, kid, selected, helpers)).join("")}</ul>` : ""
+  }</li>`;
+  return `<div class="fa-mini-tree" role="group" aria-label="Team hierarchy"><ul class="fa-mini-root">${rootNode}</ul></div>`;
 }

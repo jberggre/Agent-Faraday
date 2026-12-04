@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 const main = read("app-main.js");
-const selector = main.match(/closest\?\.\('(\[data-action="remove-project"\][^']*)'\)/)[1];
+const selector = main.match(/clickTarget\(event\.target, '(\[data-action="remove-project"\][^']*)'\)/)[1];
 const listed = new Set([...selector.matchAll(/data-action="([a-z-]+)"/g)].map((m) => m[1]));
 const handled = new Set([...main.matchAll(/dataset\.action === "([a-z-]+)"/g)].map((m) => m[1]));
 // Also check the change handler for select-based actions.
