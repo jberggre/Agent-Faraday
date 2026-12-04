@@ -11,12 +11,12 @@ from test_workbench_runtime import make_runtime
 
 
 @pytest.mark.parametrize("text", [
-    "I can't move files to your desktop, and I can't see the review_models page.",
+    "I can't move files to your desktop, and I can't see the review page.",
     "I cannot do that.",
     "I'm unable to find any models in this project.",
     "Unfortunately I don't have access to your desktop.",
     "I do not have a way to list the models you mean.",
-    "I could not find any review_models page on your desktop.",
+    "I could not find any review page on your desktop.",
     "Sorry, there is no way for me to move those over.",
 ])
 def test_these_give_up_without_looking(text):
@@ -29,7 +29,7 @@ def test_these_give_up_without_looking(text):
     "I found two models: roach and coaster. I cannot tell which is ready, so which one do you mean?",
     "Done. The tests pass and I changed one file.",
     "To inspect an STL, open it in a slicer. You can't edit it there, but you can rotate and measure it.",
-    "I ran the search and could not find a file named review_models.",
+    "I ran the search and could not find a file named review.",
     "x" * 1500 + " I can't do that.",
     "",
 ])

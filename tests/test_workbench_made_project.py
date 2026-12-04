@@ -15,7 +15,7 @@ from faraday_ops.workbench.tools import ToolContext, ToolRegistry
 def world(tmp_path, monkeypatch):
     monkeypatch.setenv("FARADAY_EXPORTS", str(tmp_path / "exports"))
     config_mod.data_dir({})
-    review = tmp_path / "Review_Models"
+    review = tmp_path / "Review"
     ws = tmp_path / "ws"
     ws.mkdir()
     cfg = {"workbench": {"review_folder": str(review)}}

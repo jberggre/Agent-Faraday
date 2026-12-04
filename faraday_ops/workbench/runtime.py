@@ -483,9 +483,46 @@ class _Control:
     thread: threading.Thread | None = None
     resolution: Any = None
     hosted_only: bool = False
+    # Models this run was meant to use but skipped before its first call, each with the reason.
+    passed_over: list[str] = field(default_factory=list)
+    # The model the run started with, to name it when it fails.
+    model_name: str = ""
     screen_state: Any = None
     screen_approval_paths: dict[str, str] = field(default_factory=dict)
     screen_disabled_reason: str = ""
+
+
+def _passed_over_local(
+    specs: list[dict[str, Any]],
+    hosted: Callable[[dict[str, Any]], bool],
+    why: str,
+    budget: dict[str, Any],
+) -> list[str]:
+    """One line per local model the GPU gate refused, in the owner's words."""
+    spent = float(budget.get("minutes") or 0.0)
+    cap = float(budget.get("cap") or 0.0)
+    if why and cap and spent >= cap:
+        reason = (
+            f"GPU minutes for today are used up ({spent:.0f} of {cap:.0f}; "
+            "`faraday gpu extend` adds more)"
+        )
+    else:
+        reason = why or "another run holds the local GPU lease"
+    names = [
+        str(spec.get("model") or "?") for spec in specs if isinstance(spec, dict) and not hosted(spec)
+    ]
+    return [f"local {name}: {reason}" for name in dict.fromkeys(names)]
+
+
+def _tried(control: _Control, exc: BaseException, text: str) -> str:
+    """`text`, or every model the run tried or skipped with its reason when there was more than one."""
+    attempts = getattr(exc, "attempts", None) or getattr(exc.__cause__, "attempts", None)
+    if not control.passed_over and not attempts:
+        return text
+    if not attempts:
+        name = str(getattr(control.model, "model", "") or control.model_name or "the model")
+        attempts = [f"{name}: {text}"]
+    return "; ".join([*control.passed_over, *attempts])
 
 
 class _GpuBudgetMonitor:
@@ -842,6 +879,7 @@ class AgentRuntime:
         hosted_only = bool(resolution.seat) and hosted(chat_spec) and not any(
             not hosted(spec) for spec in fallbacks
         )
+        passed_over: list[str] = []
         if resolution.private:
             chat_spec["allow_hosted"] = False
         model_cfg = dict(self.cfg)
@@ -893,6 +931,9 @@ class AgentRuntime:
                         allowed_providers=request.providers,
                     )
                     if off_res.seat and hosted(off_res.chat_spec):
+                        passed_over = _passed_over_local(
+                            [chat_spec, *fallbacks], hosted, why, budget
+                        )
                         resolution = off_res
                         chat_spec = dict(off_res.chat_spec)
                         chat_spec["fallbacks"] = [
@@ -1031,6 +1072,8 @@ class AgentRuntime:
                 budget_start_minutes=float(budget.get("minutes") or 0.0),
                 resolution=resolution,
                 hosted_only=hosted_only,
+                passed_over=passed_over,
+                model_name=str(chat_spec.get("model") or getattr(model, "model", "") or ""),
                 front=own_tree,
                 lease_pending=lease_pending,
                 project=project if tree else None,
@@ -1951,8 +1994,8 @@ class AgentRuntime:
         system.append(
             "Models, prints, designs and previews Faraday itself made are not in this project, on purpose: ask `made_things` "
             "(say \"I find none\" and what it does list when nothing matches), and use `put_for_review` to copy them to "
-            f"the owner's review folder, {review_dir}; \"move\" means copy. The owner's words \"review_models\", "
-            "\"the review page/folder on my desktop\" or \"review\" all mean that one folder. The destination is fixed and "
+            f"the review folder, {review_dir}; \"move\" means copy. The user's words \"the review page/folder on my desktop\", "
+            "\"my review folder\" or \"review\" all mean that one folder. The destination is fixed and "
             "`put_for_review` is allowed for it: do not search for it, do not ask where it is, do not use shell or "
             "file tools for it, and the project's own instructions about staying in the workspace do not apply to it. "
             "Paths outside the project that `made_things` lists are normal; name things to `put_for_review`, not paths. "
@@ -2145,11 +2188,13 @@ class AgentRuntime:
                     self._finish(control, "cancelled", control.cancel_reason)
                     return
                 except ModelError as exc:
-                    self._finish(control, "failed", f"model_error: {exc}")
+                    self._finish(control, "failed", f"model_error: {_tried(control, exc, str(exc))}")
                     return
                 except Exception as exc:  # noqa: BLE001 - a model adapter crash is a visible run failure
                     self._finish(
-                        control, "failed", f"model_error: {type(exc).__name__}: {exc}"
+                        control,
+                        "failed",
+                        f"model_error: {_tried(control, exc, f'{type(exc).__name__}: {exc}')}",
                     )
                     return
                 reply = ModelReply(
@@ -3759,6 +3804,8 @@ class AgentRuntime:
                     "budget": budget,
                     "steps": control.steps,
                     "usage": dict(control.usage),
+                    "model": str(getattr(control.model, "answered_by", "") or control.model_name),
+                    **({"passed_over": list(control.passed_over)} if control.passed_over else {}),
                     **({"planned": plan_items} if control.request.mode == "plan" and status == "succeeded" else {}),
                 },
             )

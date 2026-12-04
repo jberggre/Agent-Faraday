@@ -28,7 +28,9 @@ def _clean(text: object, limit: int) -> str:
 
 
 def friendly_reason(reason: str) -> str:
-    raw = _clean(reason, 300)
+    # Room for several models, each with the service's own (already shortened) words,
+    # so the last model tried is never the one cut off.
+    raw = _clean(reason, 800)
     if not raw:
         return "It stopped without a reason being recorded."
     low = raw.lower()

@@ -16,7 +16,7 @@ MAX_COPY_BYTES = 100 * 1024 * 1024
 
 
 def review_folder(cfg: dict) -> Path:
-    return Path(cfg.get("workbench", {}).get("review_folder", "~/Desktop/Review_Models")).expanduser()
+    return Path(cfg.get("workbench", {}).get("review_folder", "~/Faraday Review")).expanduser()
 
 
 def roots(cfg: dict) -> list[Path]:
@@ -254,7 +254,7 @@ def things(cfg: dict, words: str | None = None, limit: int = 20, workspace: Path
 def review_note(cfg: dict) -> str:
     """Where copies go, said in the listing itself so the model does not go looking for it."""
     return (
-        f"Review folder (the owner's \"review_models\" place on the desktop; `put_for_review` copies here): {review_folder(cfg)}. "
+        f"Review folder (`put_for_review` copies here): {review_folder(cfg)}. "
         "These things are Faraday's own, kept apart from the project on purpose; name them to `put_for_review`, never by path."
     )
 

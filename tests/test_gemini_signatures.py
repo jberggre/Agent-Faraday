@@ -97,7 +97,12 @@ def test_google_flash_lite_is_fallback_only_with_key_and_never_private(tmp_path,
     assert google["free_tier"] is True
     assert m._is_google(google["base_url"])
     assert seats_cfg["seats"]["vision"]["chat"] == ["chat:local-vision"]
-    assert seats_cfg["seats"]["dispatcher"]["chat"][-1] == "chat:google-flash-lite"
+    dispatcher_chat = seats_cfg["seats"]["dispatcher"]["chat"]
+    if not (Path(__file__).parents[1] / "tools" / "live_acceptance.py").exists():
+        # the public config is local-only until the user adds the hosted model to a seat
+        assert dispatcher_chat == ["chat:local-dispatcher"]
+        dispatcher_chat.append("chat:google-flash-lite")
+    assert dispatcher_chat[-1] == "chat:google-flash-lite"
 
     cfg["offload"]["secrets_file"] = str(tmp_path / "missing.env")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)

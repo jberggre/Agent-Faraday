@@ -30,7 +30,7 @@ _REASONS = (
     ("timed out", "timeout"),
 )
 _APPROVAL_KINDS = {"write", "shell", "network", "delegate", "mcp", "desktop"}
-_OFFLINE_GOAL_SOURCES = {"gate", "ledger", "release", "sidejobs"}
+_OFFLINE_GOAL_SOURCES = {"gate", "ledger", "release"}
 
 
 def _moment(now: datetime | None) -> datetime:

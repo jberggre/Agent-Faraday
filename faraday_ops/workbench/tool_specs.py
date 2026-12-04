@@ -190,7 +190,7 @@ def build_specs() -> dict[str, ToolSpec]:
         ),
         "put_for_review": ToolSpec(
             "put_for_review",
-            "For 'move my models to review', 'put them on my desktop' or 'the review_models page/folder': the destination is fixed (the review folder named by made_things), so do not search for it or ask where. Copies named made things from made_things into the owner's review folder, one folder each (copies files, does not move originals; never overwrites). The owner approves the exact files each time. Say it copied, not moved.",
+            "For 'move my models to review', 'put them on my desktop' or 'the review page/folder': the destination is fixed (the review folder named by made_things), so do not search for it or ask where. Copies named made things from made_things into the review folder, one folder each (copies files, does not move originals; never overwrites). The owner approves the exact files each time. Say it copied, not moved.",
             _schema(
                 {
                     "things": {"type": "array", "items": {"type": "string"}, "description": "Exact names from made_things to copy."},

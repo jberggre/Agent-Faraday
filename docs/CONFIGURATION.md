@@ -16,4 +16,4 @@
 - `ui.default`: `app` (browser Build & Dashboard) or `dashboard`.
 - `models` / `seats`: Local Ollama models (`local-fast`, `local-builder`, `local-architect`) and opt-in hosted seats.
 - `offload.chain`: Ordered list of external coding CLIs (`opencode-zen`, `opencode-mimo`, `copilot`, `gemini`, `qwen`, `faraday-moe`).
-- `workbench.review_folder`: Destination for `put_for_review` (defaults to `~/Desktop/Review_Models`).
+- `workbench.review_folder`: Destination for `put_for_review` (defaults to `~/Faraday Review`).

@@ -667,9 +667,12 @@ class FallbackModel:
         self.models = models
         # Set by the runtime: told each time a later provider takes over.
         self.on_fallback: Callable[[dict[str, Any]], None] | None = None
+        # The model whose reply the last call returned.
+        self.answered_by = ""
 
     def chat(self, messages, tools, *, on_delta=None, should_cancel=None) -> ModelReply:
         errors: list[str] = []
+        self.answered_by = ""
         for model in self.models:
             streamed = False
 
@@ -687,15 +690,30 @@ class FallbackModel:
                         "reason": errors[-1],
                     }
                 )
+            name = getattr(model, "model", "?")
             try:
-                return model.chat(messages, tools, on_delta=relay, should_cancel=should_cancel)
+                reply = model.chat(messages, tools, on_delta=relay, should_cancel=should_cancel)
             except ModelCancelled:
                 raise
             except ModelUnavailable as exc:
                 if streamed:
                     raise
-                errors.append(f"{getattr(model, 'model', '?')}: {exc}")
-        raise ModelUnavailable("every provider failed: " + "; ".join(errors))
+                errors.append(f"{name}: {exc}")
+                continue
+            except ModelError as exc:
+                if not errors or type(exc) is not ModelError:
+                    raise
+                # A later model refused the request itself (a bad key, say). It still ends the
+                # chain, but the owner needs every earlier reason too, not only the last one.
+                errors.append(f"{name}: {exc}")
+                failed = ModelError("every provider failed: " + "; ".join(errors))
+                failed.attempts = list(errors)
+                raise failed from exc
+            self.answered_by = str(name)
+            return reply
+        failed = ModelUnavailable("every provider failed: " + "; ".join(errors))
+        failed.attempts = list(errors)
+        raise failed
 
 
 PROVIDERS = {"ollama": OllamaModel, "openai": OpenAICompatModel, "anthropic": None}

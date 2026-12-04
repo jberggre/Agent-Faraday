@@ -28,8 +28,8 @@ backup:
   # dir defaults to <data>/backups; set it only to move the snapshots.
   # The site's own data, relative to operator.site.cwd: databases (VACUUM INTO copies) and folders
   # (uploads). A restore is not complete without them.
-  site_databases: ["data/shop.db", "data/studio.db"]
-  site_dirs: ["uploads"]
+  site_databases: []
+  site_dirs: []
 
 ui:
   default: app       # what bare `faraday` opens: the terminal console, or the App in a browser window
@@ -125,11 +125,12 @@ usage_widget:
   enabled: false
 
 offload:
+  # Off on a new install. Set enabled: true below once a helper CLI is installed and signed in.
   # Free CLI agents are the pressure valve for the local 14B: hand off one stuck
   # task, get text back, then verify it like any other artifact (
   # a recorded decision). A provider is data, not code: adding a scriptable CLI is this block.
-  enabled: true
-  max_runs_per_day: 20         # 0 = no cap (owner decision 2026-11-28: the provider token caps are the limit). The public export sets its own cap of 20.
+  enabled: false
+  max_runs_per_day: 20         # 0 = no cap, so only the provider's own token caps limit it. A new install starts at 20.
   store_prompt: false         # prompts can contain customer text (SOUL)
   # Watch writes a private live log for each helper. "window" also opens a viewer when a desktop is present; anything else is off.
   watch: "off"                # off | log | window
@@ -403,8 +404,8 @@ offload:
         TUI's has not been measured. `--doctor` reports it; use it deliberately.
     - name: "freebuff"
       # Freebuff's free mode is for a person typing in a terminal. A request from another
-      # program was refused on 2026-11-28 and recorded as strike 3 of 5 on the owner's
-      # account; 5 strikes suspend it. So Faraday never launches it. Use it by hand.
+      # program is refused and counted as a strike against the account; enough strikes suspend
+      # it. So Faraday never launches it. Use it by hand.
       blocked_reason: "Freebuff free mode is only for a person typing in a terminal; automated use earns strikes against the account"
       mode: "tty"             # interactive TUI, driven on a pseudo-terminal
       handoff: "brief"        # one typed line points at the file; the task is in it
@@ -490,7 +491,7 @@ offload:
       max_prompt_chars: 24000
       produces_code: true
       capabilities: ["code", "text", "write", "tools"]
-      # Deliberately NOT in `offload.chain`: it runs on the owner's Claude
+      # Deliberately NOT in `offload.chain`: it runs on your Claude
       # subscription, so it is reached by task (review, integration) or by name,
       # never as a silent fallback. Strengths are the lead's judgment, not yet
       # measured on the scoreboard.
@@ -542,7 +543,6 @@ offload:
         stopped a file write, so run review tasks on a disposable checkout.
     - name: "antigravity-sonnet"
       mode: "batch"
-      blocked_reason: "this account's Antigravity no longer lists its model (agy models, 2026-11-30)"
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--model", "claude-sonnet-4-6",
                 "--mode", "accept-edits", "--output-format", "text",
@@ -582,7 +582,6 @@ offload:
         `gemini-4-hydrogen-high` (shares the `antigravity_gemini` pool).
     - name: "antigravity-opus"
       mode: "batch"
-      blocked_reason: "this account's Antigravity no longer lists its model (agy models, 2026-11-30)"
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--model", "claude-opus-4-6-thinking",
                 "--mode", "accept-edits", "--output-format", "text",
@@ -602,7 +601,6 @@ offload:
         `claude-opus-4-6-thinking` (shares the `antigravity_claude` pool).
     - name: "antigravity-gpt"
       mode: "batch"
-      blocked_reason: "this account's Antigravity no longer lists its model (agy models, 2026-11-30)"
       handoff: "paste"
       command: ["agy", "-p", "{prompt}", "--model", "gpt-oss-120b-medium",
                 "--mode", "accept-edits", "--output-format", "text",
@@ -651,7 +649,7 @@ retention:
 
 thermal:
   # A hot summer plus a card that is also the web server's brain.
-  gpu_power_cap_w: 150        # nvidia-smi -pl 150 via systemd: ~97% speed, 6-10C cooler
+  # gpu_power_cap_w: 150      # uncomment to cap your card's power (nvidia-smi -pl 150): ~97% speed, cooler
   # Past the ceiling autonomous work backs off; from watch_at_c up the card is sampled every
   # 5 s and logged. Raise these only if your cooling is known to cope.
   throttle_at_c: 78           # abort: pause autonomous work (renewed until below resume_at_c); running jobs are not stopped
@@ -1046,10 +1044,12 @@ seats:
     # cerebras: {provider: openai, base_url: "https://api.cerebras.ai/v1", model: "qwen-3-32b", api_key_env: "CEREBRAS_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 32768, tools_measured: false, private_ok: false}
     # groq: {provider: openai, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", api_key_env: "GROQ_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: false, private_ok: false}
   seats:
-    dispatcher: {chat: ["chat:local-dispatcher", "chat:google-flash-lite"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:antigravity", "cli:opencode"]}
-    architect: {chat: ["chat:local-architect"], delegate: ["cli:antigravity", "cli:antigravity-hydrogen", "cli:claude", "cli:copilot-review"]}
-    builder: {chat: ["chat:local-builder", "chat:google-flash-lite"], delegate: ["cli:opencode-zen", "cli:copilot", "cli:opencode"]}
-    vision: {chat: ["chat:local-vision"], vision: true, delegate: ["cli:antigravity"]}
+    # Local models only, no helpers. To add a hosted model put e.g. "chat:google-flash-lite" (needs GEMINI_API_KEY) in a
+    # seat's chat list; to allow a helper put e.g. "cli:antigravity" in its delegate list (and set offload.enabled: true).
+    dispatcher: {chat: ["chat:local-dispatcher"], delegate: []}
+    architect: {chat: ["chat:local-architect"], delegate: []}
+    builder: {chat: ["chat:local-builder"], delegate: []}
+    vision: {chat: ["chat:local-vision"], vision: true, delegate: []}
   presets:
     auto: [dispatcher, builder]
     deep: [architect, builder, dispatcher]
@@ -1085,7 +1085,7 @@ workbench:
   # to the workspace roots. Empty disables it and keeps the roots-only behaviour.
   projects_home: "~/Faraday Projects"
   # Where put_for_review copies the models and previews you ask for (one folder each, never overwritten).
-  review_folder: "~/Desktop/Review_Models"
+  review_folder: "~/Faraday Review"
   runtime:
     # provider: ollama (models.local_ollama_host + the roster model) or openai,
     # any OpenAI-compatible /v1 server: llama.cpp, vLLM, LM Studio, OpenRouter.

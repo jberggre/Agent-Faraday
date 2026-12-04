@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def world(tmp_path, monkeypatch):
     exports = tmp_path / "exports"
     monkeypatch.setenv("FARADAY_EXPORTS", str(exports))
     data = config_mod.data_dir({})
-    review = tmp_path / "Review_Models"
+    review = tmp_path / "Review"
     ws = tmp_path / "ws"
     ws.mkdir()
     cfg = {"workbench": {"review_folder": str(review)}}
@@ -101,7 +102,7 @@ def test_a_general_word_like_models_or_prints_does_not_empty_the_list(world):
 def test_nothing_made_at_all_is_said_plainly_with_the_places_looked_in(world):
     result = _call(world, "made_things")
     assert result.ok and result.data["items"] == []
-    assert "nothing" in result.output.lower() and "designs" in result.output and "Review_Models" in result.output
+    assert "nothing" in result.output.lower() and "designs" in result.output and "Review" in result.output
 
 
 def test_it_is_bounded_and_says_how_many_it_left_out(world):
@@ -222,8 +223,8 @@ def test_the_review_folder_must_sit_in_an_existing_folder_and_not_inside_what_fa
     assert not _call(world, "put_for_review", things=["roach"]).ok
 
 
-def test_the_default_review_folder_is_review_models_on_the_desktop():
-    assert made.review_folder({}) == Path("~/Desktop/Review_Models").expanduser()
+def test_the_default_review_folder_is_a_neutral_faraday_review_folder():
+    assert made.review_folder({}) == Path("~/Faraday Review").expanduser()
 
 
 def test_the_designs_catalogue_file_is_not_a_made_thing(world):
@@ -275,7 +276,7 @@ def test_the_system_prompt_names_the_review_folder_and_forbids_hunting_for_it(tm
     from faraday_ops.workbench.model import ModelReply
     from faraday_ops.workbench.runtime import RunRequest
 
-    review = tmp_path / "Review_Models"
+    review = tmp_path / "Review"
     cfg = {"workbench": {"review_folder": str(review)}}
     runtime, fake, workspace, _store, _bus = make_runtime(tmp_path, [ModelReply(text="done")], cfg=cfg)
     started = runtime.start(RunRequest("move my models to review", str(workspace)))
@@ -284,7 +285,8 @@ def test_the_system_prompt_names_the_review_folder_and_forbids_hunting_for_it(tm
     assert str(review) in system
     low = system.lower()
     # the owner's own names for it, the fixed destination, and no search, shell or question about where
-    assert "review_models" in low and "on my desktop" in low
+    assert not re.search(r"review[_ ]models", low) and "owner" not in low.split("review folder")[1][:40]
+    assert "review folder" in low and "on my desktop" in low
     assert "do not search" in low and "do not ask where" in low
     # a made thing sits outside the project on purpose; the project's own instructions do not matter to it
     assert "outside the project" in low
@@ -296,3 +298,12 @@ def test_the_system_prompt_names_the_review_folder_and_forbids_hunting_for_it(tm
 def test_the_listing_tool_says_it_also_answers_where_to_find_and_how_to_open_them():
     description = ToolRegistry().spec("made_things").description.lower()
     assert "inspect" in description and "open" in description
+
+
+def test_no_prompt_or_tool_text_names_the_owners_own_folder(world):
+    from faraday_ops.workbench import tool_specs
+
+    texts = [made.review_note(world.cfg), tool_specs.build_specs()["put_for_review"].description]
+    for text in texts:
+        assert not re.search(r"review[_ ]models", text.lower())
+        assert "the owner's" not in text.lower()

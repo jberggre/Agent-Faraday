@@ -94,12 +94,48 @@ def test_helper_step_uses_installed_provider_and_login_health(service, monkeypat
         "faraday_ops.workbench.service.shutil.which",
         lambda binary: f"/bin/{binary}" if binary == "copilot" else None,
     )
+    monkeypatch.setattr(
+        offload,
+        "provider_health",
+        lambda _cfg: {"copilot": {"last_ok": "2026-01-01T00:00:00+00:00"}},
+    )
     assert workbench.setup()["steps"][2]["done"] is True
 
     monkeypatch.setattr(
         offload,
         "provider_health",
         lambda _cfg: {"copilot": {"needs_login": True}},
+    )
+    assert workbench.setup()["steps"][2]["done"] is False
+
+
+def test_an_installed_helper_that_never_ran_is_not_done_yet(service, monkeypatch) -> None:
+    workbench, _store, _root = service
+    monkeypatch.setattr(
+        "faraday_ops.workbench.service.shutil.which",
+        lambda binary: f"/bin/{binary}" if binary == "copilot" else None,
+    )
+    for health in ({}, {"copilot": {"failures": 0}}):
+        monkeypatch.setattr(offload, "provider_health", lambda _cfg, health=health: health)
+        step = workbench.setup()["steps"][2]
+        assert step["done"] is False
+        assert step["hint"] == "copilot is installed, not checked yet"
+
+
+def test_a_helper_with_a_successful_run_on_record_is_done(service, monkeypatch) -> None:
+    workbench, _store, _root = service
+    monkeypatch.setattr(
+        "faraday_ops.workbench.service.shutil.which",
+        lambda binary: f"/bin/{binary}" if binary == "copilot" else None,
+    )
+    monkeypatch.setattr(
+        offload, "provider_health", lambda _cfg: {"copilot": {"last_ok": "2026-01-01T00:00:00+00:00", "failures": 0}}
+    )
+    step = workbench.setup()["steps"][2]
+    assert step["done"] is True and step["hint"] == ""
+    # a helper that last failed to sign in is not done even with an old success
+    monkeypatch.setattr(
+        offload, "provider_health", lambda _cfg: {"copilot": {"last_ok": "2026-01-01T00:00:00+00:00", "needs_login": True}}
     )
     assert workbench.setup()["steps"][2]["done"] is False
 

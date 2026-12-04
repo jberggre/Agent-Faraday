@@ -9,7 +9,7 @@ Format: one `##` heading per goal, with bullets underneath.
 * `target` — where the number should be.
 * `horizon` — the date by which it should get there (`YYYY-MM-DD`).
 * `source` — where the number comes from: `margins`, `revenue`,
-  `gate`, `sites`, `bench`, `release`, or `sidejobs`.
+  `gate`, `sites`, `bench` or `release`.
 * `direction` — `up` (higher is better) or `down` (lower is better; default).
 * `weight` — how much this goal matters relative to the others (default 1).
 * `note` — anything else you want Faraday to keep in mind.

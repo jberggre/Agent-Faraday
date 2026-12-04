@@ -59,7 +59,10 @@ def test_a_blocked_helper_is_never_offered():
     assert "gemini" not in result.delegate_providers
     assert "gemini-alt" not in result.delegate_providers
     deep = seats.resolve(_cfg(), route="deep", prompt="architecture plan", mode="plan")
-    assert "antigravity" in deep.delegate_providers
+    if _cfg()["seats"]["seats"]["architect"]["delegate"]:  # the public config lists no helpers until the user adds them
+        assert "antigravity" in deep.delegate_providers
+    else:
+        assert deep.delegate_providers == []
     assert "gemini" not in deep.delegate_providers
 
 
@@ -68,7 +71,7 @@ def test_a_blocked_helper_is_never_offered():
     "prompt",
     [
         "build me my own website. make it professional and model it after famous developers personal websites for themselves",
-        "Can we have all models that are ready for my review be moved over to the \"review_models\" page on my desktop.",
+        "Can we have all models that are ready for my review be moved over to the \"review\" page on my desktop.",
         "make it better", "fix the login bug", "my tests fail, make them pass", "rename getUser to fetch_user everywhere",
         "add a dark mode", "Please create a page for my bakery", "can you change the colour to blue?",
         "the total in my cart is wrong when something is on sale",

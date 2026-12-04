@@ -55,7 +55,6 @@ SOURCES = (
     "sites",
     "bench",
     "release",
-    "sidejobs",
 )
 # Categories that mean "this money is not explained yet" in a ledger book.
 UNEXPLAINED_CATEGORIES = ("uncategorized", "uncategorised", "unknown", "unexplained", "misc")
@@ -591,14 +590,6 @@ def _measure_ledger(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[
     return {"measured": True, "value": float(total), "reason": f"{total} cents uncategorised in the {book} book"}
 
 
-def _measure_sidejobs(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[str, Any]:
-    return {
-        "measured": False,
-        "value": None,
-        "reason": "measured by the private sidejobs plugin once it is installed",
-    }
-
-
 # Measures that also read the graph or the order book:
 # source -> fn(cfg, metric, moment, graph, book). A
 # pack fills this (and `_MEASURES`) through `install` in `shop_goals`.
@@ -610,7 +601,6 @@ _MEASURES = {
     "release": _measure_release,
     "gate": _measure_gate,
     "ledger": _measure_ledger,
-    "sidejobs": _measure_sidejobs,
 }
 
 
@@ -717,7 +707,6 @@ GOAL_AGENT = {
     "sites": ("architect", "failure_root_cause"),
     "bench": ("architect", "design_review"),
     "release": ("architect", "design_review"),
-    "sidejobs": ("builder", "ledger_analysis"),
 }
 REVENUE_SOURCES = ("margins", "orders", "ledger", "revenue")
 

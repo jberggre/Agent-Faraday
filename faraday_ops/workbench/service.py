@@ -206,10 +206,20 @@ class WorkbenchService:
             name: shutil.which(provider.binary) is not None
             for name, provider in configured.items()
         }
+        # Installed is not signed in: only a helper with a successful run on record counts.
         has_helper = any(
-            installed[name] and not (health.get(name) or {}).get("needs_login")
+            installed[name]
+            and not (health.get(name) or {}).get("needs_login")
+            and (health.get(name) or {}).get("last_ok")
             for name in configured
         )
+        unchecked = [
+            name
+            for name in configured
+            if installed[name]
+            and not (health.get(name) or {}).get("needs_login")
+            and not (health.get(name) or {}).get("last_ok")
+        ]
         installable = [
             provider.name for provider in configured.values() if provider.install
         ]
@@ -230,6 +240,8 @@ class WorkbenchService:
                 "done": has_helper,
                 "hint": ""
                 if has_helper
+                else f"{', '.join(unchecked)} {'is' if len(unchecked) == 1 else 'are'} installed, not checked yet"
+                if unchecked
                 else f"Install one of: {', '.join(installable)}",
             },
             {
