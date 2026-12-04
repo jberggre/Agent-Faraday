@@ -65,7 +65,9 @@ def test_a_run_with_plenty_of_time_hears_nothing_about_it(tmp_path):
 
 def test_a_timeout_is_not_called_the_owner_stopping_it(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "home", lambda *_a, **_k: tmp_path / "home")
-    runtime, _f, workspace, store, _b = make_runtime(tmp_path, [], model=Slow([read()] * 50, 0.2), runtime_s=60)
+    runtime, _f, workspace, store, _b = make_runtime(
+        tmp_path, [], model=Slow([read(f"f{i}.txt") for i in range(50)], 0.35), runtime_s=60
+    )
     run = runtime.start(RunRequest("go", str(workspace)))
     driver.drive(runtime, run["run_id"], timeout_s=0.5, approve="none")
     row = store.run(run["run_id"])
@@ -77,7 +79,9 @@ def test_a_timeout_is_not_called_the_owner_stopping_it(tmp_path, monkeypatch):
 
 
 def test_a_run_the_owner_stops_still_says_so(tmp_path):
-    runtime, _f, workspace, store, _b = make_runtime(tmp_path, [], model=Slow([read()] * 50, 0.2))
+    runtime, _f, workspace, store, _b = make_runtime(
+        tmp_path, [], model=Slow([read(f"f{i}.txt") for i in range(50)], 0.35)
+    )
     run = runtime.start(RunRequest("go", str(workspace)))
     time.sleep(0.3)
     runtime.cancel(run["run_id"])
@@ -94,7 +98,7 @@ def test_the_command_line_says_it_once(tmp_path, monkeypatch):
     out = io.StringIO()
     code = headless.run_headless(
         {"workbench": {"workspaces": {"roots": [str(tmp_path)]}}}, "go", str(work), approve="none", fmt="json",
-        timeout_s=0.6, out=out, model_factory=lambda *_a: Slow([read()] * 50, 0.2), store_path=tmp_path / "s.db",
+        timeout_s=0.6, out=out, model_factory=lambda *_a: Slow([read(f"f{i}.txt") for i in range(50)], 0.35), store_path=tmp_path / "s.db",
         budget_path=tmp_path / "b.json",
         gpu_sampler=lambda: budget.GpuSample(util_pct=0, temp_c=40, measured=True),
     )
