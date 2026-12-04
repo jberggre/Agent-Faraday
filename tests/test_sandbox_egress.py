@@ -122,7 +122,13 @@ def test_many_connections_at_once_work_and_the_forwarder_ends_with_the_command(w
     done = run(work, py(many), proxied[0])
     assert done.stdout.strip() == "10", done.stderr
     assert time.monotonic() - started < 15
-    listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+    # The forwarder is ended by the sandbox's end, which can land a moment after run() returns.
+    deadline = time.monotonic() + 5
+    while True:
+        listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+        if "faraday-egress-forward" not in listed or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
     assert "faraday-egress-forward" not in listed
 
 
