@@ -126,10 +126,12 @@ def test_many_connections_at_once_work_and_the_forwarder_ends_with_the_command(w
     deadline = time.monotonic() + 5
     while True:
         listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
-        if "faraday-egress-forward" not in listed or time.monotonic() > deadline:
+        # Only this test's forwarder counts: its command line carries this test's own script.
+        mine = [line for line in listed.splitlines() if "faraday-egress-forward" in line and "got x" in line]
+        if not mine or time.monotonic() > deadline:
             break
         time.sleep(0.1)
-    assert "faraday-egress-forward" not in listed
+    assert not mine, mine
 
 
 def test_a_proxy_that_is_gone_means_no_network_at_all(work, short):

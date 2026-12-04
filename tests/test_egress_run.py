@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import subprocess
 import time
 from pathlib import Path
 
@@ -197,9 +198,23 @@ def test_a_background_command_keeps_its_proxy_until_it_ends(tmp_path, world, mon
 @needs_bwrap
 def test_stopping_everything_stops_the_proxies(tmp_path, world):
     context = ctx(tmp_path, cfg())
-    ToolRegistry().call("proc_start", {"argv": ["sleep", "60"], "network": True, "sites": ["a.com"]}, context)
+    ToolRegistry().call("proc_start", {"argv": ["sleep", "61.25"], "network": True, "sites": ["a.com"]}, context)
+    assert _wait_for_sleepers(lambda found: found), "the sandboxed command never started"
     context.procs.stop_all()
     assert not [t for t in threading.enumerate() if "egress" in t.name.lower()]
+    # The sandboxed command and its forwarder are gone too, not left for a later test to trip over.
+    assert _wait_for_sleepers(lambda found: not found), "the sandboxed command outlived stop_all"
+
+
+def _wait_for_sleepers(done, seconds=5.0):
+    """Poll the process list for this test's own command until `done(found)` holds; False on timeout."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+        if done([line for line in listed.splitlines() if line.endswith("sleep 61.25")]):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def _unattended(tmp_path, settings, **args):
