@@ -19,6 +19,7 @@ import { chatKey, createChatController, isChatKey } from "./components/chats.js"
 import { applyCustomTheme, normalizeTheme, sanitizeCustom } from "./components/theme-builder.js";
 import { bindThemeBuilder } from "./components/theme-builder-ui.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
+import { createDashboardWorkbenchController } from "./components/dashboard-workbench.js";
 import { applyChange, applyRequest, editHands, emptyDraft, editChat, useAdvice, withoutAdvice } from "./team-draft.js";
 import {
   applyRunEvent,
@@ -165,6 +166,10 @@ const state = {
   projects: [],
   chats: [],
   chatMoveId: "",
+  chatQuery: "",
+  chatSearchResults: [],
+  chatRenameId: "",
+  chatRenameValue: "",
   projectsLoaded: false,
   status: null,
   setup: null,
@@ -204,6 +209,7 @@ const state = {
   systemChecksError: "",
   systemFixPlan: null,
   systemFixBusyId: "",
+  wbLogs: null, wbLogsUnit: "", wbLogsLoading: false, wbLogsError: "",
   usageHub: null,
   usageHubBusy: "",
   usageHubError: "",
@@ -1566,6 +1572,8 @@ function loadDashboardSection(section) {
     void loadDashboard();
     void loadQuotas();
     void loadUsageHub();
+  } else if (wbCtl.handles(section)) {
+    void wbCtl.loadSection(section);
   } else {
     void loadSnapshot();
     void loadSetup();
@@ -1634,6 +1642,15 @@ const chatCtl = createChatController({
   render: () => render(),
   navigate: (route) => navigate(route),
   describe: (error) => requestError(error),
+});
+
+const wbCtl = createDashboardWorkbenchController({
+  root,
+  state,
+  api,
+  render: () => render(),
+  describe: (error) => requestError(error),
+  loadSnapshot,
 });
 
 function clearActionErrors() {
@@ -4579,6 +4596,10 @@ root?.addEventListener("toggle", (event) => {
 
 root?.addEventListener("click", (event) => {
   chatCtl.onClick(event);
+});
+
+root?.addEventListener("input", (event) => {
+  chatCtl.onInput(event);
 });
 
 bindThemeBuilder({ root, state, render: () => render(), save: () => saveUiPrefs(state) });

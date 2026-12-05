@@ -40,6 +40,32 @@
 }
 .fa-chat-move-option:hover, .fa-chat-move-option.is-active { background: var(--fa-surface-hover); }
 
+/* Chat search input. */
+.fa-chat-search-wrap { padding: 4px 8px 2px; }
+.fa-chat-search {
+  width: 100%; padding: 5px 8px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm);
+  background: var(--fa-surface); color: var(--fa-text); font: inherit; font-size: 0.82rem;
+}
+.fa-chat-search:focus-visible { outline: 2px solid var(--fa-border-focus); outline-offset: 1px; }
+
+/* Inline rename form on a chat row. */
+.fa-chat-rename { display: inline-flex; align-items: center; gap: 4px; }
+.fa-chat-rename-input {
+  width: 100px; padding: 3px 6px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm);
+  background: var(--fa-surface); color: var(--fa-text); font: inherit; font-size: 0.82rem;
+}
+.fa-chat-rename-input:focus-visible { outline: 2px solid var(--fa-border-focus); outline-offset: 1px; }
+.fa-chat-rename-save, .fa-chat-rename-cancel {
+  padding: 3px 8px; border: 0; border-radius: var(--fa-radius-sm); font: inherit; font-size: 0.78rem; cursor: pointer;
+}
+.fa-chat-rename-save { background: var(--fa-accent); color: var(--fa-accent-ink); }
+.fa-chat-rename-cancel { background: var(--fa-surface-hover); color: var(--fa-text-secondary); }
+
+/* Search hits from past conversations. */
+.fa-chat-history-hits { padding: 4px 10px 6px; font-size: 0.8rem; color: var(--fa-text-secondary); }
+.fa-chat-history-hit { padding: 2px 0; }
+.fa-chat-history-hit strong { color: var(--fa-text); }
+
 /* Grouped model picker: search on top, named groups, one line per model. */
 .fa-mp-head { gap: 8px; }
 .fa-mp-head .fa-mp-search { flex: 1; min-width: 0; }

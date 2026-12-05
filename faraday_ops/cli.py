@@ -2071,7 +2071,7 @@ def add_desktop_parser(sub: argparse._SubParsersAction) -> None:
 
     workbench = sub.add_parser(
         "workbench",
-        help="serve the older workbench page on loopback",
+        help="retired alias for dashboard (opens the App Dashboard)",
     )
     workbench.add_argument(
         "--no-open",
@@ -3822,8 +3822,12 @@ def _serve_local_workbench(
 
 
 def cmd_workbench(cfg: dict, args: argparse.Namespace) -> int:
-    """Serve the older workbench page on loopback."""
-    return _serve_local_workbench(args, cfg=cfg)
+    """Retired alias: the older workbench moved into the App Dashboard."""
+    print(
+        "[faraday] `faraday workbench` is retired; all screens now live in the App Dashboard (`faraday dashboard`).",
+        file=sys.stderr,
+    )
+    return _serve_local_workbench(args, cfg=cfg, app_path=APP_PATH, app_hash="#/dashboard")
 
 
 def cmd_dashboard(cfg: dict, args: argparse.Namespace) -> int:

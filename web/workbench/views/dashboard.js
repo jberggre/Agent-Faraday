@@ -6,6 +6,15 @@
  */
 
 import { escapeAttr, escapeHtml } from "../ui.js";
+import { logUnitNames, renderLogs } from "./system.js";
+import { renderMcp } from "./mcp.js";
+import { renderPlugins } from "./plugins.js";
+import { renderConnectors } from "./connectors.js";
+import { renderKnowledge } from "./knowledge.js";
+import { renderCustomize } from "./customize.js";
+import { renderSettings } from "./settings.js";
+import { renderAutonomy } from "./autonomy.js";
+import { renderScreen } from "./screen.js";
 
 export const DASHBOARD_SECTIONS = Object.freeze([
   ["overview", "Overview", "display"],
@@ -14,6 +23,15 @@ export const DASHBOARD_SECTIONS = Object.freeze([
   ["team", "Team", "network-wired"],
   ["system", "System", "server"],
   ["usage", "Usage", "gauge-high"],
+  ["logs", "Logs", "file-lines"],
+  ["mcp", "MCP", "terminal"],
+  ["plugins", "Plugins", "plug"],
+  ["connectors", "Connectors", "plug-circle-plus"],
+  ["skills", "Skills", "code"],
+  ["customize", "Customize", "palette"],
+  ["config", "Config", "gear"],
+  ["autonomy", "Autonomy", "bolt"],
+  ["screen", "Screen", "eye"],
 ]);
 
 const SECTION_IDS = DASHBOARD_SECTIONS.map(([id]) => id);
@@ -266,6 +284,39 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
   </section>`;
 }
 
+export function renderDashboardMcp(props = {}) {
+  return `<section class="fa-dash-page fa-dash-mcp fa-dash-workbench" aria-label="MCP">${renderMcp(props)}</section>`;
+}
+
+export function renderDashboardPlugins(props = {}) {
+  return `<section class="fa-dash-page fa-dash-plugins fa-dash-workbench" aria-label="Plugins">${renderPlugins(props)}</section>`;
+}
+
+export function renderDashboardConnectors(props = {}) {
+  const catalog = props.connectors || props.catalog || null;
+  return `<section class="fa-dash-page fa-dash-connectors fa-dash-workbench" aria-label="Connectors">${renderConnectors({ ...props, catalog })}</section>`;
+}
+
+export function renderDashboardSkills(props = {}) {
+  return `<section class="fa-dash-page fa-dash-skills fa-dash-workbench" aria-label="Skills">${renderKnowledge(props)}</section>`;
+}
+
+export function renderDashboardCustomize(props = {}) {
+  return `<section class="fa-dash-page fa-dash-customize fa-dash-workbench" aria-label="Customize">${renderCustomize(props)}</section>`;
+}
+
+export function renderDashboardConfig(props = {}) {
+  return `<section class="fa-dash-page fa-dash-config fa-dash-workbench" aria-label="Config">${renderSettings(props)}</section>`;
+}
+
+export function renderDashboardAutonomy(props = {}) {
+  return `<section class="fa-dash-page fa-dash-autonomy fa-dash-workbench" aria-label="Autonomy">${renderAutonomy(props)}</section>`;
+}
+
+export function renderDashboardScreen(props = {}) {
+  return `<section class="fa-dash-page fa-dash-screen fa-dash-workbench" aria-label="Screen">${renderScreen(props)}</section>`;
+}
+
 function stateBadge(word, tone) {
   return `<span class="fa-dash-badge fa-dash-badge--${escapeAttr(tone)}">${escapeHtml(word)}</span>`;
 }
@@ -400,4 +451,10 @@ export function renderDashboardNav(section, icon) {
   return DASHBOARD_SECTIONS.map(([id, label, glyph]) =>
     `<button type="button" class="fa-sidebar-nav-btn${id === current ? " is-active" : ""}" data-action="dashboard-section" data-section="${id}">${icon(glyph)} <span>${escapeHtml(label)}</span></button>`,
   ).join("");
+}
+
+export function renderDashboardLogs({ snapshot = null, snapshotLoading = false, snapshotError = "", logs = null, logsUnit = "", logsLoading = false, logsError = "" } = {}) {
+  return `<section class="fa-dash-page fa-dash-logs fa-dash-workbench" aria-label="Logs">
+    ${renderLogs({ logs, loading: logsLoading, error: logsError, unit: logsUnit, units: logUnitNames(snapshot, logsUnit), snapshotLoading, snapshotError })}
+  </section>`;
 }

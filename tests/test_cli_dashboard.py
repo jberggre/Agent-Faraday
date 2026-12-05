@@ -68,13 +68,14 @@ def test_dashboard_serves_the_local_bundle_and_opens_it(fake_host, monkeypatch):
     assert instance.closed is True
 
 
-def test_workbench_command_still_opens_the_older_workbench(fake_host, monkeypatch):
+def test_workbench_command_redirects_to_dashboard_with_retirement_notice(fake_host, monkeypatch, capsys):
     opened: list[str] = []
     monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
 
     assert cli.cmd_workbench({}, _args()) == 0
 
-    assert opened == ["http://127.0.0.1:54321/faraday/?k=launch"]
+    assert opened == ["http://127.0.0.1:54321/faraday/app.html?k=launch#/dashboard"]
+    assert "retired" in capsys.readouterr().err.lower()
     assert fake_host.instances[-1].closed is True
 
 

@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { appRouteHash, parseAppRoute, renderShell } from "../app-shell.js";
+import {
+  DASHBOARD_SECTIONS,
+  dashboardSection,
+  renderDashboardConnectors,
+  renderDashboardPlugins,
+} from "../views/dashboard.js";
+import { createDashboardWorkbenchController } from "../components/dashboard-workbench.js";
+
+test("dashboard routes recognize #/dashboard/plugins and #/dashboard/connectors", () => {
+  assert.equal(dashboardSection("plugins"), "plugins");
+  assert.equal(dashboardSection("connectors"), "connectors");
+  assert.deepEqual(parseAppRoute("#/dashboard/plugins"), { tab: "dashboard", project: "", section: "plugins" });
+  assert.deepEqual(parseAppRoute("#/dashboard/connectors"), { tab: "dashboard", project: "", section: "connectors" });
+  assert.equal(appRouteHash({ tab: "dashboard", section: "plugins" }), "#/dashboard/plugins");
+  assert.equal(appRouteHash({ tab: "dashboard", section: "connectors" }), "#/dashboard/connectors");
+  assert.ok(DASHBOARD_SECTIONS.some(([id]) => id === "plugins"));
+  assert.ok(DASHBOARD_SECTIONS.some(([id]) => id === "connectors"));
+});
+
+test("renderDashboardPlugins and renderDashboardConnectors render inside renderShell", () => {
+  const plugins = {
+    at: "2026-12-04T19:00:00Z",
+    plugins: [{ id: "demo-plug", name: "Demo Plugin", version: "1.0.0", kind: "mcp", enabled: false, healthy: true, permissions: ["read"] }],
+  };
+  const plugHtml = renderDashboardPlugins({ plugins, selected: "demo-plug" });
+  assert.match(plugHtml, /fa-dash-workbench/);
+  assert.match(plugHtml, /Demo Plugin/);
+  assert.match(plugHtml, /id="fw-plugin-install-form"/);
+
+  const shellPlug = renderShell({
+    route: { tab: "dashboard", project: "", section: "plugins" },
+    wbPlugins: plugins,
+    wbPluginSelected: "demo-plug",
+  });
+  assert.match(shellPlug, /aria-label="Plugins"/);
+  assert.match(shellPlug, /Demo Plugin/);
+
+  const connectors = {
+    at: "2026-12-04T19:00:00Z",
+    rows: [{ id: "github", name: "GitHub", kind: "mcp", state: "needs_setup", can_install: true, installed: false, needs: ["GITHUB_TOKEN"], missing_env: ["GITHUB_TOKEN"] }],
+  };
+  const connHtml = renderDashboardConnectors({ connectors });
+  assert.match(connHtml, /fa-dash-workbench/);
+  assert.match(connHtml, /data-action="connector-install" data-connector="github"/);
+  assert.match(connHtml, /data-action="connector-save-secret" data-env="GITHUB_TOKEN"/);
+
+  const shellConn = renderShell({
+    route: { tab: "dashboard", project: "", section: "connectors" },
+    wbConnectors: connectors,
+  });
+  assert.match(shellConn, /aria-label="Connectors"/);
+  assert.match(shellConn, /GITHUB_TOKEN/);
+});
+
+test("controller manages plugin install/enable/disable/remove and connector install/secret save", async () => {
+  const calls = [];
+  const state = { route: { tab: "dashboard", project: "", section: "plugins" } };
+  const api = {
+    async get(path) {
+      calls.push({ method: "GET", path });
+      if (path === "/workbench/plugins") {
+        return { plugins: [{ id: "demo-plug", name: "Demo", enabled: false, healthy: true }] };
+      }
+      if (path === "/connectors") {
+        return { rows: [{ id: "github", state: "ready", can_install: true, installed: true }] };
+      }
+      return {};
+    },
+    async post(path, body) {
+      calls.push({ method: "POST", path, body });
+      return { ok: true, id: body.id || "demo-plug" };
+    },
+  };
+  const ctl = createDashboardWorkbenchController({
+    state,
+    api,
+    render: () => {},
+    confirm: () => true,
+  });
+
+  assert.equal(ctl.handles("plugins"), true);
+  assert.equal(ctl.handles("connectors"), true);
+
+  await ctl.loadSection("plugins");
+  assert.equal(state.wbPlugins.plugins.length, 1);
+
+  await ctl.installPlugin("/tmp/local-plugin");
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/plugins/install" && c.body.path === "/tmp/local-plugin"));
+
+  await ctl.togglePlugin("demo-plug", "enable");
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/plugins/demo-plug/enable"));
+
+  await ctl.removePlugin("demo-plug");
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/plugins/demo-plug/remove"));
+
+  await ctl.loadSection("connectors");
+  assert.equal(state.wbConnectors.rows.length, 1);
+
+  await ctl.installConnector("github");
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/connectors/install" && c.body.id === "github"));
+
+  await ctl.saveConnectorSecret("GITHUB_TOKEN", "secret-val");
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/connectors/secret" && c.body.env === "GITHUB_TOKEN"));
+});

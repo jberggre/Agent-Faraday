@@ -1,7 +1,7 @@
 import { renderCopyButton, renderCopyPanel, renderDiffLines, renderTreeChoice } from "./components/copy.js";
 import { renderReviewPanel } from "./components/review.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
-import { chatHash, chatHashId, chatIdOf, chatKey, chatRoute, chatTitle, isChatKey, renderChatRows, renderMoveMenu } from "./components/chats.js";
+import { chatHash, chatHashId, chatIdOf, chatKey, chatRoute, chatTitle, isChatKey, renderChatRows, renderChatSearch, renderMoveMenu } from "./components/chats.js";
 import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-chat.js";
 import { renderConnectionsHub } from "./views/connections-hub.js";
 import { renderAppAutomations } from "./views/app-automations.js";
@@ -15,6 +15,15 @@ import {
   renderDashboardSystem,
   renderDashboardTeam,
   renderDashboardUsage,
+  renderDashboardLogs,
+  renderDashboardMcp,
+  renderDashboardPlugins,
+  renderDashboardConnectors,
+  renderDashboardSkills,
+  renderDashboardCustomize,
+  renderDashboardConfig,
+  renderDashboardAutonomy,
+  renderDashboardScreen,
 } from "./views/dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
 import { renderSettingsModal, renderUsageTab } from "./components/settings-modal.js";
@@ -106,6 +115,30 @@ export function shellProps(state = {}) {
     teamPreviewError: state.teamPreviewError || "",
     teamConfirm: state.teamConfirm || "",
     teamBusy: Boolean(state.teamBusy),
+    wbPreferences: state.wbPreferences || null,
+    wbPreferencesBusy: Boolean(state.wbPreferencesBusy),
+    wbPreferencesError: state.wbPreferencesError || "",
+    wbPreferencesSaved: state.wbPreferencesSaved || "",
+    wbSettings: state.wbSettings || null,
+    wbSettingsRevisions: state.wbSettingsRevisions || null,
+    wbSettingsLoading: Boolean(state.wbSettingsLoading),
+    wbSettingsError: state.wbSettingsError || "",
+    wbSettingsBusy: Boolean(state.wbSettingsBusy),
+    wbSettingsNotice: state.wbSettingsNotice || "",
+    wbSettingsPreview: state.wbSettingsPreview || null,
+    wbAutonomy: state.wbAutonomy || null,
+    wbAutonomyLoading: Boolean(state.wbAutonomyLoading),
+    wbAutonomyError: state.wbAutonomyError || "",
+    wbAutonomyBusy: Boolean(state.wbAutonomyBusy),
+    wbAutonomyNotice: state.wbAutonomyNotice || "",
+    wbScreen: state.wbScreen || null,
+    wbScreenFrame: state.wbScreenFrame || null,
+    wbScreenWatching: Boolean(state.wbScreenWatching),
+    wbScreenLoading: Boolean(state.wbScreenLoading),
+    wbScreenError: state.wbScreenError || "",
+    wbScreenBusy: Boolean(state.wbScreenBusy),
+    wbScreenTransport: state.wbScreenTransport || "",
+    wbScreenRetries: Number(state.wbScreenRetries) || 0,
   };
 }
 
@@ -449,6 +482,15 @@ export function renderShell({
   usageHubError = "",
   siteRename = null,
   sitesData = null,
+  wbLogs = null, wbLogsUnit = "", wbLogsLoading = false, wbLogsError = "",
+  wbPlugins = null, wbPluginSelected = "", wbPluginsLoading = false, wbPluginsError = "", wbPluginsBusy = "", wbPluginsNotice = "",
+  wbConnectors = null, wbConnectorsLoading = false, wbConnectorsError = "", wbConnectorsBusy = "", wbConnectorsNotice = "",
+  wbSkills = null, wbSkillSelected = "", wbSkill = null, wbSkillsLoading = false, wbSkillsError = "", wbSkillsBusy = false, wbSkillsNotice = "", wbSkillDraft = "", wbSkillPreview = null, wbSkillRevisions = null,
+  wbMcp = null, wbMcpSelected = "", wbMcpHealth = null, wbMcpTools = null, wbMcpToolsLoading = false, wbMcpToolsError = "", wbMcpHealthError = "", wbMcpTool = "", wbMcpArgumentsText = "{}", wbMcpCall = null, wbMcpCallLoading = false, wbMcpCallError = "", wbMcpLoading = false, wbMcpError = "", wbMcpBusy = false,
+  wbPreferences = null, wbPreferencesBusy = false, wbPreferencesError = "", wbPreferencesSaved = "",
+  wbSettings = null, wbSettingsRevisions = null, wbSettingsLoading = false, wbSettingsError = "", wbSettingsBusy = false, wbSettingsNotice = "", wbSettingsPreview = null,
+  wbAutonomy = null, wbAutonomyLoading = false, wbAutonomyError = "", wbAutonomyBusy = false, wbAutonomyNotice = "",
+  wbScreen = null, wbScreenFrame = null, wbScreenWatching = false, wbScreenLoading = false, wbScreenError = "", wbScreenBusy = false, wbScreenTransport = "", wbScreenRetries = 0,
   sitesError = "",
   siteStudio = null,
   teamTree = null,
@@ -488,6 +530,10 @@ export function renderShell({
   dashboardData = null,
   chats = [],
   chatMoveId = "",
+  chatQuery = "",
+  chatSearchResults = [],
+  chatRenameId = "",
+  chatRenameValue = "",
   marketState = null,
   marketViewFilter = "catalog",
   sidebarOpen = true,
@@ -568,7 +614,7 @@ export function renderShell({
         </div>`;
       }).join("")
     : '<p class="fa-app-project-empty">No projects yet. Add a folder, or ask Faraday to start one.</p>';
-  const chatRows = renderChatRows(chats, { activeKey: tab === "build" ? projectPath : "", projects });
+  const chatRows = renderChatRows(chats, { activeKey: tab === "build" ? projectPath : "", projects, query: chatQuery, renamingId: chatRenameId, renameValue: chatRenameValue, searchResults: chatSearchResults });
   const moveChat = chatMoveId ? (Array.isArray(chats) ? chats : []).find((item) => String(item?.id) === String(chatMoveId)) : null;
   const moveMenu = moveChat ? renderMoveMenu(moveChat, projects) : "";
 
@@ -734,6 +780,32 @@ export function renderShell({
     }
     if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup, checks: systemChecks, checksBusy: systemChecksBusy, checksError: systemChecksError, fixPlan: systemFixPlan, fixBusyId: systemFixBusyId });
     if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData, usageHub, usageHubBusy, usageHubError }));
+    if (section === "logs") return renderDashboardLogs({ snapshot, snapshotError, logs: wbLogs, logsUnit: wbLogsUnit, logsLoading: wbLogsLoading, logsError: wbLogsError });
+    if (section === "mcp") {
+      const server = (wbMcp?.servers || []).find((s) => s.id === wbMcpSelected) || null;
+      return renderDashboardMcp({ mcp: wbMcp, selected: wbMcpSelected, server, health: wbMcpHealth, tools: wbMcpTools, toolsLoading: wbMcpToolsLoading, toolsError: wbMcpToolsError, healthError: wbMcpHealthError, tool: wbMcpTool, argumentsText: wbMcpArgumentsText, call: wbMcpCall, callLoading: wbMcpCallLoading, callError: wbMcpCallError, loading: wbMcpLoading, error: wbMcpError, busy: wbMcpBusy });
+    }
+    if (section === "plugins") {
+      return renderDashboardPlugins({ plugins: wbPlugins, selected: wbPluginSelected, loading: wbPluginsLoading, error: wbPluginsError, busy: wbPluginsBusy, notice: wbPluginsNotice });
+    }
+    if (section === "connectors") {
+      return renderDashboardConnectors({ connectors: wbConnectors, loading: wbConnectorsLoading, error: wbConnectorsError, busy: wbConnectorsBusy, notice: wbConnectorsNotice });
+    }
+    if (section === "skills") {
+      return renderDashboardSkills({ skills: wbSkills, selected: wbSkillSelected, skill: wbSkill, loading: wbSkillsLoading, error: wbSkillsError, busy: wbSkillsBusy, notice: wbSkillsNotice, draft: wbSkillDraft, preview: wbSkillPreview, revisions: wbSkillRevisions });
+    }
+    if (section === "customize") {
+      return renderDashboardCustomize({ preferences: wbPreferences, busy: wbPreferencesBusy, error: wbPreferencesError, saved: wbPreferencesSaved });
+    }
+    if (section === "config") {
+      return renderDashboardConfig({ settings: wbSettings, revisions: wbSettingsRevisions, loading: wbSettingsLoading, error: wbSettingsError, busy: wbSettingsBusy, notice: wbSettingsNotice, preview: wbSettingsPreview, preferences: wbPreferences });
+    }
+    if (section === "autonomy") {
+      return renderDashboardAutonomy({ status: wbAutonomy, loading: wbAutonomyLoading, error: wbAutonomyError, busy: wbAutonomyBusy, notice: wbAutonomyNotice });
+    }
+    if (section === "screen") {
+      return renderDashboardScreen({ status: wbScreen, frame: wbScreenFrame, watching: wbScreenWatching, loading: wbScreenLoading, error: wbScreenError, busy: wbScreenBusy, transport: wbScreenTransport, retries: wbScreenRetries });
+    }
     return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename });
   };
 
@@ -862,6 +934,7 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
         <button type="button" class="fa-new-chat-btn" data-action="go-home">${icon("plus")} New chat</button>
       </div>
       <div class="fa-sidebar-section-label"><span>Chats</span></div>
+      ${renderChatSearch(chatQuery)}
       <div class="fa-chat-list">${chatRows}</div>
       ${moveMenu}
       <div class="fa-sidebar-section-label">
@@ -905,3 +978,5 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
     ${modalHtml}
   </div>`;
 }
+
+export { renderShell as renderAppShell };
