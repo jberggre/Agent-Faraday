@@ -167,6 +167,8 @@ WRITE_ROUTES = {
     "/v1/workbench/projects/scripts/run",
     "/v1/workbench/jobs/create",
     "/v1/workbench/jobs/toggle-gpu",
+    "/v1/workbench/jobs/run",
+    "/v1/workbench/jobs/done",
     "/v1/workbench/usage/refresh",
     "/v1/workbench/system/refresh",
     "/v1/workbench/system/fix-plan",
@@ -1418,6 +1420,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.create_job(body)
             elif path == "/v1/workbench/jobs/toggle-gpu":
                 payload = self.server.workbench.toggle_job_gpu(body)
+            elif path == "/v1/workbench/jobs/run":
+                payload = self.server.workbench.run_custom_job(body)
+            elif path == "/v1/workbench/jobs/done":
+                payload = self.server.workbench.mark_job_done(body)
             elif path == "/v1/workbench/usage/refresh":
                 payload = self.server.workbench.usage_refresh(body)
             elif path == "/v1/workbench/system/refresh":

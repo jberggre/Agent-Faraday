@@ -4,6 +4,7 @@ import { renderThemeBuilder } from "./theme-builder-ui.js";
 import { sanitizeCustom } from "./theme-builder.js";
 import { renderMiniTeamTree } from "../views/team-tree.js";
 import { renderUsageHub } from "../views/usage-hub.js";
+import { renderStandingGrants } from "./approval.js";
 
 /** Available visual themes for the Faraday workbench. */
 export const THEMES = [
@@ -693,6 +694,8 @@ function renderSafetyTab(state) {
 
   const shopPanel = renderModelShopPanel(state, state.modelShopTarget || "");
 
+  const standingGrantsHtml = renderStandingGrants(d.standingGrants || []);
+
   return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
     <section class="fa-settings-group">
       <h3>Safety &amp; System</h3>
@@ -704,6 +707,7 @@ function renderSafetyTab(state) {
         </div>
       </form>
     </section>
+    ${standingGrantsHtml}
   </div>`;
 }
 

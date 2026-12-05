@@ -895,6 +895,24 @@ def run_loop(
                     notified = deliver_pending_decisions(cfg, now=moment)
                     if notified.get("sent"):
                         summary["notified"] += int(notified["sent"])
+                    try:
+                        from .jobs.runner import tick_scheduled_jobs
+
+                        tick_scheduled_jobs(cfg, now=moment)
+                    except Exception as exc:  # noqa: BLE001 - job tick must not crash daemon loop
+                        state["last_job_error"] = f"{type(exc).__name__}: {exc}"
+                    try:
+                        from .account_watcher import watch_accounts_tick
+
+                        watch_accounts_tick(cfg, now=moment)
+                    except Exception as exc:  # noqa: BLE001 - account watcher must not crash daemon loop
+                        state["last_watch_error"] = f"{type(exc).__name__}: {exc}"
+                    try:
+                        from .morning_brief import deliver_morning_brief_if_due
+
+                        deliver_morning_brief_if_due(cfg, now=moment)
+                    except Exception as exc:  # noqa: BLE001 - morning brief must not crash daemon loop
+                        state["last_brief_error"] = f"{type(exc).__name__}: {exc}"
                     state["last_commands"] = {"processed": commands.get("processed", 0)}
 
                     save_loop_state(cfg, state, path=state_override)

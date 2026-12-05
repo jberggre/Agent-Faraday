@@ -4,6 +4,27 @@
 system:
   project_name: "Project Faraday"
   source_of_truth: "github"
+# Plan execution controls (G1: per-worker worktrees, scoped commits, boss merge, autopilot cap).
+plan:
+  worker_mode: ask
+  autopilot_hourly_cap: 20
+  use_worktrees: true
+
+# Account watcher settings (D7).
+accounts:
+  watch_interval_hours: 3
+  quiet_thread_days: 3
+
+# Morning brief scheduling (D8).
+brief:
+  morning_time: "07:00"
+
+# Proactive-ping quiet hours and feature flag.
+notifications:
+  quiet_hours: "22:00-07:00"
+  proactive_pings:
+    enabled: true
+
 # Opt-in projection of USER.md / MEMORY.md into other local harnesses'
 # instruction files (agents, claude, claude-home, codex-home). Empty = none.
 memory:
@@ -670,6 +691,16 @@ operator:
     infra_persona: "nebula"          # infrastructure alerts never reach the family persona
     family_persona: "buddy"
     dedupe_window_s: 1800
+
+safety:
+  # Hard guardrails that never get overridden by approval or persona.
+  purchases:
+    enabled: false            # off by default; turning on enables caps only until a one-time card provider flow is integrated
+    per_purchase_cap_usd: 0.0 # must be set above 0 by the owner before any purchase can proceed
+    monthly_cap_usd: 0.0      # monthly ceiling across purchases
+  outbound_guard:
+    enabled: true             # blocks Luhn card numbers, SSNs and passport/ID numbers on every outbound message
+  readonly_paths: []
 
 personas:
   nebula:

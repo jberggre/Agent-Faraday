@@ -1,4 +1,6 @@
-import { escapeHtml, fmtTime, statusBadge } from "../ui.js";
+import { escapeAttr, escapeHtml, fmtTime, statusBadge } from "../ui.js";
+
+const NEVER_STANDING_ACTIONS = new Set(["purchase", "payment", "create_account", "delete", "money_transfer", "live_trading", "other_account"]);
 
 // What the owner must see before approving: whether the call reaches the
 // network and whether it runs outside the sandbox.
@@ -64,6 +66,40 @@ export function renderApproval(approval, runId = "") {
   if (!id) return "";
   const status = approval?.status || "pending";
   const pending = status === "pending";
+
+  // Unified outward approval card.
+  if (approval?.kind === "outward" || approval?.action_kind) {
+    const actionKind = String(approval.action_kind || "");
+    const recipients = Array.isArray(approval.recipients) ? approval.recipients : [];
+    const badges = approvalBadges(approval);
+
+    let purchaseDetails = "";
+    if (actionKind === "purchase") {
+      const item = escapeHtml(approval.item || "");
+      const store = escapeHtml(approval.store || "");
+      const total = escapeHtml(approval.total_with_fees || "");
+      const pm = escapeHtml(approval.payment_method || "");
+      purchaseDetails = [
+        item ? `<p class="fw-approval-item"><strong>Item:</strong> ${item}</p>` : "",
+        store ? `<p class="fw-approval-store"><strong>Store:</strong> ${store}</p>` : "",
+        total ? `<p class="fw-approval-total"><strong>Total with fees:</strong> ${total}</p>` : "",
+        pm ? `<p class="fw-approval-payment"><strong>Payment method:</strong> ${pm}</p>` : "",
+      ].filter(Boolean).join("");
+    }
+
+    const dontAskBtn = (pending && !NEVER_STANDING_ACTIONS.has(actionKind) && approval.allow_dont_ask_again && recipients.length > 0)
+      ? `<button type="button" class="fw-btn fw-btn--small" data-grant-standing="true">Don't ask again for this recipient</button>`
+      : "";
+
+    return `<section class="fw-approval${pending ? "" : " is-decided"}" data-approval="${escapeHtml(id)}" data-status="${escapeHtml(status)}">
+      <header><div><strong>${escapeHtml(actionKind)}</strong></div>${statusBadge(status)}</header>
+      ${recipients.length ? `<p class="fw-approval-target">To: ${escapeHtml(recipients.join(", "))}</p>` : ""}
+      ${purchaseDetails}
+      <pre class="fw-code">${escapeHtml(approval.content || "")}</pre>
+      ${pending ? `<div class="fw-approval-actions"><button type="button" class="fw-btn fw-btn--primary" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="true">Approve once</button><button type="button" class="fw-btn fw-btn--danger" data-action="approve" data-run="${escapeHtml(runId)}" data-approval-id="${escapeHtml(id)}" data-approved="false">Deny</button>${dontAskBtn}</div>` : ""}
+    </section>`;
+  }
+
   if (approval?.kind === "question") return renderQuestion(approval, id, runId, pending, status);
   if (approval?.kind === "screen") return renderScreenApproval(approval, id, runId, pending, status);
   const tool = approval?.tool || approval?.kind || "tool";
@@ -84,4 +120,25 @@ export function renderApproval(approval, runId = "") {
 
 export function renderApprovals(approvals = [], runId = "") {
   return approvals.map((item) => renderApproval(item, runId)).join("");
+}
+
+export function renderStandingGrants(grants = []) {
+  if (!grants || !grants.length) {
+    return '<p class="fa-app-dash-empty">No remembered approvals yet.</p>';
+  }
+  const rows = grants.map((g) => {
+    const actionKind = escapeHtml(g.action_kind || "");
+    const recipient = escapeHtml(g.recipient || "");
+    const createdAt = escapeHtml(g.created_at || "");
+    const grantId = escapeAttr(g.id || "");
+    return `<div class="fa-standing-grant-row">
+      <strong>${actionKind}</strong> → ${recipient}
+      <small>${createdAt}</small>
+      <button type="button" class="fw-btn fw-btn--small" data-action="revoke-standing-grant" data-grant-id="${grantId}">Revoke</button>
+    </div>`;
+  }).join("");
+  return `<section class="fa-settings-group">
+    <h3>Remembered approvals</h3>
+    ${rows}
+  </section>`;
 }

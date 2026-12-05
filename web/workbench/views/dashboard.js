@@ -100,6 +100,29 @@ function safeHref(url) {
   return /^https?:\/\/[^\s"'<>]+$/i.test(text) ? text : "";
 }
 
+function _renderMorningBriefCard(morningBrief) {
+  if (!morningBrief) {
+    return `<section class="fa-dash-card">
+      <h2>Morning Brief</h2>
+      <p class="fa-dash-quiet">Morning brief runs on schedule at 07:00.</p>
+    </section>`;
+  }
+  const draftCount = morningBrief.counts?.drafts ?? 0;
+  const draftLabel = draftCount > 0
+    ? `Drafts prepared: ${escapeHtml(String(draftCount))} (unsent until approved)`
+    : "No drafts generated";
+  const summaryHtml = String(morningBrief.text || "")
+    .split("\n")
+    .slice(0, 4)
+    .map((line) => escapeHtml(line))
+    .join("<br>");
+  return `<section class="fa-dash-card">
+    <h2>Morning Brief</h2>
+    <p class="fa-dash-quiet">${summaryHtml}</p>
+    <p class="fa-dash-quiet">${draftLabel}</p>
+  </section>`;
+}
+
 function formatBytes(raw) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return "0 B";
@@ -228,7 +251,7 @@ function renderVpnNetworkCard(network, snapshot) {
   </section>`;
 }
 
-export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null } = {}) {
+export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null, morningBrief = null } = {}) {
   const units = services(snapshot);
   const running = units.filter((row) => row?.active === "active").length;
   const helperRows = helpers(setup);
@@ -281,6 +304,7 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
       <h2>Needs attention</h2>
       ${needsHtml}
     </section>
+    ${_renderMorningBriefCard(morningBrief)}
   </section>`;
 }
 

@@ -126,7 +126,23 @@ class TelegramNotifier:
     def endpoint(self) -> str:
         return self.api_template.format(token=self._token)
 
-    def send(self, text: str) -> None:
+    def send(
+        self,
+        text: str,
+        *,
+        explicit_sensitive_ok: bool = False,
+        cfg: dict[str, Any] | None = None,
+    ) -> None:
+        # Outbound content guard — block before any HTTP request.
+        from .safety.outbound_guard import enforce_outbound_guard
+
+        enforce_outbound_guard(
+            text,
+            channel="telegram",
+            explicit_sensitive_ok=explicit_sensitive_ok,
+            cfg=cfg,
+        )
+
         payload = urllib.parse.urlencode(
             {
                 "chat_id": self.chat_id,

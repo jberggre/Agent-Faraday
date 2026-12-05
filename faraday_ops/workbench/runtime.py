@@ -202,6 +202,8 @@ class RunRequest:
     model: str = ""
     # Providers switched on for this project; empty means every provider may answer.
     providers: tuple[str, ...] = ()
+    # Relative paths configured read-only for this run.
+    readonly_paths: tuple[str, ...] = ()
 
     @classmethod
     def from_body(cls, body: Any) -> RunRequest:
@@ -244,6 +246,12 @@ class RunRequest:
                     if str(item).strip()
                 )
             )[:8]
+        raw_ro = body.get("readonly_paths")
+        readonly_paths: tuple[str, ...] = ()
+        if isinstance(raw_ro, list):
+            readonly_paths = tuple(
+                str(item).strip() for item in raw_ro if str(item).strip()
+            )
         return cls(
             prompt=prompt,
             workspace=workspace,
@@ -258,6 +266,7 @@ class RunRequest:
             model=str(body.get("model") or "").strip()[:120],
             providers=providers,
             worktree=body.get("worktree") if body.get("worktree") in ("ask", "commit", "off") else "",
+            readonly_paths=readonly_paths,
         )
 
 
@@ -1868,6 +1877,7 @@ class AgentRuntime:
             private=bool(getattr(control.resolution, "private", False)),
             # A run another run started has no owner at the page to approve a copy.
             attended=not request.parent_run_id,
+            readonly_paths=request.readonly_paths,
         )
         registry = self.registry_factory()
         from . import screen_tools
@@ -2576,6 +2586,7 @@ class AgentRuntime:
             store=parent.store,
             private=parent.private,
             subagent=True,
+            readonly_paths=control.request.readonly_paths,
         )
         messages: list[dict[str, Any]] = [
             {
@@ -2704,6 +2715,12 @@ class AgentRuntime:
         name = str(call.get("name") or "").strip()
         args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
         args = argshape.repair(name, args, sandboxed=ctx.sandbox != "off")
+        # D1: hard-refusal pre-tool gate (immutable guardrails)
+        from ..safety.refusals import check_hard_refusal as _check_hard_refusal
+        _refusal = _check_hard_refusal({"tool": name, "arguments": args}, cfg=getattr(self, "cfg", None), approved=True)
+        if _refusal.refused:
+            self._publish_tool(control, name, args, ToolResult(False, error=_refusal.reason), None)
+            return ToolResult(False, error=_refusal.reason)
         is_screen = name.startswith("screen_")
         try:
             spec = registry.spec(name)

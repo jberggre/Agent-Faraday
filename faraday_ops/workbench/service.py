@@ -1753,7 +1753,8 @@ class WorkbenchService:
 
     def list_jobs(self) -> dict[str, Any]:
         doc = self._load_jobs_doc()
-        return {"ok": True, **doc}
+        from faraday_ops.jobs.runner import list_job_runs
+        return {"ok": True, **doc, "runs": list_job_runs(self.cfg)}
 
     def create_job(self, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(body, dict):
@@ -1846,6 +1847,29 @@ class WorkbenchService:
             doc["gpu_exempt"] = sorted(exempt)
         self._save_jobs_doc(doc)
         return {"ok": True, **doc}
+
+    def run_custom_job(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        job_id = str(body.get("id") or "").strip()
+        if not job_id:
+            raise WorkbenchError(400, "invalid_job_id", "job id is required")
+        doc = self._load_jobs_doc()
+        for key in ("side_jobs", "day_jobs"):
+            for item in doc[key]:
+                if isinstance(item, dict) and item.get("id") == job_id:
+                    from faraday_ops.jobs.runner import run_job
+                    return {"ok": True, **run_job(item, self.cfg)}
+        raise WorkbenchError(404, "not_found", f"job {job_id} not found")
+
+    def mark_job_done(self, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        run_id = str(body.get("run_id") or "").strip()
+        if not run_id:
+            raise WorkbenchError(400, "invalid_run_id", "run_id is required")
+        from faraday_ops.jobs.runner import mark_job_run_done
+        return {"ok": True, **mark_job_run_done(self.cfg, run_id)}
 
     def chats(self) -> dict[str, Any]:
         rows = self.store.list_chats()

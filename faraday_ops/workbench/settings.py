@@ -92,6 +92,7 @@ SECTIONS = (
         "Auto-Prune",
         "Optional workspace cleanup for untouched, inactive project folders.",
     ),
+    ("safety", "Safety & Purchases", "Hard guardrails, purchase limits (off by default), and outbound content protection."),
 )
 
 _FIELDS: list[SettingField] = [
@@ -251,6 +252,31 @@ _FIELDS: list[SettingField] = [
         "worker.max_gpu_c", "GPU ceiling", "integer", "daemons", minimum=0, maximum=100
     ),
     SettingField(
+        "accounts.watch_interval_hours",
+        "Account check interval (hours)",
+        "integer",
+        "daemons",
+        description="How often the daemon checks connected accounts (read-only, triaged locally).",
+        minimum=1,
+        maximum=24,
+    ),
+    SettingField(
+        "accounts.quiet_thread_days",
+        "Quiet thread alert (days)",
+        "integer",
+        "daemons",
+        description="Flag threads where you sent the last message with no reply for this many days.",
+        minimum=1,
+        maximum=30,
+    ),
+    SettingField(
+        "brief.morning_time",
+        "Morning brief time",
+        "string",
+        "daemons",
+        description="Daily HH:MM time to compile and deliver the unified Morning Brief.",
+    ),
+    SettingField(
         "harness.mode", "Harness mode", "enum", "daemons", options=("build", "plan")
     ),
     SettingField(
@@ -363,6 +389,85 @@ _FIELDS: list[SettingField] = [
         "retention",
         "How often Faraday checks for expired, inactive project folders.",
         options=("daily", "weekly", "monthly"),
+    ),
+    SettingField(
+        "safety.purchases.enabled",
+        "Allow purchases",
+        "boolean",
+        "safety",
+        description=(
+            "Off by default. Turning this on does nothing until a one-time card provider integration exists; "
+            "every purchase still requires explicit approval and never uses don't-ask-again."
+        ),
+    ),
+    SettingField(
+        "safety.purchases.per_purchase_cap_usd",
+        "Per-purchase cap ($)",
+        "number",
+        "safety",
+        description=(
+            "Maximum USD allowed for a single purchase (0 disables purchases)."
+        ),
+        minimum=0,
+        maximum=100000,
+        step=1,
+    ),
+    SettingField(
+        "safety.purchases.monthly_cap_usd",
+        "Monthly purchase cap ($)",
+        "number",
+        "safety",
+        description=(
+            "Maximum USD allowed across all purchases in a calendar month (0 disables purchases)."
+        ),
+        minimum=0,
+        maximum=1000000,
+        step=1,
+    ),
+    SettingField(
+        "safety.outbound_guard.enabled",
+        "Outgoing content guard",
+        "boolean",
+        "safety",
+        description="Blocks payment card numbers (Luhn), SSNs, and ID numbers on outbound messages.",
+    ),
+    SettingField(
+        "notifications.quiet_hours",
+        "Quiet hours",
+        "string",
+        "safety",
+        description="HH:MM-HH:MM window when proactive pings are held until morning (leave blank for none).",
+    ),
+    SettingField(
+        "notifications.proactive_pings.enabled",
+        "Proactive pings",
+        "boolean",
+        "safety",
+        description="Default on once any notification channel is configured.",
+    ),
+    SettingField(
+        "plan.worker_mode",
+        "Plan worker mode",
+        "enum",
+        "safety",
+        options=("ask", "autopilot"),
+        description="Whether to ask the owner before each worker run (ask) or run autonomously with a cap (autopilot).",
+    ),
+    SettingField(
+        "plan.autopilot_hourly_cap",
+        "Autopilot hourly cap",
+        "integer",
+        "safety",
+        description="Maximum number of worker runs allowed per hour when in autopilot mode.",
+        minimum=1,
+        maximum=100,
+    ),
+    SettingField(
+        "plan.use_worktrees",
+        "Use worktrees for plan tasks",
+        "boolean",
+        "safety",
+        description="When true, each plan task runs in an isolated git worktree that is merged back after success.",
     ),
 ]
 FIELDS = {item.path: item for item in _FIELDS}

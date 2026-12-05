@@ -111,13 +111,14 @@ def add_commitment(
     due_at: str = "",
     detail: str = "",
     source: str = DEFAULT_SOURCE,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Record one commitment and return the stored row."""
     clean_title = str(title).strip()
     if not clean_title:
         raise ValueError("title is required")
     commitment_id = f"cm-{uuid.uuid4().hex}"
-    created_at = datetime.now(UTC).isoformat()
+    created_at = (now or datetime.now(UTC)).isoformat()
     with _connect(db_path) as connection:
         connection.execute(
             "INSERT INTO commitments "

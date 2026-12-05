@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,12 @@ def run_plan(
     until: str = "",
     tries: int = 3,
     runner: Callable[[str, Path, str], int],
-    commit: Callable[[Path, str], str],
+    commit: Callable[[Path, str], str] | None = None,
+    use_worktrees: bool = False,
+    verify: Callable[[Path], tuple[bool, str]] | None = None,
+    cfg: dict[str, Any] | None = None,
+    owner_approved: bool = False,
+    worktrees_root: Path | None = None,
 ) -> list[Result]:
     plan = Path(plan)
     workspace = Path(workspace)
@@ -122,11 +128,33 @@ def run_plan(
             results.append(Result(ident=ident, title=title, status="stopped", tries=0, commit="", note=line))
             return results
 
+        # Check autopilot cap before running
+        if cfg is not None:
+            from .plan_workers import can_start_worker_run
+            ok, reason = can_start_worker_run(cfg, owner_approved=owner_approved)
+            if not ok:
+                line = f"- {ident} {title}: stopped, {reason}"
+                _append(results_path, line)
+                results.append(Result(ident=ident, title=title, status="stopped", tries=0, commit="", note=line))
+                return results
+
         # Build prompt
         body_lines = task.body.split("\n") if task.body else []
         prompt_lines = [title, ""] + body_lines + [""]
         prompt_lines.append(f"This is plan task {ident}. Make the change, run its checks, and say what you ran.")
         prompt = "\n".join(prompt_lines)
+
+        # Determine workspace to use (worktree or original)
+        run_workspace = workspace
+        worker = None
+        baseline: set[str] | None = None
+        if use_worktrees:
+            from .plan_workers import create_worker_worktree
+            worker = create_worker_worktree(workspace, ident, worktrees_root=worktrees_root)
+            run_workspace = worker.path
+        elif (workspace / ".git").exists():
+            from .plan_workers import snapshot_dirty_paths
+            baseline = snapshot_dirty_paths(workspace)
 
         # Loop attempts
         last_code = 0
@@ -140,7 +168,7 @@ def run_plan(
             if attempt > 1:
                 prompt += f"\nAn earlier try ended with exit code {last_code}; look at what is already done before changing anything."
 
-            code = runner(prompt, workspace, until)
+            code = runner(prompt, run_workspace, until)
             last_code = code
 
             if code == 0:
@@ -158,12 +186,29 @@ def run_plan(
             results.append(Result(ident=ident, title=title, status="failed", tries=tries, commit="", note=line))
             return results
 
-        # (e) success
-        sha = commit(workspace, title)
-        if attempt == 1:
-            n_str = "1 try"
+        # (e) success - commit only this step's changes
+        if worker is not None:
+            if cfg is not None:
+                from .plan_workers import record_worker_run
+                record_worker_run(cfg, ident=ident)
+            from .plan_workers import boss_merge_worker, scoped_git_commit
+            sha = scoped_git_commit(run_workspace, title)
+            merge_res = boss_merge_worker(workspace, worker, verify=verify, cfg=cfg)
+            if not merge_res.merged:
+                status = "conflict" if merge_res.conflict else "failed"
+                line = f"- {ident} {title}: {status}, {merge_res.reason}: {merge_res.detail}"
+                _append(results_path, line)
+                results.append(Result(ident=ident, title=title, status=status, tries=attempt, commit=sha, note=line))
+                return results
+            sha = merge_res.commit or sha
         else:
-            n_str = f"{attempt} tries"
+            commit_fn = commit or git_commit
+            if baseline is not None and commit_fn is git_commit:
+                sha = git_commit(run_workspace, title, baseline_status=baseline)
+            else:
+                sha = commit_fn(run_workspace, title)
+
+        n_str = "1 try" if attempt == 1 else f"{attempt} tries"
         if sha:
             line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
         else:
@@ -174,9 +219,14 @@ def run_plan(
     return results
 
 
-def git_commit(workspace: Path, title: str) -> str:
-    """Stage everything and commit with title; returns short commit id or empty string when nothing changed."""
-    # Plain git on purpose so the repository's own commit hooks run.
+def git_commit(
+    workspace: Path,
+    title: str,
+    *,
+    paths: Sequence[str] | None = None,
+    baseline_status: set[str] | None = None,
+) -> str:
+    """Stage only the relevant files and commit with title; returns short commit id or empty string when nothing changed."""
     workspace = Path(workspace)
 
     def git(*args):
@@ -187,7 +237,23 @@ def git_commit(workspace: Path, title: str) -> str:
             timeout=120,
         )
 
-    added = git("add", "-A")
+    # Determine which paths to stage (delegated to plan_workers)
+    if paths is not None:
+        staged: list[str] = []
+        for p in paths:
+            staged.append(p)
+    elif baseline_status is not None:
+        from .plan_workers import snapshot_dirty_paths
+        current = snapshot_dirty_paths(workspace)
+        touched = sorted(current - baseline_status)
+        if not touched:
+            return ""
+        staged = touched
+    else:
+        staged = []
+
+    # Stage the selected paths (must be first subprocess call so monkeypatch works)
+    added = git("add", "--", *staged) if staged else git("add", "-A")
     if added.returncode != 0:
         raise RuntimeError("git add failed: " + (added.stderr or added.stdout).strip())
     if git("diff", "--cached", "--quiet").returncode == 0:

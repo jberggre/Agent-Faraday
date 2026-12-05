@@ -505,7 +505,15 @@ class Outbox:
         known = {row["address_key"] for row in rows}
         return tuple(address for address in addresses if address.casefold() not in known)
 
-    def send(self, draft_id: str, digest: str, transport: Transport) -> Draft:
+    def send(
+        self,
+        draft_id: str,
+        digest: str,
+        transport: Transport,
+        *,
+        explicit_sensitive_ok: bool = False,
+        cfg: dict[str, Any] | None = None,
+    ) -> Draft:
         with self._transaction() as connection:
             row = connection.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
             draft = self._row(row)
@@ -517,6 +525,17 @@ class Outbox:
                 return draft
             if not getattr(transport, "can_send", False):
                 raise ValueError("this account is not permitted to send")
+
+            # Outbound content guard — block before any state change or transport call.
+            from .safety.outbound_guard import enforce_outbound_guard
+
+            enforce_outbound_guard(
+                f"{draft.subject}\n{draft.body}",
+                channel="outbox",
+                explicit_sensitive_ok=explicit_sensitive_ok,
+                cfg=cfg,
+            )
+
             connection.execute(
                 "UPDATE drafts SET state='sending',updated_at=?,sending_pid=? "
                 "WHERE id=? AND state='draft'",

@@ -166,7 +166,7 @@ function renderModelPreview(mp) {
   </section>`;
 }
 
-function renderCustomJobCard(job) {
+function renderCustomJobCard(job, jobRuns = []) {
   const id = String(job?.id || "");
   const countsGpu = job?.count_gpu !== false;
   const metaParts = [String(job?.schedule || "on_demand")];
@@ -174,6 +174,32 @@ function renderCustomJobCard(job) {
   if (job?.drive_enabled) metaParts.push("/drive");
   if (job?.walkthrough_mode) metaParts.push("Walkthrough recording");
   if (job?.observer_model) metaParts.push(`Observer: ${job.observer_model} (${job.gate_mode || "shadow"})`);
+
+  const jobRunsList = Array.isArray(jobRuns) ? jobRuns : [];
+  const runsForJob = jobRunsList.filter((r) => r && r.job_id === id);
+
+  let runHistoryHtml = "";
+  if (runsForJob.length) {
+    const runRows = runsForJob.map((run) => {
+      const statusClass = run.status === "done"
+        ? "fa-cmd-status-dot is-running"
+        : run.status === "blocked"
+          ? "fa-cmd-error"
+          : run.status === "awaiting_owner_done"
+            ? "fa-auto-muted"
+            : "fa-cmd-error";
+      let actions = ``;
+      if (run.status === "awaiting_owner_done") {
+        actions = `<button type="button" class="fa-cmd-btn" data-action="job-mark-done" data-run-id="${escapeAttr(run.run_id)}">Mark done</button>`;
+      }
+      return `<div class="fa-auto-run-row">
+          <span class="${statusClass}">${escapeHtml(run.status || "")}</span>
+          <span>${escapeHtml(run.summary || run.detail || "")}</span>
+          ${actions ? `<span class="fa-auto-run-actions">${actions}</span>` : ""}
+        </div>`;
+    }).join("");
+    runHistoryHtml = `<div class="fa-auto-run-history">${runRows}</div>`;
+  }
 
   return `<article class="fa-auto-card is-enabled">
     <div class="fa-auto-card-main">
@@ -192,7 +218,9 @@ function renderCustomJobCard(job) {
         <input type="checkbox" data-action="jobs-toggle-gpu" data-job-id="${escapeAttr(id)}"${countsGpu ? " checked" : ""}>
         <span>Count GPU</span>
       </label>
+      <button type="button" class="fa-cmd-btn fa-cmd-btn--primary" data-action="job-run-now" data-job-id="${escapeAttr(id)}">Run</button>
     </div>
+    ${runHistoryHtml}
   </article>`;
 }
 
@@ -216,6 +244,8 @@ export function renderAppAutomations({
   const enabledCount = rows.filter((row) => row?.enabled === true).length;
   const failed = Boolean(error) && !rows.length;
 
+  const jobRuns = Array.isArray(jobsData?.runs) ? jobsData.runs : [];
+
   let list = "";
   if (subtab === "automations") {
     if (rows.length) {
@@ -230,11 +260,11 @@ export function renderAppAutomations({
     }
   } else if (subtab === "side") {
     list = sideJobs.length
-      ? `<div class="fa-auto-list">${sideJobs.map(renderCustomJobCard).join("")}</div>`
+      ? `<div class="fa-auto-list">${sideJobs.map((j) => renderCustomJobCard(j, jobRuns)).join("")}</div>`
       : `<div class="fa-cmd-empty"><h3>No Side Jobs yet</h3><p>Use the Job Builder above to map out a smaller multi-agent task with a target website, /drive instructions, or a live walkthrough session.</p></div>`;
   } else {
     list = dayJobs.length
-      ? `<div class="fa-auto-list">${dayJobs.map(renderCustomJobCard).join("")}</div>`
+      ? `<div class="fa-auto-list">${dayJobs.map((j) => renderCustomJobCard(j, jobRuns)).join("")}</div>`
       : `<div class="fa-cmd-empty"><h3>No Day Jobs yet</h3><p>Use the Job Builder above to map complex long-form multi-agent workflows shadowed or gated by a larger reasoning model.</p></div>`;
   }
 

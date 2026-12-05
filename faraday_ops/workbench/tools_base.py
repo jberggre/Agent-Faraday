@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import session as session_mod
+from ..safety.protected_paths import protected_path_reason
 from .procs import ProcessTable
 
 MAX_OUTPUT = 16_000
@@ -56,6 +57,8 @@ class ToolContext:
     delegate_count: int = 0
     # Tools that will not answer again in this run, and why (web_search after a robot check).
     refused: dict[str, str] = field(default_factory=dict)
+    # Relative paths configured read-only for this run.
+    readonly_paths: tuple[str, ...] = ()
     # What was previewed for delegate/quick_help so we can detect changes.
     previewed: dict[str, str] = field(default_factory=dict)
     # Set on a private turn: the restricted tool list is enforced again here so
@@ -127,6 +130,16 @@ class ToolContext:
             why = protected_reason(self.workspace, resolved)
             if why:
                 raise ToolError(f"{candidate} is protected: {why}")
+            # Also check hard-protected paths and configured read-only folders.
+            cfg_ro = (self.cfg.get("safety") or {}).get("readonly_paths") or ()
+            combined = tuple(
+                str(item).strip()
+                for item in (*self.readonly_paths, *cfg_ro)
+                if str(item).strip()
+            )
+            why2 = protected_path_reason(resolved, readonly_paths=combined)
+            if why2:
+                raise ToolError(f"{candidate} is protected: {why2}")
         return resolved
 
 
