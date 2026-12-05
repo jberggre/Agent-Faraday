@@ -772,6 +772,17 @@ class WorkbenchService:
     def remote_revoke_all(self) -> dict[str, Any]:
         return self._remote_manager().revoke_all()
 
+    def reset_memory(self, body: Any) -> dict[str, Any]:
+        """Clear Faraday memory artifacts only after exact RESET MEMORY confirmation."""
+        from ..memory_reset import reset_memory as do_reset
+
+        data = body if isinstance(body, dict) else {}
+        phrase = str(data.get("confirm_phrase") or "")
+        try:
+            return do_reset(self.cfg, confirm_phrase=phrase)
+        except ValueError as exc:
+            raise WorkbenchError(400, "memory_reset", str(exc)) from exc
+
     def signin_helper(self, body: Any) -> dict[str, Any]:
         """Open a terminal running one helper's own sign-in (the owner finishes it there)."""
         from . import helper_signin
@@ -1705,25 +1716,52 @@ class WorkbenchService:
         if not (root / ".git").exists():
             raise WorkbenchError(400, "not_git_repo", "This project folder is not a git repository")
         msg = str(body.get("message") or "").strip() or "Update project from Faraday Workbench"
-        status_res = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain"],
-            capture_output=True, text=True, timeout=5, check=False,
-        )
+        if body.get("force"):
+            raise WorkbenchError(400, "push_refused", "Force-push is never allowed.")
+        status_res = gitsafe.run_git(root, "status", "--porcelain")
         if (status_res.stdout or "").strip():
-            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, capture_output=True, text=True, timeout=15)
-            commit_res = subprocess.run(
-                ["git", "-C", str(root), "commit", "-m", msg],
-                capture_output=True, text=True, timeout=15, check=False,
-            )
+            gitsafe.run_git(root, "add", "-A", write=True)
+            commit_res = gitsafe.run_git(root, "commit", "-m", msg, write=True)
             if commit_res.returncode != 0:
                 raise WorkbenchError(400, "git_commit_failed", (commit_res.stderr or commit_res.stdout or "commit failed").strip())
-        push_res = subprocess.run(
-            ["git", "-C", str(root), "push"],
-            capture_output=True, text=True, timeout=30, check=False,
-        )
+        push_res = gitsafe.run_git(root, "push", write=True)
         if push_res.returncode != 0:
             raise WorkbenchError(400, "git_push_failed", (push_res.stderr or push_res.stdout or "push failed").strip())
         return {"ok": True, "pushed": True, "status": self.project_git_status(str(root))}
+
+    def project_branch_panel(self, body: dict[str, Any]) -> dict[str, Any]:
+        """G3 branch panel — delegate to ``branch_panel`` functions via gitsafe."""
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        action = str(body.get("action") or "summary").strip().lower()
+        root = self._resolve_project_dir(str(body.get("project") or ""))
+        if not (root / ".git").exists():
+            raise WorkbenchError(400, "not_git_repo", "This project folder is not a git repository")
+
+        from . import branch_panel as bp
+
+        if action == "summary":
+            return {"ok": True, **bp.branch_summary(root)}
+        if action == "commit":
+            message = str(body.get("message") or "").strip()
+            paths = body.get("paths") or []
+            if not isinstance(paths, list):
+                raise WorkbenchError(400, "invalid_paths", "paths must be a list")
+            return {"ok": True, **bp.commit_scoped(root, message, paths=paths)}
+        if action == "merge":
+            source = str(body.get("source_branch") or "").strip()
+            target = str(body.get("target_branch") or "main").strip() or "main"
+            return {"ok": True, **bp.merge_into_main(root, source, target_branch=target)}
+        if action == "push":
+            remote = str(body.get("remote") or "origin").strip() or "origin"
+            branch = str(body.get("branch") or "").strip()
+            confirmed = bool(body.get("confirmed", False))
+            force = bool(body.get("force", False))
+            try:
+                return {"ok": True, **bp.push_branch(root, remote=remote, branch=branch, confirmed=confirmed, force=force)}
+            except ValueError as exc:
+                raise WorkbenchError(400, "push_refused", str(exc)) from exc
+        raise WorkbenchError(400, "invalid_action", f"unknown action: {action}")
 
     def _scripts_file(self, root: Path) -> Path:
         return root / ".faraday" / "scripts.json"

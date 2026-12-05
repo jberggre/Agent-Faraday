@@ -708,6 +708,13 @@ function renderSafetyTab(state) {
       </form>
     </section>
     ${standingGrantsHtml}
+    <section class="fa-settings-group">
+      <h3>Memory</h3>
+      <p class="fa-settings-desc">Clear saved memory notes, graph cache, and project brain cache. Requires typing RESET MEMORY to confirm; your projects and chats on disk are untouched.</p>
+      <div class="fa-app-dash-actions">
+        <button type="button" class="fa-app-secondary" data-action="memory-reset">Reset memory</button>
+      </div>
+    </section>
   </div>`;
 }
 

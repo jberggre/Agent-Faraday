@@ -33,6 +33,77 @@ class MergeResult:
     needs_owner_id: str = ""
 
 
+class DismissBlockedError(RuntimeError):
+    """Raised when a worker worktree cannot be dismissed (dirty or unmerged)."""
+
+
+def dismiss_worker_worktree(
+    repo: Path,
+    worker: WorkerWorktree,
+    *,
+    trash_dir: Path | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Dismiss a worker worktree after safety checks.
+
+    * Dirty working tree → raises ``DismissBlockedError``.
+    * Unmerged commits on the branch → raises ``DismissBlockedError``.
+    * Clean merge → records in Trash, removes worktree and branch (never -D),
+      returns success dict.
+    """
+    # 1. Check for uncommitted changes.
+    dirty = snapshot_dirty_paths(worker.path)
+    if dirty:
+        raise DismissBlockedError(
+            "Worker worktree has uncommitted changes; commit or merge before dismissing."
+        )
+
+    # 2. Check that the branch is merged into base.
+    merge_check = _git(repo, "merge-base", "--is-ancestor", worker.branch, worker.base_branch)
+    if merge_check.returncode != 0:
+        raise DismissBlockedError(
+            "Worker branch has unmerged commits; merge into base branch before dismissing."
+        )
+
+    # 3. Create Trash record.
+    data_dir = _data_dir_for(cfg or {})
+    tdir = Path(trash_dir) if trash_dir is not None else (data_dir / "worker_trash")
+    tdir.mkdir(parents=True, exist_ok=True)
+
+    now_ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+    slug = re.sub(r"[^a-z0-9]+", "-", worker.ident.lower()).strip("-")
+    record_name = f"{slug}-{now_ts}.json"
+    record_path = tdir / record_name
+
+    record = {
+        "ident": worker.ident,
+        "branch": worker.branch,
+        "base_branch": worker.base_branch,
+        "dismissed_at": datetime.now(UTC).isoformat(),
+    }
+    handle, tmp_path = tempfile.mkstemp(
+        prefix=record_name + ".", suffix=".tmp", dir=str(tdir)
+    )
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            json.dump(record, f, sort_keys=True)
+        os.replace(tmp_path, str(record_path))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        raise
+
+    # 4. Remove worktree and branch (NEVER -D).
+    _git(repo, "worktree", "remove", str(worker.path))
+    _git(repo, "branch", "-d", worker.branch)
+
+    return {
+        "dismissed": True,
+        "branch": worker.branch,
+        "trash_path": str(record_path),
+    }
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(repo), *args],

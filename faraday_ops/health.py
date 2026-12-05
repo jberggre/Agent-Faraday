@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .backup import latest_state_snapshot, verify_state_snapshot
+from .browser_fallback import detect_wall
 
 
 class Severity(str, Enum):
@@ -72,6 +73,7 @@ def check_http(
     *,
     expect_status: int = 200,
     timeout: float = 5.0,
+    cfg: dict[str, Any] | None = None,
 ) -> Finding:
     """Is the site actually answering, and with the status we expect?"""
     started = time.perf_counter()
@@ -91,6 +93,16 @@ def check_http(
             Severity.CRITICAL,
             f"HTTP {status}, expected {expect_status} ({elapsed_ms:.0f}ms)",
         )
+    # When a config is provided, run the browser-fallback wall detector
+    # on the response body so login / captcha / payment walls are caught.
+    if cfg is not None:
+        try:
+            body = response.read().decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            body = ""
+        wall, _reason = detect_wall(url=url, html=body)
+        if wall:
+            return Finding(f"http {url}", Severity.WARN, f"Wall detected ({wall})")
     return Finding(f"http {url}", Severity.OK, f"HTTP {status} in {elapsed_ms:.0f}ms")
 
 

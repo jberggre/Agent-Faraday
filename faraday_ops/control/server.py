@@ -197,6 +197,7 @@ WRITE_ROUTES = {
     "/v1/workbench/remote/pair/confirm",
     "/v1/workbench/remote/revoke",
     "/v1/workbench/remote/revoke-all",
+    "/v1/workbench/memory/reset",
     "/v1/workbench/automations/validate",
     "/v1/workbench/automations/preview",
     "/v1/workbench/automations/apply",
@@ -1519,6 +1520,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 payload = self.server.workbench.remote_revoke(body)
             elif path == "/v1/workbench/remote/revoke-all":
                 payload = self.server.workbench.remote_revoke_all()
+            elif path == "/v1/workbench/memory/reset":
+                payload = self.server.workbench.reset_memory(body)
             elif path == "/v1/workbench/runs":
                 payload = self.server.workbench.start_run(body)
             elif path == "/v1/workbench/agents/run":

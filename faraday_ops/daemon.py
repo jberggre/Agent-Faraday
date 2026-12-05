@@ -489,6 +489,39 @@ def handle_command(
                 f"Approved {argument} ({digest}).\n{target.get('title')}\n"
                 "Nothing was merged or sent: that stays a git action on the machine."
             )
+    elif command == "task":
+        if not argument:
+            result.update({"ok": False, "reply": "Usage: /task <goal>."})
+        else:
+            from .jobs.message_tasks import start_task_from_message
+
+            task = start_task_from_message(
+                cfg,
+                argument,
+                channel="telegram",
+                sender_id=str(record.get("user_id") or ""),
+                now=moment,
+            )
+            result["task_id"] = task["id"]
+            result["reply"] = f"Started task {task['id']}: {argument}"
+    elif command == "steer":
+        if not argument:
+            result.update({"ok": False, "reply": "Usage: /steer <instruction>."})
+        else:
+            from .jobs.message_tasks import steer_task_from_message
+
+            try:
+                steered = steer_task_from_message(
+                    cfg,
+                    argument,
+                    channel="telegram",
+                    sender_id=str(record.get("user_id") or ""),
+                    now=moment,
+                )
+                result["task_id"] = steered["id"]
+                result["reply"] = f"Steered task {steered['id']}."
+            except (KeyError, PermissionError) as exc:
+                result.update({"ok": False, "reply": str(exc)})
     else:
         result.update({"ok": False, "reply": f"Unknown command /{command}."})
 

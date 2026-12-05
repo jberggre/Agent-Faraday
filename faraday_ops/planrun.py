@@ -209,6 +209,16 @@ def run_plan(
                 sha = commit_fn(run_workspace, title)
 
         n_str = "1 try" if attempt == 1 else f"{attempt} tries"
+        # G10 — dismiss the worktree now that it is merged (with Trash guard).
+        if worker is not None:
+            from .plan_workers import dismiss_worker_worktree
+            try:
+                dismiss_worker_worktree(workspace, worker, cfg=cfg)
+            except Exception as exc:  # noqa: BLE001
+                # If dismissal fails (e.g. unexpected state), log but don't break the plan.
+                line = f"- {ident} {title}: ok after {n_str}, commit {sha}; worktree dismiss failed: {exc}"
+            else:
+                n_str = f"{n_str} + dismissed"
         if sha:
             line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
         else:

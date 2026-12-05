@@ -171,6 +171,7 @@ def made_progress(calls: Iterable[Any], writes: dict[str, int] | None = None) ->
 
 TERMINAL_EVENTS = ("run.done", "run.failed", "run.cancelled")
 ALLOWED_PERMS = ("smart", "manual")
+ALLOWED_EFFORTS = ("", "low", "medium", "high")
 HISTORY_MAX_MESSAGES = 20
 HISTORY_MAX_CHARS = 12_000
 HISTORY_MAX_MESSAGE_CHARS = 4_000
@@ -204,6 +205,8 @@ class RunRequest:
     providers: tuple[str, ...] = ()
     # Relative paths configured read-only for this run.
     readonly_paths: tuple[str, ...] = ()
+    # Session effort level requested by the owner.
+    effort: str = ""
 
     @classmethod
     def from_body(cls, body: Any) -> RunRequest:
@@ -252,6 +255,9 @@ class RunRequest:
             readonly_paths = tuple(
                 str(item).strip() for item in raw_ro if str(item).strip()
             )
+        effort = str(body.get("effort") or "").strip().lower()
+        if effort not in ALLOWED_EFFORTS:
+            raise WorkbenchError(400, "invalid_effort", "effort must be low, medium, or high")
         return cls(
             prompt=prompt,
             workspace=workspace,
@@ -267,6 +273,7 @@ class RunRequest:
             providers=providers,
             worktree=body.get("worktree") if body.get("worktree") in ("ask", "commit", "off") else "",
             readonly_paths=readonly_paths,
+            effort=effort,
         )
 
 

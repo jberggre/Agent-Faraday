@@ -25,6 +25,11 @@ notifications:
   proactive_pings:
     enabled: true
 
+# Sandboxed browser fallback (D11): off by default; turns on when a fetcher
+# encounters login / captcha / payment walls.
+browser_fallback:
+  enabled: false
+
 # Opt-in projection of USER.md / MEMORY.md into other local harnesses'
 # instruction files (agents, claude, claude-home, codex-home). Empty = none.
 memory:

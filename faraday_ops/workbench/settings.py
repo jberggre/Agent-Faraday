@@ -446,6 +446,13 @@ _FIELDS: list[SettingField] = [
         description="Default on once any notification channel is configured.",
     ),
     SettingField(
+        "browser_fallback.enabled",
+        "Allow browser fallback",
+        "boolean",
+        "safety",
+        description="Off by default. When on, a sandboxed headless Chromium fetches the URL and detects login / captcha / payment walls before any interaction.",
+    ),
+    SettingField(
         "plan.worker_mode",
         "Plan worker mode",
         "enum",
