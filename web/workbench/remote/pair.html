@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Faraday Remote</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/remote.css">
+</head>
+<body>
+
+<!-- Tailscale network status banner -->
+<div id="rc-tailscale-banner" class="rc-banner rc-banner--info" hidden>
+  <span>Join the Tailscale network first — Faraday Remote requires a Tailscale address.</span>
+</div>
+
+<!-- Install guide panel -->
+<div id="rc-install-panel" class="rc-panel">
+  <h2>Install Faraday Remote</h2>
+  <!-- Android install button (shown on beforeinstallprompt) -->
+  <button id="rc-install-android" class="rc-btn rc-btn--primary" hidden>Install on Android</button>
+  <!-- iOS instructions -->
+  <div id="rc-install-ios">
+    <p><strong>iOS:</strong></p>
+    <ol>
+      <li>Tap the <strong>Share</strong> button in your browser.</li>
+      <li>Select <strong>Add to Home Screen</strong>.</li>
+    </ol>
+  </div>
+  <button id="rc-skip-install" class="rc-btn rc-btn--ghost">Skip and use in browser</button>
+</div>
+
+<!-- Pairing card -->
+<div id="rc-pair-view" class="rc-panel">
+  <h2>Pair Your Phone</h2>
+  <label for="rc-device-name">Device name</label>
+  <input id="rc-device-name" type="text" placeholder="My phone" maxlength="64">
+  <button id="rc-pair-btn" class="rc-btn rc-btn--primary">Pair</button>
+  <div id="rc-confirm-display" class="rc-confirm-box" hidden>
+    <p>Confirm these 6 digits on your host:</p>
+    <code id="rc-confirm-digits"></code>
+  </div>
+</div>
+
+<!-- Thin Viewport (shown after pairing) -->
+<div id="rc-app-view" class="rc-app" hidden>
+  <!-- Session list sidebar / tabs -->
+  <nav id="rc-sessions" class="rc-sidebar">
+    <h3>Sessions</h3>
+    <ul id="rc-session-list"></ul>
+  </nav>
+
+  <!-- Main area -->
+  <main class="rc-main">
+    <!-- Live streaming chat transcript -->
+    <div id="rc-messages" class="rc-messages"></div>
+
+    <!-- Prompt form -->
+    <form id="rc-prompt-form" class="rc-prompt-form">
+      <input id="rc-prompt-input" type="text" placeholder="Send a prompt…" autocomplete="off">
+      <button type="submit" id="rc-send-btn" class="rc-btn rc-btn--primary">Send</button>
+      <button type="button" id="rc-stop-btn" class="rc-btn rc-btn--secondary">Stop</button>
+    </form>
+
+    <!-- Approvals list -->
+    <div id="rc-approvals" class="rc-approvals"></div>
+
+    <!-- Sign out -->
+    <button id="rc-signout" class="rc-btn rc-btn--danger">Sign out</button>
+  </main>
+</div>
+
+<script type="module" src="/remote.js"></script>
+</body>
+</html>

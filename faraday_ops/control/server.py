@@ -88,6 +88,7 @@ READ_ROUTES = {
     "/v1/workbench/setup",
     "/v1/workbench/models",
     "/v1/workbench/devices",
+    "/v1/workbench/remote/status",
     "/v1/voice/status",
     "/v1/google/status",
     "/v1/google/brief",
@@ -190,6 +191,12 @@ WRITE_ROUTES = {
     "/v1/workbench/devices/sites",
     "/v1/workbench/devices/stop-site",
     "/v1/workbench/devices/publish",
+    "/v1/workbench/remote/open",
+    "/v1/workbench/remote/close",
+    "/v1/workbench/remote/pair/qr",
+    "/v1/workbench/remote/pair/confirm",
+    "/v1/workbench/remote/revoke",
+    "/v1/workbench/remote/revoke-all",
     "/v1/workbench/automations/validate",
     "/v1/workbench/automations/preview",
     "/v1/workbench/automations/apply",
@@ -518,6 +525,7 @@ class ControlHandler(BaseHTTPRequestHandler):
         "/v1/workbench/diff": "_get_workbench_diff",
         "/v1/workbench/models": "_get_workbench_models",
         "/v1/workbench/devices": "_get_workbench_devices",
+        "/v1/workbench/remote/status": "_get_workbench_remote_status",
         "/v1/workbench/quotas": "_get_workbench_quotas",
         "/v1/workbench/usage": "_get_workbench_usage",
         "/v1/workbench/runs": "_get_workbench_runs",
@@ -818,6 +826,10 @@ class ControlHandler(BaseHTTPRequestHandler):
 
     def _get_workbench_devices(self, path, query) -> None:
         self._workbench_call(self.server.workbench.devices)
+        return
+
+    def _get_workbench_remote_status(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.remote_status)
         return
 
     def _get_workbench_quotas(self, path, query) -> None:
@@ -1495,6 +1507,18 @@ class ControlHandler(BaseHTTPRequestHandler):
                 )
             elif path == "/v1/workbench/devices/publish":
                 payload = self.server.workbench.publish_device(body)
+            elif path == "/v1/workbench/remote/open":
+                payload = self.server.workbench.remote_open(body)
+            elif path == "/v1/workbench/remote/close":
+                payload = self.server.workbench.remote_close()
+            elif path == "/v1/workbench/remote/pair/qr":
+                payload = self.server.workbench.remote_pair_qr()
+            elif path == "/v1/workbench/remote/pair/confirm":
+                payload = self.server.workbench.remote_pair_confirm(body)
+            elif path == "/v1/workbench/remote/revoke":
+                payload = self.server.workbench.remote_revoke(body)
+            elif path == "/v1/workbench/remote/revoke-all":
+                payload = self.server.workbench.remote_revoke_all()
             elif path == "/v1/workbench/runs":
                 payload = self.server.workbench.start_run(body)
             elif path == "/v1/workbench/agents/run":

@@ -263,6 +263,7 @@ const state = {
   devicesNotice: "",
   deviceJoin: null,
   deviceSites: {},
+  remoteStatus: null,
   memorySync: savedUi.memorySync,
   memorySyncNotice: "",
   preview: null,
@@ -2345,6 +2346,11 @@ async function loadDevices() {
   render();
   try {
     state.devices = await api.get("/workbench/devices");
+    try {
+      state.remoteStatus = await api.get("/workbench/remote/status");
+    } catch (_) {
+      /* remote status is optional */
+    }
   } catch (error) {
     state.devicesError = `Could not read devices: ${requestError(error)}`;
   } finally {
@@ -3323,7 +3329,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -3716,6 +3722,83 @@ root?.addEventListener("click", (event) => {
     const name = String(target.dataset.device || "");
     const site = String(target.dataset.site || "");
     if (name && site) void stopDeviceSite(name, site);
+    return;
+  }
+  if (target.dataset.action === "remote-open") {
+    void (async () => {
+      try {
+        state.remoteStatus = await api.post("/workbench/remote/open", {});
+        state.devicesError = "";
+      } catch (err) {
+        state.devicesError = `Could not open phone gateway: ${requestError(err)}`;
+      }
+      render();
+    })();
+    return;
+  }
+  if (target.dataset.action === "remote-close") {
+    void (async () => {
+      try {
+        state.remoteStatus = await api.post("/workbench/remote/close", {});
+      } catch (err) {
+        state.devicesError = `Could not close phone gateway: ${requestError(err)}`;
+      }
+      render();
+    })();
+    return;
+  }
+  if (target.dataset.action === "remote-pair-qr") {
+    void (async () => {
+      try {
+        const qr = await api.post("/workbench/remote/pair/qr", {});
+        state.remoteStatus = { ...(state.remoteStatus || {}), qr };
+        state.devicesError = "";
+      } catch (err) {
+        state.devicesError = `Could not generate pairing QR: ${requestError(err)}`;
+      }
+      render();
+    })();
+    return;
+  }
+  if (target.dataset.action === "remote-pair-confirm") {
+    const attemptId = String(target.dataset.attemptId || "");
+    const digits = String(target.dataset.digits || "");
+    if (!attemptId || !digits) return;
+    void (async () => {
+      try {
+        const res = await api.post("/workbench/remote/pair/confirm", { attempt_id: attemptId, digits });
+        state.remoteStatus = res?.status || await api.get("/workbench/remote/status");
+      } catch (err) {
+        state.devicesError = `Could not confirm pairing: ${requestError(err)}`;
+      }
+      render();
+    })();
+    return;
+  }
+  if (target.dataset.action === "remote-revoke") {
+    const deviceId = String(target.dataset.deviceId || "");
+    if (!deviceId) return;
+    if (!globalThis.confirm?.("Revoke this phone? Its live stream will disconnect immediately.")) return;
+    void (async () => {
+      try {
+        state.remoteStatus = await api.post("/workbench/remote/revoke", { device_id: deviceId });
+      } catch (err) {
+        state.devicesError = `Could not revoke phone: ${requestError(err)}`;
+      }
+      render();
+    })();
+    return;
+  }
+  if (target.dataset.action === "remote-revoke-all") {
+    if (!globalThis.confirm?.("Revoke all paired phones and close the gateway?")) return;
+    void (async () => {
+      try {
+        state.remoteStatus = await api.post("/workbench/remote/revoke-all", {});
+      } catch (err) {
+        state.devicesError = `Could not revoke phones: ${requestError(err)}`;
+      }
+      render();
+    })();
     return;
   }
   if (target.dataset.action === "devices-publish") {

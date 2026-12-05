@@ -75,6 +75,17 @@ def ensure_token(*, rotate: bool = False) -> str:
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+    if rotate:
+        # Rotating the host owner token invalidates any in-flight phone pairings.
+        try:
+            from .. import config as config_mod
+            from ..remote.store import RemoteDeviceStore
+
+            store_path = config_mod.data_dir({}) / "remote_devices.json"
+            if store_path.is_file():
+                RemoteDeviceStore(store_path).invalidate_pairings()
+        except Exception:  # noqa: BLE001,S110 - best-effort invalidation
+            pass
     return token
 
 

@@ -449,10 +449,11 @@ export function renderDashboardSystem({ snapshot = null, snapshotError = "", set
   </section>`;
 }
 
-export function renderDashboardDeploy(devicesPanel) {
+export function renderDashboardDeploy(devicesPanel, remotePanel = "") {
   return `<section class="fa-dash-page fa-dash-deploy" aria-label="Deploy">
     ${header("Deploy", "Put a project on another device as a website or app, and see what each device is hosting.")}
     ${devicesPanel}
+    ${remotePanel}
   </section>`;
 }
 

@@ -469,6 +469,40 @@ _FIELDS: list[SettingField] = [
         "safety",
         description="When true, each plan task runs in an isolated git worktree that is merged back after success.",
     ),
+    SettingField(
+        "remote.enabled",
+        "Remote control enabled",
+        "boolean",
+        "control",
+        description="Off by default. When on, the phone gateway listens on a Tailscale address for paired devices.",
+    ),
+    SettingField(
+        "remote.port",
+        "Remote control port",
+        "integer",
+        "control",
+        description="Port the phone gateway binds to (must be 1024-65535).",
+        minimum=1024,
+        maximum=65535,
+    ),
+    SettingField(
+        "remote.send_limit_per_min",
+        "Send limit per minute",
+        "integer",
+        "control",
+        description="Maximum /send requests per minute per device.",
+        minimum=1,
+        maximum=600,
+    ),
+    SettingField(
+        "remote.approve_limit_per_min",
+        "Approve limit per minute",
+        "integer",
+        "control",
+        description="Maximum /approve and /deny requests per minute per device.",
+        minimum=1,
+        maximum=120,
+    ),
 ]
 FIELDS = {item.path: item for item in _FIELDS}
 DURATION_RE = re.compile(r"^(?:\d+[smhd]|-1|0)$")

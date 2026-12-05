@@ -709,6 +709,69 @@ class WorkbenchService:
 
         return devices_mod.status()
 
+    def _remote_manager(self):
+        mgr = getattr(self, "_remote_mgr", None)
+        if mgr is None:
+            from ..remote.manager import RemoteManager
+
+            mgr = RemoteManager(cfg=self.cfg)
+            self._remote_mgr = mgr
+        return mgr
+
+    def remote_status(self) -> dict[str, Any]:
+        """Status of the Tailscale-only phone Remote Control gateway (off by default)."""
+        return self._remote_manager().status()
+
+    def remote_open(self, body: Any = None) -> dict[str, Any]:
+        """Open the phone gateway on the Tailscale interface only (never 0.0.0.0 or LAN)."""
+        from ..remote.manager import RemoteError
+
+        data = body if isinstance(body, dict) else {}
+        host = str(data.get("host") or "").strip()
+        raw_port = data.get("port")
+        port: int | None = None
+        if raw_port is not None and str(raw_port).strip():
+            try:
+                port = int(raw_port)
+            except (TypeError, ValueError) as exc:
+                raise WorkbenchError(400, "remote", "port must be an integer between 1024 and 65535") from exc
+            if not (1024 <= port <= 65535):
+                raise WorkbenchError(400, "remote", "port must be between 1024 and 65535")
+        try:
+            return self._remote_manager().open_gateway(host=host, port=port, allow_loopback=False)
+        except RemoteError as exc:
+            raise WorkbenchError(400, "remote", str(exc)) from exc
+
+    def remote_close(self) -> dict[str, Any]:
+        return self._remote_manager().close_gateway()
+
+    def remote_pair_qr(self) -> dict[str, Any]:
+        from ..remote.manager import RemoteError
+
+        try:
+            return self._remote_manager().create_pairing_qr()
+        except RemoteError as exc:
+            raise WorkbenchError(400, "remote", str(exc)) from exc
+
+    def remote_pair_confirm(self, body: Any) -> dict[str, Any]:
+        from ..remote.manager import RemoteError
+
+        data = body if isinstance(body, dict) else {}
+        attempt_id = str(data.get("attempt_id") or "").strip()
+        digits = str(data.get("digits") or "").strip()
+        try:
+            return self._remote_manager().confirm_pairing(attempt_id, digits)
+        except RemoteError as exc:
+            raise WorkbenchError(400, "remote", str(exc)) from exc
+
+    def remote_revoke(self, body: Any) -> dict[str, Any]:
+        data = body if isinstance(body, dict) else {}
+        device_id = str(data.get("device_id") or "").strip()
+        return self._remote_manager().revoke_device(device_id)
+
+    def remote_revoke_all(self) -> dict[str, Any]:
+        return self._remote_manager().revoke_all()
+
     def signin_helper(self, body: Any) -> dict[str, Any]:
         """Open a terminal running one helper's own sign-in (the owner finishes it there)."""
         from . import helper_signin

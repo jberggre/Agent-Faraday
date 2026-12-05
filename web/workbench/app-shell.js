@@ -6,6 +6,7 @@ import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-
 import { renderConnectionsHub } from "./views/connections-hub.js";
 import { renderAppAutomations } from "./views/app-automations.js";
 import { renderDevicesPanel } from "./views/devices.js";
+import { renderRemoteControlPanel } from "./components/remote-panel.js";
 import { renderTeamTree } from "./views/team-tree.js";
 import {
   dashboardSection as dashboardSectionId,
@@ -574,6 +575,7 @@ export function renderShell({
   modelShopTarget = "",
   jobsSubtab = "automations",
   jobsData = null,
+  remoteStatus = null,
   errors = {},
 } = {}) {
   const experienceLevel = normalizeExperience(setup?.experience_level);
@@ -774,7 +776,7 @@ export function renderShell({
         modelPreview: automationsModelPreview,
       });
     }
-    if (section === "deploy") return renderDashboardDeploy(renderDevicesPanel(devicesProps));
+    if (section === "deploy") return renderDashboardDeploy(renderDevicesPanel(devicesProps), renderRemoteControlPanel(remoteStatus || {}));
     if (section === "team") {
       return renderDashboardTeam(renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
     }

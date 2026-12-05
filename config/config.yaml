@@ -1157,6 +1157,17 @@ workbench:
     max_per_run: 6            # limit external assistant calls within one run
     auto_approve: ask         # ask: unattended runs delegate only to helpers you already allowed in that project; read_only; all
 
+# Remote control gateway settings (phone pairing, device store, rate limits).
+remote:
+  enabled: false
+  port: 8790
+  pair_limit_per_10m: 5
+  send_limit_per_min: 30
+  approve_limit_per_min: 10
+  global_rps: 20
+  max_body_bytes: 16384
+  max_prompt_chars: 8000
+
 # Prices for paid providers, USD per million tokens (peak rates, so the ledger never
 # under-counts). Nothing spends until you set spend.monthly_cap_usd yourself.
 spend:
