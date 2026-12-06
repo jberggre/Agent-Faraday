@@ -30,8 +30,6 @@ COVERED_TOOLS = {
             "fs_patch",
             "fs_edit",
             "fs_multi_edit",
-            "model_build",
-            "product_package",
         }
     ),
     "shell": frozenset({"shell_run", "test_run"}),
@@ -136,6 +134,4 @@ def covers(agreed_items: frozenset[tuple[str, str]], kind: str, target: str, *, 
     """True when this exact request was approved with the plan."""
     if network or kind not in PLANNABLE or tool not in COVERED_TOOLS.get(kind, frozenset()):
         return False
-    if tool in ("model_build", "model_mockup", "product_package"):
-        return all((kind, part) in agreed_items for part in target.split(", "))
     return (kind, target) in agreed_items

@@ -552,10 +552,16 @@ def build_specs() -> dict[str, ToolSpec]:
         }
     )
     
-    try:
-        from .shop_tool_specs import shop_specs
-        specs.update(shop_specs())
-    except ImportError:
-        pass
-    
+    # Add plugin tools whose names are not already taken by core tools.
+    from .. import plugin_api
+    registry = plugin_api.active()
+    for name, entry in registry.tools.items():
+        if name not in specs:
+            specs[name] = ToolSpec(
+                name, entry.description, entry.schema, entry.kind, entry.handler, entry.preview,
+            )
+        else:
+            # Core tool wins; record the clash for the plugin.
+            registry.report.append({"name": entry.plugin, "ok": False, "error": f"tool {name!r} clashes with a core tool"})
+
     return specs

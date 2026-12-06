@@ -21,9 +21,6 @@ WRITE_TOOLS = frozenset(
         "fs_multi_edit",
         "site_create",
         "put_for_review",
-        "model_build",
-        "model_mockup",
-        "product_package",
     }
 )
 COMMIT_TOOLS = frozenset({"git_commit"})
@@ -66,6 +63,15 @@ def _shown(items: list[str]) -> str:
     return head + (f" and {len(unique) - SHOWN} more" if len(unique) > SHOWN else "")
 
 
+def _is_write_tool(name: str) -> bool:
+    """True when *name* is a write tool, whether core or plugin."""
+    if name in WRITE_TOOLS:
+        return True
+    from .. import plugin_api
+    entry = plugin_api.active().tools.get(name)
+    return entry is not None and entry.kind == "write"
+
+
 def account(reason: str, activity: Sequence[tuple[str, str, bool]], last_text: str) -> str:
     """What happened, what was done, and the last thing the model said, in a few plain lines."""
     lines = [f"I did not finish. {friendly_reason(reason)}", ""]
@@ -76,7 +82,7 @@ def account(reason: str, activity: Sequence[tuple[str, str, bool]], last_text: s
         looked = [_clean(t, 80) for n, t, _ in activity if n in READ_TOOLS and t]
         searched = sum(1 for n, _t, _ok in activity if n in SEARCH_TOOLS)
         ran = [ok for n, _t, ok in activity if n in RUN_TOOLS]
-        wrote = [_clean(t, 80) for n, t, ok in activity if n in WRITE_TOOLS and t and ok]
+        wrote = [_clean(t, 80) for n, t, ok in activity if _is_write_tool(n) and t and ok]
         if looked:
             lines.append(f"- looked at {_shown(looked)}")
         if searched:

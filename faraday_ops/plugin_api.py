@@ -54,6 +54,7 @@ class ToolEntry:
     handler: Callable[..., Any]
     kind: str
     plugin: str
+    preview: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -147,8 +148,8 @@ class PluginHost:
             raise PluginError(message)
         self.staged[bucket][name] = entry
 
-    def tool(self, name: str, description: str, schema: dict[str, Any], handler: Callable[..., Any], kind: str = "read") -> None:
-        self._stage("tools", name, ToolEntry(name, description, schema, handler, kind, self.plugin))
+    def tool(self, name: str, description: str, schema: dict[str, Any], handler: Callable[..., Any], kind: str = "read", preview: Callable[..., Any] | None = None) -> None:
+        self._stage("tools", name, ToolEntry(name, description, schema, handler, kind, self.plugin, preview))
 
     def cli(self, name: str, help: str, handler: Callable[[list[str]], int]) -> None:
         self._stage("commands", name, CommandEntry(name, help, handler, self.plugin))
@@ -259,7 +260,7 @@ def load_plugins(cfg: dict[str, Any], entry_points: Iterable[Any] | None = None)
                 raise PluginError("plugin name has no letters or digits")
             if key in seen:
                 raise PluginError(f"name {name!r} collides with {seen[key]!r} (same environment key)")
-            plugin = entry.load()
+            plugin = entry.load() if hasattr(entry, 'load') else entry
             if not isinstance(plugin, Plugin):
                 raise PluginError("entry point did not load a faraday_ops.plugin_api.Plugin")
             # Identity is the entry-point name, never what the plugin says it is.
