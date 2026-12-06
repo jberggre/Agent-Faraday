@@ -229,9 +229,14 @@ def describe(mode: str, network: bool = False) -> str:
     )
 
 
-def _openscad_lib_dir() -> Path | None:
-    lib = (Path(__file__).resolve().parents[2] / "tools" / "openscad" / "libraries").resolve()
-    return lib if lib.is_dir() else None
+def _plugin_binds() -> list[tuple[Path, dict[str, str]]]:
+    """Return (path, env) pairs from registered plugin sandbox binds."""
+    from .. import plugin_api
+    result = []
+    for entry in plugin_api.active().sandbox_binds.values():
+        if entry.path.is_dir():
+            result.append((entry.path, entry.env))
+    return result
 
 
 def _interpreter_roots() -> list[str]:
@@ -451,11 +456,12 @@ def wrap(
     for root in _interpreter_roots():
         if os.path.isdir(root) and not workspace.is_relative_to(root):
             command += ["--ro-bind", root, root]
-    lib_dir = _openscad_lib_dir()
-    if lib_dir is not None and not _is_dangerous_root(lib_dir, workspace):
-        if not lib_dir.is_relative_to(workspace):
-            command += ["--ro-bind", str(lib_dir), str(lib_dir)]
-        command += ["--setenv", "OPENSCADPATH", str(lib_dir)]
+    for bind_path, bind_env in _plugin_binds():
+        if not _is_dangerous_root(bind_path, workspace):
+            if not bind_path.is_relative_to(workspace):
+                command += ["--ro-bind", str(bind_path), str(bind_path)]
+            for key, value in bind_env.items():
+                command += ["--setenv", key, value]
     bind = "--bind" if mode == "workspace-write" else "--ro-bind"
     command += [bind, str(workspace), str(workspace)]
     for protected in _protected_dirs(workspace):

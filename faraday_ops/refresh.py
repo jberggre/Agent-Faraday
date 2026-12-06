@@ -18,7 +18,12 @@ from typing import Any
 from .exports import GATE_SCRATCH_PREFIX, resolve_exports_dir
 from .knowledge import Knowledge, KnowledgeError, database_path
 
-PREVIEW_KEEP_SUFFIXES = (".stl", ".3mf")
+def _preview_keep_suffixes() -> tuple[str, ...]:
+    """Return the registered made-thing suffixes at call time."""
+    from . import plugin_api
+    return tuple(plugin_api.active().made_kinds.keys())
+
+
 DEFAULT_PREVIEW_AGE_DAYS = 7.0
 DEFAULT_ARTIFACT_AGE_HOURS = 24.0
 
@@ -74,7 +79,7 @@ def prune_previews(
     for candidate in sorted(root.glob("*.png")):
         if not candidate.is_file():
             continue
-        if any((models / f"{candidate.stem}{suffix}").exists() for suffix in PREVIEW_KEEP_SUFFIXES):
+        if any((models / f"{candidate.stem}{suffix}").exists() for suffix in _preview_keep_suffixes()):
             continue
         try:
             age_days = (moment - candidate.stat().st_mtime) / 86400.0

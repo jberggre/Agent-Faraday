@@ -4,11 +4,33 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
-from faraday_ops import refresh
+import pytest
+
+from faraday_ops import plugin_api, refresh
 from faraday_ops.knowledge import Knowledge
+from faraday_ops.plugin_api import Plugin
 
 NOW = 1_800_000_000.0
+
+
+def _ep(name, plugin):
+    def load():
+        return plugin
+    return SimpleNamespace(name=name, load=load)
+
+
+def _demo_plugin(host):
+    host.made_kind(".demo", "demo model")
+
+
+@pytest.fixture()
+def demo_kind():
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("demo", Plugin("demo", _demo_plugin))])
+    plugin_api.set_active(registry)
+    yield registry
+    plugin_api.set_active(None)
 
 
 def age(path: Path, hours: float) -> None:
@@ -41,7 +63,7 @@ def test_pruning_does_not_descend_into_directories(tmp_path: Path):
     assert nested.is_dir()
 
 
-def test_previews_with_a_delivered_model_are_kept(tmp_path: Path):
+def test_previews_with_a_delivered_model_are_kept(tmp_path: Path, demo_kind):
     models = tmp_path / "models"
     previews = models / "previews"
     previews.mkdir(parents=True)
@@ -50,7 +72,7 @@ def test_previews_with_a_delivered_model_are_kept(tmp_path: Path):
     recent = previews / "model-new.png"
     for path in (kept, orphan, recent):
         path.write_text("png", encoding="utf-8")
-    (models / "model-abc.stl").write_text("solid", encoding="utf-8")
+    (models / "model-abc.demo").write_text("solid", encoding="utf-8")
     age(kept, 240)
     age(orphan, 240)
     age(recent, 2)

@@ -89,6 +89,20 @@ class VerifierEntry:
 
 
 @dataclass(frozen=True)
+class MadeKindEntry:
+    suffix: str
+    label: str
+    plugin: str
+
+
+@dataclass(frozen=True)
+class SandboxBindEntry:
+    path: Path
+    env: dict[str, str]
+    plugin: str
+
+
+@dataclass(frozen=True)
 class WebTabEntry:
     id: str
     title: str
@@ -125,6 +139,8 @@ class Registry:
     config_sections: dict[str, ConfigSectionEntry] = field(default_factory=dict)
     provides: dict[str, Any] = field(default_factory=dict)
     verifiers: dict[str, VerifierEntry] = field(default_factory=dict)
+    made_kinds: dict[str, MadeKindEntry] = field(default_factory=dict)
+    sandbox_binds: dict[str, SandboxBindEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -141,7 +157,7 @@ class PluginHost:
         self.staged: dict[str, dict[str, Any]] = {
             "tools": {}, "commands": {}, "jobs": {}, "checks": {},
             "web_tabs": {}, "console_views": {}, "config_sections": {},
-            "provides": {}, "verifiers": {},
+            "provides": {}, "verifiers": {}, "made_kinds": {}, "sandbox_binds": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -230,6 +246,17 @@ class PluginHost:
     def verifier(self, language: str, suffix: str, check_fn: Callable[[Path, str], list[Any]]) -> None:
         """Register a verifier for a new language."""
         self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin))
+
+    def made_kind(self, suffix: str, label: str) -> None:
+        """Register a file suffix as a made-thing kind (e.g. ".stl", ".demo")."""
+        if not suffix.startswith(".") or not suffix[1:].islower():
+            raise PluginError(f"suffix {suffix!r} must be lower-case and start with a dot")
+        self._stage("made_kinds", suffix, MadeKindEntry(suffix, label, self.plugin))
+
+    def sandbox_bind(self, path: Path, env: dict[str, str] | None = None) -> None:
+        """Mount *path* read-only into the sandbox and set *env* variables."""
+        key = str(path)
+        self._stage("sandbox_binds", key, SandboxBindEntry(path, env or {}, self.plugin))
 
 
 def discover() -> Iterable[Any]:

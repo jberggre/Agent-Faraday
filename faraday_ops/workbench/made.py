@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from .. import config, plugin_api
 from ..exports import resolve_exports_dir
 from .tools_base import ToolContext, ToolError, ToolPreview, ToolResult
 
@@ -71,14 +71,20 @@ SKIP_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".worktre
 MAX_DEPTH = 5
 
 
+def _registered_made_kinds() -> set[str]:
+    """Return the set of registered made-thing suffixes (lower-case, with dot)."""
+    return set(plugin_api.active().made_kinds.keys())
+
+
 def project_models(workspace: Path) -> list[dict[str, Any]]:
-    """Folders inside the project that hold an .stl: one thing each, named by their path in the project."""
+    """Folders inside the project that hold a registered made kind: one thing each, named by their path in the project."""
     root = Path(workspace)
     found: list[dict[str, Any]] = []
+    kinds = _registered_made_kinds()
 
     def walk(folder: Path, depth: int) -> None:
         files = _collect_files(folder)
-        if folder != root and any(f.suffix.lower() == ".stl" for f in files):
+        if folder != root and any(f.suffix.lower() in kinds for f in files):
             mtime = max(f.stat().st_mtime for f in files)
             found.append({
                 "name": folder.relative_to(root).as_posix(),
@@ -160,26 +166,28 @@ def things(cfg: dict, words: str | None = None, limit: int = 20, workspace: Path
                     "files": [{"path": str(f)} for f in files]
                 })
 
-    # 3. exports/models: *.stl with previews/<name>.png
+    # 3. exports/models: registered made kinds with previews/<name>.png
     exports_models = exports_dir / "models"
     if exports_models.is_dir():
-        for stl in sorted(exports_models.glob("*.stl"), key=lambda p: p.name):
-            if os.path.islink(str(stl)):
-                continue
-            if _is_secret(stl.name):
-                continue
-            name = stl.stem
-            preview = exports_models / "previews" / f"{name}.png"
-            files_list = [stl.absolute()]
-            if preview.exists() and not os.path.islink(str(preview)):
-                files_list.append(preview.absolute())
-            mtime = stl.stat().st_mtime
-            all_things.append({
-                "name": name,
-                "when": datetime.fromtimestamp(mtime).isoformat(),
-                "source": "exports",
-                "files": [{"path": str(f)} for f in files_list]
-            })
+        kinds = _registered_made_kinds()
+        for suffix in sorted(kinds):
+            for model_file in sorted(exports_models.glob(f"*{suffix}"), key=lambda p: p.name):
+                if os.path.islink(str(model_file)):
+                    continue
+                if _is_secret(model_file.name):
+                    continue
+                name = model_file.stem
+                preview = exports_models / "previews" / f"{name}.png"
+                files_list = [model_file.absolute()]
+                if preview.exists() and not os.path.islink(str(preview)):
+                    files_list.append(preview.absolute())
+                mtime = model_file.stat().st_mtime
+                all_things.append({
+                    "name": name,
+                    "when": datetime.fromtimestamp(mtime).isoformat(),
+                    "source": "exports",
+                    "files": [{"path": str(f)} for f in files_list]
+                })
 
     # 4. exports/listings: one thing per file
     listings_dir = exports_dir / "listings"
@@ -420,6 +428,6 @@ def put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         parts.append("Skipped:\n" + "\n".join(f"  - {s}" for s in skipped))
     parts.append(
         f"To look at them: open {dest_root} in the file manager; each thing has its own folder. "
-        "A .png is a preview picture and opens in any image viewer; a .stl opens in any 3D viewer."
+        "A .png is a preview picture and opens in any image viewer; model files open in the program for their kind."
     )
     return ToolResult(True, output="\n".join(parts), data={"copied": copied, "skipped": skipped})
