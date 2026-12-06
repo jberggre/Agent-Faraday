@@ -58,11 +58,11 @@ def test_plugin_language_is_verified(db: Path):
 
 
 def test_unknown_language_is_still_refused(db: Path):
-    """With no plugin, 'openscad' is an unknown language and is refused."""
+    """With no plugin, a language core does not know is refused."""
     # Ensure no plugins are active
     plugin_api.set_active(plugin_api.Registry())
     
-    result = vg.verify_artifact("cube([10, 10, 10]);\n", "openscad", db_path=db)
+    result = vg.verify_artifact("cube([10, 10, 10]);\n", "nosuchlang", db_path=db)
     assert result["verified"] is False
     assert result["next_action"] == "reject_unknown_language"
     assert "fails closed" in result["diagnostics"]
