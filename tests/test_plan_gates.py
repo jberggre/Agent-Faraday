@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from faraday_ops.plan_gates import GateResult, red_on_base, check_test_integrity, replaces_from, regressions
+from faraday_ops.plan_gates import GateResult, red_on_base, check_test_integrity, replaces_from, regressions, lint_and_size
 
 
 def _run(argv: list[str], cwd: Path) -> tuple[int, str]:
@@ -581,3 +581,124 @@ def test_collection_error_after_is_a_regression(tmp_path: Path):
     assert result.outcome == "regressed"
     assert result.ok is False
     assert "collection error" in result.detail.lower()
+
+
+# ============================================================================
+# G4: lint_and_size gate tests
+# ============================================================================
+
+
+def test_ruff_error_in_changed_file_fails(tmp_path: Path):
+    """The step adds an unused import, which ruff catches."""
+    repo, base = _init_repo(tmp_path)
+
+    # Add an unused import to trigger ruff
+    (repo / "pkg" / "mod.py").write_text("import os\n\ndef add(a, b):\n    return a + b\n")
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add unused import"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = lint_and_size(
+        repo,
+        base,
+        ["pkg/mod.py"],
+        python=sys.executable,
+        run=_run,
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "lint"
+    assert result.outcome == "lint-errors"
+    assert result.ok is False
+
+
+def test_adding_lines_to_an_oversized_file_fails(tmp_path: Path):
+    """Base has a 2001-line file; the step adds 10 lines, which exceeds the allowance."""
+    repo, base = _init_repo(tmp_path)
+
+    # Create a file with 2001 lines
+    big_file = repo / "pkg" / "big.py"
+    big_file.write_text("\n".join([f"def func_{i}():\n    pass" for i in range(2001)]))
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add big file"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    # Get the new base commit
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(repo), capture_output=True, text=True, check=True,
+    )
+    base2 = result.stdout.strip()
+
+    # Add 10 lines to the oversized file
+    with open(big_file, "a") as f:
+        for i in range(10):
+            f.write(f"\ndef extra_{i}():\n    pass\n")
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add lines to big file"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = lint_and_size(
+        repo,
+        base2,
+        ["pkg/big.py"],
+        python=sys.executable,
+        run=_run,
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "lint"
+    assert result.outcome == "oversized"
+    assert result.ok is False
+    assert "big.py" in result.detail
+
+
+def test_small_call_in_oversized_file_is_allowed(tmp_path: Path):
+    """The step adds 2 lines to an oversized file, which is within the allowance."""
+    repo, base = _init_repo(tmp_path)
+
+    # Create a file with 2001 lines
+    big_file = repo / "pkg" / "big.py"
+    big_file.write_text("\n".join([f"def func_{i}():\n    pass" for i in range(2001)]))
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add big file"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    # Get the new base commit
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(repo), capture_output=True, text=True, check=True,
+    )
+    base2 = result.stdout.strip()
+
+    # Add 2 lines to the oversized file (within allowance)
+    with open(big_file, "a") as f:
+        f.write("\ndef extra():\n    pass\n")
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add small call"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = lint_and_size(
+        repo,
+        base2,
+        ["pkg/big.py"],
+        python=sys.executable,
+        run=_run,
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "lint"
+    assert result.outcome == "lint ok"
+    assert result.ok is True

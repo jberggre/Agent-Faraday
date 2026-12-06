@@ -473,3 +473,75 @@ def run_gates(
         check_test_integrity(workspace, base, all_changed, replaces),
         regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
     ]
+
+
+OVERSIZE_ALLOWANCE = 3
+
+
+def lint_and_size(
+    workspace: Path,
+    base: str,
+    changed: list[str],
+    *,
+    python: str,
+    run: Callable[[list[str], Path], tuple[int, str]] | None = None,
+) -> GateResult:
+    """Gate G4: lint changed files and check for oversized files."""
+    runner = run or _default_runner
+    
+    # Filter to .py files that still exist
+    py_files = [f for f in changed if f.endswith(".py") and (workspace / f).exists()]
+    
+    # Run ruff check on changed .py files
+    if py_files:
+        argv = [python, "-m", "ruff", "check", *py_files]
+        exit_code, output = runner(argv, workspace)
+        
+        if exit_code != 0:
+            return GateResult(
+                name="lint",
+                ok=False,
+                outcome="lint-errors",
+                detail=output.strip(),
+            )
+    
+    # Check for oversized files
+    env = _git_env()
+    oversized: list[str] = []
+    
+    for py_file in py_files:
+        # Get line count at base
+        base_result = _git(workspace, ["show", f"{base}:{py_file}"], env=env)
+        if base_result.returncode != 0:
+            # File didn't exist at base, skip
+            continue
+        
+        base_lines = len(base_result.stdout.splitlines())
+        
+        # Only check files that were already over 2000 lines at base
+        if base_lines <= 2000:
+            continue
+        
+        # Count current lines
+        current_lines = len((workspace / py_file).read_text(encoding="utf-8").splitlines())
+        
+        # Check net added lines
+        net_added = current_lines - base_lines
+        
+        if net_added > OVERSIZE_ALLOWANCE:
+            oversized.append(f"{py_file}: added {net_added} lines (was {base_lines} at base)")
+    
+    if oversized:
+        return GateResult(
+            name="lint",
+            ok=False,
+            outcome="oversized",
+            detail="; ".join(oversized),
+        )
+    
+    return GateResult(
+        name="lint",
+        ok=True,
+        outcome="lint ok",
+        detail="no lint errors, no oversized files",
+    )
