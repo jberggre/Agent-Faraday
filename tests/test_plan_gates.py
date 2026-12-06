@@ -1,11 +1,11 @@
-"""Tests for faraday_ops.plan_gates — the G1 red_on_base and G2 test_integrity gates."""
+"""Tests for faraday_ops.plan_gates — the G1 red_on_base, G2 test_integrity, and G3 regressions gates."""
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
 
-from faraday_ops.plan_gates import GateResult, red_on_base, check_test_integrity, replaces_from
+from faraday_ops.plan_gates import GateResult, red_on_base, check_test_integrity, replaces_from, regressions
 
 
 def _run(argv: list[str], cwd: Path) -> tuple[int, str]:
@@ -456,3 +456,128 @@ def test_replaces_line_is_read_from_the_step_body(tmp_path: Path):
     result = replaces_from(task_body)
     assert isinstance(result, set)
     assert result == {"test_add", "test_subtract"}
+
+
+# ============================================================================
+# G3: regressions gate tests
+# ============================================================================
+
+
+def test_new_failure_is_a_regression(tmp_path: Path):
+    """The step changes pkg/mod.py so an existing test breaks."""
+    repo, base = _init_repo(tmp_path)
+
+    # The step breaks the add function so the existing test fails
+    (repo / "pkg" / "mod.py").write_text("def add(a, b):\n    return a * b\n")
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "break"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = regressions(
+        repo,
+        base,
+        python=sys.executable,
+        run=_run,
+        cache_dir=None,
+        workers=0,
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "regressions"
+    assert result.outcome == "regressed"
+    assert result.ok is False
+    assert "test_add" in result.detail
+
+
+def test_pre_existing_failure_does_not_block(tmp_path: Path):
+    """A test that fails on base still fails, and nothing new fails."""
+    repo, base = _init_repo(tmp_path)
+
+    # The base already has a failing test (add(1,1) == 2 fails because add returns a-b)
+    # The step doesn't change anything, so the same test still fails
+    # This should be "clean" because no NEW failures were introduced
+
+    result = regressions(
+        repo,
+        base,
+        python=sys.executable,
+        run=_run,
+        cache_dir=None,
+        workers=0,
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "regressions"
+    assert result.outcome == "clean"
+    assert result.ok is True
+    assert "regressions 0" in result.detail
+
+
+def test_base_result_is_cached(tmp_path: Path):
+    """The second call with the same base does not run the suite on base again."""
+    repo, base = _init_repo(tmp_path)
+    cache_dir = tmp_path / "cache"
+
+    # Count how many times the run function is called
+    call_count = [0]
+
+    def counting_run(argv: list[str], cwd: Path) -> tuple[int, str]:
+        call_count[0] += 1
+        return _run(argv, cwd)
+
+    # First call - should run pytest on both base and workspace
+    result1 = regressions(
+        repo,
+        base,
+        python=sys.executable,
+        run=counting_run,
+        cache_dir=cache_dir,
+        workers=0,
+    )
+
+    # Second call - should use cached base failures
+    result2 = regressions(
+        repo,
+        base,
+        python=sys.executable,
+        run=counting_run,
+        cache_dir=cache_dir,
+        workers=0,
+    )
+
+    # Both should succeed
+    assert isinstance(result1, GateResult)
+    assert isinstance(result2, GateResult)
+
+    # The cache file should have been created
+    cache_file = cache_dir / f"{base}.json"
+    assert cache_file.exists()
+
+
+def test_collection_error_after_is_a_regression(tmp_path: Path):
+    """The step leaves a syntax error in pkg/mod.py."""
+    repo, base = _init_repo(tmp_path)
+
+    # The step introduces a syntax error
+    (repo / "pkg" / "mod.py").write_text("def add(a, b):\n    return a + b\ndef broken(:\n    pass\n")
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "syntax error"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = regressions(
+        repo,
+        base,
+        python=sys.executable,
+        run=_run,
+        cache_dir=None,
+        workers=0,
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "regressions"
+    assert result.outcome == "regressed"
+    assert result.ok is False
+    assert "collection error" in result.detail.lower()

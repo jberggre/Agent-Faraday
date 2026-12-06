@@ -1,5 +1,6 @@
 """Gate G1: red_on_base — run the step's tests against the code from before the step.
-Gate G2: test_integrity — detect weakened or removed tests."""
+Gate G2: test_integrity — detect weakened or removed tests.
+Gate G3: regressions — detect new test failures compared to base."""
 from __future__ import annotations
 
 import ast
@@ -330,6 +331,120 @@ def check_test_integrity(
     )
 
 
+def _parse_failed_ids(output: str) -> set[str]:
+    """Extract test IDs from pytest output lines like 'FAILED tests/test_mod.py::test_add'."""
+    ids = set()
+    for line in output.splitlines():
+        line = line.strip()
+        if line.startswith("FAILED "):
+            # Extract the test ID after "FAILED "
+            test_id = line[7:].strip()
+            if test_id:
+                ids.add(test_id)
+    return ids
+
+
+def _load_cached_failures(cache_dir: Path, base: str) -> set[str] | None:
+    """Load cached base failures from JSON, return None if not cached."""
+    if cache_dir is None:
+        return None
+    cache_file = cache_dir / f"{base}.json"
+    if not cache_file.exists():
+        return None
+    try:
+        import json
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return set(data)
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        pass
+    return None
+
+
+def _save_cached_failures(cache_dir: Path, base: str, failures: set[str]) -> None:
+    """Save base failures to JSON cache."""
+    if cache_dir is None:
+        return
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"{base}.json"
+    import json
+    cache_file.write_text(json.dumps(sorted(failures), indent=2), encoding="utf-8")
+
+
+def regressions(
+    workspace: Path,
+    base: str,
+    *,
+    python: str,
+    run: Callable[[list[str], Path], tuple[int, str]] | None = None,
+    cache_dir: Path | None = None,
+    workers: int = 0,
+) -> GateResult:
+    """Gate G3: detect new test failures compared to base."""
+    runner = run or _default_runner
+    
+    # Build pytest command
+    pytest_args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf"]
+    if workers > 0:
+        pytest_args.extend(["-n", str(workers)])
+    
+    # Run tests in workspace
+    ws_exit_code, ws_output = runner(pytest_args, workspace)
+    ws_failures = _parse_failed_ids(ws_output)
+    
+    # Check for collection error in workspace
+    has_collection_error = ws_exit_code in (2, 3, 4) or "error collecting" in ws_output.lower()
+    
+    if has_collection_error:
+        return GateResult(
+            name="regressions",
+            ok=False,
+            outcome="regressed",
+            detail=f"collection error: {ws_output[-500:] if len(ws_output) > 500 else ws_output}"
+        )
+    
+    # Load or compute base failures
+    base_failures = _load_cached_failures(cache_dir, base) if cache_dir else None
+    
+    if base_failures is None:
+        # Need to run tests on base
+        base_copy = _make_base_copy(workspace, base)
+        try:
+            base_tree = base_copy / "base"
+            base_exit_code, base_output = runner(pytest_args, base_tree)
+            base_failures = _parse_failed_ids(base_output)
+            
+            # Cache the base failures
+            if cache_dir:
+                _save_cached_failures(cache_dir, base, base_failures)
+        finally:
+            _remove_tree(base_copy)
+    
+    # Find new failures (failing now but not on base)
+    new_failures = ws_failures - base_failures
+    
+    if new_failures:
+        # List up to 20 new failures
+        failure_list = sorted(new_failures)[:20]
+        detail = f"regressions {len(new_failures)}: " + ", ".join(failure_list)
+        if len(new_failures) > 20:
+            detail += f" (and {len(new_failures) - 20} more)"
+        return GateResult(
+            name="regressions",
+            ok=False,
+            outcome="regressed",
+            detail=detail
+        )
+    
+    # No new failures
+    return GateResult(
+        name="regressions",
+        ok=True,
+        outcome="clean",
+        detail="regressions 0"
+    )
+
+
 def run_gates(
     workspace: Path,
     base: str,
@@ -356,4 +471,5 @@ def run_gates(
     return [
         red_on_base(workspace, base, all_changed, python=python, run=run),
         check_test_integrity(workspace, base, all_changed, replaces),
+        regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
     ]
