@@ -278,4 +278,4 @@ print(json.dumps({{
     assert payload["clean"] is True
     assert payload["broken"] is False
     assert payload["model_verified"] is False
-    assert "shop pack" in payload["diagnostics"]
+    assert "no verifier is registered" in payload["diagnostics"]

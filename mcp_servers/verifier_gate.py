@@ -28,7 +28,6 @@ import contextlib
 import hashlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -66,41 +65,22 @@ BEHAVIOUR_TIMEOUT = 10
 # Languages this node can actually execute in a sandbox. Anything else asked for
 # a behavioural check is refused, not silently skipped (rule 1).
 BEHAVIOURAL_LANGUAGES = ("python", "bash")
-OPENSCAD_LIBRARIES = Path(__file__).resolve().parents[1] / "tools" / "openscad" / "libraries"
-OPENSCAD_TIMEOUT = 90
-OPENSCAD_THUMBNAIL_TIMEOUT = 40
-OPENSCAD_CAMERA = "0,0,0,55,0,25,220"
 # Checks that inform but do not decide: a missing preview does not make a
 # watertight model unprintable.
-INFORMATIONAL_CHECKS = frozenset({"openscad_thumbnail"})
-
-SHOP_PACK_MODULES = ("facecheck", "modelrecord", "printcheck", "geometry")
-MESH_PACK_MESSAGE = (
-    "mesh checks need the shop pack (faraday_ops.facecheck, faraday_ops.modelrecord, "
-    "faraday_ops.printcheck, faraday_ops.geometry); the model is not verified"
-)
+INFORMATIONAL_CHECKS = frozenset()
 
 
-def _missing_mesh_pack() -> tuple[str, ...]:
-    return tuple(
-        name
-        for name, module in zip(
-            SHOP_PACK_MODULES, (facecheck_mod, modelrecord_mod, printcheck_mod, geometry_mod)
-        )
-        if module is None
-    )
+def languages() -> dict[str, tuple[str, Callable[[Path, str], list[Check]]]]:
+    """Return the core languages plus any plugin-provided languages.
 
-
-def _mesh_pack_check() -> Check:
-    missing = ", ".join(f"faraday_ops.{name}" for name in _missing_mesh_pack())
-    return Check("shop_pack", ran=True, ok=False, output=f"{MESH_PACK_MESSAGE}; missing: {missing}")
-
-
-def _geometry_fn(name: str) -> Callable[..., Any] | None:
-    """Fetch a geometry helper only when the shop pack supplied the module."""
-    if geometry_mod is None:
-        return None
-    return getattr(geometry_mod, name, None)
+    Core languages win a clash: if a plugin registers a language that is already
+    in LANGUAGES, the core verifier is used.
+    """
+    result = dict(LANGUAGES)
+    for entry in plugin_api.active().verifiers.values():
+        if entry.language not in result:
+            result[entry.language] = (entry.suffix, entry.check)
+    return result
 
 
 # --------------------------------------------------------------------------
@@ -321,26 +301,6 @@ def verify_behaviour(path: Path, artifact_id: str, language: str) -> Check:
 
 
 # --------------------------------------------------------------------------
-# OpenSCAD mesh verification
-#
-# `openscad --hardwarnings` only proves the model *compiles*. The claim that
-# Faraday prints watertight geometry needs an actual mesh test, so the
-# generated STL is read back and every edge must be shared by exactly two
-# triangles. Non-manifold edges are precisely what makes a slicer produce
-# walls with holes.
-# --------------------------------------------------------------------------
-# The reader and the edge test live in faraday_ops.geometry so a quote sums the
-# same triangles the gate approved. Re-exported here for existing callers.
-def check_stl_manifold(path: Path) -> tuple[bool, str]:
-    """True only for a closed, manifold (watertight) mesh."""
-    reader = _geometry_fn("read_stl_triangles")
-    checker = _geometry_fn("check_manifold")
-    if reader is None or checker is None:
-        return False, MESH_PACK_MESSAGE
-    return checker(reader(path))
-
-
-# --------------------------------------------------------------------------
 # Per-language verifiers
 # --------------------------------------------------------------------------
 def _verify_python(path: Path, artifact_id: str) -> list[Check]:
@@ -401,260 +361,10 @@ def _export_paths(artifact_id: str) -> tuple[Path, Path]:
     return dirs["models"] / f"model-{artifact_id}.stl", dirs["previews"] / f"model-{artifact_id}.png"
 
 
-def _openscad_command(openscad: str) -> list[str]:
-    """Vendored BOSL2 is found through OPENSCADPATH.
-
-    OpenSCAD 2021.01 (the snap on this machine) has no `-I`/`--include` option;
-    it was added in 2023. OPENSCADPATH is the compatible way to expose a
-    repository-local library, and `env` keeps the rest of the argv unchanged.
-    """
-    if not OPENSCAD_LIBRARIES.is_dir():
-        return [openscad]
-    return ["env", f"OPENSCADPATH={OPENSCAD_LIBRARIES}", openscad]
-
-
-def _render_thumbnail(openscad: str, scad_path: Path, png_out: Path) -> Check:
-    """Isometric PNG preview, headless via xvfb-run when it is installed.
-
-    Best effort by design: geometry is what was verified, so a failed preview is
-    reported as a failed *check* but never turns a watertight model into a
-    rejection (build spec check 3 covers the GLX/headless question).
-    """
-    if _missing_mesh_pack():
-        return _mesh_pack_check()
-    xvfb = find_tool("xvfb-run")
-    command = ([xvfb, "-a"] if xvfb else []) + [
-        *_openscad_command(openscad),
-        f"--camera={OPENSCAD_CAMERA}",
-        "--projection=ortho",
-        "-o",
-        str(png_out),
-        str(scad_path),
-    ]
-    check = _check("openscad_thumbnail", command, timeout=OPENSCAD_THUMBNAIL_TIMEOUT, limited=True)
-    if check.ran and check.ok and not png_out.exists():
-        return Check("openscad_thumbnail", ran=True, ok=False, output="openscad exited 0 but wrote no PNG")
-    return check
-
-
-# A face is two eyes and a mouth. The gate sets this floor itself rather than
-# trusting the record's own `expected`, so a model cannot declare its way to one.
-FACE_FEATURES = 3
-# A model that says it has a face must be able to show it. The word is the claim:
-# `head_base.scad` writes "// Facial Features" and exports its whole body as the
-# probe, so the claim is what makes the erased face a rejection rather than a
-# cutter or a hinge being asked for eyes it never had.
-FACE_CLAIM = re.compile(
-    r"\b(?:eye|eyes|mouth|tooth|teeth|facial|features?)\b",
-    re.IGNORECASE,
-)
-
-
-def _measurement_check(path: Path) -> tuple[Check, dict[str, Any] | None]:
-    """Does this artifact carry the pipeline's measurement, and is it still current?"""
-    if modelrecord_mod is None:
-        return Check("model_measurement", ran=True, ok=False, output=MESH_PACK_MESSAGE), None
-    try:
-        code = path.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        return (
-            Check("model_measurement", ran=True, ok=False, output=f"cannot read the artifact: {exc}"),
-            None,
-        )
-    if not modelrecord_mod.has_claim(code):
-        # A hand-written parametric part has no measurement to claim. The live
-        # wall, component and face probes below still decide whether it prints;
-        # absence of a record is no longer a failure by itself.
-        return (
-            Check(
-                "model_measurement",
-                ran=True,
-                ok=True,
-                output=(
-                    "unclaimed model: no faraday-model record; live mesh checks "
-                    "decide this artifact"
-                ),
-            ),
-            None,
-        )
-    verdict = modelrecord_mod.verify(code)
-    return (
-        Check("model_measurement", ran=True, ok=bool(verdict["ok"]), output=str(verdict["detail"])),
-        verdict.get("measured") if verdict["ok"] else None,
-    )
-
-
-def _structural_checks(
-    path: Path, stl_out: Path, measured: dict[str, Any] | None
-) -> list[Check]:
-    """Re-measure the mesh the slicer would get, not the numbers in the record.
-
-    The record proves the artifact came from the pipeline; these prove the mesh in
-    front of us still has the wall thickness, the width and the face it claims. A
-    hand-written record cannot carry a collapsing wall past this.
-
-    An artifact with no record is measured the same way and then some: the drafts
-    the gate exists to stop (a scaled sphere hollowed by scaling, a hulled head)
-    carry no record either, and failing them on "no record" alone would never name
-    the defect. So the mesh gets the wall floor and, if the source claims a face,
-    the face probe, whether or not there is a record.
-    """
-    reader = _geometry_fn("read_stl_triangles")
-    if reader is None or printcheck_mod is None or facecheck_mod is None:
-        return [_mesh_pack_check()]
-    triangles = reader(stl_out)
-    checks: list[Check] = []
-    if not isinstance(measured, dict):
-        live = printcheck_mod.wall_thickness(triangles)
-        checks.append(
-            Check("print_wall", ran=True, ok=bool(live["ok"]), output=str(live["detail"]))
-        )
-        try:
-            source = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            source = ""
-        if FACE_CLAIM.search(source):
-            volume = _geometry_fn("volume_mm3")
-            if volume is None:
-                return [_mesh_pack_check()]
-            body = abs(volume(triangles))
-            faces = facecheck_mod.inspect(path, expected=FACE_FEATURES, model_volume_mm3=body)
-            checks.append(
-                Check(
-                    "face_probe",
-                    ran=bool(faces["available"]),
-                    ok=bool(faces["ok"]),
-                    output=str(faces["detail"]),
-                )
-            )
-        return checks
-    kind = measured.get("kind")
-    if kind == "cutter":
-        wall = measured.get("wall_mm")
-        if isinstance(wall, (int, float)):
-            live = printcheck_mod.wall_thickness(triangles, wall_mm=float(wall))
-            checks.append(Check("print_wall", ran=True, ok=bool(live["ok"]), output=str(live["detail"])))
-        wanted = measured.get("width_mm")
-        if isinstance(wanted, (int, float)):
-            x0, _y0, _z0, x1, _y1, _z1 = printcheck_mod.bbox(triangles)
-            actual = x1 - x0
-            ok = abs(actual - float(wanted)) <= 0.05
-            checks.append(
-                Check(
-                    "print_dims",
-                    ran=True,
-                    ok=ok,
-                    output=f"widest {actual:.2f} mm on the mesh, {float(wanted):.2f} mm recorded",
-                )
-            )
-    elif kind == "bobblehead":
-        raw_features = measured.get("features")
-        features = raw_features if isinstance(raw_features, dict) else {}
-        expected = max(int(features.get("expected") or 0), FACE_FEATURES)
-        centres = features.get("centres")
-        tolerance = features.get("tol_mm")
-        if not isinstance(centres, list) or len(centres) < expected:
-            checks.append(
-                Check(
-                    "face_probe",
-                    ran=True,
-                    ok=False,
-                    output=(
-                        "the record declares a face but no feature positions, so "
-                        "placement cannot be proven"
-                    ),
-                )
-            )
-        else:
-            try:
-                points = [(float(point[0]), float(point[1])) for point in centres]
-                tolerance_mm = float(tolerance or 0.0)
-            except (TypeError, ValueError, IndexError):
-                checks.append(
-                    Check(
-                        "face_probe",
-                        ran=True,
-                        ok=False,
-                        output="the record's feature positions are not usable; re-run the pipeline",
-                    )
-                )
-            else:
-                faces = facecheck_mod.inspect(
-                    path, expected=expected, centres=points, tol_mm=tolerance_mm
-                )
-                checks.append(
-                    Check(
-                        "face_probe",
-                        ran=bool(faces["available"]),
-                        ok=bool(faces["ok"]),
-                        output=str(faces["detail"]),
-                    )
-                )
-        hinge = facecheck_mod.inspect_part(path, part=facecheck_mod.HINGE_PART)
-        checks.append(
-            Check(
-                "hinge_probe",
-                ran=bool(hinge["available"]),
-                ok=bool(hinge["ok"]),
-                output=str(hinge["detail"]),
-            )
-        )
-    return checks
-
-
-def _verify_openscad(path: Path, artifact_id: str) -> list[Check]:
-    if _missing_mesh_pack():
-        return [_mesh_pack_check()]
-    measure, measured = _measurement_check(path)
-    openscad = find_tool("openscad")
-    if not openscad:
-        return [measure, Check("openscad", ran=False, ok=False, output="openscad not installed on this node")]
-    try:
-        stl_out, png_out = _export_paths(artifact_id)
-    except OSError as exc:
-        return [measure, Check("exports_dir", ran=True, ok=False, output=f"cannot create the exports directory: {exc}")]
-
-    compile_check = _check(
-        "openscad --hardwarnings",
-        [
-            *_openscad_command(openscad),
-            "--hardwarnings",
-            "--export-format",
-            "binstl",
-            "-o",
-            str(stl_out),
-            str(path),
-        ],
-        timeout=OPENSCAD_TIMEOUT,
-        limited=True,
-    )
-    checks = [measure, compile_check]
-    if compile_check.ok and stl_out.exists():
-        manifold, detail = check_stl_manifold(stl_out)
-        checks.append(Check("stl_manifold", ran=True, ok=manifold, output=detail))
-        if manifold:
-            reader = _geometry_fn("read_stl_triangles")
-            if reader is None:
-                checks.append(_mesh_pack_check())
-                return checks
-            parts = printcheck_mod.components(reader(stl_out))
-            checks.append(
-                Check("print_components", ran=True, ok=bool(parts["ok"]), output=str(parts["detail"]))
-            )
-            checks.extend(_structural_checks(path, stl_out, measured))
-            checks.append(_render_thumbnail(openscad, path, png_out))
-    elif compile_check.ok:
-        # Spec section 4: never leave a half-written model in the share.
-        with contextlib.suppress(OSError):
-            stl_out.unlink(missing_ok=True)
-    return checks
-
-
 LANGUAGES: dict[str, tuple[str, Callable[[Path, str], list[Check]]]] = {
     "python": (".py", _verify_python),
     "powershell": (".ps1", _verify_powershell),
     "bash": (".sh", _verify_bash),
-    "openscad": (".scad", _verify_openscad),
 }
 
 
@@ -825,14 +535,14 @@ def verify_artifact(
     diagnostics = ""
     tmp_path: Path | None = None
 
-    if lang not in LANGUAGES:
+    if lang not in languages():
         reason = "reject_unknown_language"
         diagnostics = (
             f"no verifier is registered for language '{language}'. "
-            f"Known languages: {', '.join(sorted(LANGUAGES))}. The gate fails closed."
+            f"Known languages: {', '.join(sorted(languages()))}. The gate fails closed."
         )
     else:
-        suffix, verifier = LANGUAGES[lang]
+        suffix, verifier = languages()[lang]
         try:
             with tempfile.NamedTemporaryFile(
                 mode="w",
@@ -877,7 +587,7 @@ def verify_artifact(
                 reason = "fail_closed_behaviour"
     artifacts: dict[str, str] = {}
     if passed:
-        artifacts = _publish(code, lang, LANGUAGES[lang][0], artifact_id)
+        artifacts = _publish(code, lang, languages()[lang][0], artifact_id)
     duration_ms = int((time.perf_counter() - started) * 1000)
 
     telemetry_error: str | None = None
@@ -972,18 +682,10 @@ def main() -> int:  # pragma: no cover - entry point
     if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
         db = resolve_db_path()
         print(f"[verifier_gate] db: {db}")
-        print(f"[verifier_gate] languages: {', '.join(sorted(LANGUAGES))}")
-        for tool in ("ruff", "bash", "shellcheck", "pwsh", "openscad"):
+        print(f"[verifier_gate] languages: {', '.join(sorted(languages()))}")
+        for tool in ("ruff", "bash", "shellcheck", "pwsh"):
             print(f"[verifier_gate] {tool}: {find_tool(tool) or 'MISSING'}")
         print(json.dumps(verify_artifact("print('ok')\n", "python", db_path=db), indent=2))
-        missing = _missing_mesh_pack()
-        if missing:
-            mesh = verify_artifact("cube([10, 10, 10]);\n", "openscad", db_path=db)
-            unavailable = ", ".join(f"faraday_ops.{name}" for name in missing)
-            print(f"[verifier_gate] mesh unavailable (shop pack missing): {unavailable}")
-            print(f"[verifier_gate] mesh model verified: {mesh['verified']} (expected False)")
-        else:
-            print("[verifier_gate] mesh checks available (shop pack present)")
         return 0
 
     build_server().run()

@@ -87,7 +87,7 @@ KNOWN: dict[str, int] = {
     "faraday_ops/workbench/promises.py": 1,
     "faraday_ops/workbench/runtime.py": 2,
     "faraday_ops/workbench/sandbox.py": 4,
-    "mcp_servers/verifier_gate.py": 50,
+    "mcp_servers/verifier_gate.py": 9,
     "requirements-dev.txt": 1,
     "skills/builder/verified-artifact.md": 1,
     "skills/vision/vision-triage.md": 2,

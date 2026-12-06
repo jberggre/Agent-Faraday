@@ -81,6 +81,14 @@ class CheckEntry:
 
 
 @dataclass(frozen=True)
+class VerifierEntry:
+    language: str
+    suffix: str
+    check: Callable[[Path, str], list[Any]]
+    plugin: str
+
+
+@dataclass(frozen=True)
 class WebTabEntry:
     id: str
     title: str
@@ -116,6 +124,7 @@ class Registry:
     console_views: dict[str, ConsoleViewEntry] = field(default_factory=dict)
     config_sections: dict[str, ConfigSectionEntry] = field(default_factory=dict)
     provides: dict[str, Any] = field(default_factory=dict)
+    verifiers: dict[str, VerifierEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -132,7 +141,7 @@ class PluginHost:
         self.staged: dict[str, dict[str, Any]] = {
             "tools": {}, "commands": {}, "jobs": {}, "checks": {},
             "web_tabs": {}, "console_views": {}, "config_sections": {},
-            "provides": {},
+            "provides": {}, "verifiers": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -217,6 +226,10 @@ class PluginHost:
     def provide(self, name: str, obj: Any) -> None:
         """Provide a module or object under *name* for other code to find via provided()."""
         self._stage("provides", name, obj)
+
+    def verifier(self, language: str, suffix: str, check_fn: Callable[[Path, str], list[Any]]) -> None:
+        """Register a verifier for a new language."""
+        self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin))
 
 
 def discover() -> Iterable[Any]:
