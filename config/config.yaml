@@ -1163,6 +1163,7 @@ workbench:
     enabled: true             # expose the delegate tool to workbench runs
     max_per_run: 6            # limit external assistant calls within one run
     auto_approve: ask         # ask: unattended runs delegate only to helpers you already allowed in that project; read_only; all
+    unattended_writers: []    # helpers an unattended run may hand file edits to without asking; empty means none
 
 # Remote control gateway settings (phone pairing, device store, rate limits).
 remote:

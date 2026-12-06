@@ -88,11 +88,19 @@ def drive(
                 )
                 target = str(approval.get("target") or "")
                 provider = target.split(":", 1)[-1].strip().lower()
+                # Unattended runs may hand edits only to helpers the owner listed.
+                unattended_writers = (
+                    delegate_cfg.get("unattended_writers") or []
+                    if isinstance(delegate_cfg, dict)
+                    else []
+                )
                 allowed = auto_approve == "all" or (
                     auto_approve == "read_only"
                     and target.startswith("ask:")
                     and provider not in consent_mod.NEVER_REMEMBERED
                 )
+                if not allowed and target.startswith("build:") and provider in unattended_writers:
+                    allowed = True
                 if not allowed and auto_approve == "ask" and target.startswith("ask:"):
                     allowed = consent_mod.granted(
                         getattr(runtime, "cfg", {}) or {},

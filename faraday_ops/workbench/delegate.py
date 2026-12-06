@@ -63,6 +63,18 @@ def choose(
             return "write-capable provider is not eligible for read-only delegation"
         if name not in routed_order:
             return routed_skips.get(name, "not eligible in router plan")
+        # Unattended runs with auto_approve != "all" may only hand edits to listed writers.
+        if (
+            writing
+            and isinstance(runtime, dict)
+            and runtime.get("unattended")
+            and isinstance(workbench, dict)
+            and isinstance(workbench.get("delegate"), dict)
+            and workbench["delegate"].get("auto_approve") != "all"
+        ):
+            allowed = workbench["delegate"].get("unattended_writers") or []
+            if name not in allowed:
+                return "not in workbench.delegate.unattended_writers"
         return ""
 
     if provider is not None:

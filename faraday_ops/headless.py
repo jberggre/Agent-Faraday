@@ -78,6 +78,12 @@ def run_headless(
             **(cfg["workbench"].get("runtime") or {}),
             "sandbox": "workspace-write",
         }
+    # Always mark the run as unattended so delegate.choose() can filter by unattended_writers.
+    cfg = {**cfg, "workbench": {**(cfg.get("workbench") or {})}}
+    cfg["workbench"]["runtime"] = {
+        **(cfg["workbench"].get("runtime") or {}),
+        "unattended": True,
+    }
     store = WorkbenchStore(store_path or paths.workbench_db())
     # `--timeout` is how long the caller will wait, and the run must be allowed that long
     # too: left at the mode's 1800 s default a 3-hour job failed at 30 minutes (2026-11-28).
