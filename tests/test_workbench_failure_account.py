@@ -64,6 +64,8 @@ def test_every_tool_that_writes_files_counts_as_writing():
     names = {name for name, spec in specs.items() if spec.kind == "write"}
     counted = set(failure.WRITE_TOOLS) | set(failure.COMMIT_TOOLS)
     assert names - {"commitment_add"} <= counted
+    # Every registered tool counted as writing really is a write tool.
+    assert {n for n in counted if n in specs} <= names
     for name in failure.WRITE_TOOLS:
         assert "- wrote a.py" in failure.account("x", [(name, "a.py", True)], "")
     committed = failure.account("x", [("git_commit", "a.py, b.py", True)], "")
