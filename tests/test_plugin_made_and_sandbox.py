@@ -1,4 +1,4 @@
-"""Plugins name gallery file kinds and sandbox binds; core drops STL and OPENSCADPATH."""
+"""Plugins name gallery file kinds and sandbox binds; core drops model-specific extensions and env."""
 from __future__ import annotations
 
 import os
@@ -63,7 +63,7 @@ def _call(world, name, **args):
 
 
 def test_gallery_collects_a_plugin_file_kind(world, demo_registry):
-    # A project folder holding a.demo is found the way a .stl folder was found before.
+    # A project folder holding a.demo is found the way a model folder was found before.
     folder = world.ws / "project" / "thing"
     _file(folder / "a.demo", "DEMO")
     _file(folder / "notes.md", "notes")
@@ -74,7 +74,7 @@ def test_gallery_collects_a_plugin_file_kind(world, demo_registry):
     item = next(i for i in result.data["items"] if i["name"] == "project/thing")
     assert any(f["path"].endswith("a.demo") for f in item["files"])
 
-    # exports/models with previews/<name>.png is found the way .stl exports were.
+    # exports/models with previews/<name>.png is found the way model exports were.
     _file(world.exports / "models" / "model-aa11.demo", "DEMO-EXPORT", 1)
     _file(world.exports / "models" / "previews" / "model-aa11.png", "png", 1)
     result = _call(world, "made_things")
@@ -88,7 +88,7 @@ def test_gallery_collects_a_plugin_file_kind(world, demo_registry):
 def test_gallery_ignores_unregistered_model_suffixes(world):
     plugin_api.set_active(None)
     folder = world.ws / "project" / "thing"
-    _file(folder / "a.stl", "SOLID")
+    _file(folder / "a.aux", "SOLID")
     result = _call(world, "made_things")
     assert result.ok
     names = [i["name"] for i in result.data["items"]]
@@ -112,14 +112,14 @@ def test_refresh_keeps_previews_of_plugin_kinds(tmp_path, demo_registry):
     assert removed == [orphan]
     assert kept.exists()
 
-    # With no plugin, a .stl-backed preview is not kept.
+    # With no plugin, a model-backed preview is not kept.
     plugin_api.set_active(None)
-    (models / "model-stl.stl").write_text("solid", encoding="utf-8")
-    stl_preview = previews / "model-stl.png"
-    stl_preview.write_text("png", encoding="utf-8")
-    os.utime(stl_preview, (now - 240 * 3600, now - 240 * 3600))
+    (models / "model-aux.aux").write_text("solid", encoding="utf-8")
+    aux_preview = previews / "model-aux.png"
+    aux_preview.write_text("png", encoding="utf-8")
+    os.utime(aux_preview, (now - 240 * 3600, now - 240 * 3600))
     removed = refresh.prune_previews(previews, models_dir=models, now=now)
-    assert stl_preview in removed
+    assert aux_preview in removed
 
 
 def test_sandbox_mounts_plugin_binds(tmp_path, demo_registry):

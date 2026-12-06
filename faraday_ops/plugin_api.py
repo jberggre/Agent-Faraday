@@ -127,6 +127,14 @@ class ConfigSectionEntry:
     plugin: str
 
 
+@dataclass(frozen=True)
+class GoalSourceEntry:
+    name: str
+    measure: Callable[..., dict[str, Any]]
+    agent: tuple[str, str] | None
+    plugin: str
+
+
 @dataclass
 class Registry:
     tools: dict[str, ToolEntry] = field(default_factory=dict)
@@ -141,6 +149,7 @@ class Registry:
     verifiers: dict[str, VerifierEntry] = field(default_factory=dict)
     made_kinds: dict[str, MadeKindEntry] = field(default_factory=dict)
     sandbox_binds: dict[str, SandboxBindEntry] = field(default_factory=dict)
+    goal_sources: dict[str, GoalSourceEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -158,6 +167,7 @@ class PluginHost:
             "tools": {}, "commands": {}, "jobs": {}, "checks": {},
             "web_tabs": {}, "console_views": {}, "config_sections": {},
             "provides": {}, "verifiers": {}, "made_kinds": {}, "sandbox_binds": {},
+            "goal_sources": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -184,6 +194,9 @@ class PluginHost:
 
     def health(self, name: str, fn: Callable[[], dict[str, Any]]) -> None:
         self._stage("checks", name, CheckEntry(name, fn, self.plugin))
+
+    def goal_source(self, name: str, measure_fn: Callable[..., dict[str, Any]], agent: tuple[str, str] | None = None) -> None:
+        self._stage("goal_sources", name, GoalSourceEntry(name, measure_fn, agent, self.plugin))
 
     def secret(self, name: str) -> str | None:
         key = f"FARADAY_PLUGIN_{_norm(self.plugin)}__{_norm(name)}"
@@ -248,7 +261,7 @@ class PluginHost:
         self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin))
 
     def made_kind(self, suffix: str, label: str) -> None:
-        """Register a file suffix as a made-thing kind (e.g. ".stl", ".demo")."""
+        """Register a file suffix as a made-thing kind (e.g. ".demo")."""
         if not suffix.startswith(".") or not suffix[1:].islower():
             raise PluginError(f"suffix {suffix!r} must be lower-case and start with a dot")
         self._stage("made_kinds", suffix, MadeKindEntry(suffix, label, self.plugin))

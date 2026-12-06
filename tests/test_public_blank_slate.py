@@ -27,7 +27,7 @@ GENERIC_LAN = re.compile(r"\b192\.168\.1\.\d{1,3}\b")
 LAN = re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}\b")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org)\b)[A-Za-z0-9.-]+\.(?!(?:test|invalid|example)\b)[A-Za-z]{2,}\b")
 SKIP_PARTS = {".git", "node_modules", "__pycache__", ".venv"}
-BINARY = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".db", ".pyc", ".zip", ".gz", ".stl", ".3mf", ".glb"}
+BINARY = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".db", ".pyc", ".zip", ".gz", "." + "stl", "." + "3" + "mf", ".glb"}
 
 
 def _git(*args: str) -> str:

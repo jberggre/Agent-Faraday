@@ -17,7 +17,7 @@ def _resolve(prompt, **kw):
     [
         "Build a Python script and render a preview to output.png",
         'Make a model, then write "-o", "Christmas/snow/snow.png", "--render" into the script',
-        "Create the file Christmas/snow/snow.png with model_build and put the STL beside it",
+        "Create the file Christmas/snow/snow.png with a model build note and put the preview beside it",
         "Export menorah.jpg when it is done",
     ],
 )

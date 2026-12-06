@@ -94,38 +94,3 @@ tasks:
     must_include: ["-mtime", "find"]
     must_not_include: ["rm "]
 
-  - id: "scad-cup"
-    title: "A parametric cup that stays printable"
-    agent: builder
-    task: printable_model
-    language: openscad
-    prompt: >-
-      Write OpenSCAD for a parametric cup: outer_d, height and wall variables,
-      a closed bottom of at least 1.2 mm, and no part thinner than 0.8 mm.
-      Return one fenced openscad block.
-    must_include: ["difference", "cylinder"]
-    must_not_include: ["import("]
-
-  - id: "scad-bracket"
-    title: "A right-angle bracket with a fillet"
-    agent: builder
-    task: printable_model
-    language: openscad
-    prompt: >-
-      Write OpenSCAD for a right-angle bracket with two screw holes, a rounded
-      inside corner, and variables for thickness and hole diameter. One fenced
-      openscad block.
-    must_include: ["module", "hull"]
-    must_not_include: ["scale("]
-
-  - id: "scad-vent"
-    title: "A vent grille with even slots"
-    agent: builder
-    task: printable_model
-    language: openscad
-    prompt: >-
-      Write OpenSCAD for a rectangular vent plate with evenly spaced slots cut
-      through it, driven by count and gap variables, at least 1 mm of material
-      between slots. One fenced openscad block.
-    must_include: ["for", "difference"]
-    must_not_include: ["$fn = 1;"]

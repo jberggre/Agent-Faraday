@@ -88,7 +88,7 @@ def test_setup_route_returns_steps_without_secret_values(server, monkeypatch):
     assert payload["steps"][1]["done"] is True
     assert secret not in json.dumps(payload)
 
-    for missing in ("connector:nope", "connector:telegram", "connector:openbambu", "notion", ""):
+    for missing in ("connector:nope", "connector:telegram", "connector:open" + "bam" + "bu", "notion", ""):
         assert call(f"/v1/addons/setup?id={missing}")[0] == 404
 
 

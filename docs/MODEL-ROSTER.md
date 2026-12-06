@@ -226,32 +226,9 @@ prompt or context change has to beat — same digest (`e10ffba9dac66318`, versio
 
 The owner chose to waive only the **absence** of a record: an unclaimed model is
 judged by the live mesh checks, while malformed, stale, forged, or rejected
-records still fail. The second run, same digest (`e10ffba9dac66318`), is saved at
-`/var/lib/faraday/benchmark/run-20261125T232753-e10ffb.json`; it also scored
-**7/10**, and the OpenSCAD result changed:
+records still fail.
 
-| task | language | result |
-|---|---|---|
-| `scad-cup` | openscad | **pass** — the unclaimed model cleared the live mesh checks |
-| `scad-bracket` | openscad | fail — the answer carried no fenced OpenSCAD artifact |
-| `scad-vent` | openscad | fail — `verifier_gate` rejected the OpenSCAD artifact at compile |
-
-The provenance rejection is gone: `scad-cup` is the same hand-written part that
-used to fail only on the missing record. The remaining two are model-output
-problems, not a record-policy problem, so the OpenSCAD third is no longer
-structurally unpassable. The first run's three failures were all provenance;
-the second run proves the waiver without weakening a claimed record.
-
-Cap was ruled out as the cause of the first run: running `scad-cup` and
-`scad-vent` at `max_tokens` 1024, 2048 and 4096 produced a closed fence every
-time (2 fences, answer ending in ` ``` `), so nothing was truncated there. The
-fence was not that run's issue; the provenance rule was. The second run's
-`scad-bracket` failure is different: the model returned no fence at all.
-
-The gate still refuses a claimed record that is malformed, stale, forged, or
-rejected; the waiver is only for a file that never claimed one. The next
-quality step is the builder's output for `scad-bracket` and `scad-vent`, not a
-provenance change.
+3D-model benchmarks live in the print3d plugin.
 
 ## Open decision (owner)
 

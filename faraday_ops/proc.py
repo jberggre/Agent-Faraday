@@ -1,6 +1,6 @@
 """One way to run untrusted-ish renderers (xvfb-run).
 
-Model-written SCAD is compiled on the owner's desktop, so a `for (i=[0:1e7])`
+Model-written code is compiled on the owner's desktop, so a `for (i=[0:1e7])`
 or a deep `minkowski` must not be able to take the session down. This helper
 gives every such subprocess the same limits:
 

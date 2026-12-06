@@ -8,10 +8,10 @@ TEXT = """# Faraday — goals
 Some prose that is context, not a goal.
 
 ## Company — nothing sells under the floor
-- metric: skus_below_margin_floor
+- metric: sites_not_live
 - target: 0
 - horizon: 2027-03-31
-- source: margins
+- source: sites
 - weight: 3
 - note: raising a price is my call
 
@@ -27,9 +27,9 @@ def cfg():
 def test_a_goal_carries_its_metric_and_weight():
     parsed = goals.parse(TEXT)
     goal = parsed.by_id()["company-nothing-sells-under-the-floor"]
-    assert goal.metric == "skus_below_margin_floor"
+    assert goal.metric == "sites_not_live"
     assert goal.target_value == 0.0
-    assert goal.source == "margins"
+    assert goal.source == "sites"
     assert goal.weight == 3.0
     assert goal.scorable is True
     assert goal.group == "company"
@@ -98,7 +98,7 @@ def test_a_job_naming_a_deleted_goal_is_ineligible(tmp_path):
 
 def test_attach_goals_maps_a_source_to_its_goal(tmp_path):
     parsed = goals.parse(TEXT, path=tmp_path / "g.md")
-    attached = goals.attach_goals([{"id": "j", "source": "margins"}], parsed)
+    attached = goals.attach_goals([{"id": "j", "source": "sites"}], parsed)
     assert attached[0]["goal"] == "company-nothing-sells-under-the-floor"
 
 
@@ -109,18 +109,18 @@ def test_jobs_are_only_for_unmet_measured_goals(tmp_path):
             {
                 "id": "company-nothing-sells-under-the-floor",
                 "scorable": True,
-                "metric": "skus_below_margin_floor",
+                "metric": "sites_not_live",
                 "target_value": 0.0,
-                "source": "margins",
+                "source": "sites",
                 "horizon": "2027-03-31",
                 "measurement": {"measured": True, "value": 2.0},
             },
             {
                 "id": "company-met",
                 "scorable": True,
-                "metric": "orders_open_over_24h",
+                "metric": "release_items_open",
                 "target_value": 0.0,
-                "source": "orders",
+                "source": "release",
                 "measurement": {"measured": True, "value": 0.0},
             },
             {
@@ -128,7 +128,7 @@ def test_jobs_are_only_for_unmet_measured_goals(tmp_path):
                 "scorable": True,
                 "metric": "x",
                 "target_value": 0.0,
-                "source": "ledger",
+                "source": "bench",
                 "measurement": {"measured": False, "value": None},
             },
         ]

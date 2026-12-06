@@ -68,7 +68,7 @@ def gave_up(text: str) -> bool:
 LOOK_AT_MADE_ASK = (
     "The owner is asking where the models, prints or previews Faraday made are, or how to look at them. Call "
     "`made_things` first, then answer only from what it shows: the review folder, what is in each thing's folder "
-    "(a .png preview opens in any image viewer, a .stl in any 3D viewer). Do not invent a page, gallery, viewer "
+    "(a .png preview opens in any image viewer, a model file in any viewer). Do not invent a page, gallery, viewer "
     "or step that no tool result showed, and do not change or add project files: this is a question, so answer it in words."
 )
 

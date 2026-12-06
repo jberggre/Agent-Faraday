@@ -21,8 +21,6 @@ roster because of it.
 1. Look once. Say what the image is in one sentence: a finished print, a failed
    print, a spool, a shelf, an order slip, or unrecognised.
 2. Map it to one existing task id:
-   * a failed print or a broken part → `architect:failure_root_cause` when the
-     question is *why*, `builder:printable_model` when the answer is a new model
    * an order slip → answer here with `ops_orders_open`, quoting id, item, status
    * unrecognised → stop and ask for a text description
 3. Do not describe the image beyond the one sentence. The specialist gets the
@@ -44,6 +42,6 @@ roster because of it.
 
 ```
 image: <one sentence>
-→ builder:printable_model
+→ builder:design_review
 <original request, verbatim>
 ```

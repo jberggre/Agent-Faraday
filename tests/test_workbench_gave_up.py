@@ -28,7 +28,7 @@ def test_these_give_up_without_looking(text):
     "I won't delete the repository history, because that cannot be undone.",
     "I found two models: roach and coaster. I cannot tell which is ready, so which one do you mean?",
     "Done. The tests pass and I changed one file.",
-    "To inspect an STL, open it in a slicer. You can't edit it there, but you can rotate and measure it.",
+    "To inspect an image, open it in any viewer. You can't edit it there, but you can zoom and rotate it.",
     "I ran the search and could not find a file named review.",
     "x" * 1500 + " I can't do that.",
     "",

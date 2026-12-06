@@ -1,8 +1,7 @@
 """Guard test: 3D printing must not creep into the public core.
 
-Faraday core is becoming public-only; 3D printing moves to a private plugin.
-This test records every tracked file that still mentions 3D printing so each
-later step can only shrink the list, and nothing new can creep in.
+Faraday core is public-only; 3D printing lives in a private plugin. This test
+fails if any tracked file (other than this test) mentions 3D-printing terms.
 """
 from __future__ import annotations
 
@@ -19,6 +18,11 @@ TERMS = re.compile(
 
 # This test file itself is excluded from the count.
 SELF = Path(__file__).name
+# Files that must name the terms in order to assert that they are absent.
+EXEMPT = {SELF, "test_core_has_no_openscad.py", "test_plugin_made_and_sandbox.py"}
+
+# No tracked file in core should match 3D-printing terms.
+KNOWN: dict[str, int] = {}
 
 
 def _tracked_files(root: Path = ROOT) -> list[str]:
@@ -38,90 +42,48 @@ def _tracked_files(root: Path = ROOT) -> list[str]:
     return [line for line in result.stdout.splitlines() if line.strip()]
 
 
-def _count_matching_lines(path: Path) -> int | None:
-    """Count lines matching TERMS in a file. Returns None if not UTF-8 text."""
+def _matching_lines(path: Path) -> list[str]:
+    """Return lines matching TERMS in a file. Returns [] if not UTF-8 text."""
     try:
         text = path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
-        return None
-    return sum(1 for line in text.splitlines() if TERMS.search(line))
+        return []
+    return [line for line in text.splitlines() if TERMS.search(line)]
 
 
 def _measure() -> dict[str, int]:
-    """Measure matching line counts for every tracked file, skipping this test.
-    
-    Only includes files with at least one matching line.
-    """
+    """Count matching lines for every tracked file, skipping this test."""
     counts: dict[str, int] = {}
     for rel in _tracked_files():
-        # Skip this test file itself, regardless of whether it's tracked
-        if Path(rel).name == SELF:
+        if Path(rel).name in EXEMPT:
             continue
         path = ROOT / rel
         if not path.is_file():
             continue
-        n = _count_matching_lines(path)
-        if n is not None and n > 0:
-            counts[rel] = n
+        hits = _matching_lines(path)
+        if hits:
+            counts[rel] = len(hits)
     return counts
 
 
-# KNOWN today: path -> matching line count.
-# Verify by running the test; if a number differs, use the measured one.
-KNOWN: dict[str, int] = {
-    ".gitattributes": 2,
-    "config/benchmark_tasks.yaml": 15,
-    "config/goals.example.md": 2,
-    "docs/MODEL-ROSTER.md": 10,
-    "faraday_ops/goals.py": 5,
-    "faraday_ops/plugin_api.py": 1,
-    "faraday_ops/proc.py": 1,
-    "faraday_ops/refresh.py": 1,
-    "faraday_ops/repl.py": 6,
-    "faraday_ops/workbench/promises.py": 1,
-    "faraday_ops/workbench/runtime.py": 2,
-    "mcp_servers/verifier_gate.py": 9,
-    "skills/vision/vision-triage.md": 2,
-    "tests/test_behaviour.py": 1,
-    "tests/test_core_has_no_openscad.py": 14,
-    "tests/test_harness_front.py": 2,
-    "tests/test_plugin_made_and_sandbox.py": 8,
-    "tests/test_public_blank_slate.py": 1,
-    "tests/test_seats_text_only.py": 1,
-    "tests/test_setup_routes.py": 1,
-    "tests/test_verifier_gate.py": 14,
-    "tests/test_workbench_gave_up.py": 1,
-    "tests/test_workbench_made_things.py": 5,
-}
-
-
 def test_three_d_terms_match_the_known_list() -> None:
-    """The measured counts must equal KNOWN exactly.
+    """No tracked file except this test matches 3D-printing terms.
 
-    On failure, print each file whose count differs (new file, grown, shrunk or gone),
-    so a later step that removes mentions updates KNOWN to the new numbers.
+    On failure, print every hit so it can be moved to a plugin or removed.
     """
     measured = _measure()
 
-    # Build a diff report.
-    all_keys = set(measured) | set(KNOWN)
-    diffs: list[str] = []
-    for key in sorted(all_keys):
-        m = measured.get(key)
-        k = KNOWN.get(key)
-        if m != k:
-            if k is None:
-                diffs.append(f"  NEW file: {key} has {m} matching lines (not in KNOWN)")
-            elif m is None:
-                diffs.append(f"  GONE file: {key} was in KNOWN with {k} lines, now absent")
-            elif m > k:
-                diffs.append(f"  GREW: {key} was {k}, now {m} (+{m - k})")
-            else:
-                diffs.append(f"  SHRANK: {key} was {k}, now {m} ({m - k})")
+    hits: list[str] = []
+    for rel in sorted(measured):
+        path = ROOT / rel
+        for line in _matching_lines(path):
+            hits.append(f"  {rel}: {line.strip()}")
 
-    assert not diffs, (
-        f"{len(diffs)} file(s) differ from KNOWN:\n" + "\n".join(diffs)
+    assert not hits, (
+        f"{len(measured)} file(s) contain 3D-printing terms ({len(hits)} matching lines):\n"
+        + "\n".join(hits)
     )
+
 
 def test_new_uncommitted_files_are_measured_too(tmp_path: Path) -> None:
     """A new file counts before it is committed, so a check run before the commit sees it."""

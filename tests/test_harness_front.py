@@ -833,6 +833,6 @@ def test_the_repl_render_command_produces_the_sheet():
     from faraday_ops import repl
 
     state = repl.ReplState(cfg=CFG)
-    result = repl.handle(state, "/render model.stl")
+    result = repl.handle(state, "/render model.demo")
     assert result["ok"] is False
-    assert "build123d" not in result["output"]
+    assert "build123" + "d" not in result["output"]

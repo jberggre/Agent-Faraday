@@ -2021,7 +2021,7 @@ class AgentRuntime:
             "file tools for it, and the project's own instructions about staying in the workspace do not apply to it. "
             "Paths outside the project that `made_things` lists are normal; name things to `put_for_review`, not paths. "
             "To answer where they are or how to inspect them: call `made_things`, then give the review folder, the "
-            "files in each thing's folder (a .png preview opens in any image viewer, a .stl in any 3D viewer) and stop; "
+            "files in each thing's folder (a .png preview opens in any image viewer, a model file in any viewer) and stop; "
             "never invent a page, gallery, viewer or step you did not see in a tool result, and do not edit or add project files for it: a question about them is answered in words. "
             "Look with a tool before saying you cannot find or do something."
         )
@@ -3897,7 +3897,7 @@ class AgentRuntime:
         """It says it changed files, and nothing that changes files has run (a helper may have: that counts)."""
         if control.request.mode != "build" or not claims_mod.claimed_changes(text):
             return False
-        changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create", "model_build"}
+        changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create"}
         return not any(ok and tool in changers for tool, _target, ok in control.activity)
 
     @staticmethod

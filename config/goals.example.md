@@ -8,8 +8,7 @@ Format: one `##` heading per goal, with bullets underneath.
 * `metric` — the number to move. It has to be something this machine can count.
 * `target` — where the number should be.
 * `horizon` — the date by which it should get there (`YYYY-MM-DD`).
-* `source` — where the number comes from: `margins`, `revenue`,
-  `gate`, `sites`, `bench` or `release`.
+* `source` — where the number comes from: `sites`, `bench` or `release`.
 * `direction` — `up` (higher is better) or `down` (lower is better; default).
 * `weight` — how much this goal matters relative to the others (default 1).
 * `note` — anything else you want Faraday to keep in mind.
@@ -23,16 +22,6 @@ or publish anything, whatever a goal asks for; those stay owner decisions.
 
 ---
 
-## Engineering — OpenSCAD gate pass rate stays above 80%
-
-- metric: complex_model_success_rate
-- target: > 80
-- direction: up
-- horizon: 2027-03-31
-- source: gate
-- weight: 5
-- note: percentage of OpenSCAD models passing the verifier gate over the last 90 days
-
 ## Sites — published sites stay live
 
 - metric: sites_not_live
@@ -42,3 +31,13 @@ or publish anything, whatever a goal asks for; those stay owner decisions.
 - source: sites
 - weight: 4
 - note: every registered site responds healthy when checked
+
+## Release — checklist stays clear
+
+- metric: release_items_open
+- target: 0
+- direction: down
+- horizon: 2027-06-30
+- source: release
+- weight: 3
+- note: open items in the release checklist

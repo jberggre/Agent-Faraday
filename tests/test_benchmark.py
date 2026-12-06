@@ -60,8 +60,9 @@ def test_the_shipped_task_file_is_frozen_and_has_ten(tmp_path):
     frozen = benchmark.load_tasks()
     assert frozen["version"] >= 1
     assert frozen["digest"]
-    assert len(frozen["tasks"]) == 10
-    assert len({task["id"] for task in frozen["tasks"]}) == 10
+    # Ten before the three 3D-model tasks moved to a private plugin; seven remain in core.
+    assert len(frozen["tasks"]) == 7
+    assert len({task["id"] for task in frozen["tasks"]}) == 7
 
 
 def test_run_scores_injected_answers():

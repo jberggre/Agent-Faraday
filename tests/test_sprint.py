@@ -235,14 +235,14 @@ def test_an_unmeasured_card_blocks_the_sprint(tmp_path):
 def test_sprint_candidates_include_goal_jobs_from_the_owners_file(tmp_path, monkeypatch):
     path = tmp_path / "goals.md"
     path.write_text(
-        "## Company — orders\n- metric: orders_open_over_24h\n- target: 0\n"
-        "- source: orders\n- weight: 4\n",
+        "## Company — release\n- metric: release_items_open\n- target: 0\n"
+        "- source: release\n- weight: 4\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("FARADAY_GOALS_FILE", str(path))
     job = {
-        "id": "goal:company-orders", "title": "close the order gap", "kind": "goal_gap",
-        "class": work_queue.PREPARE, "goal": "company-orders", "hygiene": "",
+        "id": "goal:company-release", "title": "close the release gap", "kind": "goal_gap",
+        "class": work_queue.PREPARE, "goal": "company-release", "hygiene": "",
         "value": 4.0, "age_hours": 0, "score": 4.0, "tier": 2, "needs_model": True,
     }
     monkeypatch.setattr(
@@ -253,7 +253,7 @@ def test_sprint_candidates_include_goal_jobs_from_the_owners_file(tmp_path, monk
 
     plan = sprint.candidate_jobs(cfg(tmp_path))
 
-    assert plan["top"]["id"] == "goal:company-orders"
+    assert plan["top"]["id"] == "goal:company-release"
     assert plan["top"]["goal_weight"] == 4.0
 
 
@@ -761,7 +761,7 @@ def test_a_planning_round_uses_its_own_cooldown(tmp_path, monkeypatch):
         "id": "plan:next",
         "kind": "planning_round",
         "class": work_queue.PREPARE,
-        "goal": "company-orders",
+        "goal": "company-release",
         "hygiene": "",
         "title": "plan",
         "needs_model": True,

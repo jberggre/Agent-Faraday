@@ -2,7 +2,7 @@
 """
 Project Faraday — Autonomous Code Verification Gate.
 
-Validates PowerShell, Python, Bash/Termux and OpenSCAD artifacts before the
+Validates PowerShell, Python, Bash/Termux and other artifacts before the
 Dispatcher is allowed to deliver them. Exposed to Hermes as an MCP server:
 
     python mcp_servers/verifier_gate.py          # stdio MCP server
@@ -52,7 +52,6 @@ from faraday_ops import plugin_api
 
 facecheck_mod = plugin_api.provided("facecheck")
 modelrecord_mod = plugin_api.provided("modelrecord")
-printcheck_mod = plugin_api.provided("printcheck")
 geometry_mod = plugin_api.provided("geometry")
 
 SCHEMA_VERSION = 2
@@ -137,7 +136,7 @@ def _run(
     """Run a validator. Returns (ok, output); ok is None when the binary is absent.
 
     `limited` runs it under `faraday_ops.proc.run_limited` (own process group,
-    killed whole on timeout, memory and output caps): used for OpenSCAD, which
+    killed whole on timeout, memory and output caps): used for model-written source, which
     compiles model-written source.
     """
     try:
@@ -355,12 +354,6 @@ def _verify_bash(path: Path, artifact_id: str) -> list[Check]:
     return checks
 
 
-def _export_paths(artifact_id: str) -> tuple[Path, Path]:
-    """Where a verified model lands in the Samba share."""
-    dirs = ensure_dirs()
-    return dirs["models"] / f"model-{artifact_id}.stl", dirs["previews"] / f"model-{artifact_id}.png"
-
-
 LANGUAGES: dict[str, tuple[str, Callable[[Path, str], list[Check]]]] = {
     "python": (".py", _verify_python),
     "powershell": (".ps1", _verify_powershell),
@@ -481,7 +474,7 @@ def log_verification(
 def _publish(code: str, language: str, suffix: str, artifact_id: str) -> dict[str, str]:
     """Put a verified artifact where the operator can reach it.
 
-    OpenSCAD models are already written by their check, so they are only
+    Model-written artifacts are already written by their check, so they are only
     collected; a verified script is written once. A publish failure is an error
     string in `artifacts`, never a silent pass.
     """
@@ -489,14 +482,15 @@ def _publish(code: str, language: str, suffix: str, artifact_id: str) -> dict[st
         dirs = ensure_dirs()
     except OSError as exc:
         return {"error": f"cannot create the exports directory: {exc}"}
-    if language == "openscad":
+    if language not in LANGUAGES:
         published: dict[str, str] = {}
-        for label, path in (
-            ("stl", dirs["models"] / f"model-{artifact_id}.stl"),
-            ("thumbnail", dirs["previews"] / f"model-{artifact_id}.png"),
-        ):
-            if path.exists():
-                published[label] = str(path)
+        for path in sorted(dirs["models"].glob(f"model-{artifact_id}.*")):
+            if path.is_file():
+                published["model"] = str(path)
+                break
+        thumbnail = dirs["previews"] / f"model-{artifact_id}.png"
+        if thumbnail.exists():
+            published["thumbnail"] = str(thumbnail)
         return published
     target = dirs["code"] / f"code-{artifact_id}{suffix}"
     try:
@@ -635,7 +629,7 @@ def verify_artifact(
 TOOL_DESCRIPTION = (
     "Verify a generated artifact before delivery. Returns {verified, next_action, checks, "
     "diagnostics}. Fails closed: an unknown language or a node without the validator is a "
-    "failure, never a pass. OpenSCAD is checked for a watertight (manifold) mesh, not just for "
+    "failure, never a pass. Model-written source is checked for correctness, not just for "
     "compiling. Call again with the same content and attempt+1 after a fix."
 )
 
@@ -667,7 +661,7 @@ def build_server():  # pragma: no cover - requires the mcp SDK
 
         Returns {verified, next_action, checks, diagnostics}. Fails closed: an
         unknown language or a node without the validator is a failure, never a
-        pass. OpenSCAD is checked for a watertight (manifold) mesh, not just for
+        pass. Model-written source is checked for correctness, not just for
         compiling. Call again with the same content and attempt+1 after a fix.
         """
         return json.dumps(

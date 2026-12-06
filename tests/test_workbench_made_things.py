@@ -67,12 +67,12 @@ def _seed(world):
     _file(world.data / "designs" / "coaster-80.demo", "SOLID-COASTER", 5)
     _file(world.data / "designs" / "coaster-80.png", "png", 5)
     _file(world.data / "designs" / "coaster-80.md", "notes", 5)
-    _file(world.data / "models" / "roach" / "roach.scad", "cube(1);", 2)
+    _file(world.data / "models" / "roach" / "roach.aux", "cube(1);", 2)
     _file(world.data / "models" / "roach" / "roach.demo", "SOLID-ROACH", 2)
     _file(world.data / "models" / "roach" / "roach.png", "png", 2)
     _file(world.exports / "models" / "model-aa11.demo", "SOLID-EXPORT", 1)
     _file(world.exports / "models" / "previews" / "model-aa11.png", "png", 1)
-    _file(world.review / "bobble" / "bobble.scad", "cube(2);", 9)
+    _file(world.review / "bobble" / "bobble.aux", "cube(2);", 9)
 
 
 def test_made_things_is_a_read_and_survives_a_private_run():
@@ -176,7 +176,7 @@ def test_the_preview_names_every_file_and_the_destination_and_copies_nothing(wor
     _seed(world)
     preview = _preview(world, things=["roach"])
     assert preview.action == "write" and preview.target == str(world.review / "roach")
-    for name in ("roach.scad", "roach.demo", "roach.png"):
+    for name in ("roach.aux", "roach.demo", "roach.png"):
         assert name in preview.diff
     assert str(world.review / "roach" / "roach.demo") in preview.diff
     assert "copy" in preview.reason.lower() and "not move" in preview.reason.lower()
@@ -206,7 +206,7 @@ def test_a_thing_already_in_the_review_folder_is_not_copied_onto_itself(world):
     _seed(world)
     result = _call(world, "put_for_review", things=["bobble"])
     assert "already" in result.output.lower()
-    assert (world.review / "bobble" / "bobble.scad").read_text() == "cube(2);"
+    assert (world.review / "bobble" / "bobble.aux").read_text() == "cube(2);"
 
 
 def test_only_made_things_can_be_named_never_a_path(world):
@@ -261,7 +261,7 @@ def test_two_things_with_one_name_must_be_told_apart(world):
     vague = _call(world, "put_for_review", things=["roach"])
     assert "more than one thing is called roach" in (vague.output + vague.error) and not (world.review / "roach").exists()
     exact = _call(world, "put_for_review", things=["models/roach"])
-    assert exact.ok and (world.review / "roach" / "roach.scad").exists()
+    assert exact.ok and (world.review / "roach" / "roach.aux").exists()
     assert not (world.review / "roach" / "roach.demo").read_text() == "SOLID-OTHER-ROACH"
 
 

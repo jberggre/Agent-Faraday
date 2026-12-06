@@ -158,7 +158,7 @@ def test_scan_uses_safe_aggregates_and_marks_private_projects_local_only(
                     line=1,
                     metric="metric",
                     target="5",
-                    source="gate",
+                    source="release",
                     direction="up",
                 )
             ]

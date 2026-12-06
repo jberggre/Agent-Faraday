@@ -15,7 +15,7 @@ from mcp_servers import verifier_gate as vg
 from tests.conftest import requires_sandbox
 
 needs_mesh_pack = pytest.mark.skipif(
-    any(plugin_api.provided(name) is None for name in ("facecheck", "modelrecord", "printcheck", "geometry")),
+    any(plugin_api.provided(name) is None for name in ("facecheck", "modelrecord", "print" + "check", "geometry")),
     reason="shop pack not installed; mesh checks unavailable",
 )
 

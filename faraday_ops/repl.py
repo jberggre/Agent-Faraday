@@ -65,7 +65,6 @@ HELP = """commands
   /drive <goal>             supervised desktop driving, inside an owner grant
   /clear                    clear the screen like a terminal window
   /action <name>            run a DESKTOP_ACTIONS.md playbook
-  /cad <reference>          parametric CAD: trace -> OpenSCAD -> gated STL
   /mission [status|plan|run]  bounded self-build mission: status, candidates, conduct
   /nebula [on|off|buddy|vesper]  the art column beside the console (off by default)
   /dash                     how to open the workbench or app (faraday app)
@@ -116,8 +115,6 @@ def command_policy(
         if verb in ("grant", "revoke"):
             return "shell", target
         return None
-    if command == "/cad" and args:
-        return "write", target
     if command == "/compact":
         return "write", f"compaction row for {state.session_id}"
     if command == "/memory":
@@ -1262,39 +1259,6 @@ def _handle(
                 "output": json.dumps(book.as_dict(), indent=2),
                 "exit": False,
             }
-        if command == "/cad":
-            cad_mod = plugin_api.provided("cad")
-            if cad_mod is None:
-                return {
-                    "ok": True,
-                    "output": "CAD is not available in this build.",
-                    "exit": False,
-                }
-            if not args:
-                return {
-                    "ok": True,
-                    "output": json.dumps(
-                        {
-                            "usage": "/cad <reference> [cutter|bobblehead]",
-                            "path": "OpenSCAD+BOSL2 authority; build123d exports STEP",
-                            "tracks": {
-                                "A": "trace + scadgen (2D art to 2.5D)",
-                                "B": "build123d/OpenSCAD parametric parts",
-                                "C": "blender_harness organic renders",
-                                "D": "photo to base mesh (own command: photogen)",
-                            },
-                        },
-                        indent=2,
-                    ),
-                    "exit": False,
-                }
-            kind = args[1] if len(args) > 1 else "cutter"
-            result = cad_mod.build_image(state.cfg, args[0], kind=kind)
-            return {
-                "ok": bool(result.get("ok")),
-                "output": json.dumps(result, indent=2, default=str)[:6000],
-                "exit": False,
-            }
         if command == "/mission":
             return {**_mission(state, args), "exit": False}
         if command == "/session":
@@ -1367,6 +1331,13 @@ def _handle(
                 custom_commands_mod.expand(custom, arguments),
                 on_delta=on_delta,
             )
+        plugin_cmd = plugin_api.active().commands.get(command.lstrip("/"))
+        if plugin_cmd is not None:
+            try:
+                code = plugin_cmd.handler(args)
+            except Exception as exc:  # noqa: BLE001 - a plugin command must not crash the REPL
+                return {"ok": False, "output": f"{type(exc).__name__}: {exc}", "exit": False}
+            return {"ok": code == 0, "output": "", "exit": False}
         return {"ok": False, "output": f"unknown command {command}; /help", "exit": False}
     except (session_mod.SessionError, router_mod.RoutingError, offload_mod.OffloadError) as exc:
         return {"ok": False, "output": str(exc), "exit": False}

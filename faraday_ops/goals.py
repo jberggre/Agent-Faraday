@@ -30,7 +30,6 @@ import os
 import re
 import shutil
 import sqlite3
-import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,17 +44,12 @@ DEFAULT_PATH = "FARADAY-GOALS.md"
 # The same escape hatch `FARADAY_DATA_DIR` gives the databases: a test, or a hub
 # that keeps the file somewhere else, says so in the environment.
 GOALS_ENV = "FARADAY_GOALS_FILE"
-SOURCES = (
-    "margins",
-    "orders",
-    "ledger",
-    "revenue",
-    "gate",
-    "catalogue",
+CORE_SOURCES = (
     "sites",
     "bench",
     "release",
 )
+SOURCES = CORE_SOURCES  # extended at runtime by plugin goal sources
 # Categories that mean "this money is not explained yet" in a ledger book.
 UNEXPLAINED_CATEGORIES = ("uncategorized", "uncategorised", "unknown", "unexplained", "misc")
 DEFAULT_RELEASE_CHECKLIST = "docs/release/CHECKLIST.md"
@@ -99,6 +93,19 @@ def _group_of(title: str) -> str:
         if lowered.startswith(group):
             return "family" if group == "household" else group
     return ""
+
+
+def _known_sources() -> tuple[str, ...]:
+    core = tuple(CORE_SOURCES)
+    extra = tuple(plugin_api.active().goal_sources.keys())
+    return core + tuple(name for name in extra if name not in core)
+
+
+def _goal_agent_for(source: str) -> tuple[str, str]:
+    entry = plugin_api.active().goal_sources.get(source)
+    if entry is not None and entry.agent is not None:
+        return entry.agent
+    return GOAL_AGENT.get(source, ("architect", "design_review"))
 
 
 def goals_path(cfg: dict[str, Any], path: str | os.PathLike[str] | None = None) -> Path:
@@ -150,7 +157,7 @@ class Goal:
     @property
     def scorable(self) -> bool:
         """Can this goal move a score? A wish is context, not a weight."""
-        return bool(self.metric) and self.source in SOURCES and self.target_value is not None
+        return bool(self.metric) and self.source in _known_sources() and self.target_value is not None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -230,13 +237,14 @@ def parse(text: str, *, path: str | os.PathLike[str] | None = None) -> GoalsFile
         nonlocal current
         if current is None:
             return
-        if current.source and current.source not in SOURCES:
+        known = _known_sources()
+        if current.source and current.source not in known:
             parsed.warnings.append(
                 {
                     "line": current.line,
                     "message": (
                         f"goal {current.id!r} names unknown source {current.source!r}; "
-                        f"known sources are {', '.join(SOURCES)} — kept as context"
+                        f"known sources are {', '.join(known)} — kept as context"
                     ),
                 }
             )
@@ -476,6 +484,17 @@ def _measure(
             return extra(cfg, metric, moment)
         except (OSError, ValueError, sqlite3.Error) as exc:
             return {"measured": False, "value": None, "reason": f"{source} failed: {exc}"}
+    plugin_source = plugin_api.active().goal_sources.get(source)
+    if plugin_source is not None:
+        try:
+            return plugin_source.measure(cfg, metric, moment, graph, book)
+        except TypeError:
+            try:
+                return plugin_source.measure(cfg, metric, moment)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                return {"measured": False, "value": None, "reason": f"{source} failed: {exc}"}
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            return {"measured": False, "value": None, "reason": f"{source} failed: {exc}"}
     return {
         "measured": False,
         "value": None,
@@ -552,24 +571,6 @@ def _knowledge_rows(sql: str, params: tuple = ()) -> list[sqlite3.Row] | None:
             return None
 
 
-def _measure_gate(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[str, Any]:
-    if metric != "complex_model_success_rate":
-        return _gap(metric, "gate")
-    # The verifier gate logs every OpenSCAD model it checks; its pass rate is
-    # the honest measure of "complex models come out right".
-    rows = _knowledge_rows(
-        "SELECT passed FROM verification_logs WHERE language = 'openscad' "
-        "AND timestamp >= datetime('now', '-90 days')"
-    )
-    if rows is None:
-        return {"measured": False, "value": None, "reason": "no verification log to read yet"}
-    if not rows:
-        return {"measured": False, "value": None, "reason": "no OpenSCAD model verified in 90 days"}
-    passed = sum(1 for row in rows if row["passed"])
-    value = round(100.0 * passed / len(rows), 1)
-    return {"measured": True, "value": value, "reason": f"{passed} of {len(rows)} OpenSCAD models passed the gate in 90 days"}
-
-
 def _measure_ledger(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[str, Any]:
     if not metric.endswith("_unexplained_cents"):
         return _gap(metric, "ledger")
@@ -591,15 +592,14 @@ def _measure_ledger(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[
 
 
 # Measures that also read the graph or the order book:
-# source -> fn(cfg, metric, moment, graph, book). A
-# pack fills this (and `_MEASURES`) through `install` in `shop_goals`.
+# source -> fn(cfg, metric, moment, graph, book). Plugin goal sources use
+# the same signature and are looked up at call time.
 _GRAPH_MEASURES: dict[str, Any] = {}
 
 _MEASURES = {
     "sites": _measure_sites,
     "bench": _measure_bench,
     "release": _measure_release,
-    "gate": _measure_gate,
     "ledger": _measure_ledger,
 }
 
@@ -698,17 +698,11 @@ def local_stamp(cfg: dict[str, Any], now: datetime | None = None) -> str:
 # --------------------------------------------------------------------------
 # Which specialist a gap in that source is worth asking (config/agents.yaml).
 GOAL_AGENT = {
-    "margins": ("architect", "design_review"),
-    "orders": ("architect", "design_review"),
-    "ledger": ("builder", "ledger_analysis"),
-    "revenue": ("builder", "ledger_analysis"),
-    "gate": ("architect", "failure_root_cause"),
-    "catalogue": ("builder", "printable_model"),
     "sites": ("architect", "failure_root_cause"),
     "bench": ("architect", "design_review"),
     "release": ("architect", "design_review"),
 }
-REVENUE_SOURCES = ("margins", "orders", "ledger", "revenue")
+REVENUE_SOURCES: tuple[str, ...] = ()
 
 
 def attach_goals(jobs: list[dict[str, Any]], goals: GoalsFile) -> list[dict[str, Any]]:
@@ -759,7 +753,7 @@ def jobs(
         upward = row.get("direction") == "up"
         if target is None or (float(value) >= float(target) if upward else float(value) <= float(target)):
             continue
-        agent, task = GOAL_AGENT.get(str(row.get("source")), ("architect", "design_review"))
+        agent, task = _goal_agent_for(str(row.get("source")))
         tier = TIERS["revenue"] if row.get("source") in REVENUE_SOURCES else TIERS["capability"]
         gap = abs(float(value) - float(target))
         # A percentage gap is in points; scale it so 10 points weigh like 1 unit.
@@ -800,7 +794,3 @@ def jobs(
         )
     return produced
 
-
-_shop_goals = plugin_api.provided("shop_goals")
-if _shop_goals is not None:
-    _shop_goals.install(sys.modules[__name__])

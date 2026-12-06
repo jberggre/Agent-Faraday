@@ -66,7 +66,7 @@ def prune_previews(
 ) -> list[Path]:
     """Delete old thumbnails whose model is no longer exported.
 
-    A thumbnail is "starred" — kept — when a `.stl` or `.3mf` with the same stem
+    A thumbnail is "starred" — kept — when a model file with the same stem
     still exists next to the previews directory. That is derivable from the disk,
     so no separate star file has to be maintained or trusted.
     """
