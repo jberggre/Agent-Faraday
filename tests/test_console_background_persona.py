@@ -56,7 +56,7 @@ def test_legacy_backdrop_slash_commands_stay_solid_black_and_never_publish_perso
     async def go():
         async with console.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
-            for line in ("/vesper", "/buddy", "/bare", "/nebula on", "/wallpaper vesper", "/wallpaper off"):
+            for line in ("/bare", "/nebula on", "/wallpaper vesper", "/wallpaper off"):
                 console.query_one("#composer").value = line
                 await pilot.press("enter")
                 await pilot.pause()

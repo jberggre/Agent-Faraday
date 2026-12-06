@@ -17,8 +17,11 @@ from ..palette import (
     ACCENT_SOFT,
     BORDER,
     BRIGHT,
+    BRANCH,
     DANGER,
     EMBER,
+    EYE_BLUE,
+    EYE_ORANGE,
     INK,
     MUTED,
     PANEL,
@@ -37,9 +40,12 @@ __all__ = [
     "ACCENT_SOFT",
     "BORDER",
     "BRIGHT",
+    "BRANCH",
     "CSS",
     "DANGER",
     "EMBER",
+    "EYE_BLUE",
+    "EYE_ORANGE",
     "INK",
     "MUTED",
     "PANEL",
@@ -80,6 +86,13 @@ Screen {
     height: auto;
     max-height: 5;
     padding: 0 1 0 0;
+    background: #000000;
+}
+#wordmark {
+    width: 42;
+    height: 4;
+    max-height: 4;
+    padding: 0 1 0 2;
     background: #000000;
 }
 #header {
@@ -238,7 +251,6 @@ Screen.transparent #empty-state,
 Screen.transparent #transcript,
 Screen.transparent #page-log,
 Screen.transparent DataTable,
-Screen.transparent NebulaHero,
 Screen.transparent #live-wrap,
 Screen.transparent #live,
 Screen.transparent #status {
@@ -271,7 +283,6 @@ Screen.see-through #art-panel {
     border-left: none;
 }
 Screen.see-through #page-log,
-Screen.see-through NebulaHero,
 Screen.see-through DataTable,
 Screen.see-through DataTable > .datatable--header,
 Screen.see-through DataTable > .datatable--odd-row,

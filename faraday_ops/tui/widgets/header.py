@@ -15,6 +15,7 @@ class ConsoleHeader(Static):
         self._view = "chat"
         self._session = ""
         self._busy = False
+        self._show_wordmark_prefix = True
 
     def update_context(self, *, view: str | None = None, session: str | None = None, busy: bool | None = None) -> None:
         if view is not None:
@@ -25,18 +26,27 @@ class ConsoleHeader(Static):
             self._busy = busy
         self.refresh_header()
 
+    def set_show_wordmark_prefix(self, show: bool) -> None:
+        """When False the header drops its own 'FARADAY' word."""
+        if show != self._show_wordmark_prefix:
+            self._show_wordmark_prefix = show
+            self.refresh_header()
+
     def refresh_header(self) -> None:
         title = self._view.replace("-", " ").upper()
-        parts = Text.assemble(
-            ("FARADAY", f"bold {theme.ACCENT}"),
-            ("  //  ", theme.BORDER),
-            (title, f"bold {theme.TEXT}"),
-        )
+        parts: list[tuple[str, str]] = []
+        if self._show_wordmark_prefix:
+            parts.append(("FARADAY", f"bold {theme.ACCENT}"))
+            parts.append(("  //  ", theme.BORDER))
+            parts.append((title, f"bold {theme.TEXT}"))
+        else:
+            # Wordmark is shown beside the header; drop the FARADAY word.
+            parts.append((f"//  {title}", f"bold {theme.TEXT}"))
         if self._session:
             # The full id is in Ctrl+R. Six trailing characters are enough to
             # tell two open consoles apart without turning the header into a
             # second status bar.
-            parts.append(f"  session …{self._session[-6:]}", style=theme.BORDER)
+            parts.append((f"  session …{self._session[-6:]}", theme.BORDER))
         if self._busy:
-            parts.append("   working", style=f"bold {theme.WARNING}")
-        self.update(parts)
+            parts.append(("   working", f"bold {theme.WARNING}"))
+        self.update(Text.assemble(*parts))

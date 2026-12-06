@@ -232,8 +232,8 @@ def test_the_tui_lists_vesper_as_a_backdrop_mode():
     from faraday_ops.tui.widgets.command_palette import DEFAULT_COMMANDS
 
     hints = [command.hint for command in DEFAULT_COMMANDS if command.key == "wallpaper"]
-    assert hints and "vesper" in hints[0]
-    assert "off, nebula, buddy, vesper" in inspect.getsource(SettingsView.refresh_data)
+    assert hints and "Vesper" in hints[0]
+    assert "Ctrl+N cycles eye, Buddy, Vesper" in inspect.getsource(SettingsView.refresh_data)
 
 
 def test_resize_rebuilds_the_field_at_the_new_panel_size():
@@ -306,7 +306,7 @@ def test_stored_wallpaper_preference_and_flags_keep_solid_black_backdrop():
     assert not [body for _path, body in client.posts if "wallpaper" in body]
 
 
-def test_reduced_motion_holds_the_emblem_still_with_no_timer():
+def test_reduced_motion_still_cycles_on_request():
     app = _app(reduced_motion=True)
 
     async def exercise():
@@ -315,8 +315,9 @@ def test_reduced_motion_holds_the_emblem_still_with_no_timer():
             emblem = app.query_one("#emblem", EmblemWidget)
             assert emblem.timer_running is False
             assert emblem.current == "nebula"
+            # advance still works under reduced motion (user action)
             emblem.advance()
-            assert emblem.current == "nebula"
+            assert emblem.current == "buddy"
 
     asyncio.run(exercise())
 

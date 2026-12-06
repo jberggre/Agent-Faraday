@@ -46,6 +46,11 @@ This has already broken the build twice.
 Imperative subject, then one or two sentences on *why* the change was needed.
 No marketing language.
 
+## Keep files small
+
+No new code in a Python file that is over 2,000 lines. Put it in a new module and
+import it.
+
 ## Tests leave nothing behind
 
 A test writes only under pytest's `tmp_path` (or `tmp_path_factory`), never into the

@@ -1,5 +1,7 @@
 """A registry of agent runs that are in flight right now.
 
+See also: `agents.py` (the roster contract) and `workbench/agentdefs.py` (named sub-agent definitions).
+
 One JSON file per run under the state directory: a pid, a provider, a kind and
 a start time. A reader checks each pid and start time and reaps the entries
 whose process is gone or whose run has aged out, so a provider that dies

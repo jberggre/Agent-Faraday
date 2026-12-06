@@ -1,4 +1,4 @@
-"""The empty conversation shows a small distant Nebula above the invitation."""
+"""The empty conversation no longer shows a nebula banner."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 
 from rich.text import Text
 
-from faraday_ops.tui.views.chat import ChatView, NebulaHero
+from faraday_ops.tui.views.chat import ChatView
 from faraday_ops import repl
 from faraday_ops.tui.app import FaradayConsole
 
@@ -27,79 +27,46 @@ def _app(**kwargs):
     return FaradayConsole(repl.ReplState(cfg=CFG), client=_Client(), **kwargs)
 
 
-def test_the_hero_shows_on_an_empty_wide_console():
+def test_no_banner_on_an_empty_wide_console():
+    """160×48 run_test on an empty chat: no starfield widget, invitation visible."""
+
     async def scenario():
         app = _app()
-        async with app.run_test(size=(120, 40)) as pilot:
+        async with app.run_test(size=(160, 48)) as pilot:
             await pilot.pause()
-            hero = app.query_one(NebulaHero)
-            assert hero.display is True
-            text = "".join(seg.text for seg in hero.render_line(hero.size.height // 2))
-            assert text.strip(), "the hero row through the middle should hold the ring"
-            assert all(ord(c) < 127 for c in text), "the hero is ASCII code art"
+            # There should be no NebulaHero (or any starfield) mounted.
+            heroes = list(app.query("NebulaHero"))
+            assert len(heroes) == 0, "no nebula banner should be mounted"
+            # The invitation text must still be visible.
+            empty_state = app.query_one("#empty-state")
+            assert empty_state.display is True
 
     asyncio.run(scenario())
 
 
-def test_the_hero_leaves_with_the_first_message():
+def test_no_banner_after_the_first_message():
+    """After one message is added, the nebula banner is still absent."""
+
     async def scenario():
         app = _app()
-        async with app.run_test(size=(120, 40)) as pilot:
+        async with app.run_test(size=(160, 48)) as pilot:
             await pilot.pause()
             app.query_one(ChatView).write(Text("hello"))
             await pilot.pause()
-            assert app.query_one(NebulaHero).display is False
-
-    asyncio.run(scenario())
-
-
-def test_an_80x24_terminal_keeps_every_row_for_text():
-    async def scenario():
-        app = _app()
-        async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause()
-            assert app.query_one(NebulaHero).display is False
-
-    asyncio.run(scenario())
-
-
-def test_reduced_motion_draws_one_still_frame():
-    async def scenario():
-        app = _app(reduced_motion=True)
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            hero = app.query_one(NebulaHero)
-            first = hero.frames
-            await pilot.pause(0.4)
-            assert hero.frames == first
-
-    asyncio.run(scenario())
-
-
-def test_the_hero_renders_on_a_no_colour_terminal(monkeypatch):
-    """NO_COLOR turns on Textual's monochrome filter, which needs a style on every segment."""
-    monkeypatch.setenv("NO_COLOR", "1")
-
-    async def scenario():
-        app = _app()
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            assert app.query_one(NebulaHero).display is True
+            heroes = list(app.query("NebulaHero"))
+            assert len(heroes) == 0
 
     asyncio.run(scenario())
 
 
 def test_hero_strip_fills_full_width_and_long_approval_diff_keeps_buttons_visible():
+    """Approval diff buttons remain visible; hero assertions dropped."""
     from faraday_ops.tui.widgets.approval import ApprovalScreen
 
     async def scenario():
         app = _app()
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
-            hero = app.query_one(NebulaHero)
-            strip = hero.render_line(hero.size.height // 2)
-            if hero.size.width > 0:
-                assert strip.cell_length == hero.size.width
             long_diff = "\n".join(f"+ line {i}" for i in range(90))
             screen = ApprovalScreen("fs_write", reason=long_diff, rule="workspace run")
             app.push_screen(screen)

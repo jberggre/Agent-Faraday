@@ -32,6 +32,13 @@ VIOLET = "#C4B5FD"
 # line on the standalone HUD. Bright enough to be body text, not a highlight.
 EMBER = "#FFB066"
 
+# A green tone for branch/feature markers in the TUI emblem mask.
+BRANCH = "#5A6577"
+
+# The Faraday Eye colours.
+EYE_BLUE = "#4FC3F7"
+EYE_ORANGE = "#FF8A65"
+
 # How much ink stays behind the text when a surface is see-through. Enough to
 # read a paragraph over a lit wallpaper, little enough that the art shows.
 SCRIM = "86%"

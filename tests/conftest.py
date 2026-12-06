@@ -74,3 +74,21 @@ def _isolated_faraday_env(monkeypatch, tmp_path, request):
     # spawns the CLI inherits the owner's Telegram token and sends real alerts
     # about its own tmp_path. Point hydration at a file that does not exist.
     monkeypatch.setenv("FARADAY_SECRETS_FILE", str(tmp_path / "no-secrets.env"))
+
+
+@pytest.fixture(autouse=True)
+def _block_real_model(monkeypatch):
+    """Prevent any test from reaching a real local Ollama model.
+
+    D3's default verifier (_default_local_verifier) talks to the live Ollama
+    instance.  In tests that would trigger D3 (mcp_call, delegate,
+    image_generate, or web_fetch with a non-GET method) the verifier must not
+    be called — raise RuntimeError so the gate fails closed and routes through
+    approval instead.
+    """
+    from faraday_ops.safety import action_check
+
+    def _raise(*_a, **_k):
+        raise RuntimeError("no model in tests")
+
+    monkeypatch.setattr(action_check, "_default_local_verifier", _raise)

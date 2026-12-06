@@ -62,6 +62,7 @@ from .widgets.wallpaper import (
     PANEL_WIDE,
     WallpaperPanel,
 )
+from .widgets.wordmark import WordmarkWidget, COMPACT_MIN_WIDTH
 
 
 def _terminal_claims_truecolor() -> bool:
@@ -168,7 +169,7 @@ UNDERLAY_PERSONAS = ("nebula", "buddy", "vesper", "bare")
 BACKDROP_MODES = (*MODES, "bare")
 ALL_BACKDROPS = tuple(dict.fromkeys((*BACKDROP_MODES, *UNDERLAY_PERSONAS)))
 COMPOSER_PLACEHOLDER = "Ask Faraday, or @file · Tab completes · /help"
-BARE_COMPOSER_PLACEHOLDER = "> Ask Faraday  (/help · Ctrl+N)"
+BARE_COMPOSER_PLACEHOLDER = "> Ask Faraday  (/help · Ctrl+N cycles eye, Buddy, Vesper)"
 PERSONA_RETRY_S = 0.5  # the eye may still be starting when the console first asks
 PERSONA_TRIES = 8
 
@@ -484,6 +485,7 @@ class FaradayConsole(App[None]):
         Binding("ctrl+x", "cancel_turn", "Cancel", priority=True),
         Binding("ctrl+l", "clear_transcript", "Clear", priority=False),
         Binding("ctrl+q", "quit_app", "Quit", priority=True),
+        Binding("ctrl+n", "cycle_wallpaper", "Emblem", priority=True),
         Binding("escape", "home", "Conversation", priority=False),
     )
 
@@ -573,6 +575,7 @@ class FaradayConsole(App[None]):
     def compose(self) -> ComposeResult:
         with Horizontal(id="topbar"):
             yield EmblemWidget(id="emblem", reduced_motion=self._reduced_motion)
+            yield WordmarkWidget(id="wordmark")
             yield ConsoleHeader(id="header")
         with Horizontal(id="shell"):
             with Vertical(id="frame"):
@@ -701,6 +704,7 @@ class FaradayConsole(App[None]):
         # The event carries the new width; `self.size` may still be the old one
         # when this handler runs.
         self._fit_art_panel(event.size.width)
+        self._sync_wordmark_visibility(event.size.width)
 
     def _panel(self) -> WallpaperPanel | None:
         try:
@@ -719,6 +723,18 @@ class FaradayConsole(App[None]):
             panel.styles.width = PANEL_WIDE if width >= 140 else PANEL_MID
         if panel.display:
             panel.fit_to_region()
+
+    def _sync_wordmark_visibility(self, width: int) -> None:
+        """Show the FARADAY wordmark when wide enough; hide it and restore header."""
+        try:
+            wordmark = self.query_one("#wordmark", WordmarkWidget)
+        except NoMatches:
+            return
+        show = width >= COMPACT_MIN_WIDTH
+        wordmark.display = show
+        with contextlib.suppress(NoMatches):
+            # When the wordmark is visible, the header drops its own FARADAY.
+            self.query_one("#header", ConsoleHeader).set_show_wordmark_prefix(not show)
 
     def on_unmount(self) -> None:
         self._eye.stop()
@@ -921,7 +937,7 @@ class FaradayConsole(App[None]):
             f"{system}\n\n"
             "Ctrl+B  navigation\n"
             "Ctrl+E  code editor\n"
-            "Ctrl+N  backdrop (off, nebula, buddy, vesper, bare)\n"
+            "Ctrl+N  cycles eye, Buddy, Vesper\n"
             "Ctrl+O  search what you typed\n"
             "Ctrl+K  command palette"
         )
@@ -1038,7 +1054,7 @@ class FaradayConsole(App[None]):
             cwd_name = Path(self._cwd).name or self._cwd
             sess = self.state.session_id
             short = f"…{sess[-6:]}" if sess else ""
-            subtitle = " · ".join(part for part in (cwd_name, short, "/help", "Ctrl+N") if part)
+            subtitle = " · ".join(part for part in (cwd_name, short, "/help", "Ctrl+N cycles eye, Buddy, Vesper") if part)
             self.query_one(ChatView).set_bare(bare, subtitle=subtitle)
         with contextlib.suppress(NoMatches):
             composer = self.query_one("#composer", Input)
@@ -1082,12 +1098,16 @@ class FaradayConsole(App[None]):
 
     def _apply_wallpaper(self, mode: str, *, announce: bool = True, save: bool = True) -> None:
         """The console stays on a solid black backdrop; never mutates the web wallpaper preference."""
-        del mode, save
+        del save
         self.wallpaper_mode = "off"
+        # /eye, /nebula, /buddy, /vesper select the header emblem directly.
+        if mode in ("nebula", "buddy", "vesper"):
+            with contextlib.suppress(NoMatches):
+                self.query_one("#emblem", EmblemWidget).select(mode)
         if announce:
             with contextlib.suppress(Exception):
                 self.query_one(StatusLine).set_message(
-                    "console uses solid black backdrop; header emblem cycles nebula, buddy and vesper"
+                    "console uses solid black backdrop; Ctrl+N cycles eye, Buddy, Vesper"
                 )
 
     def _tick_wallpaper(self) -> None:

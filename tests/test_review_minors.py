@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from pathlib import Path
@@ -55,35 +54,6 @@ def test_a_bare_fenced_call_is_still_recovered():
     assert calls and calls[0]["name"] == "shell_run"
 
 
-# M4 - the hero rests while its view is hidden
-def test_the_hero_stops_animating_while_another_view_is_shown():
-    from faraday_ops import repl
-    from faraday_ops.tui.app import FaradayConsole
-    from faraday_ops.tui.views.chat import ChatView, NebulaHero
-
-    class Client:
-        def get(self, path):
-            if path.endswith("/preferences"):
-                return {"ok": True, "preferences": {"wallpaper": "off"}}
-            return {"ok": True, "rows": [], "recent_runs": []}
-
-        def post(self, path, body):
-            return {"ok": True}
-
-    cfg = {"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}}
-
-    async def scenario():
-        app = FaradayConsole(repl.ReplState(cfg=cfg), client=Client())
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            hero = app.query_one(NebulaHero)
-            app.query_one(ChatView).display = False
-            await pilot.pause()
-            before = hero.frames
-            await pilot.pause(0.4)
-            assert hero.frames == before
-
-    asyncio.run(scenario())
 
 
 # M5 - reference files inside a Claude skill are not skills

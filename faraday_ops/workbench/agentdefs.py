@@ -1,5 +1,7 @@
 """Named, read-only sub-agent definitions.
 
+See also: `agents.py` (the roster contract) and `active_agents.py` (runs in flight now).
+
 A definition is a Markdown file with a small frontmatter block:
 
     ---

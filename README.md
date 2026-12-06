@@ -23,6 +23,9 @@ faraday dashboard                # the browser workbench, bound to loopback
 faraday run "fix the failing test" --workspace .   # one agent run, no UI
 ```
 
+The units in `deploy/systemd/` are optional — they keep services running on a
+machine that should stay alive 24/7. A laptop or a dev box does not need them.
+
 `bootstrap.sh` finishes by running `faraday models suggest`. Nothing is downloaded until
 you run an `ollama pull` command yourself.
 
@@ -123,6 +126,12 @@ environment variables or a file outside the repository and are kept out of event
 logs. Anything an agent reads from the web or a repository is untrusted input. Plugins
 run in the Faraday process and can read its environment: install only plugins you
 trust. See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+Faraday's own agent (dashboard, `faraday run`, ACP) checks every tool call against
+refusals, protected paths, the outbound guard and an independent local check. When a
+console turn is handed to an external agent CLI (Claude Code, Antigravity, OpenCode),
+that CLI runs its own tools under its own permission settings; Faraday's gate does not
+see them.
 
 ## Configuration
 

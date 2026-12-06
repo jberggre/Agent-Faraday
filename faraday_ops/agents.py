@@ -1,5 +1,7 @@
 """The agent roster as a closed contract.
 
+See also: `active_agents.py` (runs in flight now) and `workbench/agentdefs.py` (named sub-agent definitions).
+
 `config/agents.yaml` names every agent, its mandate, the tools it may call and
 the tasks it may run. `config/agents.shop.yaml`, when present, adds the shop
 agents, tasks, skills and tools to that base roster. `skills/<agent>/<skill>.md`

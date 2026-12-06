@@ -36,6 +36,7 @@ from .. import paths
 from .. import session as session_mod
 from .. import seats
 from .. import sprint as sprint_mod
+from ..safety import gate as _gate_mod
 from . import catalogue
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
@@ -637,8 +638,10 @@ class AgentRuntime:
         gpu_record: Callable[..., dict[str, Any]] | None = None,
         gpu_sample_s: float | None = None,
         budget_path: str | os.PathLike[str] | None = None,
+        gate_verifier=None,
     ) -> None:
         self.cfg = cfg
+        self.gate_verifier = gate_verifier
         self.store = store or WorkbenchStore()
         self.store.migrate()
         self.bus = bus or EventBus(self.store)
@@ -2722,17 +2725,32 @@ class AgentRuntime:
         name = str(call.get("name") or "").strip()
         args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
         args = argshape.repair(name, args, sandboxed=ctx.sandbox != "off")
-        # D1: hard-refusal pre-tool gate (immutable guardrails)
-        from ..safety.refusals import check_hard_refusal as _check_hard_refusal
-        _refusal = _check_hard_refusal({"tool": name, "arguments": args}, cfg=getattr(self, "cfg", None), approved=True)
-        if _refusal.refused:
-            self._publish_tool(control, name, args, ToolResult(False, error=_refusal.reason), None)
-            return ToolResult(False, error=_refusal.reason)
         is_screen = name.startswith("screen_")
         try:
             spec = registry.spec(name)
             if name == "mcp_call" and (why := self._no_such_tool(args)):
                 raise ToolError(why)
+        except Exception as exc:  # noqa: BLE001 - an invalid tool call is returned to the model
+            result = ToolResult(False, error=f"{type(exc).__name__}: {exc}")
+            self._publish_tool(control, name, args, result, None)
+            return result
+        # Gate pipeline — every tool call goes through check_tool_call.
+        gate_result = _gate_mod.check_tool_call(
+            getattr(self, "cfg", None),
+            tool=name,
+            kind=spec.kind,
+            arguments=args,
+            original_request=control.request.prompt if control.request else "",
+            primary_model=control.request.model if control.request else "",
+            verifier_call=self.gate_verifier,
+        )
+        if not gate_result.allowed:
+            result = ToolResult(False, error=gate_result.reason)
+            self._publish_tool(control, name, args, result, None)
+            return ToolResult(False, error=gate_result.reason)
+        # Gate says the call needs owner approval — route through the existing
+        # approval path; never auto-allow.
+        try:
             preview = registry.preview(name, args, ctx)
         except Exception as exc:  # noqa: BLE001 - an invalid tool call is returned to the model
             result = ToolResult(False, error=f"{type(exc).__name__}: {exc}")
@@ -2830,7 +2848,8 @@ class AgentRuntime:
             from . import screen_tools
 
             screen_tools.authorize_action(ctx)
-        elif spec.kind != "read":
+        elif spec.kind != "read" or gate_result.needs_approval:
+            # The gate's outward check can hold even a read for the owner; one ask either way.
             outcome = self._request_approval(control, name, args, preview, ctx.sandbox)
             if outcome == "skipped":
                 # Network-specific guidance for shell_run/proc_start with network:true

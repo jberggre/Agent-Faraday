@@ -45,6 +45,13 @@ console (faraday_ops/tui)   workbench web app (web/workbench)   faraday run (hea
 - **`config/`** holds `config.yaml`, `agents.yaml` (the agent roster), and the model
   catalog; `skills/` holds the procedure each agent reads before acting.
 
+**Tool-call gate (`faraday_ops/safety/gate.py`).** Every tool call from Faraday's own
+agent (dashboard, `faraday run`, ACP) passes through four stages: hard refusal,
+protected-path check, outbound scan, and an outward-action check that holds the call for
+the owner when it cannot confirm it. When a console turn is handed to an external agent
+CLI (Claude Code, Antigravity, OpenCode), that CLI runs its own tools under its own
+permission settings; Faraday's gate does not see them.
+
 ## State
 
 Machine-local state lives under the data directory (`faraday_ops/paths.py`): the

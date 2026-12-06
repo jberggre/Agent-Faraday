@@ -31,14 +31,10 @@ class SettingsView(ReadOnlyView):
         payload = gateway.settings()
         values = payload.get("values") or payload.get("settings") or {}
         count = len(values) if isinstance(values, dict) else 0
-        try:
-            wallpaper = str(gateway.preferences().get("wallpaper") or "off")
-        except Exception:  # noqa: BLE001 - the page still reads without preferences
-            wallpaper = "unknown"
         self.query_one("#settings-summary", Static).update(
             Text(
                 f"declaration sections: {count}  ·  revisions are service-owned\n"
-                f"backdrop: {wallpaper}  ·  Ctrl+N cycles off, nebula, buddy, vesper, bare",
+                f"Ctrl+N cycles eye, Buddy, Vesper",
                 style=theme.MUTED,
             )
         )
