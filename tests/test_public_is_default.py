@@ -21,13 +21,16 @@ TERMS = re.compile(
 SELF = Path(__file__).name
 
 
-def _tracked_files() -> list[str]:
-    """Return the list of tracked files from git ls-files, relative to repo root."""
+def _tracked_files(root: Path = ROOT) -> list[str]:
+    """Return tracked and new not-ignored files, relative to the repo root.
+
+    New files count too, so a check run before the commit sees what the commit will add.
+    """
     result = subprocess.run(
-        ["git", "ls-files"],
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
         text=True,
-        cwd=str(ROOT),
+        cwd=str(root),
         timeout=20,
     )
     if result.returncode != 0:
@@ -135,3 +138,13 @@ def test_three_d_terms_match_the_known_list() -> None:
     assert not diffs, (
         f"{len(diffs)} file(s) differ from KNOWN:\n" + "\n".join(diffs)
     )
+
+def test_new_uncommitted_files_are_measured_too(tmp_path: Path) -> None:
+    """A new file counts before it is committed, so a check run before the commit sees it."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    (tmp_path / "new.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "ignored.py").write_text("x = 1\n", encoding="utf-8")
+    files = _tracked_files(tmp_path)
+    assert "new.py" in files
+    assert "ignored.py" not in files
