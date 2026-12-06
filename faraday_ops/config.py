@@ -55,6 +55,18 @@ class SiteConfig:
             raise ValueError("site command must not be empty")
 
 
+def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """Merge `over` into a copy of `base`: nested dicts merge key by key, the
+    overlay wins on conflicts; lists and scalars are replaced, never merged."""
+    merged = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def load(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     try:
         import yaml
@@ -70,6 +82,22 @@ def load(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
         raise ConfigError(f"could not parse {target}: {exc}") from exc
     if not isinstance(loaded, dict):
         raise ConfigError(f"{target} did not contain a mapping")
+    # The owner's private settings live in <FARADAY_HOME>/config.yaml and are
+    # laid over the public default, never written back into the repo. The
+    # overlay applies only when the target *is* the default config, so an
+    # explicit other file is loaded exactly as written.
+    from . import paths as _paths
+
+    overlay = _paths.home() / "config.yaml"
+    if Path(target).resolve() == Path(DEFAULT_CONFIG).resolve() and overlay.exists():
+        try:
+            overlay_data = yaml.safe_load(overlay.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise ConfigError(f"could not parse overlay {overlay}: {exc}") from exc
+        if not isinstance(overlay_data, dict):
+            raise ConfigError(f"{overlay} did not contain a mapping")
+        loaded = _deep_merge(loaded, overlay_data)
+        loaded["_overlay_path"] = str(overlay)
     # The path is carried so a supervised child can be handed the *same* config
     # the parent loaded. It is metadata, not a setting, and nothing writes it back.
     loaded["_source_path"] = str(target)
