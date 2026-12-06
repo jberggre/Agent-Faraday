@@ -170,7 +170,7 @@ def test_completion_is_in_the_dispatch_table():
         if isinstance(action, argparse._SubParsersAction)
     )
     # A build without the unattended-build modules hides their commands from the parser.
-    assert set(sub.choices) == set(cli._COMMANDS) - cli.unshipped_commands()
+    assert set(sub.choices) == set(cli._COMMANDS)
     assert "completion" in cli._COMMANDS
 
 

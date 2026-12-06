@@ -37,7 +37,7 @@ from . import session as session_mod
 from . import state_view as state_view_mod
 from . import units as units_mod
 from . import verbosity as verbosity_mod
-from . import plugin_api
+from . import plugin_commands as plugin_commands_mod
 
 PROMPT = "faraday> "
 HELP = """commands
@@ -62,10 +62,8 @@ HELP = """commands
   /shadow [need]            the routing plan a live turn would use; no calls
   /delegate <provider> <task>  run one turn in a transient user unit
   /desktop [status|grant [min] reason|revoke]  owner desktop grant status & control
-  /drive <goal>             supervised desktop driving, inside an owner grant
   /clear                    clear the screen like a terminal window
   /action <name>            run a DESKTOP_ACTIONS.md playbook
-  /mission [status|plan|run]  bounded self-build mission: status, candidates, conduct
   /nebula [on|off|sparky|vesper]  the art column beside the console (off by default)
   /dash                     how to open the workbench or app (faraday app)
   /help, /quit
@@ -644,98 +642,6 @@ def _diff(state: ReplState, args: list[str]) -> dict[str, Any]:
     }
 
 
-MISSION_USAGE = (
-    "usage: /mission [status|plan|run] "
-    "[--turns N] [--hours H] [--provider NAME] [--brief FILE]"
-)
-
-
-def _mission(state: ReplState, args: list[str]) -> dict[str, Any]:
-    """Mission status, candidates, or one bounded conductor run.
-
-    The conductor already refuses to commit, merge or touch `main`; this is the
-    same entrypoint as `faraday mission`, exposed where the owner is already
-    typing. A bare `/mission` only reads settings, so it cannot spend a run.
-    """
-    try:
-        from . import conductor as conductor_mod
-    except ImportError:
-        return {"ok": False, "output": "/mission is not part of this build.", "exit": False}
-
-    settings = conductor_mod.settings(state.cfg)
-    if not args or args[0].lower() in ("status", "show"):
-        return {
-            "ok": True,
-            "output": json.dumps(
-                {
-                    "provider": settings["provider"],
-                    "max_turns": settings["max_turns"],
-                    "max_minutes": settings["max_minutes"],
-                    "branch_prefix": settings["branch_prefix"],
-                    "worktrees": settings["worktrees"],
-                    "note": "never commits, merges, pushes or touches main",
-                    "usage": MISSION_USAGE,
-                },
-                indent=2,
-            ),
-        }
-    action = args[0].lower()
-    if action in ("plan", "dry", "dry-run", "--dry-run"):
-        dry_run, rest = True, args[1:]
-    elif action in ("run", "start"):
-        dry_run, rest = False, args[1:]
-    else:
-        return {"ok": False, "output": MISSION_USAGE}
-    options: dict[str, Any] = {
-        "hours": None,
-        "max_turns": None,
-        "provider": None,
-        "brief": None,
-    }
-    flags = {
-        "--hours": "hours",
-        "--turns": "max_turns",
-        "--provider": "provider",
-        "--brief": "brief",
-    }
-    index = 0
-    while index < len(rest):
-        flag = rest[index]
-        if flag == "--dry-run":
-            dry_run = True
-            index += 1
-            continue
-        key = flags.get(flag)
-        if key is None or index + 1 >= len(rest):
-            return {"ok": False, "output": MISSION_USAGE}
-        value = rest[index + 1]
-        if key == "hours":
-            try:
-                options[key] = float(value)
-            except ValueError:
-                return {"ok": False, "output": f"hours must be a number: {value!r}"}
-        elif key == "max_turns":
-            try:
-                options[key] = int(value)
-            except ValueError:
-                return {"ok": False, "output": f"turns must be an integer: {value!r}"}
-        else:
-            options[key] = value
-        index += 2
-    result = conductor_mod.run_mission(
-        state.cfg,
-        hours=options["hours"],
-        max_turns=options["max_turns"],
-        provider=options["provider"],
-        dry_run=dry_run,
-        brief=options["brief"],
-    )
-    return {
-        "ok": bool(result.get("ok")),
-        "output": json.dumps(result, indent=2, default=str)[:8000],
-    }
-
-
 def compact_session(
     state: ReplState,
     *,
@@ -1010,6 +916,9 @@ def _handle(
                     for item in commands.values()
                 )
                 help_text = f"{HELP}\n\nyour commands\n{entries}"
+            plugin_lines = plugin_commands_mod.help_lines()
+            if plugin_lines:
+                help_text = f"{help_text}\n\nplugin commands\n" + "\n".join(plugin_lines)
             return {"ok": True, "output": help_text, "exit": False}
         if command == "/status":
             return {"ok": True, "output": status_text(state), "exit": False}
@@ -1223,21 +1132,6 @@ def _handle(
                 "output": "usage: /desktop [status | grant [minutes] <reason> | revoke]",
                 "exit": False,
             }
-        if command == "/drive":
-            try:
-                from . import drive as drive_mod
-            except ImportError:
-                return {"ok": False, "output": "/drive is not part of this build.", "exit": False}
-
-            goal = " ".join(args).strip()
-            if not goal:
-                return {"ok": False, "output": "usage: /drive <goal>", "exit": False}
-            result = drive_mod.begin(state.cfg, goal=goal, actor="repl")
-            return {
-                "ok": bool(result.get("ok")),
-                "output": json.dumps(result, indent=2),
-                "exit": False,
-            }
         if command == "/action":
             from . import playbooks as playbooks_mod
 
@@ -1259,8 +1153,6 @@ def _handle(
                 "output": json.dumps(book.as_dict(), indent=2),
                 "exit": False,
             }
-        if command == "/mission":
-            return {**_mission(state, args), "exit": False}
         if command == "/session":
             return {
                 "ok": True,
@@ -1331,13 +1223,9 @@ def _handle(
                 custom_commands_mod.expand(custom, arguments),
                 on_delta=on_delta,
             )
-        plugin_cmd = plugin_api.active().commands.get(command.lstrip("/"))
-        if plugin_cmd is not None:
-            try:
-                code = plugin_cmd.handler(args)
-            except Exception as exc:  # noqa: BLE001 - a plugin command must not crash the REPL
-                return {"ok": False, "output": f"{type(exc).__name__}: {exc}", "exit": False}
-            return {"ok": code == 0, "output": "", "exit": False}
+        plugin_result = plugin_commands_mod.run_in_repl(command.lstrip("/"), args)
+        if plugin_result is not None:
+            return plugin_result
         return {"ok": False, "output": f"unknown command {command}; /help", "exit": False}
     except (session_mod.SessionError, router_mod.RoutingError, offload_mod.OffloadError) as exc:
         return {"ok": False, "output": str(exc), "exit": False}

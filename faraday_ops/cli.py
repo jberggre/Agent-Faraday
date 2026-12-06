@@ -108,6 +108,7 @@ from .notify import (
     TelegramNotifier,
 )
 from . import plugin_api
+from . import plugin_commands as plugin_commands_mod
 from .tunnel import TunnelConfig, TunnelSupervisor
 
 
@@ -1284,9 +1285,7 @@ _COMMAND_ORDER = [
     "telegram",
     "queue",
     "autonomy",
-    "self-build",
     "nightshift",
-    "mission",
     "daemon",
     "goals",
     "improve",
@@ -1318,7 +1317,6 @@ _COMMAND_ORDER = [
     "units",
     "auth",
     "weekly",
-    "drive",
     "actions",
     "completion",
     "version",
@@ -1343,31 +1341,7 @@ def _restore_command_order(sub: argparse._SubParsersAction) -> None:
     sub._choices_actions[:] = [helps[name] for name in order if name in helps]
 
 
-# Commands backed by a module this build may not include (the public export leaves out the
-# unattended-build modules). Hiding them keeps help and completion honest.
-_OPTIONAL_COMMANDS = {
-    "self-build": "self_build",
-    "nightshift": "self_build",
-    "mission": "conductor",
-    "drive": "drive",
-}
 
-
-def unshipped_commands() -> set[str]:
-    """Commands whose backing module is not part of this build."""
-    import importlib.util
-
-    return {
-        command
-        for command, module in _OPTIONAL_COMMANDS.items()
-        if importlib.util.find_spec(f"{__package__}.{module}") is None
-    }
-
-
-def _drop_unshipped_commands(sub: argparse._SubParsersAction) -> None:
-    for command in unshipped_commands():
-        sub.choices.pop(command, None)
-        sub._choices_actions = [a for a in sub._choices_actions if a.dest != command]
 
 
 def add_health_parser(sub: argparse._SubParsersAction) -> None:
@@ -1662,24 +1636,6 @@ def add_worker_parser(sub: argparse._SubParsersAction) -> None:
     autonomy = sub.add_parser("autonomy", help="what the worker did (the journal)")
     autonomy.add_argument("--tail", type=int, default=20)
 
-    self_build = sub.add_parser(
-        "self-build", help="run one unattended build shift on a reviewable branch"
-    )
-    self_build.add_argument("--hours", type=float, default=None, help="wall clock for this shift")
-    self_build.add_argument("--items", type=int, default=None, help="how many items to attempt")
-    self_build.add_argument("--dry-run", action="store_true", help="select items, then stop")
-    self_build.add_argument(
-        "--no-commit",
-        action="store_true",
-        help="select and plan into Faraday's data dir; never branch, stage or commit",
-    )
-    self_build.add_argument("--backlog", action="store_true", help="print the measured backlog")
-    self_build.add_argument(
-        "--no-preflight", action="store_true", help="skip the baseline gate sweep"
-    )
-    self_build.add_argument("--root", default=None, help="repository root (default: this checkout)")
-    self_build.add_argument("--base", default=None, help="commit or branch the night starts from")
-
     night = sub.add_parser(
         "nightshift", help="toggle and watch the no-commit self-build planning pass"
     )
@@ -1693,22 +1649,7 @@ def add_worker_parser(sub: argparse._SubParsersAction) -> None:
     night.add_argument("--follow", action="store_true", help="stream the journal")
     night.add_argument("--lines", type=int, default=80, help="journal lines to show")
 
-    mission = sub.add_parser(
-        "mission", help="conduct a bounded Freebuff improvement mission"
-    )
-    mission.add_argument("--hours", type=float, default=None, help="wall clock for this mission")
-    mission.add_argument("--turns", type=int, default=None, help="Freebuff turns to conduct")
-    mission.add_argument(
-        "--provider", default=None, help="offload provider to conduct (default: config)"
-    )
-    mission.add_argument("--dry-run", action="store_true", help="show candidates, then stop")
-    mission.add_argument("--root", default=None, help="repository root (default: this checkout)")
-    mission.add_argument("--base", default=None, help="commit or branch the mission starts from")
-    mission.add_argument(
-        "--brief",
-        default=None,
-        help="markdown brief in the repo; replaces the scan's candidate list as the task",
-    )
+
 
 
     daemon = sub.add_parser("daemon", help="the scheduler: status, doctor, pause, run")
@@ -2371,15 +2312,6 @@ def add_system_parser(sub: argparse._SubParsersAction) -> None:
     weekly.add_argument("--live", action="store_true", help="take the lease and run the frozen benchmark")
 
 
-    drv = sub.add_parser("drive", help="supervised desktop driving inside an owner grant")
-    drv.add_argument(
-        "action", nargs="?", default="status", choices=["status", "begin", "stop", "clear"]
-    )
-    drv.add_argument("--goal", default="")
-    drv.add_argument("--minutes", type=float, default=None)
-    drv.add_argument("--steps", type=int, default=None)
-    drv.add_argument("--reason", default="")
-
     acts = sub.add_parser("actions", help="DESKTOP_ACTIONS.md playbooks")
     acts.add_argument("name", nargs="?", default=None)
     acts.add_argument("--cwd", default=None)
@@ -2459,7 +2391,6 @@ def build_parser() -> argparse.ArgumentParser:
                 for nested_name, nested in action.choices.items():
                     wire(nested_name, nested)
 
-    _drop_unshipped_commands(sub)
     for name, child in sub.choices.items():
         wire(name, child)
     return parser
@@ -2508,39 +2439,7 @@ def cmd_queue(cfg: dict, args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 1
 
 
-def _not_in_this_build(name: str) -> int:
-    print(f"faraday {name} is not part of this build.", file=sys.stderr)
-    return 2
 
-
-def cmd_self_build(cfg: dict, args: argparse.Namespace) -> int:
-    """One unattended shift, or the backlog it would choose from."""
-    try:
-        from . import self_build as self_build_mod
-    except ImportError:
-        return _not_in_this_build("self-build")
-    if args.backlog:
-        payload = self_build_mod.gaps_mod.scan(cfg, root=args.root)
-        print(json.dumps(payload, indent=2))
-        return 0
-    improve_result = None
-    if not args.dry_run and config_mod.get(cfg, "improve", "enabled", default=False) is True:
-        improve_result = improve_cycle_mod.cycle(cfg, kind="nightly")
-    result = self_build_mod.run_shift(
-        cfg,
-        root=args.root,
-        hours=args.hours,
-        max_items=args.items,
-        dry_run=args.dry_run,
-        no_commit=args.no_commit,
-        do_preflight=not args.no_preflight,
-        base_ref=args.base,
-    )
-    if improve_result is not None:
-        result["improve_cycle"] = improve_result
-        result["ok"] = bool(result.get("ok")) and bool(improve_result.get("ok"))
-    print(json.dumps(result, indent=2))
-    return 0 if result.get("ok") else 1
 
 
 def cmd_nightshift(cfg: dict, args: argparse.Namespace) -> int:
@@ -3616,24 +3515,7 @@ def cmd_probe(cfg: dict, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_mission(cfg: dict, args: argparse.Namespace) -> int:
-    """Conduct Freebuff; never commit, merge or push."""
-    try:
-        from . import conductor as conductor_mod
-    except ImportError:
-        return _not_in_this_build("mission")
-    result = conductor_mod.run_mission(
-        cfg,
-        root=args.root,
-        hours=args.hours,
-        max_turns=args.turns,
-        provider=args.provider,
-        dry_run=args.dry_run,
-        base_ref=args.base,
-        brief=args.brief,
-    )
-    print(json.dumps(result, indent=2))
-    return 0 if result.get("ok") else 1
+
 
 
 def cmd_autonomy(cfg: dict, args: argparse.Namespace) -> int:
@@ -4238,20 +4120,7 @@ def cmd_weekly(cfg: dict, args: argparse.Namespace) -> int:
     return 0 if result.get("ok") else 1
 
 
-def cmd_drive(cfg: dict, args: argparse.Namespace) -> int:
-    try:
-        from . import drive as drive_mod
-    except ImportError:
-        return _not_in_this_build("drive")
 
-    if args.action == "begin":
-        result = drive_mod.begin(
-            cfg, goal=args.goal, minutes=args.minutes, steps=args.steps
-        )
-    else:
-        result = drive_mod.action(cfg, args.action, reason=args.reason)
-    print(json.dumps(result, indent=2, default=str))
-    return 0 if result.get("ok") else 1
 
 
 def cmd_actions(cfg: dict, args: argparse.Namespace) -> int:
@@ -4751,7 +4620,6 @@ _COMMANDS = {
     "units": cmd_units,
     "auth": cmd_auth,
     "weekly": cmd_weekly,
-    "drive": cmd_drive,
     "actions": cmd_actions,
     "check": cmd_check,
     "bootcheck": cmd_bootcheck,
@@ -4774,9 +4642,7 @@ _COMMANDS = {
     "needs-owner": cmd_needs_owner,
     "telegram": cmd_telegram,
     "queue": cmd_queue,
-    "self-build": cmd_self_build,
     "nightshift": cmd_nightshift,
-    "mission": cmd_mission,
     "autonomy": cmd_autonomy,
     "daemon": cmd_daemon,
     "goals": cmd_goals,
@@ -4819,7 +4685,11 @@ def _rewrite_dir_shortcut(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv_list = _rewrite_dir_shortcut(list(sys.argv[1:] if argv is None else argv))
+    raw = list(sys.argv[1:] if argv is None else argv)
+    code = plugin_commands_mod.dispatch_argv(raw, _COMMANDS)
+    if code is not None:
+        return code
+    argv_list = _rewrite_dir_shortcut(raw)
     # Settle colour before argparse can print help, and before --help exits.
     color_mod.configure(*color_mod.from_argv(argv_list))
     parser = build_parser()
