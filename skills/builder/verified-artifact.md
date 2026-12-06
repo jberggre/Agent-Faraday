@@ -15,8 +15,8 @@ third opinion.
 
 ## Procedure
 
-1. Write the artifact for **one** language: `python`, `bash`, `powershell` or
-   `openscad`. Mixed-language output is split into separate artifacts and
+1. Write the artifact for **one** language: `python`, `bash` or
+   `powershell`. Mixed-language output is split into separate artifacts and
    verified separately.
 2. Prefer the modules that already exist: `faraday_ops/` for operator duties,
    `faraday_ops/config.py` for config access, `urllib` rather than a new HTTP

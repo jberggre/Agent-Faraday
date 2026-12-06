@@ -90,7 +90,7 @@ def test_the_stage_is_absent_unless_asked_for(db):
 
 @needs_mesh_pack
 def test_a_language_with_no_execution_check_fails_closed(db):
-    result = vg.verify_artifact("cube(1);\n", "openscad", db_path=db, behavioural=True)
+    result = vg.verify_artifact("echo hi\n", "bash", db_path=db, behavioural=True)
     assert result["verified"] is False
     check = behaviour(result)[0]
     assert check["ran"] is False

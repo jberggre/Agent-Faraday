@@ -78,8 +78,7 @@ def build_prompt(failures: list[dict[str, Any]], *, model: str = DEFAULT_MODEL) 
         "was produced by a code generator and rejected by a deterministic gate.\n\n"
         "Write at most 8 generalised preventative rules. A rule must prevent a "
         "class of failure, not restate one error. Example of the right level: "
-        '"Always set $fn=60 on cylindrical OpenSCAD cutouts so the exported mesh '
-        "stays manifold.\"\n\n"
+        '"Always use pathlib.Path for every filesystem path so the code stays portable across platforms."\n\n'
         f"Answer with a JSON array and nothing else. Each element must be an object "
         f'with exactly two string keys: "category" and "rule". Category must be one '
         f"of: {categories}. Do not use markdown fences, preamble or explanation. "

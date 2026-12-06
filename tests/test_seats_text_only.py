@@ -15,7 +15,7 @@ def _resolve(prompt, **kw):
 @pytest.mark.parametrize(
     "prompt",
     [
-        "Build snowflake.scad and render a preview to snowflake.png",
+        "Build a Python script and render a preview to output.png",
         'Make a model, then write "-o", "Christmas/snow/snow.png", "--render" into the script',
         "Create the file Christmas/snow/snow.png with model_build and put the STL beside it",
         "Export menorah.jpg when it is done",
@@ -28,7 +28,7 @@ def test_naming_an_image_file_to_make_is_not_showing_an_image(prompt):
 
 
 def test_a_text_only_build_prompt_resolves_to_the_builder_seat():
-    result = _resolve("Build a snowflake ornament in OpenSCAD and render a preview to snowflake.png")
+    result = _resolve("Build a Python script that prints hello and save it to output.py")
     assert result.seat == "builder"
 
 

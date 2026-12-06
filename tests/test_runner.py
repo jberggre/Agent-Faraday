@@ -233,10 +233,10 @@ def test_a_fence_tag_is_translated_to_a_gate_language(cfg):
         "builder",
         "verified_artifact",
         "model it",
-        client=capture("```scad\ncube(1);\n```\n"),
+        client=capture("```py\nprint('hi')\n```\n"),
         verify=check,
     )
-    assert check.calls[0]["language"] == "openscad"
+    assert check.calls[0]["language"] == "python"
 
 
 def sequence(*verdicts: bool):

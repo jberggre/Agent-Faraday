@@ -150,7 +150,7 @@ agents:
     # budget and returned empty artifacts (measured, a recorded decision).
     persona_scope: ["nebula"]
     mandate: >-
-      Produce one artifact — Python, Bash/Termux, PowerShell or OpenSCAD — and
+      Produce one artifact — Python, Bash/Termux or PowerShell — and
       prove it with verifier_gate before it is delivered, then do the batch
       reading that used to belong to a separate analyst: month rollups, the print
       queue, and one synthesis from outside sources. No artifact leaves

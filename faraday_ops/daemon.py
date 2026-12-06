@@ -1172,7 +1172,6 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
 
     for binary, label in (
         ("nvidia-smi", "nvidia-smi"),
-        ("openscad", "openscad"),
         ("systemd-run", "systemd-run"),
         ("gh", "gh"),
         ("semgrep", "semgrep"),

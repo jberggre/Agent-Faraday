@@ -100,7 +100,6 @@ def register_entity_kind(kind: str, *, after: str | None = None) -> None:
 # A model may only write a rule into a category that exists here. An invented
 # category ("general advice") is how a rule base turns into a pile of opinions.
 RULE_CATEGORIES = (
-    "cad_geometry",
     "python_style",
     "bash_style",
     "powershell_style",

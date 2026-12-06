@@ -1,4 +1,4 @@
-"""One way to run untrusted-ish renderers (OpenSCAD, xvfb-run).
+"""One way to run untrusted-ish renderers (xvfb-run).
 
 Model-written SCAD is compiled on the owner's desktop, so a `for (i=[0:1e7])`
 or a deep `minkowski` must not be able to take the session down. This helper
@@ -6,7 +6,7 @@ gives every such subprocess the same limits:
 
 * stdin is /dev/null;
 * it runs in its own session, and on timeout the whole process group is killed,
-  so the `Xvfb` and `openscad` under an `xvfb-run` wrapper die with it;
+  so the `Xvfb` under an `xvfb-run` wrapper dies with it;
 * an address-space cap (`RLIMIT_AS`, default 4 GiB, `FARADAY_SUBPROCESS_MEM_MB`
   to change, 0 to disable) and a file-size cap (`RLIMIT_FSIZE`, 2 GiB);
 * captured output is truncated to its last `max_output` bytes.

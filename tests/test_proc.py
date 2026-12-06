@@ -1,7 +1,6 @@
-"""Review E9: bounded OpenSCAD/xvfb subprocesses."""
+"""Review E9: bounded xvfb subprocesses."""
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import time
@@ -10,8 +9,6 @@ from pathlib import Path
 import pytest
 
 from faraday_ops import proc
-
-needs_openscad = pytest.mark.skipif(shutil.which("openscad") is None, reason="openscad not installed")
 
 
 def _pgrep(pattern: str) -> list[str]:
@@ -46,11 +43,3 @@ def test_memory_cap_stops_a_runaway_allocation():
     assert "MemoryError" in result.stderr
 
 
-@needs_openscad
-def test_huge_loop_scad_times_out_and_leaves_no_openscad(tmp_path: Path):
-    scad = tmp_path / f"huge_{time.time_ns()}.scad"
-    scad.write_text("for (i=[0:2000]) for (j=[0:2000]) translate([i*2,j*2,0]) sphere(1, $fn=24);\n")
-    with pytest.raises(subprocess.TimeoutExpired):
-        proc.run_limited(["openscad", "-o", str(tmp_path / "o.stl"), str(scad)], timeout=3)
-    time.sleep(0.5)
-    assert _pgrep(scad.name) == []

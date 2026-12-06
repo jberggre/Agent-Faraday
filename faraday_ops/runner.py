@@ -61,7 +61,6 @@ LANGUAGE_ALIASES = {
     "zsh": "bash",
     "ps1": "powershell",
     "pwsh": "powershell",
-    "scad": "openscad",
 }
 
 
@@ -110,7 +109,7 @@ def correction(verdict: dict[str, Any]) -> str:
     return (
         f"verifier_gate rejected that answer: {verdict.get('reason', '')}\n{details}\n"
         "Return the corrected artifact as one fenced block tagged with its language "
-        "(python, bash, powershell or openscad). Nothing else."
+        "(python, bash or powershell). Nothing else."
     )
 
 

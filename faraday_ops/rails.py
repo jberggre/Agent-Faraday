@@ -115,7 +115,7 @@ IMAGE_SUFFIXES = (
     ".heif",
 )
 
-CODE_SUFFIXES = (".py", ".sh", ".bash", ".ps1", ".js", ".mjs", ".cjs", ".ts", ".scad")
+CODE_SUFFIXES = (".py", ".sh", ".bash", ".ps1", ".js", ".mjs", ".cjs", ".ts")
 # tests/ is not skipped: acceptance runs pytest in the worktree, so a
 # conftest.py or test module executes before any reviewer reads it.
 CONTENT_SKIP_PREFIXES = ("docs/",)

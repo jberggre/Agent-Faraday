@@ -655,7 +655,6 @@ verification_gate:
     - "python"
     - "powershell"
     - "bash"
-    - "openscad"
 
 reflection:
   # Weekly self-audit (spec section 7): failed verifications in, rules out.

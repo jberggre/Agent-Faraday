@@ -58,24 +58,24 @@ def test_resolve_db_path_honours_the_environment(tmp_path: Path, monkeypatch):
 
 # -- rules ----------------------------------------------------------------
 def test_rule_is_stored_and_found_by_keyword(kb: Knowledge):
-    rule_id = kb.add_rule("cad_geometry", "Always set fn to 60 on cylindrical OpenSCAD cutouts")
+    rule_id = kb.add_rule("python_style", "Always use pathlib.Path for every filesystem path")
     assert rule_id > 0
-    rows = kb.search_rules("cylindrical")
+    rows = kb.search_rules("pathlib")
     assert [row["rule_id"] for row in rows] == [rule_id]
-    assert rows[0]["category"] == "cad_geometry"
+    assert rows[0]["category"] == "python_style"
 
 
 def test_category_filter_applies(kb: Knowledge):
     kb.add_rule("python_style", "Use pathlib instead of string concatenation for paths")
-    kb.add_rule("cad_geometry", "Use pathlib only when the file is a path, never for geometry")
+    kb.add_rule("bash_style", "Quote every pathlib variable in shell scripts")
     assert len(kb.search_rules("pathlib")) == 2
-    assert len(kb.search_rules("pathlib", category="cad_geometry")) == 1
+    assert len(kb.search_rules("pathlib", category="bash_style")) == 1
 
 
 def test_unknown_category_is_refused(kb: Knowledge):
     with pytest.raises(KnowledgeError, match="unknown rule category"):
         kb.add_rule("general_advice", "Be careful with things")
-    assert set(RULE_CATEGORIES) >= {"cad_geometry", "python_style", "hardware_limit"}
+    assert set(RULE_CATEGORIES) >= {"python_style", "bash_style", "hardware_limit"}
 
 
 def test_non_ascii_rule_is_refused(kb: Knowledge):

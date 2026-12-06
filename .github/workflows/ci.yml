@@ -35,8 +35,8 @@ jobs:
       - name: Agent roster contracts
         run: python -m faraday_ops agents --lint
 
-      # Each server must import and answer on a node with no sensors, no
-      # openscad and no sqlite-vec; "missing" is a reported result, not a crash.
+      # Each server must import and answer on a node with no sensors and no
+      # sqlite-vec; "missing" is a reported result, not a crash.
       - name: MCP server self-tests
         run: |
           python mcp_servers/verifier_gate.py --self-test
