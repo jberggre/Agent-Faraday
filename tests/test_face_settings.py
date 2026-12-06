@@ -26,10 +26,10 @@ class TestGetFaceSetting:
         finally:
             del os.environ["FARADAY_FACE"]
 
-    def test_env_var_buddy(self):
-        os.environ["FARADAY_FACE"] = "buddy"
+    def test_env_var_sparky(self):
+        os.environ["FARADAY_FACE"] = "sparky"
         try:
-            assert get_face_setting() == "buddy"
+            assert get_face_setting() == "sparky"
         finally:
             del os.environ["FARADAY_FACE"]
 
@@ -48,10 +48,10 @@ class TestGetFaceSetting:
             del os.environ["FARADAY_FACE"]
 
     def test_config_overrides_default(self):
-        cfg = {"ui": {"face": "buddy"}}
+        cfg = {"ui": {"face": "sparky"}}
         old = os.environ.pop("FARADAY_FACE", None)
         try:
-            assert get_face_setting(cfg) == "buddy"
+            assert get_face_setting(cfg) == "sparky"
         finally:
             if old is not None:
                 os.environ["FARADAY_FACE"] = old
@@ -59,7 +59,7 @@ class TestGetFaceSetting:
     def test_env_takes_precedence_over_config(self):
         os.environ["FARADAY_FACE"] = "vesper"
         try:
-            cfg = {"ui": {"face": "buddy"}}
+            cfg = {"ui": {"face": "sparky"}}
             assert get_face_setting(cfg) == "vesper"
         finally:
             del os.environ["FARADAY_FACE"]

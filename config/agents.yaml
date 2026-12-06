@@ -37,13 +37,13 @@ agents:
     kind: "model"
     model: "gemma4:12b"          # ~8 GB Q4, text+image input, 256K ctx on the tag
     status: "resident"
-    persona_scope: ["nebula", "buddy"]
+    persona_scope: ["nebula", "sparky"]
     mandate: >-
       Classify one inbound prompt, answer it from read-only operator tools when
       the answer already exists, or delegate it to exactly one specialist. It is
       the resident switchboard; an image is delegated to the vision desk rather
       than read here. The front desk never writes code, never writes money, and
-      never names an infrastructure fault in the Buddy persona.
+      never names an infrastructure fault in the Sparky persona.
     tools:
       - ops_health
       - ops_brief
@@ -84,7 +84,7 @@ agents:
     kind: "model"
     model: "gemma4:26b-a4b"      # measured 10/10 JSON, 5/5 tools, 14.6 GB of the card at 32k
     status: "cold"                # loaded on demand, under the same single-resident lock
-    persona_scope: ["nebula", "buddy"]
+    persona_scope: ["nebula", "sparky"]
     mandate: >-
       Turn one image into one sentence and one existing task id, and nothing
       else. It is the only model that reads a photo: no description beyond the
@@ -176,7 +176,7 @@ agents:
     kind: "utility"
     model: "nomic-embed-text"
     status: "batch"
-    persona_scope: ["nebula", "buddy"]
+    persona_scope: ["nebula", "sparky"]
     mandate: >-
       Turn text into vectors for knowledge.db. It is not a chat agent: it has no
       tools, no tasks outside indexing and retrieval, and no opinion about what

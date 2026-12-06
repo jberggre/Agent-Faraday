@@ -309,10 +309,10 @@ _FIELDS: list[SettingField] = [
         "personas.nebula.aesthetic.secondary_color", "Nebula secondary", "color", "hud"
     ),
     SettingField(
-        "personas.buddy.aesthetic.primary_color", "Buddy primary", "color", "hud"
+        "personas.sparky.aesthetic.primary_color", "Sparky primary", "color", "hud"
     ),
     SettingField(
-        "personas.buddy.aesthetic.secondary_color", "Buddy secondary", "color", "hud"
+        "personas.sparky.aesthetic.secondary_color", "Sparky secondary", "color", "hud"
     ),
     SettingField(
         "hud_evolution.surfaces.workstation", "Workstation surface", "string", "hud"

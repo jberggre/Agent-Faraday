@@ -110,15 +110,15 @@ test("MascotTutor mounts with textContent only, switches personas, triggers call
     onPause: (id) => seen.pause.push(id),
   });
 
-  assert.ok(MASCOTS.nebula && MASCOTS.buddy && MASCOTS.vesper);
+  assert.ok(MASCOTS.nebula && MASCOTS.sparky && MASCOTS.vesper);
   assert.ok(TUTOR_TIPS.welcome_done && TUTOR_TIPS.preview_ready);
 
   tutor.attach(mount);
-  tutor.update({ enabled: true, mascot: "buddy", tipId: "welcome_done", open: true });
+  tutor.update({ enabled: true, mascot: "sparky", tipId: "welcome_done", open: true });
   assert.equal(tutor.el.hidden, false);
-  assert.equal(tutor.el.getAttribute("data-mascot"), "buddy");
+  assert.equal(tutor.el.getAttribute("data-mascot"), "sparky");
   assert.equal(tutor.titleEl.textContent, TUTOR_TIPS.welcome_done.title);
-  assert.equal(tutor.mascotEl.textContent, "Buddy");
+  assert.equal(tutor.mascotEl.textContent, "Sparky");
 
   tutor.learnBtn.click();
   tutor.dismissBtn.click();
@@ -181,7 +181,7 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
 
   const s1 = renderOnboardingWizard({ wizardStep: 1, experienceLevel: "never_coded", tutorEnabled: true, tutorMascot: "vesper" });
   assert.match(s1, /Welcome to Faraday/);
-  assert.match(s1, /Buddy/);
+  assert.match(s1, /Sparky/);
   assert.match(s1, /Vesper/);
 
   const s2 = renderOnboardingWizard({

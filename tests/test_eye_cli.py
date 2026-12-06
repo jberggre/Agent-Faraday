@@ -666,15 +666,15 @@ def _capture_field(monkeypatch, cfg, backend):
 
 def test_ui_face_config_selects_the_persona(monkeypatch):
     monkeypatch.delenv("FARADAY_FACE", raising=False)
-    cfg = {"eye": {"fps": 60}, "ui": {"face": "buddy"}}
+    cfg = {"eye": {"fps": 60}, "ui": {"face": "sparky"}}
     field = _capture_field(monkeypatch, cfg, "underlay")
     assert isinstance(field, FaceField)
-    assert field.persona == "buddy"
+    assert field.persona == "sparky"
 
 
 def test_env_face_overrides_config_and_invalid_config_falls_back(monkeypatch):
     monkeypatch.setenv("FARADAY_FACE", "vesper")
-    field = _capture_field(monkeypatch, {"ui": {"face": "buddy"}}, "underlay")
+    field = _capture_field(monkeypatch, {"ui": {"face": "sparky"}}, "underlay")
     assert field.persona == "vesper"
     monkeypatch.delenv("FARADAY_FACE")
     field = _capture_field(monkeypatch, {"ui": {"face": "nonsense"}}, "underlay")

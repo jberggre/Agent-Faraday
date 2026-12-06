@@ -125,7 +125,7 @@ export function getActivePaletteHex(
 }
 
 /**
- * Resolves rich multi-tone avatar colors for Buddy, Vesper, and morph vortices
+ * Resolves rich multi-tone avatar colors for Sparky, Vesper, and morph vortices
  * from the active palette. Classic returns the exact original deep-blue & orange tones.
  */
 export function resolveAvatarTheme(

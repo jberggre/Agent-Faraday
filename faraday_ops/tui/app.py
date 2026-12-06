@@ -25,6 +25,7 @@ from textual.widgets.option_list import Option
 from .. import config as config_mod
 from .. import desktop as desktop_mod
 from .. import eye_publish
+from ..persona_names import canonical_text
 from .. import state as nebula_state
 from ..eye import launch as eye_launch
 from .. import history as history_mod
@@ -165,11 +166,11 @@ def _run_workspace(cfg: dict[str, Any], cwd: str) -> tuple[str, str]:
 
 # On a machine with the eye's underlay the background IS the picture, so the backdrop control
 # chooses its face; "bare" switches to unadorned terminal output and hides the underlay.
-UNDERLAY_PERSONAS = ("nebula", "buddy", "vesper", "bare")
+UNDERLAY_PERSONAS = ("nebula", "sparky", "vesper", "bare")
 BACKDROP_MODES = (*MODES, "bare")
 ALL_BACKDROPS = tuple(dict.fromkeys((*BACKDROP_MODES, *UNDERLAY_PERSONAS)))
 COMPOSER_PLACEHOLDER = "Ask Faraday, or @file · Tab completes · /help"
-BARE_COMPOSER_PLACEHOLDER = "> Ask Faraday  (/help · Ctrl+N cycles eye, Buddy, Vesper)"
+BARE_COMPOSER_PLACEHOLDER = "> Ask Faraday  (/help · Ctrl+N cycles eye, Sparky, Vesper)"
 PERSONA_RETRY_S = 0.5  # the eye may still be starting when the console first asks
 PERSONA_TRIES = 8
 
@@ -937,7 +938,7 @@ class FaradayConsole(App[None]):
             f"{system}\n\n"
             "Ctrl+B  navigation\n"
             "Ctrl+E  code editor\n"
-            "Ctrl+N  cycles eye, Buddy, Vesper\n"
+            "Ctrl+N  cycles eye, Sparky, Vesper\n"
             "Ctrl+O  search what you typed\n"
             "Ctrl+K  command palette"
         )
@@ -1054,7 +1055,7 @@ class FaradayConsole(App[None]):
             cwd_name = Path(self._cwd).name or self._cwd
             sess = self.state.session_id
             short = f"…{sess[-6:]}" if sess else ""
-            subtitle = " · ".join(part for part in (cwd_name, short, "/help", "Ctrl+N cycles eye, Buddy, Vesper") if part)
+            subtitle = " · ".join(part for part in (cwd_name, short, "/help", "Ctrl+N cycles eye, Sparky, Vesper") if part)
             self.query_one(ChatView).set_bare(bare, subtitle=subtitle)
         with contextlib.suppress(NoMatches):
             composer = self.query_one("#composer", Input)
@@ -1066,7 +1067,7 @@ class FaradayConsole(App[None]):
             if announce:
                 with contextlib.suppress(Exception):
                     self.query_one(StatusLine).set_message(
-                        "the background is the eye: pick nebula, buddy, vesper or bare"
+                        "the background is the eye: pick nebula, sparky, vesper or bare"
                     )
             return
         self.wallpaper_mode = mode
@@ -1100,14 +1101,14 @@ class FaradayConsole(App[None]):
         """The console stays on a solid black backdrop; never mutates the web wallpaper preference."""
         del save
         self.wallpaper_mode = "off"
-        # /eye, /nebula, /buddy, /vesper select the header emblem directly.
-        if mode in ("nebula", "buddy", "vesper"):
+        # /eye, /nebula, /sparky, /vesper select the header emblem directly.
+        if mode in ("nebula", "sparky", "vesper"):
             with contextlib.suppress(NoMatches):
                 self.query_one("#emblem", EmblemWidget).select(mode)
         if announce:
             with contextlib.suppress(Exception):
                 self.query_one(StatusLine).set_message(
-                    "console uses solid black backdrop; Ctrl+N cycles eye, Buddy, Vesper"
+                    "console uses solid black backdrop; Ctrl+N cycles eye, Sparky, Vesper"
                 )
 
     def _tick_wallpaper(self) -> None:
@@ -1155,7 +1156,7 @@ class FaradayConsole(App[None]):
             history_mod.record(line, path=self.state.history_file)
 
     def _submit(self, line: str) -> None:
-        lowered = line.lower()
+        lowered = canonical_text(line.lower()) if line.startswith("/") else line.lower()
         if lowered in ("/nav", "/navigation"):
             self._remember(line)
             self.action_toggle_nav()
@@ -1188,9 +1189,9 @@ class FaradayConsole(App[None]):
             self._remember(line)
             self._apply_wallpaper("nebula")
             return
-        if lowered in ("/wallpaper buddy", "/nebula buddy", "/buddy"):
+        if lowered in ("/wallpaper sparky", "/nebula sparky", "/sparky"):
             self._remember(line)
-            self._apply_wallpaper("buddy")
+            self._apply_wallpaper("sparky")
             return
         if lowered in ("/wallpaper vesper", "/nebula vesper", "/vesper"):
             self._remember(line)

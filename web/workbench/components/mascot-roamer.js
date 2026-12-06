@@ -165,7 +165,7 @@ export class MascotRoamer {
    */
   update({ mascot = "nebula", reducedMotion = false, shown = true, pinned = false, ignore = null } = {}) {
     if (this.destroyed) return;
-    this.mascot = ["nebula", "buddy", "vesper"].includes(mascot) ? mascot : "nebula";
+    this.mascot = ["nebula", "sparky", "vesper"].includes(mascot) ? mascot : "nebula";
     this.appReducedMotion = Boolean(reducedMotion);
     this.shown = Boolean(shown);
     this.pinned = Boolean(pinned);

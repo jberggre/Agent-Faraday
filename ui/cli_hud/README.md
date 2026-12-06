@@ -58,7 +58,7 @@ the turbulence, the orange/blue balance, the shadow rim and the caption.
 The lid is the eye's expression. A mood carries `lid` (0 open, 1 shut) and the
 frame squashes the eye vertically by it, so sleeping is a narrow warm slit,
 thinking and coding are narrowed stares, and the alert eye is open and jittering.
-Buddy has the same idea in `buddy_hud.MOODS`: `brow`, `eyes` and `mouth`
+Sparky has the same idea in `sparky_hud.MOODS`: `brow`, `eyes` and `mouth`
 describe an expression, so a sleeping sun closes its eyes and drifts `Z`s while a
 coding one knits its brows and flattens its mouth.
 
@@ -90,7 +90,7 @@ depth:
 ```bash
 python -m faraday_ops.tui.art_preview                      # nebula, idle, truecolor\.
 python -m faraday_ops.tui.art_preview --state thinking     # a specific face
-python -m faraday_ops.tui.art_preview --character buddy --state coding
+python -m faraday_ops.tui.art_preview --character sparky --state coding
 python -m faraday_ops.tui.art_preview --term xterm-256color   # the 256-colour fallback
 python -m faraday_ops.tui.art_preview --no-art --json      # numbers only
 ```
@@ -108,9 +108,9 @@ the text. `NebulaHUD.frame()` returns the cells instead of ANSI so a Textual
 widget can paint them. The eye itself is sized from the panel; `NebulaHUD(scale=...)`
 sizes the dust field and star camera around it (standalone 0.64, the panel
 passes 0.78 so the dust still fills a 28-cell column without being cropped
-away). Buddy has the same treatment in `buddy_hud.BuddyScene`.
+away). Sparky has the same treatment in `sparky_hud.SparkyScene`.
 
-The column is off by default, cycles with `Ctrl+N` (`off`, nebula, buddy),
+The column is off by default, cycles with `Ctrl+N` (`off`, nebula, sparky),
 persists as a workbench preference, and is pinned per run with
 `faraday repl --backdrop nebula`.
 
@@ -138,4 +138,4 @@ of six, at the panel's 10 fps:
 | scene | 28x37 | 34x37 | 34x45 |
 |---|---|---|---|
 | nebula | 3.21 ms | 4.11 ms | 4.79 ms |
-| buddy | 0.70 ms | 0.83 ms | 0.96 ms |
+| sparky | 0.70 ms | 0.83 ms | 0.96 ms |

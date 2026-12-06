@@ -24,7 +24,7 @@ const seeded = (seed = 7) => () => {
 };
 
 test("each mascot has its own plain-ASCII sprite and Nebula is ovular", () => {
-  for (const id of ["nebula", "buddy", "vesper"]) {
+  for (const id of ["nebula", "sparky", "vesper"]) {
     const cells = spriteCells(id);
     assert.ok(cells.length > 60, `${id} has enough cells`);
     assert.ok(
@@ -38,8 +38,8 @@ test("each mascot has its own plain-ASCII sprite and Nebula is ovular", () => {
   }
   const neb = spriteSize("nebula");
   assert.ok(neb.cols * 5.6 > neb.rows * 9.6 * 1.3, "nebula should be noticeably wider than tall (ovular)");
-  assert.notDeepEqual(SPRITES.nebula, SPRITES.buddy);
-  assert.notDeepEqual(SPRITES.buddy, SPRITES.vesper);
+  assert.notDeepEqual(SPRITES.nebula, SPRITES.sparky);
+  assert.notDeepEqual(SPRITES.sparky, SPRITES.vesper);
 });
 
 test("findFreeBox returns a box clear of every button and inside the window", () => {
@@ -84,7 +84,7 @@ test("findWingSpot returns null when neither wing is wide enough (never overlaps
 });
 
 test("particles stay continuously visible through perched and flowing phases without disappearing", () => {
-  const cells = spriteCells("buddy");
+  const cells = spriteCells("sparky");
   const rng = seeded();
   const particles = createParticles(cells, { x: 280, y: 200, width: 200, height: 200 }, rng);
   const fromOrigin = { x: 300, y: 240 };
@@ -118,7 +118,7 @@ test("particles stay continuously visible through perched and flowing phases wit
 });
 
 test("a perched mascot bobs gently and its eyes look toward the cursor", () => {
-  const particles = createParticles(spriteCells("buddy"), { x: 280, y: 200, width: 200, height: 200 }, seeded(3));
+  const particles = createParticles(spriteCells("sparky"), { x: 280, y: 200, width: 200, height: 200 }, seeded(3));
   const origin = { x: 1320, y: 320 };
   const cell = { w: 5.6, h: 9.6 };
   settleParticles(particles, origin, cell);

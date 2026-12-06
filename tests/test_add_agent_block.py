@@ -20,7 +20,7 @@ SAMPLE_AGENTS = textwrap.dedent("""\
         kind: "model"
         model: "gemma4:12b"
         status: "resident"
-        persona_scope: ["nebula", "buddy"]
+        persona_scope: ["nebula", "sparky"]
         mandate: >-
           Classify one inbound prompt.
         tools: []
@@ -97,7 +97,7 @@ class TestAddAgentBlock:
         assert pos["kind"] == "model"
         assert pos["model"] == "qwen3.6:35b"
         assert pos["status"] == "resident"
-        assert pos["persona_scope"] == ["nebula", "buddy"]
+        assert pos["persona_scope"] == ["nebula", "sparky"]
         assert pos["escalation"] == "architect"
         assert pos["max_attempts"] == 1
 

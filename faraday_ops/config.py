@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from . import resources as _resources
 from . import plugin_api
+from .persona_names import migrate_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -82,6 +83,7 @@ def load(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
         raise ConfigError(f"could not parse {target}: {exc}") from exc
     if not isinstance(loaded, dict):
         raise ConfigError(f"{target} did not contain a mapping")
+    migrate_config(loaded)
     # The owner's private settings live in <FARADAY_HOME>/config.yaml and are
     # laid over the public default, never written back into the repo. The
     # overlay applies only when the target *is* the default config, so an
@@ -96,6 +98,7 @@ def load(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
             raise ConfigError(f"could not parse overlay {overlay}: {exc}") from exc
         if not isinstance(overlay_data, dict):
             raise ConfigError(f"{overlay} did not contain a mapping")
+        migrate_config(overlay_data)
         loaded = _deep_merge(loaded, overlay_data)
         loaded["_overlay_path"] = str(overlay)
     # The path is carried so a supervised child can be handed the *same* config

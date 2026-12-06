@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .persona_names import canonical_persona
 from .app_launcher import APP_PATH, open_app
 from .cli_plugins import cmd_plugins
 from . import active_agents as active_agents_mod
@@ -1390,7 +1391,7 @@ def add_health_parser(sub: argparse._SubParsersAction) -> None:
     notify_test.add_argument("--json", action="store_true", help="the probe result as JSON")
 
     brief = sub.add_parser("brief", help="compose the persona digest")
-    brief.add_argument("--persona", default="nebula", choices=["nebula", "buddy"])
+    brief.add_argument("--persona", default="nebula", type=canonical_persona, choices=["nebula", "sparky"])
     brief.add_argument("--send", action="store_true", help="also send it to Telegram")
     brief.add_argument("--json", action="store_true", help="persona, text and send status as JSON")
 
@@ -1516,7 +1517,7 @@ def add_store_parser(sub: argparse._SubParsersAction) -> None:
     memory.add_argument(
         "--json", action="store_true", help="machine-readable --export/--check output"
     )
-    memory.add_argument("--persona", default="nebula", choices=["nebula", "buddy"])
+    memory.add_argument("--persona", default="nebula", type=canonical_persona, choices=["nebula", "sparky"])
     memory.add_argument("--limit", type=int, default=10)
 
 
@@ -2311,10 +2312,9 @@ def add_setup_parser(sub: argparse._SubParsersAction) -> None:
     )
     repl.add_argument(
         "--backdrop",
-        choices=("off", "nebula", "buddy", "vesper", "bare"),
-        default=None,
+        type=canonical_persona, choices=("off", "nebula", "sparky", "vesper", "bare"), default=None,
         help=(
-            "art under the console: off, nebula, buddy, vesper or bare "
+            "art under the console: off, nebula, sparky, vesper or bare "
             "(default: the stored workbench preference; Ctrl+N cycles)"
         ),
     )

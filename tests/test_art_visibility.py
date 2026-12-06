@@ -20,7 +20,7 @@ from faraday_ops.tui.widgets import wallpaper
 
 STATES = {
     "nebula": ("idle", "thinking", "sleeping"),
-    "buddy": ("idle", "coding", "sleeping"),
+    "sparky": ("idle", "coding", "sleeping"),
     "vesper": ("idle", "thinking", "sleeping"),
 }
 PERSONAS = tuple(STATES)
@@ -112,9 +112,9 @@ def test_nebula_is_visible_in_the_decoded_frame(state):
     assert shot.frame.depths()["truecolor"] > 100
 
 
-@pytest.mark.parametrize("state", STATES["buddy"])
-def test_buddy_is_visible_in_the_decoded_frame(state):
-    shot = _capture("buddy", state)
+@pytest.mark.parametrize("state", STATES["sparky"])
+def test_sparky_is_visible_in_the_decoded_frame(state):
+    shot = _capture("sparky", state)
     measured = shot.measure()
     assert measured["cells"] >= 10, measured
     assert 0.30 <= measured["mean"] <= 0.75, measured
@@ -138,7 +138,7 @@ def test_the_256_colour_fallback_is_not_a_mud_puddle():
     """A terminal without truecolor still gets a visible header emblem."""
     cases = (
         ("nebula", "idle"),
-        ("buddy", "coding"),
+        ("sparky", "coding"),
         ("vesper", "idle"),
     )
     for character, state in cases:
@@ -168,7 +168,7 @@ def test_text_is_still_the_brightest_thing_on_screen():
     brightest_text = 0.0
     for character, state in (
         ("nebula", "thinking"),
-        ("buddy", "coding"),
+        ("sparky", "coding"),
         ("vesper", "thinking"),
     ):
         shot = _capture(character, state)

@@ -493,7 +493,7 @@ def test_x11_underlay_suppresses_for_bare_mode_and_restores_on_persona():
 
     # Verify eye_run.loop forwards persona='bare' -> set_suppressed(True) and back.
     suppressed: list[bool] = []
-    personas = iter(["bare", "buddy", "buddy"])
+    personas = iter(["bare", "sparky", "sparky"])
 
     class StubBackend:
         def start(self, cols, rows):
@@ -522,7 +522,7 @@ def test_x11_underlay_suppresses_for_bare_mode_and_restores_on_persona():
             return "idle"
 
         def persona(self):
-            return next(personas, "buddy")
+            return next(personas, "sparky")
 
         def satellites(self):
             return None

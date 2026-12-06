@@ -64,7 +64,7 @@ def test_lists_and_scalars_are_replaced_not_merged(monkeypatch, tmp_path):
         {
             "storage": {"extensions": ["fts5"]},
             "offload": {"chain": ["copilot"]},
-            "ui": {"face": "buddy"},
+            "ui": {"face": "sparky"},
         },
     )
     monkeypatch.setattr(config_mod, "DEFAULT_CONFIG", default)
@@ -73,7 +73,7 @@ def test_lists_and_scalars_are_replaced_not_merged(monkeypatch, tmp_path):
 
     assert config_mod.get(cfg, "storage", "extensions") == ["fts5"]
     assert config_mod.get(cfg, "offload", "chain") == ["copilot"]
-    assert config_mod.get(cfg, "ui", "face") == "buddy"
+    assert config_mod.get(cfg, "ui", "face") == "sparky"
 
 
 def test_no_overlay_file_changes_nothing(monkeypatch, tmp_path):

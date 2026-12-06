@@ -2,7 +2,7 @@
 
 Replaces the full-screen art backdrops (art column, eye underlay, backdrop modes)
 with one small ASCII emblem beside the header that cycles through God's Eye
-(the Nebula persona), the little guy (Buddy) and the owl (Vesper).
+(the Nebula persona), the little guy (Sparky) and the owl (Vesper).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _app(**kwargs):
 # ---------------------------------------------------------------------------
 
 def test_the_emblems_are_the_three_personas_in_a_fixed_order():
-    assert EMBLEMS == ("nebula", "buddy", "vesper")
+    assert EMBLEMS == ("nebula", "sparky", "vesper")
 
 
 @pytest.mark.parametrize("name", EMBLEMS)
@@ -77,14 +77,14 @@ def test_the_widget_cycles_in_order_and_wraps():
     for _ in range(3):
         widget.advance()
         seen.append(widget.current)
-    assert seen == ["nebula", "buddy", "vesper", "nebula"]
+    assert seen == ["nebula", "sparky", "vesper", "nebula"]
 
 
 def test_reduced_motion_still_cycles_on_request():
     widget = EmblemWidget(id="emblem", reduced_motion=True)
     assert widget.current == "nebula"
     widget.advance()
-    assert widget.current == "buddy"
+    assert widget.current == "sparky"
     widget.advance()
     assert widget.current == "vesper"
 
@@ -152,7 +152,7 @@ def test_ctrl_n_cycles_the_emblem():
             assert emblem.current == "nebula"
             await pilot.press("ctrl+n")
             await pilot.pause()
-            assert emblem.current == "buddy"
+            assert emblem.current == "sparky"
             await pilot.press("ctrl+n")
             await pilot.pause()
             assert emblem.current == "vesper"
@@ -235,9 +235,9 @@ def test_the_eye_looks_left_and_right():
     assert frames[3][2] == 1.0
 
 
-def test_buddy_waves():
-    """Buddy's loop: up, tilt, up, tilt, up with the right durations."""
-    frames = emblem_frames("buddy")
+def test_sparky_waves():
+    """Sparky's loop: up, tilt, up, tilt, up with the right durations."""
+    frames = emblem_frames("sparky")
     assert len(frames) == 5
 
     # Frame 0: up (U+0A6D ੭)
@@ -322,7 +322,7 @@ def test_the_emblem_never_changes_by_itself():
 
 
 def test_switching_emblem_restarts_its_loop():
-    """Step the eye to a later frame, press ctrl+n, rendered lines equal Buddy's first frame."""
+    """Step the eye to a later frame, press ctrl+n, rendered lines equal Sparky's first frame."""
     app = _app(reduced_motion=False)
 
     async def exercise():
@@ -336,12 +336,12 @@ def test_switching_emblem_restarts_its_loop():
             await pilot.pause()
             assert emblem.current == "nebula"
 
-            # Press ctrl+n to switch to buddy
+            # Press ctrl+n to switch to sparky
             await pilot.press("ctrl+n")
             await pilot.pause()
-            assert emblem.current == "buddy"
+            assert emblem.current == "sparky"
 
-            # Rendered lines should equal Buddy's first frame (frame 0)
+            # Rendered lines should equal Sparky's first frame (frame 0)
             rendered_lines = emblem_frame(emblem.current)
             expected_lines = ["  .-=~=-.  ", " („• ֊ •„)੭", "  '-=~=-'  "]
             assert rendered_lines == expected_lines
@@ -400,14 +400,14 @@ def test_the_eye_is_blue_with_an_orange_pupil():
                 assert style == EYE_BLUE, f"pos {pos} should be EYE_BLUE but got {style}"
 
 
-def test_buddy_is_the_waving_face():
-    """Buddy's three lines are the waving face exactly."""
+def test_sparky_is_the_waving_face():
+    """Sparky's three lines are the waving face exactly."""
     expected = [
         "  .-=~=-.  ",
         " („• ֊ •„)੭",
         "  '-=~=-'  ",
     ]
-    assert emblem_frame("buddy") == expected
+    assert emblem_frame("sparky") == expected
 
 
 def test_every_emblem_line_is_as_wide_as_it_looks():
@@ -444,9 +444,9 @@ def test_slash_commands_select_the_emblem():
             console._apply_wallpaper("nebula")
             await pilot.pause()
             assert emblem.current == "nebula"
-            console._apply_wallpaper("buddy")
+            console._apply_wallpaper("sparky")
             await pilot.pause()
-            assert emblem.current == "buddy"
+            assert emblem.current == "sparky"
             console._apply_wallpaper("vesper")
             await pilot.pause()
             assert emblem.current == "vesper"
@@ -502,9 +502,9 @@ def test_vesper_shows_all_four_rows_after_ctrl_n():
     asyncio.run(exercise())
 
 
-def test_buddys_ring_is_blue_and_his_eyes_and_hand_are_orange():
-    """Buddy's mask follows his face in every frame: blue ring, orange eyes and waving hand."""
-    for lines, masks, _seconds in emblem_frames("buddy"):
+def test_sparkys_ring_is_blue_and_his_eyes_and_hand_are_orange():
+    """Sparky's mask follows his face in every frame: blue ring, orange eyes and waving hand."""
+    for lines, masks, _seconds in emblem_frames("sparky"):
         for line, mask in zip(lines, masks):
             for col, ch in enumerate(line):
                 if ch in ".-=~'":

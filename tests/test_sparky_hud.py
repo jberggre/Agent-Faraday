@@ -1,4 +1,4 @@
-"""Buddy's face: the mood is an expression, not only a caption.
+"""Sparky's face: the mood is an expression, not only a caption.
 
 Both faces are renderers with no I/O, so the tests pin what a viewer notices:
 sleeping closes the eyes and drifts z's, thinking and coding knit the brows, and
@@ -11,11 +11,11 @@ import importlib.util
 import sys
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "ui" / "cli_hud" / "buddy_hud.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "ui" / "cli_hud" / "sparky_hud.py"
 
 
 def load_module():
-    spec = importlib.util.spec_from_file_location("buddy_hud", SCRIPT)
+    spec = importlib.util.spec_from_file_location("sparky_hud", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     sys.modules[spec.name] = module
@@ -23,11 +23,11 @@ def load_module():
     return module
 
 
-buddy = load_module()
+sparky = load_module()
 
 
-def scene(state: str, *, seconds: float = 1.2) -> buddy.BuddyScene:
-    instance = buddy.BuddyScene(width=80, height=30, seed=4)
+def scene(state: str, *, seconds: float = 1.2) -> sparky.SparkyScene:
+    instance = sparky.SparkyScene(width=80, height=30, seed=4)
     instance.set_state(state)
     for _ in range(int(seconds * 12)):
         instance.update(1 / 12)
@@ -39,7 +39,7 @@ def glyphs(rows) -> str:
 
 
 def test_every_mood_has_an_expression_and_a_caption():
-    for name, mood in buddy.MOODS.items():
+    for name, mood in sparky.MOODS.items():
         assert mood.caption, name
         assert mood.eyes in ("open", "wide", "squint", "closed", "happy"), name
         assert mood.mouth in ("smile", "grin", "flat", "yawn", "grit"), name
@@ -56,12 +56,12 @@ def test_sleeping_closes_the_eyes_and_drifts_zs():
 
 
 def test_thinking_and_coding_knit_the_brows_and_close_the_mouth():
-    assert buddy.MOODS["thinking"].brow < 0
-    assert buddy.MOODS["coding"].brow < 0
-    assert buddy.MOODS["thinking"].mouth == "flat"
+    assert sparky.MOODS["thinking"].brow < 0
+    assert sparky.MOODS["coding"].brow < 0
+    assert sparky.MOODS["thinking"].mouth == "flat"
     # Coding presses its lips together: a different face from a thinking sun.
-    assert buddy.MOODS["coding"].mouth == "grit"
-    assert buddy.MOODS["listening"].brow > 0
+    assert sparky.MOODS["coding"].mouth == "grit"
+    assert sparky.MOODS["listening"].brow > 0
 
 
 def test_the_expressions_render_different_faces():
@@ -73,16 +73,16 @@ def test_the_expressions_render_different_faces():
 
 
 def test_the_compact_band_shows_the_expression_too():
-    hud = buddy.BuddyHUD(width=60, height=4)
+    hud = sparky.SparkyHUD(width=60, height=4)
     hud.set_state("sleeping")
     asleep = "\n".join(hud.render())
     hud.set_state("listening")
     awake = "\n".join(hud.render())
     assert asleep != awake
-    assert buddy.STATES == tuple(buddy.MOODS)
+    assert sparky.STATES == tuple(sparky.MOODS)
 
 
 def test_the_scene_keeps_letters_only():
-    for state in buddy.STATES:
+    for state in sparky.STATES:
         text = glyphs(scene(state).frame())
         assert all(ord(character) < 128 for character in text), state

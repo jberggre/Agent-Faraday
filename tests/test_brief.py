@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from faraday_ops.brief import BUDDY, NEBULA, build_brief
+from faraday_ops.brief import SPARKY, NEBULA, build_brief
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,7 +32,7 @@ class BlockPack:
 sys.meta_path.insert(0, BlockPack())
 from faraday_ops import cli
 
-for persona in ["nebula", "buddy"]:
+for persona in ["nebula", "sparky"]:
     with contextlib.redirect_stdout(io.StringIO()) as out:
         code = cli.main(["brief", "--json", "--persona", persona])
         text = out.getvalue()
@@ -56,10 +56,10 @@ def test_core_brief_nebula_no_shop_args():
     assert "Overall: ok." in result
 
 
-def test_core_brief_buddy_no_shop_args():
-    """Core build_brief with persona=buddy and findings only."""
-    result = build_brief(persona=BUDDY, findings=[])
-    assert "Buddy — good morning!" in result
+def test_core_brief_sparky_no_shop_args():
+    """Core build_brief with persona=sparky and findings only."""
+    result = build_brief(persona=SPARKY, findings=[])
+    assert "Sparky — good morning!" in result
     # Should NOT have shop-specific lines
     assert "order" not in result.lower()
     assert "shop" not in result.lower()

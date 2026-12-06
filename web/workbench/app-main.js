@@ -35,7 +35,7 @@ import {
   saveRouteChoice,
   turnFromRun,
 } from "./app-chat.js";
-import { isActiveRunStatus, mergeApproval } from "./state.js";
+import { currentName, isActiveRunStatus, mergeApproval } from "./state.js";
 import { captureScroll, nearBottom, restoreScroll } from "./scroll-preserve.js";
 import { fitPreviewFrames } from "./preview-fit.js";
 import { findMark, focusMark, latest, once } from "./latest.js";
@@ -51,7 +51,7 @@ let forceChatBottom = false;
 const UI_PREFS_KEY = "faraday.app.ui.v1";
 const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "custom"]);
 const VALID_WALLPAPERS = new Set(WALLPAPER_MODES);
-const VALID_MASCOTS = new Set(["nebula", "buddy", "vesper"]);
+const VALID_MASCOTS = new Set(["nebula", "sparky", "vesper"]);
 
 const BUILD_EVENT_KINDS = [
   "run.started",
@@ -77,12 +77,12 @@ function loadUiPrefs() {
       // "Match system" was replaced by Custom; a saved "system" moves to the default.
       theme: normalizeTheme(obj.theme, VALID_THEMES),
       customTheme: sanitizeCustom(obj.customTheme),
-      wallpaper: VALID_WALLPAPERS.has(obj.wallpaper) ? obj.wallpaper : "off",
+      wallpaper: VALID_WALLPAPERS.has(currentName(obj.wallpaper)) ? currentName(obj.wallpaper) : "off",
       reducedMotion: Boolean(obj.reducedMotion),
       mascotVisible: typeof obj.mascotVisible === "boolean" ? obj.mascotVisible : true,
       tutorEnabled: typeof obj.tutorEnabled === "boolean" ? obj.tutorEnabled : true,
       tutorCodingTips: typeof obj.tutorCodingTips === "boolean" ? obj.tutorCodingTips : false,
-      tutorMascot: VALID_MASCOTS.has(obj.tutorMascot) ? obj.tutorMascot : "nebula",
+      tutorMascot: VALID_MASCOTS.has(currentName(obj.tutorMascot)) ? currentName(obj.tutorMascot) : "nebula",
       dismissedTips: Array.isArray(obj.dismissedTips) ? obj.dismissedTips.map(String) : [],
       onboardingDone: Boolean(obj.onboardingDone),
       showTechnical: Boolean(obj.showTechnical),

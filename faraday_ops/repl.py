@@ -66,7 +66,7 @@ HELP = """commands
   /clear                    clear the screen like a terminal window
   /action <name>            run a DESKTOP_ACTIONS.md playbook
   /mission [status|plan|run]  bounded self-build mission: status, candidates, conduct
-  /nebula [on|off|buddy|vesper]  the art column beside the console (off by default)
+  /nebula [on|off|sparky|vesper]  the art column beside the console (off by default)
   /dash                     how to open the workbench or app (faraday app)
   /help, /quit
 Anything else is one delegated turn."""

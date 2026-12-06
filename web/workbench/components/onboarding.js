@@ -130,8 +130,8 @@ const MASCOT_CHOICES = [
     mark: '<circle cx="16" cy="16" r="11" fill="#5cc8ff" fill-opacity="0.18" stroke="#5cc8ff" stroke-width="1.6"/><circle cx="16" cy="16" r="4.5" fill="#5cc8ff"/><path d="M6 19c4 3.5 16-3 20-7" stroke="#ff8c42" stroke-width="1.5" stroke-linecap="round"/>',
   },
   {
-    id: "buddy",
-    name: "Buddy",
+    id: "sparky",
+    name: "Sparky",
     tagline: "Upbeat builder who celebrates quick wins and prototypes.",
     accent: "#ff8c42",
     mark: '<path d="M17.5 4L9.5 17h6l-1.5 11L23 15h-6z" fill="#ff8c42" fill-opacity="0.22" stroke="#ff8c42" stroke-width="1.6" stroke-linejoin="round"/>',

@@ -63,8 +63,8 @@ test("a persona picked while the mascot is hidden is the one drawn when it retur
   roamer.update({ mascot: "vesper", shown: false });
   roamer.update({ mascot: "vesper", shown: true });
   assert.equal(roamer.particles.length, spriteCells("vesper").length);
-  roamer.update({ mascot: "buddy", shown: true });
-  assert.equal(roamer.particles.length, spriteCells("buddy").length);
+  roamer.update({ mascot: "sparky", shown: true });
+  assert.equal(roamer.particles.length, spriteCells("sparky").length);
   roamer.destroy?.();
 });
 

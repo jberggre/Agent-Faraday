@@ -74,7 +74,7 @@ def test_saved_web_wallpaper_preference_does_not_bring_back_backdrop_or_underlay
     async def go():
         async with console.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
-            console._apply_preferences({"wallpaper": "buddy"})
+            console._apply_preferences({"wallpaper": "sparky"})
             await pilot.pause()
             assert console.wallpaper_mode == "off"
             assert not console.query("#art-panel")

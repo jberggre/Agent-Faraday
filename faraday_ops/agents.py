@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import resources as resources_mod
+from .persona_names import canonical_persona
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -38,7 +39,7 @@ SHOP_SKILLS_DIR = REPO_ROOT / "shop_pack" / "skills"
 
 OWNER = "owner"
 KINDS = ("model", "utility", "sentinel")
-PERSONAS = ("nebula", "buddy")
+PERSONAS = ("nebula", "sparky")
 VERIFIER_TOOL = "verifier_gate.verify_artifact"
 POLICIES = ("refuse",)
 GATEWAY_TOOLS = frozenset(
@@ -224,7 +225,7 @@ def _parse_agent(name: str, raw: Any, defaults: dict[str, Any]) -> Agent:
     if not isinstance(tasks_raw, list) or not tasks_raw:
         raise RosterError(f"{where} must declare at least one task")
     tasks = tuple(_parse_task(item, f"{where}.tasks") for item in tasks_raw)
-    personas = _strings(raw, "persona_scope", where) or PERSONAS
+    personas = tuple(canonical_persona(p) for p in _strings(raw, "persona_scope", where)) or PERSONAS
     for persona in personas:
         if persona not in PERSONAS:
             raise RosterError(f"{where}.persona_scope has unknown persona '{persona}'")

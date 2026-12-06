@@ -56,7 +56,7 @@ personas:
     aesthetic:
       primary_color: "#FF6B1A"
       secondary_color: "#00A3FF"
-  buddy:
+  sparky:
     aesthetic:
       primary_color: "#FF6B1A"
       secondary_color: "#00A3FF"

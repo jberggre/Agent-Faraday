@@ -462,7 +462,7 @@ def handle_command(
         if research_mod is None:
             result["reply"] = "Research is not available in this build."
         elif not argument:
-            result.update({"ok": False, "reply": "Research what? /research Buddy bobblehead"})
+            result.update({"ok": False, "reply": "Research what? /research Sparky bobblehead"})
         else:
             brief = research_mod.dossier(cfg, argument)
             result.update({"ok": bool(brief.get("ok")), "brief": brief.get("brief")})

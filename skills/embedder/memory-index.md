@@ -20,7 +20,7 @@ returns rows. It never interprets.
 1. Take input only from the queue written by the daily refresh, after the
    `knowledge.db` snapshot (`faraday_ops.backup.snapshot`).
 2. One document → one row in `memory_fts` and one vector, keyed by the same
-   document id and carrying `persona_scope` (`nebula`, `buddy`, or both).
+   document id and carrying `persona_scope` (`nebula`, `sparky`, or both).
    `sqlite_memory.memory_index` does both writes; it reports `embedded: false`
    when the embedding service is down, and that is a result, not a success.
 3. Set `persona_scope` conservatively. Anything containing infrastructure
@@ -31,7 +31,7 @@ returns rows. It never interprets.
 ## Procedure — retrieval
 
 1. Return the stored row plus its source path, timestamp and score.
-2. Filter by the caller's persona before ranking. Buddy never receives a
+2. Filter by the caller's persona before ranking. Sparky never receives a
    `nebula`-scoped row, however well it matches.
 3. Do not summarise, merge or paraphrase results. The caller does that.
 

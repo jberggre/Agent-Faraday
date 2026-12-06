@@ -59,7 +59,7 @@ backup:
 
 ui:
   default: app       # what bare `faraday` opens: the terminal console, or the App in a browser window
-  face: nebula       # which face engine to use: nebula | buddy | vesper | helix (legacy)
+  face: nebula       # which face engine to use: nebula | sparky | vesper | helix (legacy)
 
 models:
   local_ollama_host: "http://127.0.0.1:11434"
@@ -87,7 +87,7 @@ models:
       think: false             # reasoning off for routing latency
       context_tokens: 65536    # measured 100% GPU, 12.3 of 16.4 GB VRAM
     vision:
-      model: "gemma4:26b-a4b"  # 25.2B Q4_K_M, text+image+tools; the plan's Buddy row
+      model: "gemma4:26b-a4b"  # 25.2B Q4_K_M, text+image+tools; the plan's Sparky row
       keep_alive: "5m"         # a photo is one turn, not a session
       temperature: 0.2
       think: false             # triage is one sentence; the analysis channel ate the budget
@@ -695,7 +695,7 @@ operator:
     env_token: "FARADAY_TELEGRAM_TOKEN"
     env_chat_id: "FARADAY_TELEGRAM_CHAT_ID"
     infra_persona: "nebula"          # infrastructure alerts never reach the family persona
-    family_persona: "buddy"
+    family_persona: "sparky"
     dedupe_window_s: 1800
 
 safety:
@@ -722,9 +722,9 @@ personas:
       allow_opencode_cloud: true
       receive_infrastructure_alerts: true
 
-  buddy:
-    display_name: "Buddy"
-    wake_phrase: "hey buddy"
+  sparky:
+    display_name: "Sparky"
+    wake_phrase: "hey sparky"
     target_users: []
     aesthetic:
       primary_color: "#FF6B1A"
@@ -969,7 +969,7 @@ harness:
   # instead of estimated.
   local_agent: "dispatcher"
   local_task: "route_request"
-  # Seconds of quiet with nobody typing before the eye and Buddy fall asleep.
+  # Seconds of quiet with nobody typing before the eye and Sparky fall asleep.
   # Any input or a turn wakes them; 0 or a bad value falls back to 180.
   idle_sleep_s: 180
   compaction:

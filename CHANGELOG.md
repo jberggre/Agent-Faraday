@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- The companion is named Sparky again, and `buddy` still works as a setting value.
 - A copy of the project for each conversation (`worktree_per_conversation`, off by default), with a panel that shows
   its work and brings it into the project.
 - `faraday run --until COMMAND`, and the same in the App: keep going until a command passes.

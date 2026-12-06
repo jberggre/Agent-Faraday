@@ -33,7 +33,7 @@ class TestPhaseMeta:
             assert hasattr(meta, "id")
             assert hasattr(meta, "label")
             assert hasattr(meta, "subtitle")
-            assert hasattr(meta, "buddy_subtitle")
+            assert hasattr(meta, "sparky_subtitle")
             assert hasattr(meta, "vesper_subtitle")
             assert hasattr(meta, "glyph_ramp")
             assert hasattr(meta, "accent_hex")
@@ -111,4 +111,4 @@ class TestPersonaOrder:
         assert len(PERSONA_ORDER) == 3
 
     def test_expected_order(self):
-        assert PERSONA_ORDER == ["nebula", "buddy", "vesper"]
+        assert PERSONA_ORDER == ["nebula", "sparky", "vesper"]

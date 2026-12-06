@@ -302,10 +302,10 @@ export class NebulaFace {
     const interaction = computeSatelliteInteraction(this.time, satellites, phase, null);
     this.moveGaze(phase, communing, interaction, ease);
     this.ripples = this.ripples.filter((ripple) => this.time - ripple.startTime <= 3.2);
-    const buddy = this.persona === "buddy" ? this.morph : this.fromPersona === "buddy" ? 1 - this.morph : 0;
+    const sparky = this.persona === "sparky" ? this.morph : this.fromPersona === "sparky" ? 1 - this.morph : 0;
     this.state = {
       time: this.time, phase, persona: this.persona, fromPersona: this.fromPersona,
-      morphProgress: this.morph, personaMorph: buddy, isTalking: talking, talkBlend: this.talkBlend,
+      morphProgress: this.morph, personaMorph: sparky, isTalking: talking, talkBlend: this.talkBlend,
       isCommuning: this.communing, communeBlend: this.communeBlend, communing, speech,
       params: this.params, glyphRamp: PHASE_META[phase].glyphRamp, gazeX: this.gaze.x, gazeY: this.gaze.y,
       blinkFactor: computeBlinkFactor(this.time, phase), ripples: this.ripples, satellites,

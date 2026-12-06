@@ -34,7 +34,7 @@ class SettingsView(ReadOnlyView):
         self.query_one("#settings-summary", Static).update(
             Text(
                 f"declaration sections: {count}  ·  revisions are service-owned\n"
-                f"Ctrl+N cycles eye, Buddy, Vesper",
+                f"Ctrl+N cycles eye, Sparky, Vesper",
                 style=theme.MUTED,
             )
         )

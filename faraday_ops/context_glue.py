@@ -42,9 +42,9 @@ def _knowledge_hits(cfg: dict[str, Any], query: str, limit: int) -> str:
             return ""
         from . import knowledge
 
-        # buddy: the narrower persona scope, since this text goes into a model prompt.
+        # sparky: the narrower persona scope, since this text goes into a model prompt.
         with knowledge.Knowledge(path, load_vector=False) as kb:
-            rows = kb.search_documents(query, persona="buddy", limit=limit)
+            rows = kb.search_documents(query, persona="sparky", limit=limit)
     except Exception:  # noqa: BLE001 - missing, empty or locked DB means no hits
         return ""
     lines: list[str] = []

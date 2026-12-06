@@ -422,10 +422,10 @@ def test_all_workbench_routes_and_existing_control_routes(tmp_path: Path):
             "/v1/workbench/preferences",
             token,
             "PUT",
-            {"wallpaper": "buddy", "sidebar": ["home"]},
+            {"wallpaper": "sparky", "sidebar": ["home"]},
         )
         assert status == 200
-        assert payload["preferences"]["wallpaper"] == "buddy"
+        assert payload["preferences"]["wallpaper"] == "sparky"
         assert payload["preferences"]["sidebar"] == ["home"]
         status, payload = request(
             socket_path, "/v1/workbench/preferences", token, "POST", {"reset": True}

@@ -13,12 +13,13 @@ import urllib.request
 from typing import Any
 
 from . import seats
+from .persona_names import canonical_persona
 from .voice import MAX_SPEAK, MAX_WAV_BYTES, VoiceError
 
 MODEL = "gemini-3.8-flash-lite-tts"
 KEY_ENV = "GEMINI_API_KEY"
 URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
-VOICES = {"nebula": "Charon", "buddy": "Puck", "vesper": "Zephyr"}
+VOICES = {"nebula": "Charon", "sparky": "Puck", "vesper": "Zephyr"}
 MAX_REPLY = MAX_WAV_BYTES * 4 // 3 + 4096
 TIMEOUT_S = 30.0
 
@@ -63,7 +64,7 @@ def speak(text: Any, persona: Any, *, key: str, opener: Any = _open, timeout_s: 
         raise VoiceError("there is nothing to say")
     if len(text) > MAX_SPEAK:
         raise VoiceError("the text is too long to say at once")
-    chosen = VOICES.get(str(persona), VOICES["nebula"])
+    chosen = VOICES.get(str(canonical_persona(persona)), VOICES["nebula"])
     body = {
         "contents": [{"role": "user", "parts": [{"text": text}]}],
         "generationConfig": {

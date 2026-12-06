@@ -1,4 +1,4 @@
-"""Color palettes for the Nebula/Buddy/Vesper face renderer.
+"""Color palettes for the Nebula/Sparky/Vesper face renderer.
 
 Ported from `.nebula-src/src/nebula/palettes.ts`. Defines four preset palettes
 (classic, supernova, deep-space, aurora) plus a custom palette type. Each

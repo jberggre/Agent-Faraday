@@ -22,7 +22,7 @@ export const PHASE_ORDER: NebulaPhase[] = [
   'sleeping',
 ];
 
-export const PERSONA_ORDER: PersonaId[] = ['nebula', 'buddy', 'vesper'];
+export const PERSONA_ORDER: PersonaId[] = ['nebula', 'sparky', 'vesper'];
 
 export const PERSONA_META: Record<PersonaId, PersonaMeta> = {
   nebula: {
@@ -30,10 +30,10 @@ export const PERSONA_META: Record<PersonaId, PersonaMeta> = {
     label: 'Nebula',
     displayTitle: 'Helix',
   },
-  buddy: {
-    id: 'buddy',
-    label: 'Buddy',
-    displayTitle: 'Buddy',
+  sparky: {
+    id: 'sparky',
+    label: 'Sparky',
+    displayTitle: 'Sparky',
   },
   vesper: {
     id: 'vesper',
@@ -49,7 +49,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'idle',
     label: 'Idle',
     subtitle: 'Quiet waking stillness',
-    buddySubtitle: 'Awake and at ease',
+    sparkySubtitle: 'Awake and at ease',
     vesperSubtitle: 'Quiet starlight perch',
     glyphRamp: ' .·:;-=+*#O@',
     accentHex: '#F59E0B',
@@ -59,7 +59,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'thinking',
     label: 'Thinking',
     subtitle: 'Contemplative orbital resonance',
-    buddySubtitle: 'Curious electric pondering',
+    sparkySubtitle: 'Curious electric pondering',
     vesperSubtitle: 'Wise nocturnal pondering',
     glyphRamp: ' .·:;~-=+*#%@',
     accentHex: '#38BDF8',
@@ -69,7 +69,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'wonder',
     label: 'Wonder',
     subtitle: 'Wide-eyed cosmic awe',
-    buddySubtitle: 'Starstruck & full of awe',
+    sparkySubtitle: 'Starstruck & full of awe',
     vesperSubtitle: 'Gazing upon distant constellations',
     glyphRamp: ' .·:+*oO#@',
     accentHex: '#67E8F9',
@@ -79,7 +79,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'affection',
     label: 'Affection',
     subtitle: 'Warm luminous devotion',
-    buddySubtitle: 'Glowing with heartfelt warmth',
+    sparkySubtitle: 'Glowing with heartfelt warmth',
     vesperSubtitle: 'Cozy feathered tenderness',
     glyphRamp: ' .·:~=+*oO@',
     accentHex: '#FB7185',
@@ -89,7 +89,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'excited',
     label: 'Excited',
     subtitle: 'Radiant starburst cascade',
-    buddySubtitle: 'High-voltage joyful spark',
+    sparkySubtitle: 'High-voltage joyful spark',
     vesperSubtitle: 'Starlit ruffled delight',
     glyphRamp: ' .·:+*x%&$#@',
     accentHex: '#2DD4BF',
@@ -99,7 +99,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'melancholy',
     label: 'Melancholy',
     subtitle: 'Wistful stardust longing',
-    buddySubtitle: 'Tender & softly homesick',
+    sparkySubtitle: 'Tender & softly homesick',
     vesperSubtitle: 'Quiet rain beneath pale moons',
     glyphRamp: ' .,:;-~=+oO@',
     accentHex: '#818CF8',
@@ -109,7 +109,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'overheating',
     label: 'Overheating',
     subtitle: 'Running hot & radiating steam',
-    buddySubtitle: 'Flustered & sweating in the heat',
+    sparkySubtitle: 'Flustered & sweating in the heat',
     vesperSubtitle: 'Ruffled & panting in the heat',
     glyphRamp: ' .·:~=-+*oO#@',
     accentHex: '#F97316',
@@ -119,7 +119,7 @@ export const PHASE_META: Record<NebulaPhase, PhaseMeta> = {
     id: 'sleeping',
     label: 'Sleeping',
     subtitle: 'Quiet cosmic slumber',
-    buddySubtitle: 'Low-power standby dream',
+    sparkySubtitle: 'Low-power standby dream',
     vesperSubtitle: 'Tucked in feathered slumber',
     glyphRamp: ' .,-·:~=*+oO@',
     accentHex: '#A78BFA',

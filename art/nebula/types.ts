@@ -8,7 +8,7 @@ export type NebulaPhase =
   | 'overheating'
   | 'sleeping';
 
-export type PersonaId = 'nebula' | 'buddy' | 'vesper';
+export type PersonaId = 'nebula' | 'sparky' | 'vesper';
 
 export type CycleMode = 'auto' | 'manual';
 
@@ -73,7 +73,7 @@ export interface PhaseParameters {
   gazeWanderSpeed: number; // autonomous gaze movement speed
   smileCurve: number; // -0.7 (overheating grimace) .. 0.1 (idle resting) .. +0.96 (excited grin)
   mouthOpenness: number; // 0.04 (closed line) .. 0.56 (excited open)
-  cheekGlow: number; // warm orange blush/energy on Buddy's cheeks (0..1)
+  cheekGlow: number; // warm orange blush/energy on Sparky's cheeks (0..1)
   idleCalm: number; // 1 in idle, 0 in active moods — shapes calm neutral posture & distinct look
   wonderWeight: number; // 0..1 cosmic awe & wide-eyed stargazing wonder
   affectionWeight: number; // 0..1 warm celestial love, smiling eyes & floating star-hearts
@@ -92,7 +92,7 @@ export interface PhaseMeta {
   id: NebulaPhase;
   label: string;
   subtitle: string;
-  buddySubtitle: string;
+  sparkySubtitle: string;
   vesperSubtitle: string;
   glyphRamp: string;
   accentHex: string;
@@ -174,7 +174,7 @@ export interface NebulaFrameState {
   persona: PersonaId;
   fromPersona?: PersonaId;
   morphProgress?: number; // 0..1 smooth transition from fromPersona to persona
-  personaMorph: number; // legacy 0..1 (0 = Nebula, 1 = Buddy)
+  personaMorph: number; // legacy 0..1 (0 = Nebula, 1 = Sparky)
   isTalking: boolean;
   talkBlend: number; // 0..1 smooth fade-in/out of talking state
   isCommuning?: boolean;

@@ -7,8 +7,8 @@ import pytest
 from faraday_ops.face_palettes import DEFAULT_PALETTE_ID, resolve_avatar_theme
 from faraday_ops.face_phases import PHASE_ORDER, PHASE_PARAMS
 
-from faraday_ops import face_buddy as buddy
-render = buddy.render
+from faraday_ops import face_sparky as sparky
+render = sparky.render
 
 CLASSIC = resolve_avatar_theme(DEFAULT_PALETTE_ID)
 AURORA = resolve_avatar_theme("aurora")
@@ -65,7 +65,7 @@ def cells_in_region(glyphs, colours, x0, x1, y0, y1, cols, rows, cell_aspect=0.5
 
 @pytest.mark.parametrize("cols,rows", [(1, 1), (2, 3), (56, 24), (120, 40), (200, 60)])
 def test_contract_shapes_and_dtypes(monkeypatch, cols, rows):
-    float_colours = capture_float_colours(monkeypatch, buddy)
+    float_colours = capture_float_colours(monkeypatch, sparky)
     glyphs, colours = frame("idle", cols=cols, rows=rows)
 
     assert isinstance(glyphs, np.ndarray)
@@ -97,7 +97,7 @@ def test_contract_respects_cell_aspect(aspect):
 def test_render_stays_finite_at_edge_inputs(
     monkeypatch, cols, rows, cell_aspect, speech_level,
 ):
-    float_colours = capture_float_colours(monkeypatch, buddy)
+    float_colours = capture_float_colours(monkeypatch, sparky)
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         glyphs, colours = frame(
@@ -111,8 +111,8 @@ def test_render_stays_finite_at_edge_inputs(
 
 
 def test_speech_envelope_fields_scale_with_talk_blend():
-    full = buddy._speech(1.3, "idle", 1.0)
-    half = buddy._speech(1.3, "idle", 0.5)
+    full = sparky._speech(1.3, "idle", 1.0)
+    half = sparky._speech(1.3, "idle", 0.5)
     assert half[0] == pytest.approx(full[0] * 0.5)
     assert half[1] == pytest.approx(full[1] * 0.5)
     assert half[2] == pytest.approx(full[2] * 0.5)
@@ -120,15 +120,15 @@ def test_speech_envelope_fields_scale_with_talk_blend():
 
 
 def test_speech_envelope_respects_phrase_gate_and_blend():
-    quiet = buddy._speech(2.3, "idle", 1.0)[0]
-    active = buddy._speech(0.0, "idle", 1.0)[0]
+    quiet = sparky._speech(2.3, "idle", 1.0)[0]
+    active = sparky._speech(0.0, "idle", 1.0)[0]
     assert quiet < 0.1
     assert active > 0.1
-    assert buddy._speech(0.0, "idle", 0.01)[0] < active * 0.05
+    assert sparky._speech(0.0, "idle", 0.01)[0] < active * 0.05
 
 
 def test_thinking_orb_drifts_match_the_typescript_geometry():
-    assert buddy._THOUGHT_ORB_DRIFTS[1] == pytest.approx((0.03, 0.025))
+    assert sparky._THOUGHT_ORB_DRIFTS[1] == pytest.approx((0.03, 0.025))
 
 
 @pytest.mark.parametrize("phase", PHASE_ORDER)
@@ -179,7 +179,7 @@ def test_at_least_six_phases_have_pairwise_distinct_frames():
 
 
 @pytest.mark.parametrize("phase", PHASE_ORDER)
-def test_speech_changes_frames_because_buddy_has_a_mouth(phase):
+def test_speech_changes_frames_because_sparky_has_a_mouth(phase):
     silent = frame(phase, t=1.3, cols=72, rows=30, speech_level=0.0)
     talking = frame(phase, t=1.3, cols=72, rows=30, speech_level=0.8)
 

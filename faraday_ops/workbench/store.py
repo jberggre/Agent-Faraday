@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import paths
+from ..persona_names import canonical_persona
 
 SCHEMA_VERSION = 2
 CHATS_SCHEMA = (
@@ -36,7 +37,7 @@ PREFERENCE_SECTIONS = (
     "settings",
 )
 PREFERENCE_WIDGETS = ("control", "runs", "conversations", "quick_actions")
-PREFERENCE_WALLPAPERS = ("off", "nebula", "buddy", "vesper", "bare")
+PREFERENCE_WALLPAPERS = ("off", "nebula", "sparky", "vesper", "bare")
 EXPERIENCE_LEVELS = ("never_coded", "know_a_little", "developer")
 LEGACY_SECTION_MAP = {
     "overview": "home",
@@ -126,11 +127,12 @@ def validate_preferences(value: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         raise StoreError(f"unknown preference key(s): {', '.join(unknown)}")
     merged = {**_copy_defaults(), **value}
+    merged["wallpaper"] = canonical_persona(merged["wallpaper"])
     _check_names(merged["sidebar"], PREFERENCE_SECTIONS, "sidebar")
     _check_names(merged["collapsed"], PREFERENCE_SECTIONS, "collapsed")
     _check_names(merged["home_widgets"], PREFERENCE_WIDGETS, "home_widgets")
     if merged["wallpaper"] not in PREFERENCE_WALLPAPERS:
-        raise StoreError("wallpaper must be off, nebula, buddy, vesper or bare")
+        raise StoreError("wallpaper must be off, nebula, sparky, vesper or bare")
     if not isinstance(merged["reduced_motion"], bool):
         raise StoreError("reduced_motion must be a boolean")
     if merged["experience_level"] not in EXPERIENCE_LEVELS:

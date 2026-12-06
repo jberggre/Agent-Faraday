@@ -192,7 +192,7 @@ def test_the_scene_draws_the_face_field_persona_for_each_mode():
     field = scene.field
     assert field.atlas_safe is False
     assert field.persona == "nebula"
-    for mode in ("buddy", "vesper", "nebula", "off", "nebula"):
+    for mode in ("sparky", "vesper", "nebula", "off", "nebula"):
         assert scene.set_mode(mode) == mode
         if mode == "off":
             assert not scene.active
@@ -233,11 +233,11 @@ def test_the_tui_lists_vesper_as_a_backdrop_mode():
 
     hints = [command.hint for command in DEFAULT_COMMANDS if command.key == "wallpaper"]
     assert hints and "Vesper" in hints[0]
-    assert "Ctrl+N cycles eye, Buddy, Vesper" in inspect.getsource(SettingsView.refresh_data)
+    assert "Ctrl+N cycles eye, Sparky, Vesper" in inspect.getsource(SettingsView.refresh_data)
 
 
 def test_resize_rebuilds_the_field_at_the_new_panel_size():
-    scene = WallpaperScene("buddy")
+    scene = WallpaperScene("sparky")
     scene.resize(36, 40)
     first = scene.field
     scene.resize(30, 30)
@@ -249,7 +249,7 @@ def test_resize_rebuilds_the_field_at_the_new_panel_size():
     assert scene.field is second
 
 
-@pytest.mark.parametrize("persona", ("nebula", "buddy", "vesper"))
+@pytest.mark.parametrize("persona", ("nebula", "sparky", "vesper"))
 def test_advance_and_a_full_strip_set_stay_under_20_ms(persona):
     scene = WallpaperScene(persona)
     scene.resize(36, 40)
@@ -265,7 +265,7 @@ def test_advance_and_a_full_strip_set_stay_under_20_ms(persona):
 
 
 def test_the_emblem_cycles_and_conversation_keeps_full_width():
-    assert MODES == ("off", "nebula", "buddy", "vesper")
+    assert MODES == ("off", "nebula", "sparky", "vesper")
     for size in ((160, 40), (120, 40), (80, 24)):
         app = _app()
 
@@ -277,7 +277,7 @@ def test_the_emblem_cycles_and_conversation_keeps_full_width():
                 assert emblem.region.height <= 5
                 assert emblem.current == "nebula"
                 emblem.advance()
-                assert emblem.current == "buddy"
+                assert emblem.current == "sparky"
                 emblem.advance()
                 assert emblem.current == "vesper"
                 emblem.advance()
@@ -289,7 +289,7 @@ def test_the_emblem_cycles_and_conversation_keeps_full_width():
 
 
 def test_stored_wallpaper_preference_and_flags_keep_solid_black_backdrop():
-    client = _FakeClient(wallpaper="buddy")
+    client = _FakeClient(wallpaper="sparky")
     for kwargs in ({"client": client}, {"backdrop": "bare"}, {"transparent": True}):
         app = _app(**kwargs)
 
@@ -317,7 +317,7 @@ def test_reduced_motion_still_cycles_on_request():
             assert emblem.current == "nebula"
             # advance still works under reduced motion (user action)
             emblem.advance()
-            assert emblem.current == "buddy"
+            assert emblem.current == "sparky"
 
     asyncio.run(exercise())
 

@@ -16,10 +16,10 @@ export const MASCOTS = Object.freeze({
     name: "Helix Nebula",
     tagline: "Calm cosmic guide",
   }),
-  buddy: Object.freeze({
-    id: "buddy",
-    name: "Buddy",
-    tagline: "Playful workshop buddy",
+  sparky: Object.freeze({
+    id: "sparky",
+    name: "Sparky",
+    tagline: "Playful workshop sparky",
   }),
   vesper: Object.freeze({
     id: "vesper",
@@ -103,8 +103,8 @@ export const TUTOR_TIPS = Object.freeze({
     id: "app_mascot_controls",
     category: "app",
     title: "Customize your mascot",
-    body: "Switch between Nebula, Buddy, and Vesper in Settings -> Mascot tutor, or toggle us anytime from the top bar.",
-    learnPrompt: "How do the Nebula, Buddy, and Vesper personas differ?",
+    body: "Switch between Nebula, Sparky, and Vesper in Settings -> Mascot tutor, or toggle us anytime from the top bar.",
+    learnPrompt: "How do the Nebula, Sparky, and Vesper personas differ?",
   }),
   code_git_commits: Object.freeze({
     id: "code_git_commits",

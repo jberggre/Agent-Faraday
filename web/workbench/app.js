@@ -2258,7 +2258,7 @@ async function searchConversations(query) {
 }
 
 function cycleWallpaper() {
-  const order = ["off", "nebula", "buddy"];
+  const order = ["off", "nebula", "sparky"];
   const next = order[(order.indexOf(state.preferences.wallpaper) + 1) % order.length];
   settingsPatch({ wallpaper: next });
 }

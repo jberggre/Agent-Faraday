@@ -44,7 +44,7 @@ class NebulaState:
     system_temp: float = 0.0
     vram_usage: float = 0.0
     is_verifying: bool = False
-    # Which face the eye draws (nebula, buddy, vesper). A pulse that sets it carries no mood.
+    # Which face the eye draws (nebula, sparky, vesper). A pulse that sets it carries no mood.
     persona: str = ""
 
 

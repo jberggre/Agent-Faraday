@@ -1808,7 +1808,7 @@
 }
 .fa-market-text { max-height: 300px; overflow: auto; padding: 10px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); background: var(--fa-bg); font-family: var(--fa-font-mono); font-size: 0.75rem; }
 
-/* Mascot tip (Nebula / Buddy / Vesper). The roaming mascot is a canvas in app-nav.css;
+/* Mascot tip (Nebula / Sparky / Vesper). The roaming mascot is a canvas in app-nav.css;
  * the tip is placed by script in free space beside it, never over a control. */
 .fa-tutor {
   position: fixed;

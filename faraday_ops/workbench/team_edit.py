@@ -89,7 +89,7 @@ def add_agent_block(
     if model:
         lines.append(f'    model: "{model}"')
     lines.append('    status: "resident"')
-    lines.append('    persona_scope: ["nebula", "buddy"]')
+    lines.append('    persona_scope: ["nebula", "sparky"]')
     lines.append("    mandate: >-")
     for mline in mandate_wrapped.splitlines():
         lines.append(mline)

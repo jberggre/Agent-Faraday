@@ -15,7 +15,7 @@ export const SECTIONS = [
 ];
 export const WIDGETS = ["control", "runs", "conversations", "quick_actions"];
 // The console also saves "vesper" and "bare" (TUI terminal mode); the browser accepts them cleanly.
-export const WALLPAPERS = ["off", "nebula", "buddy", "vesper", "bare"];
+export const WALLPAPERS = ["off", "nebula", "sparky", "vesper", "bare"];
 
 export const WIDGET_CATALOG = {
   control: {
@@ -35,6 +35,9 @@ export const WIDGET_CATALOG = {
     detail: "Start a chat, open a run, or customize Home.",
   },
 };
+
+/** A saved setting that still uses the companion's earlier name selects Sparky. */
+export const currentName = (value) => (value === "buddy" ? "sparky" : value); // LEGACY-ALIAS
 
 export const DEFAULT_PREFERENCES = Object.freeze({
   sidebar: Object.freeze([...SECTIONS]),
@@ -76,11 +79,12 @@ export function normalizePreferences(value) {
   const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
   if (unknown.length) throw new Error(`unknown preference key(s): ${unknown.join(", ")}`);
   const merged = { ...cloneDefaults(), ...value };
+  merged.wallpaper = currentName(merged.wallpaper);
   merged.sidebar = checkNames(merged.sidebar, SECTIONS, "sidebar");
   merged.collapsed = checkNames(merged.collapsed, SECTIONS, "collapsed");
   merged.home_widgets = checkNames(merged.home_widgets, WIDGETS, "home_widgets");
   if (!WALLPAPERS.includes(merged.wallpaper)) {
-    throw new Error("wallpaper must be off, nebula, buddy, vesper or bare");
+    throw new Error("wallpaper must be off, nebula, sparky, vesper or bare");
   }
   if (typeof merged.reduced_motion !== "boolean") {
     throw new Error("reduced_motion must be a boolean");

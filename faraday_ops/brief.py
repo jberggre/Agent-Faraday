@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from .persona_names import canonical_persona
 from .health import Finding, Severity, worst
 
 NEBULA = "nebula"
-BUDDY = "buddy"
+SPARKY = "sparky"
 
-GREETING = {NEBULA: "Faraday — morning status", BUDDY: "Buddy — good morning!"}
+GREETING = {NEBULA: "Faraday — morning status", SPARKY: "Sparky — good morning!"}
 
 
 def _plural(count: int, word: str, many: str | None = None) -> str:
@@ -33,10 +34,11 @@ def build_brief(
     Core only: greeting, findings, and a generic quiet line.  Extra lines are
     supplied via *sections* (used by the optional pack).
     """
+    persona = canonical_persona(persona)
     findings_list = list(findings)
     lines = [GREETING.get(persona, GREETING[NEBULA])]
 
-    if persona == BUDDY:
+    if persona == SPARKY:
         # Companion gets a generic quiet line when there is nothing to report.
         if not findings_list:
             lines.append("Everything looks fine.")

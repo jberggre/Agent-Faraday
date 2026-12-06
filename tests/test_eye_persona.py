@@ -26,7 +26,7 @@ def unix_listener(tmp_path, monkeypatch):
 def test_the_board_keeps_only_a_known_persona():
     board = eye_mood.MoodBoard()
     assert board.persona() == ""
-    for name in ("buddy", "vesper", "nebula", "helix", "bare"):
+    for name in ("sparky", "vesper", "nebula", "helix", "bare"):
         board.set_persona(name)
         assert board.persona() == name
     board.set_persona("not-a-face")
@@ -45,11 +45,11 @@ def test_a_persona_pulse_changes_the_persona_and_leaves_moods_alone(unix_listene
 
 def test_a_mood_pulse_does_not_clear_the_persona_and_a_bad_persona_is_ignored(unix_listener):
     listener, board, path = unix_listener
-    state.publish(persona="buddy", source="console:persona", path=path)
+    state.publish(persona="sparky", source="console:persona", path=path)
     state.publish("working", source="run:1", path=path)
     state.publish(persona="<script>", source="console:persona", path=path)
     listener.poll()
-    assert board.persona() == "buddy" and board.current() == "working"
+    assert board.persona() == "sparky" and board.current() == "working"
 
 
 def _loop(board, listener, make_field, *, frames=6, size=lambda: (40, 16)):
@@ -77,12 +77,12 @@ def test_the_loop_rebuilds_the_field_once_per_persona_change():
         def poll(self):
             self.polls += 1
             if self.polls == 2:
-                board.set_persona("buddy")
+                board.set_persona("sparky")
             if self.polls == 5:
                 board.set_persona("vesper")
 
     _loop(board, Listener(), make)
-    assert made == ["buddy", "vesper"]
+    assert made == ["sparky", "vesper"]
 
 
 def test_a_resize_after_a_persona_change_keeps_the_persona():

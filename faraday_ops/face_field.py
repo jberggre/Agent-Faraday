@@ -1,6 +1,6 @@
-"""FaceField -- a Field wrapper for Nebula/Buddy/Vesper art.
+"""FaceField -- a Field wrapper for Nebula/Sparky/Vesper art.
 
-Wraps the three face engines (``face_nebula``, ``face_buddy``, ``face_vesper``)
+Wraps the three face engines (``face_nebula``, ``face_sparky``, ``face_vesper``)
 and exposes the same array contract as ``HelixField`` so every backend (underlay,
 image, cells) works without change:
 
@@ -9,7 +9,7 @@ image, cells) works without change:
   (rows, cols, 3))`` for the current frame
 - ``set_mood(name)`` -- set the mood (maps to a phase via MOOD_PHASE_MAP)
 - ``ripple()`` -- trigger a ripple effect
-- ``set_persona(name)`` -- switch between nebula / buddy / vesper
+- ``set_persona(name)`` -- switch between nebula / sparky / vesper
 - ``set_satellites(names: list[str])`` -- satellite names for overlay
 
 The face renders as the **default** layer. The old Helix field stays selectable
@@ -183,7 +183,7 @@ class Ripple:
 # --------------------------------------------------------------------------- #
 
 class FaceField:
-    """A field wrapper for the Nebula/Buddy/Vesper face renderer.
+    """A field wrapper for the Nebula/Sparky/Vesper face renderer.
 
     Matches the HelixField API exactly:
       - ``cols``, ``rows`` -- dimensions
@@ -266,7 +266,7 @@ class FaceField:
             self._set_phase(mapped)
 
     def set_persona(self, persona: PersonaId) -> None:
-        """Set the active persona (nebula, buddy, vesper)."""
+        """Set the active persona (nebula, sparky, vesper)."""
         if persona in PERSONA_ORDER:
             self.persona = persona
 
@@ -345,9 +345,9 @@ class FaceField:
                 eased, cols=self.cols, rows=self.rows, t=self.t,
                 theme=theme,
             )
-        elif self.persona == "buddy":
-            from .face_buddy import render as buddy_render
-            return buddy_render(
+        elif self.persona == "sparky":
+            from .face_sparky import render as sparky_render
+            return sparky_render(
                 eased, cols=self.cols, rows=self.rows, t=self.t,
                 theme=theme,
             )

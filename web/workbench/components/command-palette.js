@@ -12,7 +12,7 @@ export const PALETTE_ITEMS = [
   { label: "Providers", hint: "models, routing, health", hash: "#/providers" },
   { label: "Logs", hint: "journal and run history", hash: "#/logs" },
   { label: "Settings", hint: "schema-backed system settings", hash: "#/settings" },
-  { label: "Toggle wallpaper", hint: "off → nebula → buddy", action: "cycle-wallpaper" },
+  { label: "Toggle wallpaper", hint: "off → nebula → sparky", action: "cycle-wallpaper" },
   { label: "Toggle sidebar", hint: "Ctrl+B", action: "toggle-sidebar" },
   { label: "Toggle inspector", hint: "Ctrl+R", action: "toggle-inspector" },
 ];

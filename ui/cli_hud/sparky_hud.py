@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Buddy's compact terminal scene for console wallpaper mode.
+"""Sparky's compact terminal scene for console wallpaper mode.
 
-Buddy is the shop-facing mascot: warm, small, and a little mischievous.
+Sparky is the shop-facing mascot: warm, small, and a little mischievous.
 This renderer is standard library only and deliberately bounded to a handful
 of rows so it can sit behind a conversation without becoming a dashboard.
 
-    python ui/cli_hud/buddy_hud.py --state thinking --plain
+    python ui/cli_hud/sparky_hud.py --state thinking --plain
 
 Keys in the standalone demo: q quit, space pause, i/l/t/s/a moods.
 """
@@ -32,7 +32,7 @@ STATES = (
 
 
 @dataclass(frozen=True)
-class BuddyMood:
+class SparkyMood:
     """One expression of the mascot.
 
     The face is three parts: the brows (raised positive, knitted negative), the
@@ -48,33 +48,33 @@ class BuddyMood:
     mouth: str = "smile"
 
 
-MOODS: dict[str, BuddyMood] = {
-    "idle": BuddyMood(
+MOODS: dict[str, SparkyMood] = {
+    "idle": SparkyMood(
         "idle", "the shop is quiet. the little sun is watching.", 0.45
     ),
-    "listening": BuddyMood(
-        "listening", "go ahead - Buddy is here.", 0.62, 0.28, "wide", "grin"
+    "listening": SparkyMood(
+        "listening", "go ahead - Sparky is here.", 0.62, 0.28, "wide", "grin"
     ),
-    "thinking": BuddyMood(
+    "thinking": SparkyMood(
         "thinking", "turning it over in the light.", 0.80, -0.45, "squint", "flat"
     ),
-    "coding": BuddyMood(
+    "coding": SparkyMood(
         "coding", "small change. sharp eyes.", 0.85, -0.60, "squint", "grit"
     ),
-    "speaking": BuddyMood("speaking", "speaking.", 1.0, 0.10, "open", "grin"),
-    "print_complete": BuddyMood(
+    "speaking": SparkyMood("speaking", "speaking.", 1.0, 0.10, "open", "grin"),
+    "print_complete": SparkyMood(
         "print_complete", "off the plate. still warm.", 1.0, 0.30, "happy", "grin"
     ),
-    "sleeping": BuddyMood(
+    "sleeping": SparkyMood(
         "sleeping", "asleep in the shop window.", 0.28, 0.0, "closed", "yawn"
     ),
-    "thermal_alert": BuddyMood(
+    "thermal_alert": SparkyMood(
         "thermal_alert", "too warm. backing off.", 1.0, -0.80, "wide", "grit"
     ),
 }
 
 
-class BuddyHUD:
+class SparkyHUD:
     """One deterministic frame from (clock, state, seed)."""
 
     def __init__(
@@ -97,7 +97,7 @@ class BuddyHUD:
         self._speech_t = 0.0
 
     @property
-    def mood(self) -> BuddyMood:
+    def mood(self) -> SparkyMood:
         return MOODS[self.state]
 
     def set_state(self, name: str) -> None:
@@ -224,7 +224,7 @@ def _body_width(dy: float) -> float:
     return 1.0 - 0.02 * dy * dy
 
 
-class BuddyScene:
+class SparkyScene:
     """Bud at the size of the window, as (glyph, rgb) cells.
 
     The scene returns the same cell shape as `NebulaHUD.frame`, so one widget
@@ -245,7 +245,7 @@ class BuddyScene:
         self._arc_phase = [rng.uniform(0.0, 10.0) for _ in range(8)]
 
     @property
-    def mood(self) -> BuddyMood:
+    def mood(self) -> SparkyMood:
         return MOODS[self.state]
 
     def set_state(self, name: str) -> None:
@@ -560,7 +560,7 @@ class BuddyScene:
 
 
 def _demo(state: str = "idle", frames: int = 1, width: int = WIDTH) -> str:
-    hud = BuddyHUD(width=width)
+    hud = SparkyHUD(width=width)
     hud.set_state(state)
     for _ in range(max(1, frames)):
         hud.update(1.0 / 12.0)
@@ -568,7 +568,7 @@ def _demo(state: str = "idle", frames: int = 1, width: int = WIDTH) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="compact Buddy terminal wallpaper")
+    parser = argparse.ArgumentParser(description="compact Sparky terminal wallpaper")
     parser.add_argument("--state", default="idle", choices=STATES)
     parser.add_argument("--frames", type=int, default=1)
     parser.add_argument("--width", type=int, default=WIDTH)

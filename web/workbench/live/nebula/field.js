@@ -2,7 +2,7 @@
 import { evaluateCommuningAtCell } from './communing.js';
 import { clamp, lerp, lerpRGB, smoothstep } from './phases.js';
 import { evaluateSatellitesAtCell } from './satellites.js';
-import { evaluateBuddyField,                  } from './buddy.js';
+import { evaluateSparkyField,                  } from './sparky.js';
 import { evaluateVesperField } from './vesper.js';
 
 
@@ -640,8 +640,8 @@ function evaluatePersonaField(
   rippleBoost        ,
   cellSeed        ,
 )              {
-  if (personaId === 'buddy') {
-    return evaluateBuddyField(evalX, evalY, t, state, rippleBoost, cellSeed);
+  if (personaId === 'sparky') {
+    return evaluateSparkyField(evalX, evalY, t, state, rippleBoost, cellSeed);
   }
   if (personaId === 'vesper') {
     return evaluateVesperField(evalX, evalY, t, state, rippleBoost, cellSeed);
@@ -651,7 +651,7 @@ function evaluatePersonaField(
 
 /**
  * Evaluates a single ASCII cell in normalized eye coordinates (nx, ny),
- * seamlessly supporting the God's Eye Nebula, Buddy electric face, Vesper
+ * seamlessly supporting the God's Eye Nebula, Sparky electric face, Vesper
  * celestial owl, and the dramatic vortex swirl-and-coalesce transition between them!
  */
 export function evaluateNebulaCell(
@@ -711,11 +711,11 @@ export function evaluateNebulaCell(
   let progress        ;
   if (state.morphProgress !== undefined) {
     progress = clamp(state.morphProgress, 0, 1);
-  } else if (state.fromPersona === undefined && persona === 'buddy' && personaMorph > 0.002 && personaMorph < 0.998) {
+  } else if (state.fromPersona === undefined && persona === 'sparky' && personaMorph > 0.002 && personaMorph < 0.998) {
     fromPersona = 'nebula';
     progress = clamp(personaMorph, 0, 1);
   } else if (state.fromPersona === undefined && persona === 'nebula' && personaMorph > 0.002 && personaMorph < 0.998) {
-    fromPersona = 'buddy';
+    fromPersona = 'sparky';
     progress = clamp(1 - personaMorph, 0, 1);
   } else {
     progress = 1;
@@ -729,7 +729,7 @@ export function evaluateNebulaCell(
   const rBase = Math.sqrt(sx * sx + sy * sy);
   const cellSeed = hash2D(col, row);
 
-  // Rich deep-space starfield & faint cosmic stardust motes (denser around Buddy & Vesper so they feel formed from the nebula)
+  // Rich deep-space starfield & faint cosmic stardust motes (denser around Sparky & Vesper so they feel formed from the nebula)
   let starVal = 0;
   let starIsWarm = false;
   const starInnerRadius = lerp(0.38, 0.26, characterWeight);
@@ -944,7 +944,7 @@ export function evaluateNebulaCell(
 }
 
 /**
- * Generates a plain-text ASCII snapshot of the current frame (Nebula or Buddy).
+ * Generates a plain-text ASCII snapshot of the current frame (Nebula or Sparky).
  */
 export function buildPlainTextFrame(
   cols        ,

@@ -107,7 +107,7 @@ this one. The acceptance test is this probe, not a model card — it has to answ
 at all, then match the incumbent's **5/10 JSON** and **5/5 tools** at the
 configured context before it can hold a role.
 
-## The Buddy row: `gemma4:26b-a4b` fits, so it is the vision model
+## The Sparky row: `gemma4:26b-a4b` fits, so it is the vision model
 
 The plan said: attempt the 26b, and keep the 12b only if it genuinely does not
 fit 16 GB. The registry does serve that tag — `gemma4:26b-a4b`, Ollama shows

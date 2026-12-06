@@ -2,7 +2,7 @@
  * that the roaming mascot forms, bobs, flows and re-forms across the wings.
  *
  * All three share the Helix Nebula deep cobalt-blue, luminous cyan, and warm
- * ember-orange/gold palette: Nebula is the ovular God's Eye, Buddy is the
+ * ember-orange/gold palette: Nebula is the ovular God's Eye, Sparky is the
  * friendly chubby-faced humanoid formed from the clouds, and Vesper is the
  * wise, curious owl that realigns when the nebula spins.
  */
@@ -23,7 +23,7 @@ export const SPRITES = Object.freeze({
     "       ..::;===++OOO++===;::..       ",
     "            .   : * :   .            ",
   ],
-  buddy: [
+  sparky: [
     "           .   : * :   .           ",
     "       ..:;==+OOOOOOO+==;:..       ",
     "     .:;=+O##@@ooooo@@##O+=;:.     ",
@@ -69,7 +69,7 @@ export const PALETTES = Object.freeze({
     o: "#9be6ff",
     "*": "#f4fbff",
   },
-  buddy: {
+  sparky: {
     ".": "#2b5cb8",
     ":": "#3575de",
     ";": "#3e88f0",
@@ -121,7 +121,7 @@ function cellRole(id, x, y) {
   if (id === "nebula") {
     return y >= 5 && y <= 7 && x >= 13 && x <= 23 ? "eye" : "body";
   }
-  if (id === "buddy") {
+  if (id === "sparky") {
     if (y === 4 && x >= 12 && x <= 22) return "brow";
     if (y === 5 && x >= 11 && x <= 23) return "eye";
     if (y >= 6 && y <= 8 && x >= 10 && x <= 24) return "face";

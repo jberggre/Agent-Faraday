@@ -112,7 +112,7 @@ test("knowledge failures and loading are explicit", () => {
 
 test("customize view labels vesper distinctly and empty palette stops backdrop clicks", () => {
   const html = renderCustomize({ preferences: { wallpaper: "vesper", sidebar: [], home_widgets: [] } });
-  assert.match(html, /data-mode="buddy"[^>]*>Buddy</);
+  assert.match(html, /data-mode="sparky"[^>]*>Sparky</);
   assert.match(html, /data-mode="vesper"[^>]*>Vesper</);
 
   const emptyPalette = renderPalette({ open: true, query: "zzzz-missing" });

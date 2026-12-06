@@ -1,4 +1,4 @@
-"""Phase definitions for the Nebula/Buddy/Vesper face renderer.
+"""Phase definitions for the Nebula/Sparky/Vesper face renderer.
 
 Ported from `.nebula-src/src/nebula/phases.ts`. Each phase carries 20 scalar
 parameters that control eyelid, pupil, swirl, turbulence, breathing, ring
@@ -33,7 +33,7 @@ NebulaPhase = Literal[
     "sleeping",
 ]
 
-PersonaId = Literal["nebula", "buddy", "vesper"]
+PersonaId = Literal["nebula", "sparky", "vesper"]
 
 PHASE_ORDER: list[NebulaPhase] = [
     "idle",
@@ -46,7 +46,7 @@ PHASE_ORDER: list[NebulaPhase] = [
     "sleeping",
 ]
 
-PERSONA_ORDER: list[PersonaId] = ["nebula", "buddy", "vesper"]
+PERSONA_ORDER: list[PersonaId] = ["nebula", "sparky", "vesper"]
 
 # --------------------------------------------------------------------------- #
 # PhaseMeta — labels, glyph ramps, accent colours
@@ -57,7 +57,7 @@ class PhaseMeta:
     id: NebulaPhase
     label: str
     subtitle: str
-    buddy_subtitle: str
+    sparky_subtitle: str
     vesper_subtitle: str
     glyph_ramp: str
     accent_hex: str
@@ -66,42 +66,42 @@ class PhaseMeta:
 PHASE_META: dict[NebulaPhase, PhaseMeta] = {
     "idle": PhaseMeta(
         id="idle", label="Idle", subtitle="Quiet waking stillness",
-        buddy_subtitle="Awake and at ease", vesper_subtitle="Quiet starlight perch",
+        sparky_subtitle="Awake and at ease", vesper_subtitle="Quiet starlight perch",
         glyph_ramp=" .·:;-=+*#O@", accent_hex="#F59E0B",
     ),
     "thinking": PhaseMeta(
         id="thinking", label="Thinking", subtitle="Contemplative orbital resonance",
-        buddy_subtitle="Curious electric pondering", vesper_subtitle="Wise nocturnal pondering",
+        sparky_subtitle="Curious electric pondering", vesper_subtitle="Wise nocturnal pondering",
         glyph_ramp=" .·:;~-=+*#%@", accent_hex="#38BDF8",
     ),
     "wonder": PhaseMeta(
         id="wonder", label="Wonder", subtitle="Wide-eyed cosmic awe",
-        buddy_subtitle="Starstruck & full of awe", vesper_subtitle="Gazing upon distant constellations",
+        sparky_subtitle="Starstruck & full of awe", vesper_subtitle="Gazing upon distant constellations",
         glyph_ramp=" .·:+*oO#@", accent_hex="#67E8F9",
     ),
     "affection": PhaseMeta(
         id="affection", label="Affection", subtitle="Warm luminous devotion",
-        buddy_subtitle="Glowing with heartfelt warmth", vesper_subtitle="Cozy feathered tenderness",
+        sparky_subtitle="Glowing with heartfelt warmth", vesper_subtitle="Cozy feathered tenderness",
         glyph_ramp=" .·:~=+*oO@", accent_hex="#FB7185",
     ),
     "excited": PhaseMeta(
         id="excited", label="Excited", subtitle="Radiant starburst cascade",
-        buddy_subtitle="High-voltage joyful spark", vesper_subtitle="Starlit ruffled delight",
+        sparky_subtitle="High-voltage joyful spark", vesper_subtitle="Starlit ruffled delight",
         glyph_ramp=" .·:+*x%&$#@", accent_hex="#2DD4BF",
     ),
     "melancholy": PhaseMeta(
         id="melancholy", label="Melancholy", subtitle="Wistful stardust longing",
-        buddy_subtitle="Tender & softly homesick", vesper_subtitle="Quiet rain beneath pale moons",
+        sparky_subtitle="Tender & softly homesick", vesper_subtitle="Quiet rain beneath pale moons",
         glyph_ramp=" .,:;-~=+oO@", accent_hex="#818CF8",
     ),
     "overheating": PhaseMeta(
         id="overheating", label="Overheating", subtitle="Running hot & radiating steam",
-        buddy_subtitle="Flustered & sweating in the heat", vesper_subtitle="Ruffled & panting in the heat",
+        sparky_subtitle="Flustered & sweating in the heat", vesper_subtitle="Ruffled & panting in the heat",
         glyph_ramp=" .·:~=-+*oO#@", accent_hex="#F97316",
     ),
     "sleeping": PhaseMeta(
         id="sleeping", label="Sleeping", subtitle="Quiet cosmic slumber",
-        buddy_subtitle="Low-power standby dream", vesper_subtitle="Tucked in feathered slumber",
+        sparky_subtitle="Low-power standby dream", vesper_subtitle="Tucked in feathered slumber",
         glyph_ramp=" .,-·:~=*+oO@", accent_hex="#A78BFA",
     ),
 }

@@ -13,7 +13,7 @@ function orderedRows(items, allowed, labels, kind) {
     .join("")}</ul>`;
 }
 
-const WALLPAPER_LABELS = { off: "Off", nebula: "Nebula", buddy: "Buddy", vesper: "Vesper", bare: "Bare (TUI)" };
+const WALLPAPER_LABELS = { off: "Off", nebula: "Nebula", sparky: "Sparky", vesper: "Vesper", bare: "Bare (TUI)" };
 
 export function renderCustomize({ preferences, busy = false, error = "", saved = "" }) {
   const sidebar = preferences?.sidebar || [];

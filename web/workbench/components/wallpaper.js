@@ -5,10 +5,10 @@
 
 const NEBULA_IMAGE = "/faraday/assets/media/nebula-wallpaper.webp";
 
-/** The web wallpapers. The Buddy wallpaper (the smiley with horns) was removed; the mascots are animated instead. */
+/** The web wallpapers. The Sparky wallpaper (the smiley with horns) was removed; the mascots are animated instead. */
 export const WALLPAPER_MODES = Object.freeze(["off", "nebula"]);
 
-/** A saved or remote choice, with retired ones (buddy, vesper, bare) mapped to Off. */
+/** A saved or remote choice, with retired ones (sparky, vesper, bare) mapped to Off. */
 export function normalizeWallpaper(value) {
   return WALLPAPER_MODES.includes(value) ? value : "off";
 }

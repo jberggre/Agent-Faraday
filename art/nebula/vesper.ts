@@ -1,5 +1,5 @@
 import { clamp, lerp, lerpRGB, smoothstep } from './phases';
-import type { FieldSample } from './buddy';
+import type { FieldSample } from './sparky';
 import type { NebulaFrameState, RGB } from './types';
 
 const VESPER_PLUME_DEEP: RGB = { r: 22, g: 76, b: 192 };

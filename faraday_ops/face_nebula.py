@@ -6,7 +6,7 @@ as ``HelixField.cells()``: a ``<U1`` glyph grid and a uint8 RGB grid.
 
 Not ported
 ----------
-- Persona morphing, the vortex coalesce effect and the Buddy/Vesper
+- Persona morphing, the vortex coalesce effect and the Sparky/Vesper
   evaluators: this engine is the nebula persona only and ``render`` has no
   persona state.
 - Satellites, communing overlays, ripples and ``reducedMotion``: none of them
@@ -16,7 +16,7 @@ Not ported
   ``themeColors`` is consulted only by the excluded morph, satellite and
   communing paths. It is accepted for signature parity and left unread.
 - ``mouthOpenness`` and ``cheekGlow``: the TS god's-eye field never reads them
-  (they drive Buddy/Vesper). ``smileCurve`` is used through
+  (they drive Sparky/Vesper). ``smileCurve`` is used through
   ``excitedMoodWeight``.
 - Phase identity, gaze and blink are absent from the signature. The phase is
   recovered by nearest match to ``face_phases.PHASE_PARAMS``; gaze, blink and

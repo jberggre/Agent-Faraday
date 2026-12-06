@@ -80,9 +80,9 @@ def test_conversation_search_and_missing(tmp_path):
 
 def test_preferences_save_and_reset(tmp_path):
     service = make_service(tmp_path)
-    saved = service.save_preferences({"wallpaper": "buddy"})
-    assert saved["preferences"]["wallpaper"] == "buddy"
-    assert service.preferences()["preferences"]["wallpaper"] == "buddy"
+    saved = service.save_preferences({"wallpaper": "sparky"})
+    assert saved["preferences"]["wallpaper"] == "sparky"
+    assert service.preferences()["preferences"]["wallpaper"] == "sparky"
     assert (
         service.save_preferences({"reset": True})["preferences"]["wallpaper"] == "off"
     )

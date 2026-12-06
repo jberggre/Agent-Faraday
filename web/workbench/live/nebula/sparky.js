@@ -1,40 +1,41 @@
-import { clamp, lerp, lerpRGB, smoothstep } from './phases';
-import type { NebulaFrameState, RGB } from './types';
+// Generated from art/nebula/sparky.ts by tools/build_nebula.mjs. Do not edit.
+import { clamp, lerp, lerpRGB, smoothstep } from './phases.js';
 
-export interface FieldSample {
-  intensity: number;
-  color: RGB;
-  forceChar?: string;
-}
 
-const BUDDY_BLUE_DEEP: RGB = { r: 28, g: 112, b: 224 };
-const BUDDY_BLUE_BRIGHT: RGB = { r: 78, g: 210, b: 255 };
-const BUDDY_IDLE_BLUE: RGB = { r: 68, g: 178, b: 248 };
-const BUDDY_IDLE_ORANGE: RGB = { r: 244, g: 146, b: 54 };
-const BUDDY_ORANGE_DEEP: RGB = { r: 224, g: 102, b: 26 };
-const BUDDY_ORANGE_BRIGHT: RGB = { r: 255, g: 176, b: 64 };
-const BUDDY_HOT_RED_ORANGE: RGB = { r: 255, g: 76, b: 32 };
-const BUDDY_WHITE_CORE: RGB = { r: 245, g: 252, b: 255 };
 
-function electricNoise(x: number, y: number, t: number): number {
+
+
+
+
+
+const SPARKY_BLUE_DEEP      = { r: 28, g: 112, b: 224 };
+const SPARKY_BLUE_BRIGHT      = { r: 78, g: 210, b: 255 };
+const SPARKY_IDLE_BLUE      = { r: 68, g: 178, b: 248 };
+const SPARKY_IDLE_ORANGE      = { r: 244, g: 146, b: 54 };
+const SPARKY_ORANGE_DEEP      = { r: 224, g: 102, b: 26 };
+const SPARKY_ORANGE_BRIGHT      = { r: 255, g: 176, b: 64 };
+const SPARKY_HOT_RED_ORANGE      = { r: 255, g: 76, b: 32 };
+const SPARKY_WHITE_CORE      = { r: 245, g: 252, b: 255 };
+
+function electricNoise(x        , y        , t        )         {
   const a = Math.sin(x * 4.1 + t * 2.4 + Math.cos(y * 3.7 - t * 1.8));
   const b = Math.cos(y * 5.8 - t * 2.1 + Math.sin(x * 4.9 + t * 2.6)) * 0.55;
   return (a + b) / 1.55;
 }
 
 /**
- * Evaluates Buddy — a friendly orange-and-blue humanoid electric ASCII face
+ * Evaluates Sparky — a friendly orange-and-blue humanoid electric ASCII face
  * supporting Idle, Thinking, Sleeping, Excited, and Overheating moods plus
  * mood-specific talking animations, gaze tracking, blinking, and ripples.
  */
-export function evaluateBuddyField(
-  sx: number,
-  sy: number,
-  t: number,
-  state: NebulaFrameState,
-  rippleBoost: number,
-  cellSeed: number,
-): FieldSample {
+export function evaluateSparkyField(
+  sx        ,
+  sy        ,
+  t        ,
+  state                  ,
+  rippleBoost        ,
+  cellSeed        ,
+)              {
   const { params, gazeX, gazeY, blinkFactor, talkBlend, speech } = state;
 
   // Mood weights derived continuously from interpolated PhaseParameters
@@ -74,12 +75,12 @@ export function evaluateBuddyField(
 
   // Dynamic electric palette driven by active color theme (defaults to Classic deep blue & fiery orange)
   const tc = state.themeColors;
-  const basePrimaryBright = tc ? tc.primaryBright : BUDDY_BLUE_BRIGHT;
-  const basePrimaryIdle = tc ? tc.primaryIdle : BUDDY_IDLE_BLUE;
-  const basePrimaryDeep = tc ? tc.primaryDeep : BUDDY_BLUE_DEEP;
-  const baseSecondaryBright = tc ? tc.secondaryBright : BUDDY_ORANGE_BRIGHT;
-  const baseSecondaryIdle = tc ? tc.secondaryIdle : BUDDY_IDLE_ORANGE;
-  const baseSecondaryDeep = tc ? tc.secondaryDeep : BUDDY_ORANGE_DEEP;
+  const basePrimaryBright = tc ? tc.primaryBright : SPARKY_BLUE_BRIGHT;
+  const basePrimaryIdle = tc ? tc.primaryIdle : SPARKY_IDLE_BLUE;
+  const basePrimaryDeep = tc ? tc.primaryDeep : SPARKY_BLUE_DEEP;
+  const baseSecondaryBright = tc ? tc.secondaryBright : SPARKY_ORANGE_BRIGHT;
+  const baseSecondaryIdle = tc ? tc.secondaryIdle : SPARKY_IDLE_ORANGE;
+  const baseSecondaryDeep = tc ? tc.secondaryDeep : SPARKY_ORANGE_DEEP;
 
   let primaryBlue = lerpRGB(
     basePrimaryBright,
@@ -97,7 +98,7 @@ export function evaluateBuddyField(
 
   let primaryOrange = lerpRGB(
     baseSecondaryBright,
-    BUDDY_HOT_RED_ORANGE,
+    SPARKY_HOT_RED_ORANGE,
     overheatWeight * 0.55,
   );
   primaryOrange = lerpRGB(primaryOrange, { r: 255, g: 132, b: 162 }, affectionWeight * 0.68);
@@ -133,7 +134,7 @@ export function evaluateBuddyField(
     faceInteriorMask *
     (0.14 + 0.085 * Math.max(0, eNoise + 0.35) + 0.04 * Math.sin(y * 9 - t * 1.8));
 
-  // Dusty, starry nebular cloud aura surrounding & forming Buddy (headR ~ 0.68 .. 1.48)
+  // Dusty, starry nebular cloud aura surrounding & forming Sparky (headR ~ 0.68 .. 1.48)
   const rRadial = Math.sqrt(x * x + y * y);
   const thetaRadial = Math.atan2(y, x);
   const nebulaSwirlAngle =
@@ -192,7 +193,7 @@ export function evaluateBuddyField(
         t * (1.2 + params.swirlSpeed * 2.4 + speech.level * 1.6),
     );
     const boltSpikes = Math.pow(Math.max(0, boltWave), lerp(1.5, 2.4, 1 - idleWeight - overheatWeight * 0.5));
-    // When overheating ("too hot & sweating"), Buddy's hair wilts/droops slightly instead of spiking up wildly!
+    // When overheating ("too hot & sweating"), Sparky's hair wilts/droops slightly instead of spiking up wildly!
     const hairReach =
       lerp(0.65, 0.74, 1 - idleWeight) +
       params.flareIntensity * 0.24 * (1 - overheatWeight * 0.85) -
@@ -316,7 +317,7 @@ export function evaluateBuddyField(
     }
   }
 
-  // Thinking: Classic ascending 3-orb thought-bubble trail rising off Buddy's upper-right temple!
+  // Thinking: Classic ascending 3-orb thought-bubble trail rising off Sparky's upper-right temple!
   let thoughtOrbit = 0;
   if (thinkingWeight > 0.2) {
     const pulse = 1 + speech.level * 0.35 + 0.12 * Math.sin(t * 2.8);
@@ -344,7 +345,7 @@ export function evaluateBuddyField(
       (0.95 + speech.level * 0.35);
   }
 
-  // Excited: Joyful twinkling 4-point celebration starbursts popping around Buddy's head!
+  // Excited: Joyful twinkling 4-point celebration starbursts popping around Sparky's head!
   let excitedSparkles = 0;
   if (excitedWeight > 0.2) {
     const starCoords = [
@@ -366,7 +367,7 @@ export function evaluateBuddyField(
     }
   }
 
-  // Wonder: Drifting stargazing constellation sparkles floating upward around Buddy's temples
+  // Wonder: Drifting stargazing constellation sparkles floating upward around Sparky's temples
   let wonderSparkles = 0;
   if (wonderWeight > 0.15) {
     const wStars = [
@@ -390,7 +391,7 @@ export function evaluateBuddyField(
     }
   }
 
-  // Affection: Warm floating rose-gold hearts drifting tenderly upward in the starry aura around Buddy
+  // Affection: Warm floating rose-gold hearts drifting tenderly upward in the starry aura around Sparky
   let affectionHearts = 0;
   if (affectionWeight > 0.15) {
     const hSeeds = [
@@ -417,7 +418,7 @@ export function evaluateBuddyField(
     }
   }
 
-  // Melancholy: Delicate shimmering silver-cyan stardust teardrops slipping softly from Buddy's lower outer eye corners!
+  // Melancholy: Delicate shimmering silver-cyan stardust teardrops slipping softly from Sparky's lower outer eye corners!
   let melancholyTears = 0;
   let melancholyTearGlint = 0;
   if (melancholyWeight > 0.15) {
@@ -451,7 +452,7 @@ export function evaluateBuddyField(
     }
   }
 
-  // Acoustic Voice Wave Arcs shimmering gracefully outside Buddy's cheeks/ears when talking!
+  // Acoustic Voice Wave Arcs shimmering gracefully outside Sparky's cheeks/ears when talking!
   let voiceWaveArcs = 0;
   if (talkBlend > 0.02 && speech.level > 0.05) {
     const sideAbsX = Math.abs(x);
@@ -505,7 +506,7 @@ export function evaluateBuddyField(
     upperLid += melancholyWeight * (0.045 + 0.055 * outerDroop) * eyeArch;
   }
 
-  // Overheating: instead of an angry inner-corner glare, give Buddy weary, heat-exhausted
+  // Overheating: instead of an angry inner-corner glare, give Sparky weary, heat-exhausted
   // eyelids that droop toward the outer temples ("phew, it's way too hot!")
   if (overheatWeight > 0.05) {
     const outerDroop = clamp((ex * sideSign) / eyeWidth, -1, 1);
@@ -791,7 +792,7 @@ export function evaluateBuddyField(
 
   let color = lerpRGB(secondaryBlue, primaryBlue, clamp(headRim + faceAmbient * 2.2 + eyeRim, 0, 1));
 
-  // Blend in the dusty orange-and-blue cosmic nebula cloud surrounding Buddy
+  // Blend in the dusty orange-and-blue cosmic nebula cloud surrounding Sparky
   if (nebulaDustCloud > 0.04) {
     const dustCol = lerpRGB(
       lerpRGB(secondaryBlue, primaryBlue, 0.45),
@@ -829,15 +830,15 @@ export function evaluateBuddyField(
     color = lerpRGB(color, primaryOrange, clamp(browGlow, 0, 0.96));
   }
   if (mouthGlow > 0.12 || mouthFill > 0.1) {
-    const mouthCol = lerpRGB(primaryOrange, BUDDY_WHITE_CORE, excitedWeight * 0.28 + speech.level * 0.18 + affectionWeight * 0.18);
+    const mouthCol = lerpRGB(primaryOrange, SPARKY_WHITE_CORE, excitedWeight * 0.28 + speech.level * 0.18 + affectionWeight * 0.18);
     color = lerpRGB(color, mouthCol, clamp(mouthGlow + mouthFill, 0, 0.95));
   }
   if (pantingTongue > 0.12) {
-    const tongueCol = lerpRGB(BUDDY_HOT_RED_ORANGE, { r: 255, g: 164, b: 142 }, 0.55);
+    const tongueCol = lerpRGB(SPARKY_HOT_RED_ORANGE, { r: 255, g: 164, b: 142 }, 0.55);
     color = lerpRGB(color, tongueCol, clamp(pantingTongue * 1.1, 0, 0.96));
   }
   if (vocalCoreBar > 0.15) {
-    const voiceCoreCol = lerpRGB(primaryBlue, BUDDY_WHITE_CORE, 0.65);
+    const voiceCoreCol = lerpRGB(primaryBlue, SPARKY_WHITE_CORE, 0.65);
     color = lerpRGB(color, voiceCoreCol, clamp(vocalCoreBar, 0, 0.95));
   }
   if (voiceWaveArcs > 0.12) {
@@ -853,12 +854,12 @@ export function evaluateBuddyField(
     color = lerpRGB(color, eyeCol, clamp(eyeIrisGlow + sleepLidLine + happySmileEyeLine, 0, 0.96));
   }
   if (thoughtOrbit > 0.12) {
-    color = lerpRGB(color, BUDDY_ORANGE_BRIGHT, clamp(thoughtOrbit, 0, 0.95));
+    color = lerpRGB(color, SPARKY_ORANGE_BRIGHT, clamp(thoughtOrbit, 0, 0.95));
   }
   if (excitedSparkles > 0.12 || wonderSparkles > 0.12) {
     const sparkCol = lerpRGB(
-      wonderSparkles > excitedSparkles ? { r: 120, g: 244, b: 255 } : BUDDY_ORANGE_BRIGHT,
-      BUDDY_WHITE_CORE,
+      wonderSparkles > excitedSparkles ? { r: 120, g: 244, b: 255 } : SPARKY_ORANGE_BRIGHT,
+      SPARKY_WHITE_CORE,
       0.55,
     );
     color = lerpRGB(color, sparkCol, clamp(excitedSparkles + wonderSparkles, 0, 0.98));
@@ -867,23 +868,23 @@ export function evaluateBuddyField(
     color = lerpRGB(color, { r: 255, g: 132, b: 166 }, clamp(affectionHearts * 1.1, 0, 0.98));
   }
   if (melancholyTears > 0.12) {
-    const tearCol = lerpRGB({ r: 136, g: 212, b: 255 }, BUDDY_WHITE_CORE, clamp(melancholyTearGlint * 1.15, 0, 0.9));
+    const tearCol = lerpRGB({ r: 136, g: 212, b: 255 }, SPARKY_WHITE_CORE, clamp(melancholyTearGlint * 1.15, 0, 0.9));
     color = lerpRGB(color, tearCol, clamp(melancholyTears * 1.25, 0, 0.98));
   }
   if (heatShimmerWaves > 0.12) {
-    color = lerpRGB(color, lerpRGB(BUDDY_ORANGE_BRIGHT, BUDDY_HOT_RED_ORANGE, 0.5), clamp(heatShimmerWaves * 1.1, 0, 0.95));
+    color = lerpRGB(color, lerpRGB(SPARKY_ORANGE_BRIGHT, SPARKY_HOT_RED_ORANGE, 0.5), clamp(heatShimmerWaves * 1.1, 0, 0.95));
   }
   // Luminous cooling cyan-blue sweat drops with bright white specular tips!
   if (sweatDrops > 0.12) {
-    const sweatCyan: RGB = { r: 64, g: 224, b: 255 };
-    const dropCol = lerpRGB(sweatCyan, BUDDY_WHITE_CORE, clamp(sweatHighlight * 1.1, 0, 0.88));
+    const sweatCyan      = { r: 64, g: 224, b: 255 };
+    const dropCol = lerpRGB(sweatCyan, SPARKY_WHITE_CORE, clamp(sweatHighlight * 1.1, 0, 0.88));
     color = lerpRGB(color, dropCol, clamp(sweatDrops * 1.3, 0, 0.98));
   }
   if (eyeCatchlight > 0.28) {
-    color = lerpRGB(color, BUDDY_WHITE_CORE, clamp(eyeCatchlight, 0, 1));
+    color = lerpRGB(color, SPARKY_WHITE_CORE, clamp(eyeCatchlight, 0, 1));
   }
 
-  let forceChar: string | undefined;
+  let forceChar                    ;
   if (sweatHighlight > 0.55 || melancholyTearGlint > 0.52) {
     forceChar = '*';
   } else if (sweatTail > 0.42) {

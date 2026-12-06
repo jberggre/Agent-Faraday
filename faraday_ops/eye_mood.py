@@ -14,6 +14,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
+from .persona_names import canonical_persona
+
 # Most urgent first. `sleeping` is last, so it shows only when nothing else is
 # fresh and every fresh source is asleep.
 PRIORITY: tuple[str, ...] = (
@@ -39,7 +41,7 @@ LEGACY = {
 }
 
 
-PERSONAS = ("nebula", "buddy", "vesper", "helix")
+PERSONAS = ("nebula", "sparky", "vesper", "helix")
 MODES = (*PERSONAS, "bare")
 
 
@@ -51,6 +53,7 @@ class MoodBoard:
 
     def set_persona(self, name: object) -> None:
         """The face or backdrop mode the console asked for; anything unknown is ignored."""
+        name = canonical_persona(name)
         if isinstance(name, str) and name in MODES:
             self._persona = name
 

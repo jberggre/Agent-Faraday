@@ -55,12 +55,13 @@ from pathlib import Path
 from typing import Any, Self
 
 from . import plugin_api
+from .persona_names import canonical_persona, stored_names
 
 DEFAULT_DIMENSION = 768
 SYSTEM_DB = Path("/var/lib/faraday/knowledge.db")
 DEVELOPMENT_DB = Path(__file__).resolve().parent.parent / "data" / "knowledge.db"
 SCHEMA_VERSION = 5
-PERSONAS = ("nebula", "buddy")
+PERSONAS = ("nebula", "sparky")
 
 # The nouns Faraday actually needs to join: money, work and decisions. A new kind
 # is a deliberate change here, not a free-form string an agent invents.
@@ -768,6 +769,7 @@ class Knowledge:
             raise KnowledgeError("a document needs an id")
         if not (content or "").strip():
             raise KnowledgeError("a document needs content")
+        persona_scope = canonical_persona(persona_scope)
         if persona_scope not in (*PERSONAS, "both"):
             raise KnowledgeError(f"persona_scope must be one of {', '.join(PERSONAS)}, 'both'")
         vector = self._checked_vector(embedding)
@@ -813,9 +815,10 @@ class Knowledge:
     ) -> list[dict[str, Any]]:
         """Keyword retrieval, persona-filtered before ranking.
 
-        Buddy never receives a `nebula`-scoped row however well it matches
+        Sparky never receives a `nebula`-scoped row however well it matches
         (SOUL.md); Nebula may read every scope.
         """
+        persona = canonical_persona(persona)
         if persona not in PERSONAS:
             raise KnowledgeError(f"persona must be one of {', '.join(PERSONAS)}")
         sql = (
@@ -826,8 +829,10 @@ class Knowledge:
             "WHERE memory_fts MATCH ?"
         )
         params: list[Any] = [_fts_query(query)]
-        if persona == "buddy":
-            sql += " AND d.persona_scope IN ('buddy', 'both')"
+        if persona == "sparky":
+            names = (*stored_names("sparky"), "both")  # rows saved under an old name still match
+            sql += f" AND d.persona_scope IN ({', '.join('?' * len(names))})"
+            params.extend(names)
         sql += " ORDER BY score LIMIT ?"
         params.append(max(1, int(limit)))
         try:
@@ -844,6 +849,7 @@ class Knowledge:
                 "vector search is unavailable: sqlite-vec is not loaded on this node. "
                 "Use search_documents() for keyword retrieval."
             )
+        persona = canonical_persona(persona)
         if persona not in PERSONAS:
             raise KnowledgeError(f"persona must be one of {', '.join(PERSONAS)}")
         vector = self._checked_vector(embedding)
@@ -856,7 +862,7 @@ class Knowledge:
             "WHERE v.embedding MATCH ? AND k = ?",
             (_vector_bytes(vector), max(1, int(limit)) * 5),
         ).fetchall()
-        allowed = {"nebula", "buddy", "both"} if persona == "nebula" else {"buddy", "both"}
+        allowed = {"nebula", *stored_names("sparky"), "both"} if persona == "nebula" else {*stored_names("sparky"), "both"}
         return [dict(row) for row in rows if row["persona_scope"] in allowed][: max(1, int(limit))]
 
     def get_document(self, doc_id: str) -> dict[str, Any] | None:

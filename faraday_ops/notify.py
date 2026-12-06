@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar, Protocol
 
 from .health import Finding, Severity, worst
+from .persona_names import canonical_persona
 
 TELEGRAM_TOKEN_ENV = "FARADAY_TELEGRAM_TOKEN"
 TELEGRAM_CHAT_ENV = "FARADAY_TELEGRAM_CHAT_ID"
@@ -192,11 +193,12 @@ class TelegramNotifier:
 # --------------------------------------------------------------------------
 # Reporting
 # --------------------------------------------------------------------------
-_PERSONA_LABEL = {"nebula": "Faraday", "buddy": "Buddy"}
+_PERSONA_LABEL = {"nebula": "Faraday", "sparky": "Sparky"}
 
 
 def format_report(findings: Iterable[Finding], *, persona: str = "nebula") -> str:
     """Human-readable alert. Healthy findings are omitted: silence means fine."""
+    persona = canonical_persona(persona)
     findings = list(findings)
     severity = worst([f.severity for f in findings])
     if severity is Severity.OK and not any(not f.ok for f in findings):

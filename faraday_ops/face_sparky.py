@@ -1,6 +1,6 @@
-"""Buddy's humanoid electric face, ported to NumPy.
+"""Sparky's humanoid electric face, ported to NumPy.
 
-``render`` evaluates one frame of `.nebula-src/src/nebula/buddy.ts` including the
+``render`` evaluates one frame of `.nebula-src/src/nebula/sparky.ts` including the
 screen-space mapping, tremor, breathing, glyph ramp, cell seed and speech/gaze/blink
 state that the TypeScript field wrapper supplies. The frame is returned as the
 ``(glyphs, colours)`` pair used by ``HelixField.cells()``.
@@ -225,7 +225,7 @@ def render(
     speech_level: float = 0.0,
     cell_aspect: float = 0.5,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return one deterministic Buddy frame as ``(glyphs, colours)``."""
+    """Return one deterministic Sparky frame as ``(glyphs, colours)``."""
     cols_i = max(1, int(cols))
     rows_i = max(1, int(rows))
     aspect = max(float(cell_aspect), 1e-9)

@@ -8,7 +8,7 @@ emits (truecolor, 256-colour and 16-colour SGR alike) into the final screen
 grid, and reports the luminance of the art cells.
 
     python -m faraday_ops.tui.art_preview
-    python -m faraday_ops.tui.art_preview --character buddy --state coding
+    python -m faraday_ops.tui.art_preview --character sparky --state coding
     python -m faraday_ops.tui.art_preview --term xterm-256color --no-art
 
 The command prints the decoded frame (in the colours the terminal was given) and
@@ -444,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Capture the console's wallpaper frames from a pty and measure them.",
     )
     parser.add_argument(
-        "--character", choices=("nebula", "buddy", "vesper"), default="nebula"
+        "--character", choices=("nebula", "sparky", "vesper"), default="nebula"
     )
     parser.add_argument("--state", default="idle", help="idle, thinking, coding, sleeping, ...")
     parser.add_argument("--term", default="xterm-direct", help="TERM the fake terminal advertises")

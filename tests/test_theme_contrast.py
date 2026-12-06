@@ -90,7 +90,7 @@ WORKBENCH_CSS = ROOT / "web" / "workbench" / "workbench.css"
 WORKBENCH_HTML = ROOT / "web" / "workbench" / "index.html"
 HUD_DIR = ROOT / "ui" / "cli_hud"
 NEBULA_HUD = HUD_DIR / "nebula_hud.py"
-BUDDY_HUD = HUD_DIR / "buddy_hud.py"
+SPARKY_HUD = HUD_DIR / "sparky_hud.py"
 HUD_PALETTE = HUD_DIR / "palette.py"
 SHARED_PALETTE = ROOT / "faraday_ops" / "palette.py"
 
@@ -197,7 +197,7 @@ def test_no_surface_still_hardcodes_the_old_dim_palette():
         theme.__file__,
         HUD_PALETTE,
         NEBULA_HUD,
-        BUDDY_HUD,
+        SPARKY_HUD,
         WORKBENCH_CSS,
         WORKBENCH_HTML,
     )

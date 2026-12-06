@@ -91,16 +91,16 @@ def test_search_with_no_words_raises(kb: Knowledge):
 # -- documents ------------------------------------------------------------
 def test_documents_are_persona_filtered_before_ranking(kb: Knowledge):
     kb.add_document("infra-1", "thermal", "The GPU hit 84 C during indexing", persona_scope="nebula")
-    kb.add_document("shop-1", "orders", "Duck soap dish is printing for Casey", persona_scope="buddy")
+    kb.add_document("shop-1", "orders", "Duck soap dish is printing for Casey", persona_scope="sparky")
     kb.add_document("shared-1", "hours", "Studio hours are 9 to 5", persona_scope="both")
 
-    buddy = kb.search_documents("duck", persona="buddy")
-    assert [row["doc_id"] for row in buddy] == ["shop-1"]
+    sparky = kb.search_documents("duck", persona="sparky")
+    assert [row["doc_id"] for row in sparky] == ["shop-1"]
 
-    # A nebula row must never reach Buddy, even when the words match better.
-    assert kb.search_documents("GPU indexing", persona="buddy") == []
+    # A nebula row must never reach Sparky, even when the words match better.
+    assert kb.search_documents("GPU indexing", persona="sparky") == []
     assert [row["doc_id"] for row in kb.search_documents("GPU indexing", persona="nebula")] == ["infra-1"]
-    assert {row["doc_id"] for row in kb.search_documents("hours", persona="buddy")} == {"shared-1"}
+    assert {row["doc_id"] for row in kb.search_documents("hours", persona="sparky")} == {"shared-1"}
 
 
 def test_reindexing_a_document_replaces_its_content(kb: Knowledge):

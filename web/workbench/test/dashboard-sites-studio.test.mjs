@@ -11,7 +11,7 @@ import {
   stripDesignerHtml,
 } from "../components/site-studio.js";
 
-test("Nebula, Buddy, and Vesper popup avatars use high-density particle grids without clobbering live storage", () => {
+test("Nebula, Sparky, and Vesper popup avatars use high-density particle grids without clobbering live storage", () => {
   const fine = gridFor(120, 120, 1, { fontPx: 4.1, minCellW: 2.5, minCellH: 4.2 });
   assert.ok(fine.cols >= 40 && fine.rows >= 24, `expected dense particle grid, got ${fine.cols}x${fine.rows}`);
 
@@ -27,7 +27,7 @@ test("Nebula, Buddy, and Vesper popup avatars use high-density particle grids wi
   };
   let writes = 0;
   const storage = { getItem: () => "vesper", setItem: () => { writes += 1; } };
-  for (const persona of ["nebula", "buddy", "vesper"]) {
+  for (const persona of ["nebula", "sparky", "vesper"]) {
     glyphs.length = 0;
     const face = new NebulaFace(canvas, {
       autostart: false,
@@ -70,8 +70,8 @@ test("Nebula, Buddy, and Vesper popup avatars use high-density particle grids wi
   assert.equal(tutor.el.getAttribute("data-mascot"), "vesper");
   assert.equal(tutor.orb, undefined);
   assert.equal(tutor.roamer.mascot, "vesper");
-  tutor.update({ enabled: true, mascot: "buddy", tipId: "welcome_done", open: true });
-  assert.equal(tutor.roamer.mascot, "buddy");
+  tutor.update({ enabled: true, mascot: "sparky", tipId: "welcome_done", open: true });
+  assert.equal(tutor.roamer.mascot, "sparky");
 });
 
 test("Dashboard Overview renders Websites & Apps with GitHub links, live serves, orders, and VPN telemetry", () => {

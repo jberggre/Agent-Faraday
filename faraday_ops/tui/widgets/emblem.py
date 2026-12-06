@@ -8,17 +8,17 @@ from textual.widgets import Static
 
 from ..theme import ACCENT, BRANCH, EMBER, EYE_BLUE, EYE_ORANGE, VIOLET, WARNING
 
-EMBLEMS = ("nebula", "buddy", "vesper")
+EMBLEMS = ("nebula", "sparky", "vesper")
 
 # Each emblem is 3-5 lines, at most 12 columns wide.
-# God's Eye (Nebula), Buddy the waving face, and the owl (Vesper).
+# God's Eye (Nebula), Sparky the waving face, and the owl (Vesper).
 _ART: dict[str, list[str]] = {
     "nebula": [
         "   .-=-.   ",
         " .' (O) '. ",
         "   '-=-'   ",
     ],
-    "buddy": [
+    "sparky": [
         "  .-=~=-.  ",
         " („• ֊ •„)੭",
         "  '-=~=-'  ",
@@ -39,7 +39,7 @@ _MASK: dict[str, list[str]] = {
         " bb ooo bb ",
         "   bbbbb   ",
     ],
-    "buddy": [
+    "sparky": [
         "  bbbbbbb  ",
         " beo o oebo",
         "  bbbbbbb  ",
@@ -81,7 +81,7 @@ _FRAMES: dict[str, list[tuple[list[str], list[str], float]]] = {
             1.0,
         ),
     ],
-    "buddy": [
+    "sparky": [
         # up — hand raised (U+0A6D ੭)
         (
             ["  .-=~=-.  ", " („• ֊ •„)੭", "  '-=~=-'  "],
@@ -207,7 +207,7 @@ def render_emblem(name: str, frame_index: int = 0) -> Text:
 
 _COLOURS = {
     "nebula": ACCENT,
-    "buddy": WARNING,
+    "sparky": WARNING,
     "vesper": VIOLET,
 }
 

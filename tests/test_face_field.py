@@ -127,10 +127,10 @@ class TestAllPhasesUsed:
 
 
 class TestSetPersona:
-    def test_set_buddy(self):
+    def test_set_sparky(self):
         field = FaceField(40, 20)
-        field.set_persona("buddy")
-        assert field.persona == "buddy"
+        field.set_persona("sparky")
+        assert field.persona == "sparky"
 
     def test_set_vesper(self):
         field = FaceField(40, 20)
@@ -246,7 +246,7 @@ class TestAtlasSafe:
     def test_glyph_mapping(self, glyph, expected):
         assert face_field_mod._atlas_char(glyph) == expected
 
-    @pytest.mark.parametrize("persona", ["nebula", "buddy", "vesper"])
+    @pytest.mark.parametrize("persona", ["nebula", "sparky", "vesper"])
     @pytest.mark.parametrize("mood", list(MOOD_PHASE_MAP))
     def test_every_persona_and_phase_stays_inside_the_atlas(self, persona, mood):
         field = FaceField(120, 40, persona=persona, atlas_safe=True,
@@ -348,7 +348,7 @@ def _settled(persona: str, mood: str) -> _np.ndarray:
     return field.cells()[1]
 
 
-@_pytest.mark.parametrize("persona", ["nebula", "buddy", "vesper"])
+@_pytest.mark.parametrize("persona", ["nebula", "sparky", "vesper"])
 @_pytest.mark.parametrize("phase", _PHASES)
 def test_every_persona_and_phase_has_visible_colour(persona: str, phase: str) -> None:
     colours = _settled(persona, _MOOD_FOR_PHASE[phase])

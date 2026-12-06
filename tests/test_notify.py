@@ -55,7 +55,7 @@ def test_report_warns():
 
 
 def test_report_all_healthy():
-    assert "all checks healthy" in format_report([finding("a", Severity.OK)], persona="buddy")
+    assert "all checks healthy" in format_report([finding("a", Severity.OK)], persona="sparky")
 
 
 # -- dispatch --------------------------------------------------------------
