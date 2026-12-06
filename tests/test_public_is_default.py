@@ -51,7 +51,8 @@ def _measure() -> dict[str, int]:
     """
     counts: dict[str, int] = {}
     for rel in _tracked_files():
-        if rel == SELF:
+        # Skip this test file itself, regardless of whether it's tracked
+        if Path(rel).name == SELF:
             continue
         path = ROOT / rel
         if not path.is_file():
