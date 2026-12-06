@@ -135,6 +135,12 @@ class GoalSourceEntry:
     plugin: str
 
 
+@dataclass(frozen=True)
+class DataDirEntry:
+    path: Path
+    plugin: str
+
+
 @dataclass
 class Registry:
     tools: dict[str, ToolEntry] = field(default_factory=dict)
@@ -150,6 +156,7 @@ class Registry:
     made_kinds: dict[str, MadeKindEntry] = field(default_factory=dict)
     sandbox_binds: dict[str, SandboxBindEntry] = field(default_factory=dict)
     goal_sources: dict[str, GoalSourceEntry] = field(default_factory=dict)
+    data_dirs: dict[str, DataDirEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -167,7 +174,7 @@ class PluginHost:
             "tools": {}, "commands": {}, "jobs": {}, "checks": {},
             "web_tabs": {}, "console_views": {}, "config_sections": {},
             "provides": {}, "verifiers": {}, "made_kinds": {}, "sandbox_binds": {},
-            "goal_sources": {},
+            "goal_sources": {}, "data_dirs": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -265,6 +272,13 @@ class PluginHost:
         if not suffix.startswith(".") or not suffix[1:].islower():
             raise PluginError(f"suffix {suffix!r} must be lower-case and start with a dot")
         self._stage("made_kinds", suffix, MadeKindEntry(suffix, label, self.plugin))
+
+    def data_dir(self, path: str | Path) -> None:
+        """Register *path* as this plugin's data folder."""
+        resolved = Path(path).resolve()
+        if not resolved.is_dir():
+            raise PluginError(f"data_dir {path!r} is not an existing directory")
+        self._stage("data_dirs", self.plugin, DataDirEntry(resolved, self.plugin))
 
     def sandbox_bind(self, path: Path, env: dict[str, str] | None = None) -> None:
         """Mount *path* read-only into the sandbox and set *env* variables."""

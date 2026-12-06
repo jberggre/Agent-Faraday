@@ -483,15 +483,15 @@ class McpManager:
                 "mcp_registry_invalid",
                 "mcp_servers.yaml must contain a servers mapping",
             )
-        overlay_path = self.config_path.with_name("mcp_servers.shop.yaml")
-        if overlay_path.is_file():
+        from .. import plugin_data
+        for overlay_path in plugin_data.files(plugin_data.MCP_SERVERS):
             try:
                 overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise McpError(
                     400,
                     "mcp_registry_invalid",
-                    f"cannot read {overlay_path.name}: {exc}",
+                    f"cannot read {overlay_path}: {exc}",
                 ) from exc
             if isinstance(overlay, dict) and isinstance(overlay.get("servers"), dict):
                 for server_id, patch in overlay["servers"].items():

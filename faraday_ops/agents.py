@@ -3,9 +3,9 @@
 See also: `active_agents.py` (runs in flight now) and `workbench/agentdefs.py` (named sub-agent definitions).
 
 `config/agents.yaml` names every agent, its mandate, the tools it may call and
-the tasks it may run. `config/agents.shop.yaml`, when present, adds the shop
-agents, tasks, skills and tools to that base roster. `skills/<agent>/<skill>.md`
-holds the procedure, with `shop_pack/skills/<agent>/` as the optional fallback.
+the tasks it may run.  Plugin data folders may supply an `agents.yaml` overlay
+that adds agents, tasks, skills and tools to that base roster.  `skills/<agent>/<skill>.md`
+holds the procedure; plugin skill folders are searched as a fallback.
 This module loads them, checks they agree, and answers one question for the
 caller: *is this agent allowed to run this task with this tool?*
 
@@ -34,8 +34,6 @@ try:
 except FileNotFoundError:
     SKILLS_DIR = REPO_ROOT / "skills"
 DEFAULT_ROSTER = _CONFIG_DIR / "agents.yaml"
-SHOP_ROSTER = _CONFIG_DIR / "agents.shop.yaml"
-SHOP_SKILLS_DIR = REPO_ROOT / "shop_pack" / "skills"
 
 OWNER = "owner"
 KINDS = ("model", "utility", "sentinel")
@@ -328,25 +326,25 @@ def _load_yaml_mapping(path: Path) -> dict[str, Any]:
 def load_roster(path: str | Path | None = None) -> Roster:
     target = Path(path) if path else DEFAULT_ROSTER
     raw = _load_yaml_mapping(target)
-    shop = target.parent / SHOP_ROSTER.name
-    from . import plugin_api
+    from . import plugin_data
 
-    if shop.exists() and plugin_api.provided("shop_site") is not None:
-        overlay = _load_yaml_mapping(shop)
-        shop_agents = overlay.get("agents") or {}
-        if isinstance(shop_agents, dict) and shop_agents:
-            raw["agents"] = _merge_agents(raw.get("agents") or {}, shop_agents)
-        shop_policy = overlay.get("policy") or {}
-        if isinstance(shop_policy, dict):
-            policy = dict(raw.get("policy") or {})
-            for key, value in shop_policy.items():
-                if key == "owner_only_tools":
-                    policy[key] = _extend(
-                        policy.get(key) or [], value, None, str
-                    )
-                else:
-                    policy[key] = value
-            raw["policy"] = policy
+    if path is None:
+        for overlay_path in plugin_data.files(plugin_data.AGENTS):
+            overlay = _load_yaml_mapping(overlay_path)
+            overlay_agents = overlay.get("agents") or {}
+            if isinstance(overlay_agents, dict) and overlay_agents:
+                raw["agents"] = _merge_agents(raw.get("agents") or {}, overlay_agents)
+            overlay_policy = overlay.get("policy") or {}
+            if isinstance(overlay_policy, dict):
+                policy = dict(raw.get("policy") or {})
+                for key, value in overlay_policy.items():
+                    if key == "owner_only_tools":
+                        policy[key] = _extend(
+                            policy.get(key) or [], value, None, str
+                        )
+                    else:
+                        policy[key] = value
+                raw["policy"] = policy
     agents_raw = raw.get("agents")
     if not isinstance(agents_raw, dict) or not agents_raw:
         raise RosterError(f"{target} declares no agents")
@@ -387,9 +385,11 @@ def skill_path(agent: str, skill: str, skills_dir: str | Path | None = None) -> 
     base = root / agent / f"{skill}.md"
     if base.is_file():
         return base
-    fallback = SHOP_SKILLS_DIR / agent / f"{skill}.md"
-    if fallback.is_file():
-        return fallback
+    from . import plugin_data
+    for folder in plugin_data.dirs(plugin_data.SKILLS):
+        candidate = folder / agent / f"{skill}.md"
+        if candidate.is_file():
+            return candidate
     return base
 
 
@@ -634,11 +634,10 @@ def lint(
                 elif tool not in agent.tools:
                     problems.append(f"{path.name}: tool '{tool}' is not in {agent.name}'s tool list")
 
-    pack_root = SHOP_SKILLS_DIR
     scan_roots = [root]
-    from . import plugin_api
-    if skills_dir is None and plugin_api.provided("shop_site") is not None:
-        scan_roots.append(pack_root)
+    from . import plugin_data
+    if skills_dir is None:
+        scan_roots.extend(plugin_data.dirs(plugin_data.SKILLS))
     for scan_root in scan_roots:
         if scan_root.is_dir():
             for path in sorted(scan_root.glob("*/*.md")):

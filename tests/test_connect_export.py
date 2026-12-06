@@ -88,12 +88,29 @@ def test_a_literal_secret_in_an_unshared_server_is_not_exported_or_refused(repo)
     assert ce.shareable(reg) == []
 
 
-def test_overlay_share_flag_is_honoured(repo):
+def test_overlay_share_flag_is_honoured(repo, tmp_path):
+    from faraday_ops import plugin_api
+    from faraday_ops.plugin_api import Plugin
+    from types import SimpleNamespace
+
     reg = write_registry(repo, "  a:\n    command: ['/bin/a']\n")
-    (repo / "config" / "mcp_servers.shop.yaml").write_text(
+    plug_dir = tmp_path / "plug"
+    plug_dir.mkdir()
+    (plug_dir / "mcp_servers.yaml").write_text(
         "servers:\n  a:\n    share: true\n", encoding="utf-8"
     )
-    assert [s.id for s in ce.shareable(reg)] == ["a"]
+
+    def setup(host):
+        host.data_dir(plug_dir)
+
+    registry = plugin_api.load_plugins({}, entry_points=[
+        SimpleNamespace(name="mcpplug", load=lambda: Plugin("mcpplug", setup))
+    ])
+    plugin_api.set_active(registry)
+    try:
+        assert [s.id for s in ce.shareable(reg)] == ["a"]
+    finally:
+        plugin_api.set_active(None)
 
 
 def test_default_registry_servers_are_not_shared_by_default(repo):

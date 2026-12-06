@@ -292,13 +292,20 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             resolved = (self.server.app_root / relative).resolve(strict=True)
         except (OSError, RuntimeError):
-            return self._refuse(404, "not found")
-        if not resolved.is_relative_to(self.server.app_root) or not resolved.is_file():
-            return self._refuse(404, "not found")
-        ctype = STATIC_TYPES.get(resolved.suffix.lower())
-        if ctype is None:
-            return self._refuse(404, "not found")
-        self._send(200, resolved.read_bytes(), ctype)
+            resolved = None
+        if resolved is not None and resolved.is_relative_to(self.server.app_root) and resolved.is_file():
+            ctype = STATIC_TYPES.get(resolved.suffix.lower())
+            if ctype is not None:
+                return self._send(200, resolved.read_bytes(), ctype)
+        # Fallback: plugin web files under views/
+        if relative.startswith("views/"):
+            from .. import plugin_data
+            plugin_path = plugin_data.web_file(relative)
+            if plugin_path is not None:
+                ctype = STATIC_TYPES.get(plugin_path.suffix.lower())
+                if ctype is not None:
+                    return self._send(200, plugin_path.read_bytes(), ctype)
+        return self._refuse(404, "not found")
 
     # -- proxy ----------------------------------------------------------
     def _proxy(self, method: str, parsed) -> None:
