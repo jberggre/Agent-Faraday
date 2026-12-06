@@ -12,7 +12,7 @@ import { LessonsView } from "./views/lessons.js";
 import { ServicesView } from "./views/services.js";
 import { TrustCard } from "./views/trust.js";
 import { GUIDED_GOALS } from "./components/onboarding.js";
-import { MascotTutor } from "./components/mascot-tutor.js";
+import { MascotTutor, pickNextPeriodicTip } from "./components/mascot-tutor.js";
 import { STUDIO_BLOCKS, buildDesignerSrcdoc, stripDesignerHtml } from "./components/site-studio.js";
 import { Wallpaper, WALLPAPER_MODES, normalizeWallpaper } from "./components/wallpaper.js";
 import { chatKey, createChatController, isChatKey } from "./components/chats.js";
@@ -79,7 +79,9 @@ function loadUiPrefs() {
       customTheme: sanitizeCustom(obj.customTheme),
       wallpaper: VALID_WALLPAPERS.has(obj.wallpaper) ? obj.wallpaper : "off",
       reducedMotion: Boolean(obj.reducedMotion),
+      mascotVisible: typeof obj.mascotVisible === "boolean" ? obj.mascotVisible : true,
       tutorEnabled: typeof obj.tutorEnabled === "boolean" ? obj.tutorEnabled : true,
+      tutorCodingTips: typeof obj.tutorCodingTips === "boolean" ? obj.tutorCodingTips : false,
       tutorMascot: VALID_MASCOTS.has(obj.tutorMascot) ? obj.tutorMascot : "nebula",
       dismissedTips: Array.isArray(obj.dismissedTips) ? obj.dismissedTips.map(String) : [],
       onboardingDone: Boolean(obj.onboardingDone),
@@ -93,7 +95,9 @@ function loadUiPrefs() {
       customTheme: sanitizeCustom(null),
       wallpaper: "off",
       reducedMotion: false,
+      mascotVisible: true,
       tutorEnabled: true,
+      tutorCodingTips: false,
       tutorMascot: "nebula",
       dismissedTips: [],
       onboardingDone: false,
@@ -113,7 +117,9 @@ function saveUiPrefs(state) {
         customTheme: state.customTheme,
         wallpaper: state.wallpaper,
         reducedMotion: state.reducedMotion,
+        mascotVisible: state.mascotVisible,
         tutorEnabled: state.tutorEnabled,
+        tutorCodingTips: state.tutorCodingTips,
         tutorMascot: state.tutorMascot,
         dismissedTips: state.dismissedTips,
         onboardingDone: state.onboardingDone,
@@ -244,7 +250,9 @@ const state = {
   customHsvSlot: "",
   wallpaper: savedUi.wallpaper,
   reducedMotion: savedUi.reducedMotion,
+  mascotVisible: savedUi.mascotVisible,
   tutorEnabled: savedUi.tutorEnabled,
+  tutorCodingTips: savedUi.tutorCodingTips,
   tutorMascot: savedUi.tutorMascot,
   dismissedTips: savedUi.dismissedTips,
   activeTutorTip: "",
@@ -367,6 +375,7 @@ const tutor = new MascotTutor({
     if (tipId) dismissTutorTip(tipId);
     state.tutorEnabled = false;
     state.activeTutorTip = "";
+    stopTutorTimers();
     saveUiPrefs(state);
     render();
   },
@@ -374,7 +383,11 @@ const tutor = new MascotTutor({
 
 // A tip sits over real controls, so it steps aside on its own after a while.
 const TIP_VISIBLE_MS = 20000;
+const PERIODIC_TIP_INITIAL_MS = 22000;
+const PERIODIC_TIP_INTERVAL_MS = 90000;
 let tipTimer = 0;
+let periodicTipTimer = 0;
+let recentTutorTips = [];
 let mascotFaceModPromise = null;
 const mascotPickerFaces = new Map();
 
@@ -416,9 +429,39 @@ function syncMascotPickerCanvases(container) {
   });
 }
 
+function stopTutorTimers() {
+  globalThis.clearTimeout?.(tipTimer);
+  globalThis.clearTimeout?.(periodicTipTimer);
+  tipTimer = 0;
+  periodicTipTimer = 0;
+}
+
+function schedulePeriodicTutorTip(delayMs = PERIODIC_TIP_INTERVAL_MS) {
+  globalThis.clearTimeout?.(periodicTipTimer);
+  periodicTipTimer = 0;
+  if (!state.tutorEnabled || !state.mascotVisible) return;
+  periodicTipTimer = globalThis.setTimeout?.(() => {
+    periodicTipTimer = 0;
+    if (!state.tutorEnabled || !state.mascotVisible) return;
+    if (!state.activeModal && !state.activeTutorTip && !state.chatBusy && !globalThis.document?.hidden) {
+      const tip = pickNextPeriodicTip({
+        dismissedIds: state.dismissedTips,
+        includeCoding: state.tutorCodingTips,
+        recentIds: recentTutorTips,
+      });
+      if (tip) {
+        showTutorTip(tip.id);
+        render();
+      }
+    }
+    schedulePeriodicTutorTip(PERIODIC_TIP_INTERVAL_MS);
+  }, delayMs);
+}
+
 function showTutorTip(tipId) {
-  if (!state.tutorEnabled || !tipId) return;
+  if (!state.tutorEnabled || !state.mascotVisible || !tipId) return;
   if (state.dismissedTips.includes(tipId)) return;
+  recentTutorTips = [...recentTutorTips.filter((id) => id !== tipId), tipId].slice(-8);
   state.activeTutorTip = tipId;
   globalThis.clearTimeout?.(tipTimer);
   tipTimer = globalThis.setTimeout?.(() => {
@@ -609,9 +652,9 @@ function render() {
   if (tutorMount) {
     tutor.attach(tutorMount);
     tutor.update({
-      // Helpers on: the mascot may speak. Off: it roams silently. A dialog hides it.
+      // Helpers on: the mascot may speak. Off: it roams silently. Toggle or dialog hides it.
       enabled: state.tutorEnabled,
-      shown: !state.activeModal,
+      shown: state.mascotVisible && !state.activeModal,
       mascot: state.tutorMascot,
       reducedMotion: state.reducedMotion,
       tipId: state.activeTutorTip,
@@ -3329,7 +3372,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-tutor"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -4134,9 +4177,34 @@ root?.addEventListener("click", (event) => {
     render();
     return;
   }
+  if (target.dataset.action === "toggle-mascot") {
+    state.mascotVisible = !state.mascotVisible;
+    if (!state.mascotVisible) {
+      state.activeTutorTip = "";
+      stopTutorTimers();
+    } else {
+      schedulePeriodicTutorTip(PERIODIC_TIP_INITIAL_MS);
+    }
+    saveUiPrefs(state);
+    render();
+    return;
+  }
   if (target.dataset.action === "toggle-tutor" || target.dataset.action === "wizard-tutor-toggle") {
     state.tutorEnabled = !state.tutorEnabled;
+    if (!state.tutorEnabled) {
+      state.activeTutorTip = "";
+      stopTutorTimers();
+    } else {
+      schedulePeriodicTutorTip(PERIODIC_TIP_INITIAL_MS);
+    }
     saveUiPrefs(state);
+    render();
+    return;
+  }
+  if (target.dataset.action === "toggle-tutor-coding") {
+    state.tutorCodingTips = !state.tutorCodingTips;
+    saveUiPrefs(state);
+    schedulePeriodicTutorTip(PERIODIC_TIP_INITIAL_MS);
     render();
     return;
   }
@@ -4151,8 +4219,10 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "reset-tutor-tips") {
     state.dismissedTips = [];
+    recentTutorTips = [];
     saveUiPrefs(state);
     showTutorTip("welcome_done");
+    schedulePeriodicTutorTip(PERIODIC_TIP_INTERVAL_MS);
     render();
     return;
   }
@@ -4748,3 +4818,4 @@ if (state.route.project) void loadPreview(false);
 void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);
 globalThis.setInterval(() => void loadSetup(), 60_000);
+schedulePeriodicTutorTip(PERIODIC_TIP_INITIAL_MS);

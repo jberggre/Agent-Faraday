@@ -60,8 +60,13 @@ def test_every_tool_that_writes_files_counts_as_writing():
     # A run that had edited a file with fs_multi_edit told its owner it "wrote nothing".
     from faraday_ops.workbench.tools import ToolRegistry
 
-    names = {name for name, spec in ToolRegistry()._specs.items() if spec.kind == "write"}
-    assert names - {"commitment_add"} == set(failure.WRITE_TOOLS) | set(failure.COMMIT_TOOLS)
+    specs = ToolRegistry()._specs
+    names = {name for name, spec in specs.items() if spec.kind == "write"}
+    counted = set(failure.WRITE_TOOLS) | set(failure.COMMIT_TOOLS)
+    assert names - {"commitment_add"} <= counted
+    # model_mockup asks as "network" because it can upload a render, but it also writes files.
+    # Private-only tools are absent from the public build, so only registered names are compared.
+    assert {n for n in counted if n in specs} - names == {"model_mockup"} & set(specs)
     for name in failure.WRITE_TOOLS:
         assert "- wrote a.py" in failure.account("x", [(name, "a.py", True)], "")
     committed = failure.account("x", [("git_commit", "a.py, b.py", True)], "")

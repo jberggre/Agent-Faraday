@@ -551,7 +551,9 @@ export function renderShell({
   customHsvSlot = "",
   wallpaper = "off",
   reducedMotion = false,
+  mascotVisible = true,
   tutorEnabled = true,
+  tutorCodingTips = false,
   tutorMascot = "nebula",
   showTechnical = false,
   showDevTools = false,
@@ -876,7 +878,9 @@ export function renderShell({
       customHsvSlot,
       wallpaper,
       reducedMotion,
+      mascotVisible,
       tutorEnabled,
+      tutorCodingTips,
       tutorMascot,
       quotas,
       usageHub,
@@ -967,6 +971,10 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
             busy: workspaceBarBusy,
             notice: workspaceBarNotice,
           }) : ""}
+          <button type="button" class="fa-mascot-toggle${mascotVisible ? " is-active" : ""}" data-action="toggle-mascot" aria-pressed="${mascotVisible}" title="${mascotVisible ? "Hide floating mascot" : "Show floating mascot"}">
+            <span class="fa-mascot-toggle-dot" aria-hidden="true"></span>
+            <span>Mascot</span>
+          </button>
           <button type="button" class="fa-status-dot ${statusTone}" data-action="open-usage" title="View usage & computer time">${escapeHtml(statusLabel)}</button>
           ${tab === "build" && projectPath && (!onChat || workspacePath) ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Context${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
         </div>

@@ -511,3 +511,27 @@ def test_buddys_ring_is_blue_and_his_eyes_and_hand_are_orange():
                     assert mask[col] == "b", (line, mask, col)
                 if ch in "•੭ﾉ":
                     assert mask[col] == "o", (line, mask, col)
+
+
+def test_render_emblem_preserves_multiline_alignment():
+    """render_emblem emits explicit newlines and keeps leading-space alignment in Textual."""
+    for name in EMBLEMS:
+        for idx, (lines, _masks, _seconds) in enumerate(emblem_frames(name)):
+            assert render_emblem(name, idx).plain.splitlines() == lines
+
+    app = _app(reduced_motion=True)
+
+    async def exercise():
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            emblem = app.query_one("#emblem", EmblemWidget)
+            for name in EMBLEMS:
+                emblem.select(name)
+                await pilot.pause()
+                expected = emblem_frame(name)
+                assert emblem.region.height == len(expected)
+                for row, exp_line in enumerate(expected):
+                    rendered = emblem.render_line(row).text
+                    assert rendered.rstrip() == exp_line.rstrip(), (name, row, rendered, exp_line)
+
+    asyncio.run(exercise())

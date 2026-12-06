@@ -16,7 +16,16 @@ from .procs import ProcessTable
 
 MAX_OUTPUT = 16_000
 PRIVATE_DENIED_TOOLS = frozenset(
-    {"delegate", "web_fetch", "web_search", "mcp_call", "mcp_find", "memory_note", "quick_help"}
+    {
+        "delegate",
+        "web_fetch",
+        "web_search",
+        "mcp_call",
+        "mcp_find",
+        "memory_note",
+        "quick_help",
+        "trend_scout",
+    }
 )
 
 
@@ -210,6 +219,7 @@ class ToolSpec:
     schema: dict[str, Any]
     kind: str
     handler: Callable[[ToolContext, dict[str, Any]], ToolResult]
+    preview: Callable[[ToolContext, dict[str, Any]], ToolPreview] | None = None
 
 
 def _bounded(text: str, limit: int) -> tuple[str, bool]:

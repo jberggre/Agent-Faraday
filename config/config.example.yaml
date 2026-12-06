@@ -108,7 +108,7 @@ models:
       # 2026-11-20. faraday_ops.runner sends this as num_ctx.
       context_tokens: 16384
     builder:                   # Senior Builder and Analyst, one cold path
-      model: "qwen3.6:35b-a3b" # MoE: a few billion active parameters per token
+      model: "qwen4:35b-a3b"   # MoE: 3B active per token; 41% on the GPU at 64k (measured 2026-12-06)
       keep_alive: "5m"
       temperature: 0.1
       # Thinking is OFF, measured 2026-11-25. With the analysis channel
@@ -129,6 +129,7 @@ models:
     # the hub with each model loaded alone at 65536 (`ollama ps`):
     #   gemma4:12b       100% GPU, 12.3 GB of 16.4 GB VRAM
     #   qwen3.6:35b-a3b   98% GPU (2% CPU)
+    #   qwen4:35b-a3b     41% GPU (59% CPU), measured 2026-12-06
     #   deepseek-r1:14b   61% CPU / 39% GPU at 64k; 9% CPU at 16384
     measured: true
     chosen_tokens: 65536
@@ -138,6 +139,7 @@ models:
       models:
         gemma4:12b: "100% GPU, 12.3 of 16.4 GB VRAM"
         qwen3.6:35b-a3b: "98% GPU"
+        qwen4:35b-a3b: "41% GPU / 59% CPU (measured 2026-12-06)"
         deepseek-r1:14b: "39% GPU / 61% CPU at 65536; 91% GPU at 16384"
   cloud_delegation:
     opencode_enabled: false
@@ -294,10 +296,10 @@ offload:
     - name: "faraday-moe"
       mode: "batch"           # `ollama run` prints once and exits when stdin closes
       handoff: "paste"
-      command: ["ollama", "run", "--think=false", "--nowordwrap", "qwen3.6:35b-a3b", "{prompt}"]
+      command: ["ollama", "run", "--think=false", "--nowordwrap", "qwen4:35b-a3b", "{prompt}"]
       family: "local"
       read_only: true         # no tools: it can only print text, never edit
-      install: ["ollama", "pull", "qwen3.6:35b-a3b"]
+      install: ["ollama", "pull", "qwen4:35b-a3b"]
       timeout_s: 600
       max_prompt_chars: 24000
       produces_code: true
@@ -1061,8 +1063,9 @@ seats:
     local-dispatcher: {provider: ollama, model: "gemma4:12b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
     local-vision: {provider: ollama, model: "gemma4:26b-a4b", think: false, context_tokens: 32768, tools_measured: true, private_ok: true}
     local-architect: {provider: ollama, model: "deepseek-r1:14b", context_tokens: 16384, tools_measured: false, private_ok: true}
-    # Measured 2026-11-29 (`faraday probe --model qwen3.6:35b-a3b --think off --context 65536`): JSON 6/6, tools 3/3, warm 0.15s.
-    local-builder: {provider: ollama, model: "qwen3.6:35b-a3b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
+    # Measured 2026-12-06 (`faraday probe --model qwen4:35b-a3b --think off --context 65536`): JSON 10/10, tools 5/5, warm 0.15s,
+    # 41% on the GPU. On three real build steps it beat qwen3.6 (one defect fewer, 299 s vs 351 s); see the owner's decision 2026-12-06.
+    local-builder: {provider: ollama, model: "qwen4:35b-a3b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
     # Measured 2026-11-29 against live OpenRouter `:free` endpoint: both emitted native function tool_calls at $0.00 cost.
     free-cloud-nemotron: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "nvidia/nemotron-3-ultra-550b-a55b:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
     free-cloud-gemma4: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "google/gemma-4-31b-it:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}

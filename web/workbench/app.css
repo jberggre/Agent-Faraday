@@ -4,12 +4,21 @@
 .fa-app-root {
   min-height: 100vh;
   margin: 0;
-  background: var(--fa-bg);
   color: var(--fa-text);
   font-family: var(--fa-font-sans);
   font-size: 15px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+}
+
+.fa-standalone {
+  background: var(--fa-bg);
+}
+
+.fa-app-root {
+  position: relative;
+  z-index: 2;
+  background: transparent;
 }
 
 .fa-app-root *,
@@ -68,7 +77,7 @@
   height: 100vh;
   min-height: 0;
   overflow: hidden;
-  background: var(--fa-bg);
+  background: transparent;
 }
 
 .fa-app-wallpaper {
@@ -1806,7 +1815,7 @@
   left: 0;
   top: 0;
   z-index: 22;
-  width: min(268px, calc(100vw - 28px));
+  width: min(248px, calc(100vw - 28px));
   pointer-events: none;
 }
 
@@ -1940,7 +1949,7 @@
   .fa-app-composer-wrap { padding: 6px 14px 10px; }
 }
 
-/* --- Styles for Onboarding Wizard, Settings Modal, Connections Hub, and Mascot Tutor --- */
+/* --- Styles for Onboarding Wizard, Settings Modal, Connections Hub, and Mascot tutor --- */
 .fa-modal {
   width: min(100%, 820px);
   max-height: min(90vh, 780px);

@@ -759,7 +759,7 @@ def test_shipped_config_has_uncapped_local_fallbacks():
     moe = providers["faraday-moe"]
     assert moe.counts_against_cap is False
     assert moe.read_only is True
-    assert "qwen3.6:35b-a3b" in moe.command
+    assert "qwen4:35b-a3b" in moe.command
     assert "--think=false" in moe.command
     assert "--nowordwrap" in moe.command
 

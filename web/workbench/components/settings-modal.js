@@ -45,7 +45,7 @@ export const SETTINGS_TABS = [
   ["general", "General"],
   ["team", "Team"],
   ["appearance", "Appearance"],
-  ["tutor", "Mascot Tutor"],
+  ["tutor", "Mascot tutor"],
   ["usage", "Usage & Activity"],
   ["safety", "Safety & System"],
 ];
@@ -215,7 +215,9 @@ function renderAppearanceTab(state) {
 }
 
 function renderTutorTab(state) {
+  const mascotVisible = state.mascotVisible !== false;
   const tutorEnabled = Boolean(state.tutorEnabled ?? state.tutor?.enabled);
+  const tutorCodingTips = Boolean(state.tutorCodingTips ?? state.tutor?.codingTips);
   const selectedMascot = MASCOT_CHOICES.some((m) => m.id === (state.tutorMascot || state.tutor?.mascot))
     ? (state.tutorMascot || state.tutor?.mascot)
     : "nebula";
@@ -231,14 +233,26 @@ function renderTutorTab(state) {
     </button>`;
   }).join("");
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Mascot Tutor">
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Mascot tutor">
     <section class="fa-settings-group">
-      <h3>Guided tips</h3>
+      <h3>Floating mascot &amp; tips</h3>
+      ${renderToggleRow({
+        action: "toggle-mascot",
+        label: "Show floating mascot",
+        description: "Keep your cosmic mascot floating softly in the side wings.",
+        checked: mascotVisible,
+      })}
       ${renderToggleRow({
         action: "toggle-tutor",
         label: "Learn as you go hints",
         description: "Show gentle tips from your mascot companion as you explore new panels.",
         checked: tutorEnabled,
+      })}
+      ${renderToggleRow({
+        action: "toggle-tutor-coding",
+        label: "Include coding concept tips",
+        description: "Mix short explanations of how code, Git, APIs, and tests work into periodic hints.",
+        checked: tutorCodingTips,
       })}
     </section>
     <section class="fa-settings-group">
@@ -719,7 +733,7 @@ function renderSafetyTab(state) {
 }
 
 /**
- * Render the unified Settings modal with General, Appearance, Mascot Tutor, Usage, and Safety tabs.
+ * Render the unified Settings modal with General, Appearance, Mascot tutor, Usage, and Safety tabs.
  * @param {object} [state]
  * @returns {string}
  */

@@ -23,6 +23,12 @@ from .spend import SpendLedger, SpendRefused
 
 KINDS = ("gemini", "openai_images", "comfyui")
 MAX_PROMPT = 4000
+MAX_REFERENCE_BYTES = 10 * 1024 * 1024
+_IMAGE_MIME = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"RIFF", "image/webp"),
+)
 
 
 def load_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -126,11 +132,43 @@ def _post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[st
         return json.loads(response.read().decode("utf-8"))
 
 
-def _default_http(kind: str, spec: dict[str, Any], prompt: str, size: str, key: str) -> bytes:
+def _read_reference_image(path: str | os.PathLike[str]) -> tuple[str, str]:
+    target = Path(path)
+    if not target.is_file():
+        raise RuntimeError(f"reference image does not exist: {target}")
+    raw = target.read_bytes()
+    if len(raw) > MAX_REFERENCE_BYTES:
+        raise RuntimeError(f"reference image exceeds {MAX_REFERENCE_BYTES} bytes")
+    mime = ""
+    for magic, kind in _IMAGE_MIME:
+        if raw.startswith(magic):
+            if magic == b"RIFF" and raw[8:12] != b"WEBP":
+                continue
+            mime = kind
+            break
+    if not mime:
+        raise RuntimeError("reference image must be PNG, JPEG, or WebP")
+    return mime, base64.b64encode(raw).decode("ascii")
+
+
+def _default_http(
+    kind: str,
+    spec: dict[str, Any],
+    prompt: str,
+    size: str,
+    key: str,
+    *,
+    reference_image: str | os.PathLike[str] | None = None,
+) -> bytes:
     if kind == "gemini":
+        parts: list[dict[str, Any]] = []
+        if reference_image is not None:
+            mime, encoded = _read_reference_image(reference_image)
+            parts.append({"inlineData": {"mimeType": mime, "data": encoded}})
+        parts.append({"text": prompt})
         data = _post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{spec['model']}:generateContent",
-            {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseModalities": ["IMAGE"]}},
+            {"contents": [{"parts": parts}], "generationConfig": {"responseModalities": ["IMAGE"]}},
             {"x-goog-api-key": key},
         )
         for part in data["candidates"][0]["content"]["parts"]:
@@ -139,6 +177,10 @@ def _default_http(kind: str, spec: dict[str, Any], prompt: str, size: str, key: 
                 return base64.b64decode(blob["data"])
         raise RuntimeError("the reply held no image")
     if kind == "openai_images":
+        if reference_image is not None:
+            raise RuntimeError(
+                "openai_images provider does not support reference_image staging; use a gemini image provider"
+            )
         data = _post(
             f"{spec['base_url'].rstrip('/')}/images/generations",
             {"model": spec["model"], "prompt": prompt, "n": 1, "size": size, "response_format": "b64_json"},
@@ -158,6 +200,7 @@ def generate(
     provider_name: str,
     cfg: dict[str, Any],
     size: str = "1024x1024",
+    reference_image: str | os.PathLike[str] | None = None,
     http: Callable[..., bytes] | None = None,
     env: dict[str, str] | None = None,
     spend_record: Callable[[str, float], Any] | None = None,
@@ -168,7 +211,11 @@ def generate(
         raise ValueError(f"unknown image provider: {provider_name}")
     key = _key(cfg, spec, env)
     try:
-        raw = (http or _default_http)(spec["kind"], spec, prompt, size, key)
+        caller = http or _default_http
+        if reference_image is not None:
+            raw = caller(spec["kind"], spec, prompt, size, key, reference_image=reference_image)
+        else:
+            raw = caller(spec["kind"], spec, prompt, size, key)
     except Exception as exc:  # noqa: BLE001 - re-raised with the key removed
         raise RuntimeError(_scrub(f"{type(exc).__name__}: {exc}", key)) from None
     if spec["price_per_image_usd"] > 0:
@@ -181,6 +228,7 @@ def generate_chain(
     prompt: str,
     *,
     size: str = "1024x1024",
+    reference_image: str | os.PathLike[str] | None = None,
     private: bool = False,
     out_dir: str | os.PathLike[str],
     only: list[str] | None = None,
@@ -204,7 +252,20 @@ def generate_chain(
     tried: list[dict[str, str]] = []
     for name in usable:
         try:
-            raw = generate(text, provider_name=name, cfg=cfg, size=size, http=http, env=env, spend_record=spend_record)
+            kwargs: dict[str, Any] = {
+                "provider_name": name,
+                "cfg": cfg,
+                "size": size,
+            }
+            if reference_image is not None:
+                kwargs["reference_image"] = reference_image
+            if http is not None:
+                kwargs["http"] = http
+            if env is not None:
+                kwargs["env"] = env
+            if spend_record is not None:
+                kwargs["spend_record"] = spend_record
+            raw = generate(text, **kwargs)
         except Exception as exc:  # noqa: BLE001
             tried.append({"provider": name, "reason": str(exc)[:300]})
             continue

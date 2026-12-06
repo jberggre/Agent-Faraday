@@ -1999,19 +1999,6 @@ def _preview_put_for_review(ctx: ToolContext, args: dict[str, Any]) -> ToolPrevi
     return made_mod.preview_put_for_review(ctx, args)
 
 
-def _model_build(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    from . import model_build
-
-    slow = replace(ctx, timeout_s=max(ctx.timeout_s, 300.0))
-    return model_build.build(ctx, args, lambda argv: _run_argv(slow, argv))
-
-
-def _preview_model_build(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
-    from . import model_build
-
-    return model_build.preview(ctx, args)
-
-
 def _journal_tail(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from .. import journal
 
@@ -2232,6 +2219,8 @@ class ToolRegistry:
         spec = self.spec(name)
         if not isinstance(args, dict):
             raise ToolError("tool arguments must be an object")
+        if spec.preview is not None:
+            return spec.preview(ctx, args)
         if spec.kind == "delegate":
             if name == "quick_help":
                 return _quick_help_preview(ctx, args)
@@ -2264,8 +2253,6 @@ class ToolRegistry:
                     target,
                     reason="commitment_add would add this line to the private commitments ledger",
                 )
-            if name == "model_build":
-                return _preview_model_build(ctx, args)
             if name == "put_for_review":
                 return _preview_put_for_review(ctx, args)
             if name == "fs_write":

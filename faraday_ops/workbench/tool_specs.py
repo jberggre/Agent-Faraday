@@ -8,6 +8,7 @@ from .tools_base import _schema, ToolSpec
 def build_specs() -> dict[str, ToolSpec]:
     from . import tools as t
 
+
     specs = {
         "fs_list": ToolSpec(
             "fs_list",
@@ -46,19 +47,6 @@ def build_specs() -> dict[str, ToolSpec]:
             ),
             "write",
             t._fs_write,
-        ),
-        "model_build": ToolSpec(
-            "model_build",
-            "Build a 3D model from an OpenSCAD file in the project: makes the STL and a preview image with the right flags, then reports pieces, size in mm and warnings. Use this instead of running openscad yourself. ok is true only for one solid piece, every side at most 200 mm, and a non-empty image.",
-            _schema(
-                {
-                    "scad": {"type": "string", "description": "Path of the .scad file inside the project."},
-                    "png_size": {"type": "integer", "description": "Preview image width and height in pixels (default 800)."},
-                },
-                ("scad",),
-            ),
-            "write",
-            t._model_build,
         ),
         "fs_glob": ToolSpec(
             "fs_glob",
@@ -563,4 +551,11 @@ def build_specs() -> dict[str, ToolSpec]:
             ),
         }
     )
+    
+    try:
+        from .shop_tool_specs import shop_specs
+        specs.update(shop_specs())
+    except ImportError:
+        pass
+    
     return specs

@@ -10,7 +10,7 @@ import {
   starterPromptsForLevel,
   uiLevelFlags,
 } from "../components/experience.js";
-import { MASCOTS, MascotTutor, TUTOR_TIPS } from "../components/mascot-tutor.js";
+import { MASCOTS, MascotTutor, TUTOR_TIPS, pickNextPeriodicTip } from "../components/mascot-tutor.js";
 import {
   GUIDED_GOALS,
   ONBOARDING_ASSISTANTS,
@@ -135,6 +135,26 @@ test("MascotTutor mounts with textContent only, switches personas, triggers call
   assert.equal(mount.children.length, 0);
 });
 
+test("pickNextPeriodicTip serves app tips by default and alternates coding concept tips when opted in", () => {
+  const appOnly = pickNextPeriodicTip({ includeCoding: false, recentIds: ["welcome_done"] });
+  assert.ok(appOnly);
+  assert.equal(appOnly.category, "app");
+
+  const withCoding = pickNextPeriodicTip({ includeCoding: true, recentIds: ["welcome_done"] });
+  assert.ok(withCoding);
+  assert.equal(withCoding.category, "coding");
+
+  const backToApp = pickNextPeriodicTip({ includeCoding: true, recentIds: ["welcome_done", withCoding.id] });
+  assert.ok(backToApp);
+  assert.equal(backToApp.category, "app");
+
+  const skipped = pickNextPeriodicTip({
+    dismissedIds: Object.keys(TUTOR_TIPS),
+    includeCoding: true,
+  });
+  assert.equal(skipped, null);
+});
+
 test("Onboarding wizard renders all 3 steps, companion options, honest backend gaps, and escapes markup", () => {
   assert.ok(GUIDED_GOALS.length >= 4);
   assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "codex" && a.backendGap));
@@ -197,7 +217,11 @@ test("Settings modal covers all 6 tabs, 5 themes, secret redaction, and typed sa
   assert.match(appearance, /Nebula Light/);
   assert.match(appearance, /aria-pressed="true"[^>]*data-theme="obsidian"/);
 
-  const tutor = renderSettingsModal({ settingsTab: "tutor", tutorEnabled: false, tutorMascot: "vesper" });
+  const tutor = renderSettingsModal({ settingsTab: "tutor", mascotVisible: false, tutorEnabled: false, tutorCodingTips: true, tutorMascot: "vesper" });
+  assert.match(tutor, /Show floating mascot/);
+  assert.match(tutor, /aria-checked="false"[^>]*data-action="toggle-mascot"/);
+  assert.match(tutor, /Include coding concept tips/);
+  assert.match(tutor, /aria-checked="true"[^>]*data-action="toggle-tutor-coding"/);
   assert.match(tutor, /Choose your mascot/);
   assert.match(tutor, /Learn as you go hints/);
   assert.match(tutor, /aria-checked="true"[^>]*data-mascot="vesper"/);
@@ -229,8 +253,11 @@ test("Connections Hub surfaces free AI assistants cleanly and hides Developer to
 });
 
 test("Shell sidebar collapse, offline fonts, and local-only assets in app.html & app-tokens.css", () => {
-  const collapsed = renderShell({ sidebarOpen: false });
+  const collapsed = renderShell({ sidebarOpen: false, mascotVisible: true });
   assert.match(collapsed, /fa-app-shell is-sidebar-collapsed/);
+  assert.match(collapsed, /data-action="toggle-mascot" aria-pressed="true"/);
+  const mascotOff = renderShell({ mascotVisible: false });
+  assert.match(mascotOff, /data-action="toggle-mascot" aria-pressed="false"/);
 
   const appHtml = readFileSync(new URL("../app.html", import.meta.url), "utf8");
   const appTokens = readFileSync(new URL("../app-tokens.css", import.meta.url), "utf8");

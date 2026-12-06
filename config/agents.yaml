@@ -144,8 +144,8 @@ agents:
   builder:
     display_name: "Senior Builder & Analyst"
     kind: "model"
-    model: "qwen3.6:35b-a3b"      # MoE: 35B of weights, a few billion active per token
-    status: "cold"                # ~21 GB Q4; part lives in system RAM, a recorded decision
+    model: "qwen4:35b-a3b"        # MoE: 3B active per token; owner switched from qwen3.6 on 2026-12-06
+    status: "cold"                # ~36 GB Q4; 59% lives in system RAM (measured 2026-12-06)
     # Thinking is off for this role: its analysis channel ate the completion
     # budget and returned empty artifacts (measured, a recorded decision).
     persona_scope: ["nebula"]

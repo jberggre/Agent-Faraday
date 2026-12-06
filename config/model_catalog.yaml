@@ -34,6 +34,17 @@ hosted:
     - {provider: "an OpenAI-compatible embeddings endpoint", needs: "a base URL and key", setup: "faraday auth"}
 
 models:
+  - id: "qwen4:35b-a3b"
+    roles: {worker: 92}
+    weights_gb: 36
+    context_gb_32k: 1.5
+    moe: true
+    tools: true
+    vision: true
+    license: "Apache-2.0"
+    measured_fit: {card_vram_mb: 16376, context: 65536, gpu_pct: 41}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-06", source: "config/config.yaml seats.chat_providers.local-builder", note: "41% on the GPU at 64k context; JSON 10/10, tools 5/5; beat qwen3.6 on three real build steps"}
+
   - id: "qwen3.6:35b-a3b"
     roles: {worker: 90}
     weights_gb: 22

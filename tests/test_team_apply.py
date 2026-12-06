@@ -70,7 +70,7 @@ def test_preview_of_model_change_leaves_both_files_untouched(tmp_path):
 
     body = {
         "changes": [
-            {"op": "model", "position": "builder", "model": "qwen3.6:35b-a3b"},
+            {"op": "model", "position": "builder", "model": "qwen4:35b-a3b"},
         ]
     }
     result = service.preview(body)
@@ -89,7 +89,7 @@ def test_apply_with_wrong_phrase_raises_403_and_files_unchanged(tmp_path):
 
     body = {
         "changes": [
-            {"op": "model", "position": "builder", "model": "qwen3.6:35b-a3b"},
+            {"op": "model", "position": "builder", "model": "qwen4:35b-a3b"},
         ]
     }
     preview_result = service.preview(body)
@@ -284,7 +284,7 @@ def test_apply_after_hand_editing_raises_409(tmp_path):
 
     body = {
         "changes": [
-            {"op": "model", "position": "builder", "model": "qwen3.6:35b-a3b"},
+            {"op": "model", "position": "builder", "model": "qwen4:35b-a3b"},
         ]
     }
     preview_result = service.preview(body)

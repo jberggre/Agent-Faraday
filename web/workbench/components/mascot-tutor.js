@@ -31,35 +31,166 @@ export const MASCOTS = Object.freeze({
 export const TUTOR_TIPS = Object.freeze({
   welcome_done: Object.freeze({
     id: "welcome_done",
+    category: "app",
     title: "You're ready to build",
     body: "Type anything you'd like to make below — no coding needed.",
     learnPrompt: "What kinds of things can you help me build?",
   }),
   first_tools: Object.freeze({
     id: "first_tools",
+    category: "app",
     title: "Behind-the-scenes steps",
     body: "Click that 'Used tools' pill anytime to peek at which files Faraday read or updated.",
     learnPrompt: "Explain in simple terms what tools you just used.",
   }),
   preview_ready: Object.freeze({
     id: "preview_ready",
+    category: "app",
     title: "Live preview is open",
     body: "As Faraday builds your site, you can see and click around it right here on the right.",
     learnPrompt: "How can I change colors, text, or layout on this page?",
   }),
   first_approval: Object.freeze({
     id: "first_approval",
+    category: "app",
     title: "You're always in control",
     body: "Faraday asks before editing files or running checks. You can click 'View technical details' anytime you're curious.",
     learnPrompt: "What happens when I click Allow?",
   }),
   first_connection: Object.freeze({
     id: "first_connection",
+    category: "app",
     title: "Connected assistants & memory",
     body: "Once you link tools like Gemini or Claude, Faraday can share your style and ask them for help.",
     learnPrompt: "How does Faraday work with other AI assistants?",
   }),
+  app_context_pin: Object.freeze({
+    id: "app_context_pin",
+    category: "app",
+    title: "Attach files or notes",
+    body: "Type @ in the composer or click + Context to pin files, links, or notes so Faraday keeps them in mind.",
+    learnPrompt: "How do I attach files or notes to a Faraday chat?",
+  }),
+  app_plan_first: Object.freeze({
+    id: "app_plan_first",
+    category: "app",
+    title: "Preview a plan first",
+    body: "Turn on Plan first in the composer when you want Faraday to outline steps before touching any files.",
+    learnPrompt: "When should I use Plan first in Faraday?",
+  }),
+  app_revert_turn: Object.freeze({
+    id: "app_revert_turn",
+    category: "app",
+    title: "Safe undo on any turn",
+    body: "Every turn that edits files can be rolled back cleanly with the Undo button on that reply.",
+    learnPrompt: "How does Undo on a turn restore my files?",
+  }),
+  app_model_route: Object.freeze({
+    id: "app_model_route",
+    category: "app",
+    title: "Switch models or auto-route",
+    body: "Pick Auto to let Faraday choose the best helper for the job, or lock in a specific model from the picker.",
+    learnPrompt: "How does Faraday decide which AI model to use?",
+  }),
+  app_automations: Object.freeze({
+    id: "app_automations",
+    category: "app",
+    title: "Run tasks on a schedule",
+    body: "Open Dashboard -> Automations to schedule recurring checks, backups, or summaries.",
+    learnPrompt: "What kinds of tasks can I automate in Faraday?",
+  }),
+  app_mascot_controls: Object.freeze({
+    id: "app_mascot_controls",
+    category: "app",
+    title: "Customize your mascot",
+    body: "Switch between Nebula, Buddy, and Vesper in Settings -> Mascot tutor, or toggle us anytime from the top bar.",
+    learnPrompt: "How do the Nebula, Buddy, and Vesper personas differ?",
+  }),
+  code_git_commits: Object.freeze({
+    id: "code_git_commits",
+    category: "coding",
+    title: "What a Git commit does",
+    body: "A commit is a named save point for your project folder, letting you compare changes or jump back safely.",
+    learnPrompt: "Explain Git commits and save points in plain English.",
+  }),
+  code_branches: Object.freeze({
+    id: "code_branches",
+    category: "coding",
+    title: "Why branches keep work safe",
+    body: "A branch is a parallel workspace where you can try an idea without affecting your main working app.",
+    learnPrompt: "How do Git branches work and when should I use one?",
+  }),
+  code_tests: Object.freeze({
+    id: "code_tests",
+    category: "coding",
+    title: "Why automated tests help",
+    body: "Tests act like tiny checklists that re-verify your app's behavior in seconds after every edit.",
+    learnPrompt: "What are unit tests and why do developers write them?",
+  }),
+  code_html_css_js: Object.freeze({
+    id: "code_html_css_js",
+    category: "coding",
+    title: "HTML, CSS, and JavaScript",
+    body: "HTML is the page's skeleton, CSS controls colors and layout, and JavaScript makes buttons and animations come alive.",
+    learnPrompt: "Show me how HTML, CSS, and JavaScript work together.",
+  }),
+  code_apis: Object.freeze({
+    id: "code_apis",
+    category: "coding",
+    title: "How APIs connect apps",
+    body: "An API is a structured menu of requests one program exposes so another program can ask for data or trigger actions.",
+    learnPrompt: "Explain what a web API is with an everyday analogy.",
+  }),
+  code_env_secrets: Object.freeze({
+    id: "code_env_secrets",
+    category: "coding",
+    title: "Keeping API keys out of code",
+    body: "Secret keys belong in environment files outside your repository so they never leak if you share your code.",
+    learnPrompt: "Why shouldn't API keys be written directly inside source files?",
+  }),
+  code_components: Object.freeze({
+    id: "code_components",
+    category: "coding",
+    title: "Small reusable modules",
+    body: "Splitting code into small single-purpose files makes bugs easier to spot and lets different screens share logic.",
+    learnPrompt: "Why is breaking code into small modules helpful?",
+  }),
+  code_diffs: Object.freeze({
+    id: "code_diffs",
+    category: "coding",
+    title: "Reading a code diff",
+    body: "Green + lines show what was added and red - lines show what was removed, so you can review exact edits fast.",
+    learnPrompt: "How do I read a code diff cleanly?",
+  }),
 });
+
+/**
+ * Picks the next periodic hint, respecting dismissed tips and alternating
+ * between app tips and coding concept tips when `includeCoding` is enabled.
+ */
+export function pickNextPeriodicTip({ dismissedIds = [], includeCoding = false, recentIds = [] } = {}) {
+  const dismissed = new Set(Array.isArray(dismissedIds) ? dismissedIds.map(String) : []);
+  const recentList = Array.isArray(recentIds) ? recentIds.map(String) : [];
+  const recent = new Set(recentList);
+
+  const eligible = Object.values(TUTOR_TIPS).filter(
+    (tip) => (tip.category === "app" || (includeCoding && tip.category === "coding")) && !dismissed.has(tip.id),
+  );
+  if (!eligible.length) return null;
+
+  const fresh = eligible.filter((tip) => !recent.has(tip.id));
+  let pool = fresh.length ? fresh : eligible;
+
+  if (includeCoding && recentList.length) {
+    const lastTip = TUTOR_TIPS[recentList[recentList.length - 1]];
+    if (lastTip) {
+      const wantCategory = lastTip.category === "app" ? "coding" : "app";
+      const alt = pool.filter((tip) => tip.category === wantCategory);
+      if (alt.length) pool = alt;
+    }
+  }
+  return pool[0] || null;
+}
 
 export function renderMascotPreview(mascot) {
   const id = typeof mascot === "string" ? mascot : mascot?.id || "nebula";
@@ -74,7 +205,7 @@ function setDisplay(node, shown) {
   if (node.style) node.style.display = shown ? "" : "none";
 }
 
-const BUBBLE_SIZE = { width: 268, height: 168 };
+const BUBBLE_SIZE = { width: 248, height: 158 };
 
 /**
  * The tip bubble and the roaming mascot it speaks for.

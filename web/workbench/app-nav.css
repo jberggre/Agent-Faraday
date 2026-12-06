@@ -143,9 +143,28 @@
   .fa-cb-editor { grid-template-columns: 1fr; }
 }
 
-/* The roaming mascot canvas: covers the window, takes no clicks, sits under dialogs. */
+/* The roaming mascot canvas: covers the window, takes no clicks, sits behind #faraday-app. */
 .fa-mascot-roamer {
   position: fixed; inset: 0; width: 100vw; height: 100vh;
-  z-index: 21; pointer-events: none; background: transparent;
+  z-index: 1; pointer-events: none; background: transparent;
 }
 .fa-tutor > * { pointer-events: auto; }
+
+.fa-mascot-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: var(--fa-radius-pill);
+  border: 1px solid var(--fa-border); background: var(--fa-surface);
+  color: var(--fa-muted); font-size: 0.75rem; cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.fa-mascot-toggle:hover { border-color: var(--fa-accent); color: var(--fa-text); }
+.fa-mascot-toggle.is-active {
+  border-color: var(--fa-border-strong); color: var(--fa-text-secondary);
+}
+.fa-mascot-toggle-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--fa-muted); opacity: 0.55;
+}
+.fa-mascot-toggle.is-active .fa-mascot-toggle-dot {
+  background: var(--fa-accent); opacity: 1;
+}

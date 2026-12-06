@@ -19,7 +19,7 @@ def test_fast_and_small_talk_use_the_dispatcher():
 
 def test_deep_skips_unmeasured_architect_for_build_and_uses_measured_builder():
     result = seats.resolve(_cfg(), route="deep", prompt="plan it", mode="build")
-    assert result.seat == "builder" and result.chat_spec["model"] == "qwen3.6:35b-a3b"
+    assert result.seat == "builder" and result.chat_spec["model"] == "qwen4:35b-a3b"
     assert any("architect" in item and "tool" in item for item in result.skipped)
 
 

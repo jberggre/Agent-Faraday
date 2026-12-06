@@ -184,7 +184,9 @@ def render_emblem(name: str, frame_index: int = 0) -> Text:
     art_lines, mask_lines = frames[frame_index][0], frames[frame_index][1]
     parts: list[tuple[str, str | None]] = []  # (text, style_or_None)
 
-    for art_line, mask_line in zip(art_lines, mask_lines):
+    for row_idx, (art_line, mask_line) in enumerate(zip(art_lines, mask_lines)):
+        if row_idx > 0:
+            parts.append(("\n", None))
         for ch_art, ch_mask in zip(art_line, mask_line):
             if ch_mask == " ":
                 parts.append((ch_art, None))
@@ -192,8 +194,9 @@ def render_emblem(name: str, frame_index: int = 0) -> Text:
                 style = _STYLE_MAP.get(ch_mask)
                 parts.append((ch_art, style))
 
-    # Build the Text with per-character styles.
-    result = Text()
+    # Build the Text with per-character styles and explicit newlines so Rich
+    # never word-wraps or trims leading spaces on rows 1..N.
+    result = Text(no_wrap=True)
     for text, style in parts:
         if style is not None:
             result.append(text, style=style)

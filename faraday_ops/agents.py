@@ -641,6 +641,8 @@ def lint(
     for scan_root in scan_roots:
         if scan_root.is_dir():
             for path in sorted(scan_root.glob("*/*.md")):
+                if path.name == "SKILL.md":
+                    continue
                 if path.resolve() not in declared:
                     problems.append(
                         f"{_display(path)}: skill file is not declared in the roster"

@@ -229,6 +229,11 @@ def describe(mode: str, network: bool = False) -> str:
     )
 
 
+def _openscad_lib_dir() -> Path | None:
+    lib = (Path(__file__).resolve().parents[2] / "tools" / "openscad" / "libraries").resolve()
+    return lib if lib.is_dir() else None
+
+
 def _interpreter_roots() -> list[str]:
     """Interpreter trees to mount read-only, never the home directory itself.
 
@@ -446,6 +451,11 @@ def wrap(
     for root in _interpreter_roots():
         if os.path.isdir(root) and not workspace.is_relative_to(root):
             command += ["--ro-bind", root, root]
+    lib_dir = _openscad_lib_dir()
+    if lib_dir is not None and not _is_dangerous_root(lib_dir, workspace):
+        if not lib_dir.is_relative_to(workspace):
+            command += ["--ro-bind", str(lib_dir), str(lib_dir)]
+        command += ["--setenv", "OPENSCADPATH", str(lib_dir)]
     bind = "--bind" if mode == "workspace-write" else "--ro-bind"
     command += [bind, str(workspace), str(workspace)]
     for protected in _protected_dirs(workspace):
