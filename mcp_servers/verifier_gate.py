@@ -48,7 +48,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from faraday_ops.exports import GATE_SCRATCH_PREFIX, ensure_dirs
-from faraday_ops import plugin_api
+from faraday_ops import plugin_api, verifier_extras
 
 facecheck_mod = plugin_api.provided("facecheck")
 modelrecord_mod = plugin_api.provided("modelrecord")
@@ -558,7 +558,7 @@ def verify_artifact(
                 with contextlib.suppress(OSError):
                     shutil.rmtree(tmp_path.parent / "__pycache__", ignore_errors=True)
 
-        executed = [c for c in checks if c.ran and c.tool not in INFORMATIONAL_CHECKS]
+        executed = [c for c in checks if c.ran and c.tool not in INFORMATIONAL_CHECKS | verifier_extras.informational(lang)]
         if not executed:
             reason = "fail_closed_no_validator"
             diagnostics = "no validator could run on this node; refusing to pass unverified code"

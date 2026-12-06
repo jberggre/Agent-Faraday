@@ -55,6 +55,8 @@ class ToolEntry:
     kind: str
     plugin: str
     preview: Callable[..., Any] | None = None
+    plan_cover: bool = False
+    multi_target: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,9 @@ class VerifierEntry:
     suffix: str
     check: Callable[[Path, str], list[Any]]
     plugin: str
+    aliases: tuple[str, ...] = ()
+    code_suffixes: tuple[str, ...] = ()
+    informational: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -190,8 +195,12 @@ class PluginHost:
             raise PluginError(message)
         self.staged[bucket][name] = entry
 
-    def tool(self, name: str, description: str, schema: dict[str, Any], handler: Callable[..., Any], kind: str = "read", preview: Callable[..., Any] | None = None) -> None:
-        self._stage("tools", name, ToolEntry(name, description, schema, handler, kind, self.plugin, preview))
+    def tool(self, name: str, description: str, schema: dict[str, Any], handler: Callable[..., Any], kind: str = "read", preview: Callable[..., Any] | None = None, *, plan_cover: bool = False, multi_target: bool = False) -> None:
+        if plan_cover and kind not in ("write", "shell"):
+            raise PluginError(f"plan_cover is only for write or shell tools, not {kind!r}")
+        if multi_target and not plan_cover:
+            raise PluginError("multi_target needs plan_cover=True")
+        self._stage("tools", name, ToolEntry(name, description, schema, handler, kind, self.plugin, preview, plan_cover, multi_target))
 
     def cli(self, name: str, help: str, handler: Callable[[list[str]], int]) -> None:
         self._stage("commands", name, CommandEntry(name, help, handler, self.plugin))
@@ -263,9 +272,18 @@ class PluginHost:
         """Provide a module or object under *name* for other code to find via provided()."""
         self._stage("provides", name, obj)
 
-    def verifier(self, language: str, suffix: str, check_fn: Callable[[Path, str], list[Any]]) -> None:
+    def verifier(self, language: str, suffix: str, check_fn: Callable[[Path, str], list[Any]], *, aliases: tuple[str, ...] = (), code_suffixes: tuple[str, ...] = (), informational: tuple[str, ...] = ()) -> None:
         """Register a verifier for a new language."""
-        self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin))
+        for alias in aliases:
+            if not alias:
+                raise PluginError("an alias must not be empty")
+        for name in informational:
+            if not name:
+                raise PluginError("an informational check name must not be empty")
+        for extra in code_suffixes:
+            if not extra.startswith(".") or len(extra) <= 1:
+                raise PluginError(f"code suffix {extra!r} must start with a dot and be longer than one character")
+        self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin, tuple(a.lower() for a in aliases), tuple(s.lower() for s in code_suffixes), tuple(informational)))
 
     def made_kind(self, suffix: str, label: str) -> None:
         """Register a file suffix as a made-thing kind (e.g. ".demo")."""

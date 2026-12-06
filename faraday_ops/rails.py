@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from . import verifier_extras
+
 # An agent may never edit its own leash, the machine, or the constitution.
 FROZEN_PATHS = frozenset(
     {
@@ -314,7 +316,7 @@ def dangerous_lines(patch: str) -> list[str]:
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
-        if current.startswith(CONTENT_SKIP_PREFIXES) or not current.endswith(CODE_SUFFIXES):
+        if current.startswith(CONTENT_SKIP_PREFIXES) or not current.endswith(CODE_SUFFIXES + verifier_extras.code_suffixes()):
             continue
         added = line[1:]
         for name, pattern, why in DANGEROUS_PATTERNS:

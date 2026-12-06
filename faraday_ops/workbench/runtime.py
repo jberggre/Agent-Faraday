@@ -3211,7 +3211,7 @@ class AgentRuntime:
         run_ok = (
             not network
             and approval_kind in getattr(control, "grant_run_kinds", ())
-            and name in planned_mod.COVERED_TOOLS.get(approval_kind, frozenset())
+            and name in planned_mod.covered_tools(approval_kind)
         )
         trusted = planned_ok or run_ok
         auto_reason = "in the plan you approved" if planned_ok else "allowed for the rest of this turn"
@@ -3898,7 +3898,7 @@ class AgentRuntime:
         if control.request.mode != "build" or not claims_mod.claimed_changes(text):
             return False
         changers = {*pace_mod.WRITE_TOOLS, "delegate", "shell_run", "proc_start", "put_for_review", "site_create"}
-        return not any(ok and tool in changers for tool, _target, ok in control.activity)
+        return not any(ok and (tool in changers or failure_mod._is_write_tool(tool)) for tool, _target, ok in control.activity)
 
     @staticmethod
     def _unlooked(control: _Control) -> list[str]:

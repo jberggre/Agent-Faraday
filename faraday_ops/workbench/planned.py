@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import paths
+from .. import paths, plugin_api
 
 # Only ordinary changes can be agreed ahead of time.
 PLANNABLE = frozenset({"write", "shell"})
@@ -130,8 +130,20 @@ def agreed(
     return frozenset(chosen)
 
 
+def covered_tools(kind: str) -> frozenset[str]:
+    """Tool names covered by a plan item of *kind*: the core table plus any plugin tool that asked."""
+    names = set(COVERED_TOOLS.get(kind, frozenset()))
+    for entry in plugin_api.active().tools.values():
+        if entry.plan_cover and entry.kind == kind:
+            names.add(entry.name)
+    return frozenset(names)
+
+
 def covers(agreed_items: frozenset[tuple[str, str]], kind: str, target: str, *, network: bool, tool: str) -> bool:
     """True when this exact request was approved with the plan."""
-    if network or kind not in PLANNABLE or tool not in COVERED_TOOLS.get(kind, frozenset()):
+    if network or kind not in PLANNABLE or tool not in covered_tools(kind):
         return False
+    entry = plugin_api.active().tools.get(tool)
+    if entry is not None and entry.multi_target:
+        return all((kind, part) in agreed_items for part in target.split(", "))
     return (kind, target) in agreed_items

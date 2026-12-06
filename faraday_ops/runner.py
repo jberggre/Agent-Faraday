@@ -36,6 +36,7 @@ from typing import Any
 
 from . import agents as agents_mod
 from . import config as config_mod
+from . import verifier_extras
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 DEFAULT_TIMEOUT_S = 300.0
@@ -109,7 +110,7 @@ def correction(verdict: dict[str, Any]) -> str:
     return (
         f"verifier_gate rejected that answer: {verdict.get('reason', '')}\n{details}\n"
         "Return the corrected artifact as one fenced block tagged with its language "
-        "(python, bash or powershell). Nothing else."
+        f"({verifier_extras.language_list(('python', 'bash', 'powershell'))}). Nothing else."
     )
 
 
@@ -118,7 +119,7 @@ def artifacts(text: str) -> list[dict[str, str]]:
     blocks: list[dict[str, str]] = []
     for match in FENCE.finditer(text or ""):
         tag = (match.group(1) or "").strip().lower()
-        blocks.append({"language": LANGUAGE_ALIASES.get(tag, tag), "code": match.group(2)})
+        blocks.append({"language": LANGUAGE_ALIASES.get(tag) or verifier_extras.alias(tag) or tag, "code": match.group(2)})
     return blocks
 
 
