@@ -1,6 +1,8 @@
 """Unattended runs hand file edits only to the helpers the owner listed."""
 from __future__ import annotations
 
+import copy
+import io
 from pathlib import Path
 from typing import Any
 
@@ -119,15 +121,31 @@ def test_driver_approves_a_listed_writer_and_refuses_others() -> None:
     assert "write delegation requires owner approval" in rejected[0]
 
 
-def test_headless_marks_the_run_unattended_without_changing_the_callers_cfg(tmp_path: Path) -> None:
-    """Fake the runtime and the driver to verify headless marks unattended without changing caller's cfg."""
-    original_cfg = _cfg(auto_approve="ask")
-    original_cfg_copy = {k: v for k, v in original_cfg.items()}
-    
-    # We need to mock the runtime and driver to avoid actual execution
-    # For now, just verify the function signature accepts the cfg
-    # The actual implementation will be tested when we modify headless.py
-    assert original_cfg == original_cfg_copy
+def test_headless_marks_the_run_unattended_without_changing_the_callers_cfg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runtime a headless run builds sees unattended=True; the caller's cfg is left as it was."""
+    from faraday_ops import headless
+    from faraday_ops.workbench.errors import WorkbenchError
+
+    seen: dict[str, Any] = {}
+
+    class StopAtStart:
+        def __init__(self, cfg: dict[str, Any], **_kwargs: Any) -> None:
+            seen["cfg"] = cfg
+
+        def start(self, _request: Any) -> dict[str, Any]:
+            raise WorkbenchError(400, "stopped", "stopped by the test")
+
+    monkeypatch.setattr(headless, "AgentRuntime", StopAtStart)
+    caller = _cfg(auto_approve="ask")
+    caller["workbench"]["workspaces"] = {"roots": [str(tmp_path)]}
+    before = copy.deepcopy(caller)
+    headless.run_headless(
+        caller, "hello", str(tmp_path), approve="none", out=io.StringIO(), store_path=tmp_path / "wb.db"
+    )
+    assert seen["cfg"]["workbench"]["runtime"]["unattended"] is True
+    assert caller == before
 
 
 def test_unattended_prompt_drops_the_delegate_first_rule(tmp_path: Path) -> None:
