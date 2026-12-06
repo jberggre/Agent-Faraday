@@ -103,6 +103,8 @@ def run_plan(
     cfg: dict[str, Any] | None = None,
     owner_approved: bool = False,
     worktrees_root: Path | None = None,
+    gates: Callable[[Path, str, str], list] | None = None,
+    precheck: Callable[[str, Path], int] | None = None,
 ) -> list[Result]:
     plan = Path(plan)
     workspace = Path(workspace)
@@ -157,8 +159,31 @@ def run_plan(
             from .plan_workers import snapshot_dirty_paths
             baseline = snapshot_dirty_paths(workspace)
 
+        # Record base sha before the first try
+        base = ""
+        if (workspace / ".git").exists():
+            try:
+                res = subprocess.run(
+                    ["git", "-C", str(workspace), "rev-parse", "HEAD"],
+                    capture_output=True, text=True, timeout=10, check=False
+                )
+                if res.returncode == 0:
+                    base = res.stdout.strip()
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+
+        # Precheck: if the step's check already passes, skip the runner
+        if precheck is not None:
+            precheck_code = precheck(until, workspace)
+            if precheck_code == 0:
+                line = f"- {ident} {title}: already passes, nothing to do"
+                _append(results_path, line)
+                results.append(Result(ident=ident, title=title, status="ok", tries=0, commit="", note=line))
+                continue
+
         # Loop attempts
         last_code = 0
+        gate_failures: list = []
         for attempt in range(1, tries + 1):
             if attempt > 1 and _stop_found(plan, workspace):
                 line = f"- {ident} {title}: stopped, STOP file found"
@@ -168,11 +193,23 @@ def run_plan(
 
             if attempt > 1:
                 prompt += f"\nAn earlier try ended with exit code {last_code}; look at what is already done before changing anything."
+                if gate_failures:
+                    prompt += "\n\nGate failures from earlier tries:\n"
+                    for gf in gate_failures[-4:]:
+                        prompt += f"- {gf.name}: {gf.outcome} — {gf.detail[-4000:]}\n"
 
             code = runner(prompt, run_workspace, until)
             last_code = code
 
             if code == 0:
+                # Run gates after successful runner
+                if gates is not None:
+                    gate_results = gates(run_workspace, base, task.body)
+                    failed_gates = [g for g in gate_results if not g.ok]
+                    if failed_gates:
+                        gate_failures = failed_gates
+                        code = 1  # treat as failed try
+                        continue
                 break
             if code == 2:
                 line = f"- {ident} {title}: stopped, approval it cannot give (exit 2)"
@@ -182,7 +219,11 @@ def run_plan(
 
         # (d) all retries exhausted
         if code != 0:
-            line = f"- {ident} {title}: failed after {tries} tries (last exit {code})"
+            if gate_failures:
+                gate_names = ", ".join(f"{g.name}={g.outcome}" for g in gate_failures)
+                line = f"- {ident} {title}: failed after {tries} tries (gates: {gate_names})"
+            else:
+                line = f"- {ident} {title}: failed after {tries} tries (last exit {code})"
             _append(results_path, line)
             results.append(Result(ident=ident, title=title, status="failed", tries=tries, commit="", note=line))
             return results
@@ -225,6 +266,9 @@ def run_plan(
             line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
         else:
             line = f"- {ident} {title}: ok after {n_str}, no changes"
+        if gates is not None:
+            from . import plan_gates
+            line += "; " + plan_gates.summarize(gate_results)
         if dismiss_failed:
             line += f"; {dismiss_failed}"
         _append(results_path, line)
