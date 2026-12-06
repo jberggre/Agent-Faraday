@@ -1,0 +1,39 @@
+"""The `faraday plugins` command: list every hook bucket a plugin can fill."""
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Any
+
+
+def cmd_plugins(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    from . import plugin_api
+    from . import plugin_config
+
+    del args
+    registry = plugin_api.load_plugins(cfg)
+    merged_cfg, config_errors = plugin_config.apply(cfg, registry)
+    print(
+        json.dumps(
+            {
+                "ok": all(r["ok"] for r in registry.report),
+                "loaded": [r for r in registry.report if r["ok"]],
+                "failed": [r for r in registry.report if not r["ok"]],
+                "commands": sorted(registry.commands),
+                "tools": sorted(registry.tools),
+                "jobs": sorted(registry.jobs),
+                "checks": sorted(registry.checks),
+                "web_tabs": sorted(registry.web_tabs),
+                "console_views": sorted(registry.console_views),
+                "config_sections": sorted(registry.config_sections),
+                "provides": sorted(registry.provides),
+                "verifiers": sorted(registry.verifiers),
+                "made_kinds": sorted(registry.made_kinds),
+                "sandbox_binds": sorted(registry.sandbox_binds),
+                "goal_sources": sorted(registry.goal_sources),
+                "config_errors": config_errors,
+            },
+            indent=2,
+        )
+    )
+    return 0

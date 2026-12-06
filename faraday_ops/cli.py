@@ -48,6 +48,7 @@ from typing import Any
 
 from . import __version__
 from .app_launcher import APP_PATH, open_app
+from .cli_plugins import cmd_plugins
 from . import active_agents as active_agents_mod
 from . import agents as agents_mod
 from . import authwatch as authwatch_mod
@@ -4023,34 +4024,6 @@ def cmd_init(cfg: dict, args: argparse.Namespace) -> int:
         if hint:
             print(f"Sandbox: not ready. {hint}")
     return 0 if result.get("ok") else 1
-
-
-def cmd_plugins(cfg: dict, args: argparse.Namespace) -> int:
-    from . import plugin_api
-    from . import plugin_config
-
-    del args
-    registry = plugin_api.load_plugins(cfg)
-    merged_cfg, config_errors = plugin_config.apply(cfg, registry)
-    print(
-        json.dumps(
-            {
-                "ok": all(r["ok"] for r in registry.report),
-                "loaded": [r for r in registry.report if r["ok"]],
-                "failed": [r for r in registry.report if not r["ok"]],
-                "commands": sorted(registry.commands),
-                "tools": sorted(registry.tools),
-                "jobs": sorted(registry.jobs),
-                "checks": sorted(registry.checks),
-                "web_tabs": sorted(registry.web_tabs),
-                "console_views": sorted(registry.console_views),
-                "config_sections": sorted(registry.config_sections),
-                "config_errors": config_errors,
-            },
-            indent=2,
-        )
-    )
-    return 0
 
 
 def cmd_ext(cfg: dict, args: argparse.Namespace) -> int:
