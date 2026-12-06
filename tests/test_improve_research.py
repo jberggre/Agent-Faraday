@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 import pytest
 
 from faraday_ops.improve import research_stage
-from faraday_ops.optional import pack
+from faraday_ops import plugin_api
 
-needs_pack = pytest.mark.skipif(pack("research") is None, reason="the research pack is not here")
+needs_pack = pytest.mark.skipif(plugin_api.provided("research") is None, reason="the research pack is not here")
 
 
 class FakeWeb:
@@ -87,7 +87,7 @@ def test_private_research_asks_nobody_and_invents_no_source(tmp_path):
 
 
 def test_without_the_research_pack_everything_is_unknown(tmp_path, monkeypatch):
-    monkeypatch.setattr(research_stage, "pack", lambda _name: None)
+    monkeypatch.setattr(plugin_api, "provided", lambda _name: None)
     web = FakeWeb([{"title": "t", "url": "https://example.invalid/x", "snippet": "s", "kind": "web", "retrieved_at": "2026-11-30T12:00:00+00:00"}])
     result = research_stage.research({}, _opportunity(tmp_path), provider=web)
     assert result["ok"] is True and web.calls == [] and all(item["unknown"] for item in result["findings"])

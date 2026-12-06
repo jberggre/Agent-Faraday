@@ -32,9 +32,9 @@ from typing import Any
 from . import config as config_mod
 from . import goals as goals_mod
 from . import needs_owner as needs_owner_mod
-from .optional import pack
+from . import plugin_api
 
-research_mod = pack("research")
+research_mod = plugin_api.provided("research")
 
 NAME = "initiative.jsonl"
 OPEN = "open"

@@ -18,11 +18,11 @@ from pathlib import Path
 
 import pytest
 
-from faraday_ops.optional import pack
+from faraday_ops import plugin_api
 from mcp_servers import verifier_gate as vg
 
 needs_mesh_pack = pytest.mark.skipif(
-    any(pack(name) is None for name in ("facecheck", "modelrecord", "printcheck", "geometry")),
+    any(plugin_api.provided(name) is None for name in ("facecheck", "modelrecord", "printcheck", "geometry")),
     reason="shop pack not installed; mesh checks unavailable",
 )
 

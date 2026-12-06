@@ -38,7 +38,7 @@ from typing import Any
 
 from . import config as config_mod
 from .graph import Graph
-from .optional import pack
+from . import plugin_api
 
 
 DEFAULT_PATH = "FARADAY-GOALS.md"
@@ -801,6 +801,6 @@ def jobs(
     return produced
 
 
-_shop_goals = pack("shop_goals")
+_shop_goals = plugin_api.provided("shop_goals")
 if _shop_goals is not None:
     _shop_goals.install(sys.modules[__name__])

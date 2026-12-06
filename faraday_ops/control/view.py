@@ -27,11 +27,11 @@ from .. import session as session_mod
 from .. import sprint as sprint_mod
 from .. import units as units_mod
 from .. import work_queue as work_queue_mod
-from ..optional import pack
+from .. import plugin_api
 from . import hostinfo, netinfo
 
-revenue_mod = pack("revenue")
-_shop_site = pack("shop_site")
+revenue_mod = plugin_api.provided("revenue")
+_shop_site = plugin_api.provided("shop_site")
 
 CACHE_TTL_S = 3.0
 _STARTED = time.monotonic()

@@ -29,11 +29,11 @@ from . import needs_owner as needs_owner_mod
 from . import sensors
 from . import work_queue as queue_mod
 from .graph import Graph
-from .optional import pack
+from . import plugin_api
 
-catalogue_mod = pack("catalogue")
-research_mod = pack("research")
-orders_mod = pack("orders")
+catalogue_mod = plugin_api.provided("catalogue")
+research_mod = plugin_api.provided("research")
+orders_mod = plugin_api.provided("orders")
 OrderBook = getattr(orders_mod, "OrderBook", None)
 
 DEFAULT_MAX_GPU_C = 78.0
@@ -78,7 +78,7 @@ HANDLERS = {
     "initiative_action": _initiative_action,
 }
 
-_shop_jobs = pack("shop_jobs")
+_shop_jobs = plugin_api.provided("shop_jobs")
 if _shop_jobs is not None:
     HANDLERS.update(_shop_jobs.HANDLERS)
 

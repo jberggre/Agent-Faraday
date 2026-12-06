@@ -24,7 +24,7 @@ from typing import Any
 from . import config as config_mod
 from . import journal as journal_mod
 from . import offload as offload_mod
-from .optional import pack
+from . import plugin_api
 
 PLANNED_RE = re.compile(r"\[planned\]", re.IGNORECASE)
 DOC_FILES = ("README.md", "ARCHITECTURE.md", "SOUL.md")
@@ -266,7 +266,7 @@ def scan(cfg: dict[str, Any], *, root: str | Path | None = None) -> dict[str, An
         "sheets": 2.0,
         "cli": 2.0,
     }
-    weights.update(getattr(pack("shop_site"), "GAP_WEIGHTS", {}))
+    weights.update(getattr(plugin_api.provided("shop_site"), "GAP_WEIGHTS", {}))
     for module in untested:
         impact = weights.get(module, 1.5)
         candidates.append(

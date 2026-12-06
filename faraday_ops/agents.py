@@ -328,9 +328,9 @@ def load_roster(path: str | Path | None = None) -> Roster:
     target = Path(path) if path else DEFAULT_ROSTER
     raw = _load_yaml_mapping(target)
     shop = target.parent / SHOP_ROSTER.name
-    from .optional import pack
+    from . import plugin_api
 
-    if shop.exists() and pack("shop_site") is not None:
+    if shop.exists() and plugin_api.provided("shop_site") is not None:
         overlay = _load_yaml_mapping(shop)
         shop_agents = overlay.get("agents") or {}
         if isinstance(shop_agents, dict) and shop_agents:
@@ -527,15 +527,15 @@ def default_known_tools() -> frozenset[str]:
     """
     from mcp_servers import sqlite_memory, system_health
 
-    from .optional import pack
+    from . import plugin_api
 
     tools = (
         frozenset(sqlite_memory.TOOLS)
         | frozenset(system_health.TOOLS)
         | {VERIFIER_TOOL}
     )
-    shop = pack("shop_site")
-    if shop is None or any(pack(name) is None for name in shop.GATEWAY_REQUIRES):
+    shop = plugin_api.provided("shop_site")
+    if shop is None or any(plugin_api.provided(name) is None for name in shop.GATEWAY_REQUIRES):
         return tools | GATEWAY_TOOLS
     from mcp_servers import ops_gateway
 
@@ -635,8 +635,8 @@ def lint(
 
     pack_root = SHOP_SKILLS_DIR
     scan_roots = [root]
-    from .optional import pack
-    if skills_dir is None and pack("shop_site") is not None:
+    from . import plugin_api
+    if skills_dir is None and plugin_api.provided("shop_site") is not None:
         scan_roots.append(pack_root)
     for scan_root in scan_roots:
         if scan_root.is_dir():

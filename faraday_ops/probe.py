@@ -34,7 +34,7 @@ from urllib.request import Request, urlopen
 
 from . import config as config_mod
 from . import runner as runner_mod
-from .optional import pack
+from . import plugin_api
 
 DEFAULT_TRIALS = 5
 DEFAULT_CONTEXT = 32768
@@ -581,6 +581,6 @@ def markdown(report: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
-_shop_probe = pack("shop_probe")
+_shop_probe = plugin_api.provided("shop_probe")
 if _shop_probe is not None:
     _shop_probe.install(sys.modules[__name__])

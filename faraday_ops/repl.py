@@ -37,7 +37,7 @@ from . import session as session_mod
 from . import state_view as state_view_mod
 from . import units as units_mod
 from . import verbosity as verbosity_mod
-from .optional import pack
+from . import plugin_api
 
 PROMPT = "faraday> "
 HELP = """commands
@@ -1263,7 +1263,7 @@ def _handle(
                 "exit": False,
             }
         if command == "/cad":
-            cad_mod = pack("cad")
+            cad_mod = plugin_api.provided("cad")
             if cad_mod is None:
                 return {
                     "ok": True,

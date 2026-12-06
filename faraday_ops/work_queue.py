@@ -31,15 +31,15 @@ from . import initiative as initiative_mod
 from . import journal as journal_mod
 from . import needs_owner as needs_owner_mod
 from .graph import Graph
-from .optional import pack
+from . import plugin_api
 
-orders_mod = pack("orders")
+orders_mod = plugin_api.provided("orders")
 OrderBook = getattr(orders_mod, "OrderBook", None)
 # The pack's job sources and its focus words. `margins_mod` and `research_mod` stay
 # importable here because callers patch them on this module.
-margins_mod = pack("margins")
-research_mod = pack("research")
-_shop_jobs = pack("shop_jobs")
+margins_mod = plugin_api.provided("margins")
+research_mod = plugin_api.provided("research")
+_shop_jobs = plugin_api.provided("shop_jobs")
 
 ANALYSE = "analyse"
 PREPARE = "prepare"

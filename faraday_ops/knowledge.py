@@ -54,7 +54,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
-from .optional import pack
+from . import plugin_api
 
 DEFAULT_DIMENSION = 768
 SYSTEM_DB = Path("/var/lib/faraday/knowledge.db")
@@ -943,6 +943,6 @@ def ensure_schema(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
         return knowledge.stats()
 
 
-_shop_knowledge = pack("shop_knowledge")
+_shop_knowledge = plugin_api.provided("shop_knowledge")
 if _shop_knowledge is not None:
     _shop_knowledge.install(sys.modules[__name__])

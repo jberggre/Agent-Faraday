@@ -114,6 +114,7 @@ class Registry:
     web_tabs: dict[str, WebTabEntry] = field(default_factory=dict)
     console_views: dict[str, ConsoleViewEntry] = field(default_factory=dict)
     config_sections: dict[str, ConfigSectionEntry] = field(default_factory=dict)
+    provides: dict[str, Any] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -130,13 +131,18 @@ class PluginHost:
         self.staged: dict[str, dict[str, Any]] = {
             "tools": {}, "commands": {}, "jobs": {}, "checks": {},
             "web_tabs": {}, "console_views": {}, "config_sections": {},
+            "provides": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
         taken = getattr(self._registry, bucket)
         if name in taken or name in self.staged[bucket]:
-            owner = taken[name].plugin if name in taken else self.plugin
-            message = f"{bucket[:-1]} {name!r} is already registered by {owner}"
+            if bucket == "provides":
+                owner = taken[name] if name in taken else self.plugin
+                message = f"{bucket[:-1]} {name!r} is already registered by {owner}"
+            else:
+                owner = taken[name].plugin if name in taken else self.plugin
+                message = f"{bucket[:-1]} {name!r} is already registered by {owner}"
             self.conflicts.append(message)  # recorded even if the plugin swallows the error
             raise PluginError(message)
         self.staged[bucket][name] = entry
@@ -207,11 +213,37 @@ class PluginHost:
             raise PluginError("schema and defaults must be dicts")
         self._stage("config_sections", name, ConfigSectionEntry(name, schema, defaults or {}, self.plugin))
 
+    def provide(self, name: str, obj: Any) -> None:
+        """Provide a module or object under *name* for other code to find via provided()."""
+        self._stage("provides", name, obj)
+
 
 def discover() -> Iterable[Any]:
     from importlib.metadata import entry_points
 
     return list(entry_points(group=ENTRY_POINT_GROUP))
+
+
+_active_registry: Registry | None = None
+
+
+def active() -> Registry:
+    """Return the process-wide registry, loaded once with load_plugins({}) on first use."""
+    global _active_registry
+    if _active_registry is None:
+        _active_registry = load_plugins({})
+    return _active_registry
+
+
+def set_active(registry: Registry | None) -> None:
+    """Replace the process-wide registry. None means load again on next use."""
+    global _active_registry
+    _active_registry = registry
+
+
+def provided(name: str) -> Any | None:
+    """Return the object provided by a plugin under *name*, or None."""
+    return active().provides.get(name)
 
 
 def load_plugins(cfg: dict[str, Any], entry_points: Iterable[Any] | None = None) -> Registry:

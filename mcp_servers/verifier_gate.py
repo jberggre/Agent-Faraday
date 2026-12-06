@@ -49,12 +49,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from faraday_ops.exports import GATE_SCRATCH_PREFIX, ensure_dirs
-from faraday_ops.optional import pack
+from faraday_ops import plugin_api
 
-facecheck_mod = pack("facecheck")
-modelrecord_mod = pack("modelrecord")
-printcheck_mod = pack("printcheck")
-geometry_mod = pack("geometry")
+facecheck_mod = plugin_api.provided("facecheck")
+modelrecord_mod = plugin_api.provided("modelrecord")
+printcheck_mod = plugin_api.provided("printcheck")
+geometry_mod = plugin_api.provided("geometry")
 
 SCHEMA_VERSION = 2
 

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from .. import config as config_mod
 from .. import gpu as gpu_mod
 from .. import seats as seats_mod
-from ..optional import pack
+from .. import plugin_api
 from ..workbench import model as model_mod
 
 MAX_QUESTIONS = 3
@@ -218,7 +218,7 @@ def research(
     moment = now or datetime.now(UTC)
     questions = questions_for(opportunity)
     tokens_estimated = 0
-    web = pack("research")
+    web = plugin_api.provided("research")
     if bool(opportunity.get("local_only")) or web is None:
         # Nothing leaves for a private project, and a model's own idea of a source cannot be
         # checked: a link it remembers may not exist. Unknown is the true answer.

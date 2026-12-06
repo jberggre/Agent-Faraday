@@ -19,9 +19,9 @@ from .. import paths
 from .. import session as session_mod
 from ..dashboard import control as dashboard_control
 from ..outbox import DigestMismatch
-from ..optional import pack
+from .. import plugin_api
 
-_shop_site = pack("shop_site")
+_shop_site = plugin_api.provided("shop_site")
 
 
 def _now() -> str:

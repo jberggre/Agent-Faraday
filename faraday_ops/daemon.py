@@ -48,9 +48,9 @@ from . import paths as paths_mod
 from . import sprint as sprint_mod
 from . import telemetry as telemetry_mod
 from . import worker as worker_mod
-from .optional import pack
+from . import plugin_api
 
-research_mod = pack("research")
+research_mod = plugin_api.provided("research")
 
 STATE_NAME = "daemon_state.json"
 LOCK_NAME = "daemon.lock"

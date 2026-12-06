@@ -29,7 +29,7 @@ from typing import Any
 from . import budget as budget_mod
 from . import config as config_mod
 from . import goals as goals_mod
-from .optional import pack
+from . import plugin_api
 
 DEFAULT_CADENCE_S = 1800.0
 DEFAULT_BACKOFF_S = (1800.0, 3600.0, 7200.0)
@@ -309,6 +309,6 @@ def status(
     }
 
 
-_shop_autonomy = pack("shop_autonomy")
+_shop_autonomy = plugin_api.provided("shop_autonomy")
 if _shop_autonomy is not None:
     _shop_autonomy.install(sys.modules[__name__])

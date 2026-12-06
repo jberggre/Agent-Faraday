@@ -8,6 +8,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Shared marker: skip when no sandbox (bubblewrap / systemd-run) is usable.
 from faraday_ops.workbench import sandbox as _sandbox
+from faraday_ops import plugin_api as _plugin_api
+
+
+@pytest.fixture(autouse=True)
+def _empty_plugin_registry():
+    """Ensure no installed plugin can change a core test."""
+    _plugin_api.set_active(_plugin_api.Registry())
+    yield
+    _plugin_api.set_active(None)
 
 
 def requires_sandbox(func):

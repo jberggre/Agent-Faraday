@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import resources as _resources
-from .optional import pack
+from . import plugin_api
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -23,7 +23,7 @@ except FileNotFoundError:
     DEFAULT_CONFIG = REPO_ROOT / "config" / "config.yaml"
 DATA_DIR_ENV = "FARADAY_DATA_DIR"
 
-_shop_site = pack("shop_site")
+_shop_site = plugin_api.provided("shop_site")
 # The config section that holds the public site's settings, named by the shop pack.
 PUBLIC_SECTION: str | None = getattr(_shop_site, "CONFIG_SECTION", None)
 SITE_DESCRIPTION: str = getattr(_shop_site, "SITE_DESCRIPTION", "Site")

@@ -50,9 +50,9 @@ from . import journal as journal_mod
 from . import needs_owner as needs_owner_mod
 from . import telemetry as telemetry_mod
 from . import work_queue as queue_mod
-from .optional import pack
+from . import plugin_api
 
-research_mod = pack("research")
+research_mod = plugin_api.provided("research")
 
 try:  # POSIX; the hub is Linux and a lease without an atomic guard is not a lease
     import fcntl

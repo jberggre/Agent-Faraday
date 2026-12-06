@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import pytest
 
-from faraday_ops.optional import pack
+from faraday_ops import plugin_api
 from faraday_ops.workbench import sandbox
 from mcp_servers import verifier_gate as vg
 
 from tests.conftest import requires_sandbox
 
 needs_mesh_pack = pytest.mark.skipif(
-    any(pack(name) is None for name in ("facecheck", "modelrecord", "printcheck", "geometry")),
+    any(plugin_api.provided(name) is None for name in ("facecheck", "modelrecord", "printcheck", "geometry")),
     reason="shop pack not installed; mesh checks unavailable",
 )
 

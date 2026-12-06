@@ -105,14 +105,14 @@ from .notify import (
     RecordingNotifier,
     TelegramNotifier,
 )
-from .optional import pack
+from . import plugin_api
 from .tunnel import TunnelConfig, TunnelSupervisor
 
 
-_ledger_mod = pack("ledger")
-_orders_mod = pack("orders")
-_site_mod = pack("site")
-_shop_cli = pack("shop_cli")
+_ledger_mod = plugin_api.provided("ledger")
+_orders_mod = plugin_api.provided("orders")
+_site_mod = plugin_api.provided("site")
+_shop_cli = plugin_api.provided("shop_cli")
 
 Ledger = getattr(_ledger_mod, "Ledger", None)
 OrderBook = getattr(_orders_mod, "OrderBook", None)
@@ -345,7 +345,7 @@ def cmd_notify_test(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_brief(cfg: dict, args: argparse.Namespace) -> int:
-    shop_brief = pack("shop_brief")
+    shop_brief = plugin_api.provided("shop_brief")
 
     # Always read ledger/order data so the shop_brief pack can use it.
     if Ledger is None or OrderBook is None or money is None:

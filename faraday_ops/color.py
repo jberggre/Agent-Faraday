@@ -27,13 +27,13 @@ import sys
 from collections.abc import Sequence
 from typing import TextIO
 
-from .optional import pack
+from . import plugin_api
 
 _cli_no_color = False
 _cli_choice: str | None = None
 CHOICES = ("auto", "always", "never")
 # Commands that use `--color` for their own argument; their mode flag is `--color-mode`.
-OWN_COLOR_COMMANDS: frozenset[str] = getattr(pack("shop_color"), "OWN_COLOR_COMMANDS", frozenset())
+OWN_COLOR_COMMANDS: frozenset[str] = getattr(plugin_api.provided("shop_color"), "OWN_COLOR_COMMANDS", frozenset())
 
 BOLD_CYAN = "\x1b[1;36m"
 RESET = "\x1b[0m"
