@@ -6,6 +6,7 @@ push stays explicit and asks first!).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -64,8 +65,10 @@ def commit_scoped(
 ) -> dict[str, Any]:
     """Stage ONLY *paths* and commit with *message*.
 
-    Refuses empty ``paths`` or empty ``message``.
-    Returns ``{"ok": True, "commit": short_sha}``.
+    Refuses empty ``paths`` or empty ``message``.  Rejects pathspec magic
+    (``:``), absolute paths and ``...`` in every element of *paths*.
+    Returns ``{"ok": True, "commit": short_sha}`` where *short_sha* is
+    exactly seven hex characters from ``git rev-parse --short=7 HEAD``.
     """
     repo = Path(repo)
     if not paths:
@@ -73,17 +76,42 @@ def commit_scoped(
     if not message.strip():
         raise ValueError("message must be non-empty")
 
-    # Stage only the requested paths
-    gitsafe.run_git(repo, "add", "--", *paths, write=True)
+    # Validate every path element before reaching git.
+    for p in paths:
+        if p.startswith("/"):
+            raise ValueError(f"absolute paths are not allowed: {p!r}")
+        if ":" in p:
+            raise ValueError(f"pathspec magic is not allowed: {p!r}")
+        if "..." in p:
+            raise ValueError(f"pathspec ellipsis is not allowed: {p!r}")
+        # Reject glob characters — they are pathspec patterns, not literal paths.
+        if any(c in p for c in ("*", "?", "[")):
+            raise ValueError(f"glob patterns are not allowed: {p!r}")
 
-    # Commit
-    commit_out = gitsafe.run_git(repo, "commit", "-m", message, write=True)
+    # Stage ONLY the requested paths (not everything in the index).
+    add_out = gitsafe.run_git(repo, "add", "--", *paths, write=True)
+    if add_out.returncode != 0:
+        raise RuntimeError(
+            (add_out.stderr or add_out.stdout or "git add failed").strip()
+        )
+
+    # Commit only the paths we just staged — pre-staged unrelated files stay out.
+    commit_out = gitsafe.run_git(
+        repo, "commit", "-m", message, "--", *paths, write=True
+    )
     if commit_out.returncode != 0:
         raise RuntimeError(
             (commit_out.stderr or commit_out.stdout or "commit failed").strip()
         )
 
-    short_sha = commit_out.stdout.strip()[:7]
+    # Read the short SHA from HEAD so it is always correct.
+    rev = gitsafe.run_git(repo, "rev-parse", "--short=7", "HEAD")
+    if rev.returncode != 0:
+        raise RuntimeError(
+            (rev.stderr or rev.stdout or "rev-parse failed").strip()
+        )
+
+    short_sha = rev.stdout.strip()[:7]
     return {"ok": True, "commit": short_sha}
 
 
@@ -97,6 +125,10 @@ def merge_into_main(
     Returns ``{"ok": True, "merged": True}``.
     """
     repo = Path(repo)
+
+    # Validate refs before they reach git — prevents -f, --abort, etc.
+    target_branch = _check_ref(target_branch)
+    source_branch = _check_ref(source_branch)
 
     # Checkout target branch
     co_out = gitsafe.run_git(repo, "checkout", target_branch, write=True)
@@ -115,6 +147,17 @@ def merge_into_main(
         return {"ok": False, "conflict": True}
 
     return {"ok": True, "merged": True}
+
+
+def _check_ref(value: str) -> str:
+    """Validate a git ref (branch, remote, tag) so it cannot be interpreted as an option.
+
+    Rejects values that start with ``-`` or contain characters outside the allowed set.
+    Returns *value* unchanged when valid.
+    """
+    if value.startswith("-") or (value and not re.fullmatch(r"[A-Za-z0-9._/-]+", value)):
+        raise ValueError(f"invalid ref: {value!r}")
+    return value
 
 
 def push_branch(
@@ -137,6 +180,10 @@ def push_branch(
         raise ValueError("Force-push is never allowed.")
     if not confirmed:
         raise ValueError("Push requires explicit owner confirmation.")
+
+    # Validate refs before they reach git — prevents --mirror, --delete, etc.
+    remote = _check_ref(remote)
+    branch = _check_ref(branch)
 
     push_out = gitsafe.run_git(repo, "push", remote, branch, write=True)
     if push_out.returncode != 0:

@@ -250,15 +250,28 @@ def _interpreter_roots() -> list[str]:
 
 PLANTED_LIMIT = 200_000
 
+# Directory names that are huge and never on Python's import path, pruned before they use
+# the entry budget. Virtualenvs (.venv, .tox) and build folders are not pruned: the walk
+# must see a virtualenv to protect it, and a .pth file can be planted anywhere else.
+_IGNORED_DIRS = frozenset(("node_modules",))
+
+
+class PlantedLimitExceeded(Exception):
+    """Raised when the pre-scan walk exceeds PLANTED_LIMIT entries."""
+
 
 def _walk_protected(workspace: Path) -> tuple[list[Path], set[Path]]:
     """(protected paths, planted entries) found anywhere in the workspace.
 
     Protected: every `.git` (directory or gitfile) and every virtualenv
     directory, at any depth. Planted: those plus loose `pyvenv.cfg` and `*.pth`
-    files, the set compared before and after a command to find new ones. The
-    walk does not descend into a `.git` or a virtualenv and stops after
-    PLANTED_LIMIT entries.
+    files, the set compared before and after a command to find new ones.
+
+    The walk does not descend into a `.git`, a virtualenv, or any directory
+    whose name is in ``_IGNORED_DIRS``.  It stops after PLANTED_LIMIT entries;
+    when that limit is hit the function raises ``PlantedLimitExceeded`` rather
+    than silently truncating (fail-closed). Every call walks again: the scan
+    after a command must see what the command planted.
     """
     protected: list[Path] = []
     planted: set[Path] = set()
@@ -285,7 +298,17 @@ def _walk_protected(workspace: Path) -> tuple[list[Path], set[Path]]:
                 planted.add(path)
                 continue
             if entry.is_dir(follow_symlinks=False):
+                # Prune known-bloated directories by name before they consume the budget.
+                if entry.name in _IGNORED_DIRS:
+                    continue
                 stack.append(path)
+    # Fail closed: if we stopped because of the limit (stack still has work),
+    # raise rather than silently truncating.
+    if seen >= PLANTED_LIMIT and stack:
+        raise PlantedLimitExceeded(
+            f"pre-scan walked {seen} entries without visiting the whole workspace; "
+            "a planted file may have been missed"
+        )
     return sorted(protected), planted
 
 

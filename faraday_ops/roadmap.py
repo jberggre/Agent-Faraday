@@ -84,26 +84,12 @@ def hand_card_to_agent(
     # Move card to in_progress
     moved = move_card(project, card_id, "in_progress")
 
-    # Resolve data_dir from cfg
-    data_dir: str | None = None
-    if "paths" in cfg and isinstance(cfg["paths"], dict) and "data_dir" in cfg["paths"]:
-        data_dir = cfg["paths"]["data_dir"]
-    elif "data_dir" in cfg:
-        data_dir = cfg["data_dir"]
+    # Load jobs via runner helpers (handles legacy list-shaped files).
+    from .jobs.runner import _load_jobs_doc, _save_jobs_doc
 
-    if data_dir is None:
-        from . import config as config_mod
-
-        data_dir = config_mod.data_dir(cfg)
-
-    data_dir_path = Path(data_dir)
-    data_dir_path.mkdir(parents=True, exist_ok=True)
-
-    jobs_file = data_dir_path / "jobs.json"
-    if jobs_file.exists():
-        jobs_data = json.loads(jobs_file.read_text())
-    else:
-        jobs_data = []
+    doc = _load_jobs_doc(cfg, strict=True)
+    day_jobs = doc.get("day_jobs", []) or []
+    side_jobs = doc.get("side_jobs", []) or []
 
     job = {
         "id": uuid.uuid4().hex[:8],
@@ -114,9 +100,9 @@ def hand_card_to_agent(
         "roadmap_card_id": card_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    jobs_data.append(job)
-    tmp = jobs_file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(jobs_data, indent=2))
-    tmp.replace(jobs_file)
+    day_jobs.append(job)
+    doc["day_jobs"] = day_jobs
+    doc["side_jobs"] = side_jobs
+    _save_jobs_doc(cfg, doc)
 
     return {"ok": True, "card": moved, "job": job}

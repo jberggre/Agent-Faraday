@@ -509,25 +509,6 @@ def _run_background_site_checks(root: Path, html_raw: str, css_raw: str | None =
             "ok": balanced_css,
             "detail": "Braces balanced" if balanced_css else "Unbalanced { } in stylesheet",
         })
-    pkg_file = root / "package.json"
-    if pkg_file.is_file():
-        with contextlib.suppress(Exception):
-            pkg = json.loads(pkg_file.read_text(encoding="utf-8"))
-            scripts = pkg.get("scripts") if isinstance(pkg, dict) else {}
-            if isinstance(scripts, dict) and "test" in scripts and shutil.which("npm"):
-                res = subprocess.run(
-                    ["npm", "test", "--silent"],
-                    cwd=str(root),
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                checks.append({
-                    "name": "Project test suite",
-                    "ok": res.returncode == 0,
-                    "detail": "Passed" if res.returncode == 0 else f"Exited {res.returncode}",
-                })
     return checks
 
 

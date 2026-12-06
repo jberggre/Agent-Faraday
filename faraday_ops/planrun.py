@@ -24,6 +24,7 @@ class Result:
     tries: int
     commit: str
     note: str
+    dismiss_failed: str = ""
 
 
 _TASK = re.compile(r"^(?:##\s+(?P<ident>[A-Z]\d+)\. (?P<title>.+)|###\s+Task\s+(?P<num>\d+):\s+(?P<title2>.+))$")
@@ -210,21 +211,24 @@ def run_plan(
 
         n_str = "1 try" if attempt == 1 else f"{attempt} tries"
         # G10 — dismiss the worktree now that it is merged (with Trash guard).
+        dismiss_failed = ""
         if worker is not None:
             from .plan_workers import dismiss_worker_worktree
             try:
                 dismiss_worker_worktree(workspace, worker, cfg=cfg)
             except Exception as exc:  # noqa: BLE001
                 # If dismissal fails (e.g. unexpected state), log but don't break the plan.
-                line = f"- {ident} {title}: ok after {n_str}, commit {sha}; worktree dismiss failed: {exc}"
+                dismiss_failed = f"worktree dismiss failed: {exc}"
             else:
                 n_str = f"{n_str} + dismissed"
         if sha:
             line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
         else:
             line = f"- {ident} {title}: ok after {n_str}, no changes"
+        if dismiss_failed:
+            line += f"; {dismiss_failed}"
         _append(results_path, line)
-        results.append(Result(ident=ident, title=title, status="ok", tries=attempt, commit=sha, note=line))
+        results.append(Result(ident=ident, title=title, status="ok", tries=attempt, commit=sha, note=line, dismiss_failed=dismiss_failed))
 
     return results
 

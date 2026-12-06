@@ -37,6 +37,7 @@ from .. import session as session_mod
 from .. import seats
 from .. import sprint as sprint_mod
 from ..safety import gate as _gate_mod
+from ..safety.protected_paths import redact_secret_read, secret_read_reason
 from . import catalogue
 from .errors import WorkbenchError
 from .events import HEARTBEAT_KIND, EventBus
@@ -2848,8 +2849,8 @@ class AgentRuntime:
             from . import screen_tools
 
             screen_tools.authorize_action(ctx)
-        elif spec.kind != "read" or gate_result.needs_approval:
-            # The gate's outward check can hold even a read for the owner; one ask either way.
+        elif spec.kind != "read" or gate_result.needs_approval or secret_read_reason(args):
+            # The gate's outward check can hold even a read, and a secret file's always asks.
             outcome = self._request_approval(control, name, args, preview, ctx.sandbox)
             if outcome == "skipped":
                 # Network-specific guidance for shell_run/proc_start with network:true
@@ -3379,6 +3380,7 @@ class AgentRuntime:
         subagent: bool = False,
     ) -> None:
         arguments = _bounded_json(args)
+        result = redact_secret_read(name, args, result)
         sensitive_target = ""
         if name == "screen_type" and isinstance(arguments, dict) and "text" in arguments:
             text = str(args.get("text") or "")

@@ -12,6 +12,8 @@ from faraday_ops.optional import pack
 from faraday_ops.workbench import sandbox
 from mcp_servers import verifier_gate as vg
 
+from tests.conftest import requires_sandbox
+
 needs_mesh_pack = pytest.mark.skipif(
     any(pack(name) is None for name in ("facecheck", "modelrecord", "printcheck", "geometry")),
     reason="shop pack not installed; mesh checks unavailable",
@@ -27,6 +29,7 @@ def behaviour(result):
     return [check for check in result["checks"] if check["tool"] == "behaviour"]
 
 
+@requires_sandbox
 def test_a_working_artifact_passes_and_says_what_it_isolated(db):
     result = vg.verify_artifact("print('hello')\n", "python", db_path=db, behavioural=True)
 
@@ -63,6 +66,7 @@ def test_an_artifact_cannot_read_the_home_directory(db, tmp_path, monkeypatch):
     assert "token" not in behaviour(result)[0]["output"]
 
 
+@requires_sandbox
 def test_code_that_parses_and_crashes_is_rejected(db):
     result = vg.verify_artifact("raise RuntimeError('boom')\n", "python", db_path=db, behavioural=True)
 
@@ -71,6 +75,7 @@ def test_code_that_parses_and_crashes_is_rejected(db):
     assert "boom" in behaviour(result)[0]["output"]
 
 
+@requires_sandbox
 def test_code_that_would_exfiltrate_cannot_reach_the_network(db):
     code = "import socket\nsocket.create_connection(('1.1.1.1', 443), timeout=2)\n"
     result = vg.verify_artifact(code, "python", db_path=db, behavioural=True)
@@ -92,6 +97,7 @@ def test_a_language_with_no_execution_check_fails_closed(db):
     assert "no behavioural verifier" in check["output"]
 
 
+@requires_sandbox
 def test_bash_is_executed_too(db):
     # A shebang is required: shellcheck fails a delivered script without one
     # (SC2148), which is the gate doing its job rather than a test artefact.
@@ -101,6 +107,7 @@ def test_bash_is_executed_too(db):
     assert bad["verified"] is False
 
 
+@requires_sandbox
 def test_a_shebang_less_bash_script_is_rejected(db):
     result = vg.verify_artifact("echo hi\n", "bash", db_path=db, behavioural=True)
     assert result["verified"] is False

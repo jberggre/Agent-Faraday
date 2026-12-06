@@ -14,17 +14,18 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
 from faraday_ops import needs_owner as needs_owner_mod
 from faraday_ops.safety.outbound_guard import OutboundScanResult, scan_outbound
-from faraday_ops.safety.refusals import RefusalResult, check_hard_refusal
+from faraday_ops.safety.refusals import RefusalResult, _PURCHASE_ACTION_KINDS, check_hard_refusal
 
 # --------------------------------------------------------------------------- Constants
 
-OUTWARD_ACTION_KINDS = frozenset({"send", "post", "delete", "create_account", "sign", "purchase"})
+OUTWARD_ACTION_KINDS = frozenset({"send", "post", "delete", "create_account", "sign", "purchase"}) | _PURCHASE_ACTION_KINDS
 
 _CLOUD_INDICATORS = frozenset({"claude", "gemini", "gpt", "openai", "anthropic", "opencode"})
 
@@ -42,6 +43,11 @@ class ActionCheckResult:
     reason: str = ""
     verifier_model: str = ""
     needs_owner_id: str = ""
+
+
+class IndependentModelRefused(Exception):
+    """Raised when no independent local model is available for D3 verification."""
+
 
 
 # --------------------------------------------------------------------------- Helpers
@@ -87,12 +93,11 @@ def choose_independent_local_model(
     candidates = unique
 
     if len(candidates) < 2:
-        # Fallback roster
-        fallback = ["gemma4:12b", "deepseek-r1:14b", "qwen3.6:35b-a3b"]
-        primary_stripped = primary_model.strip()
-        for tag in fallback:
-            if tag != primary_stripped and _is_local_tag(tag):
-                candidates.append(tag)
+        # Cannot proceed without a second local model — do not invent tags.
+        raise IndependentModelRefused(
+            "No independent local model available. "
+            "needs a second local model; set models.roster"
+        )
 
     primary_stripped = primary_model.strip()
     distinct = [c for c in candidates if c != primary_stripped]
@@ -115,8 +120,9 @@ def _default_local_verifier(
     cloud endpoint.
     """
     host = (cfg or {}).get("models", {}).get("local_ollama_host", "http://127.0.0.1:11434")
-    # Safety: only allow loopback
-    if not host.startswith(("http://127.0.0.1", "http://localhost")):
+    # Safety: only allow loopback — exact hostname match, not prefix.
+    parsed = urllib.parse.urlparse(host)
+    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError(
             f"Local verifier must use loopback; got {host!r}. "
             "Never send data to a cloud endpoint."
@@ -233,7 +239,28 @@ def check_outward_action(
         )
 
     # ---- Stage D3: independent local-model verification ----
-    model = choose_independent_local_model(primary_model, cfg)
+    try:
+        model = choose_independent_local_model(primary_model, cfg)
+    except IndependentModelRefused as exc:
+        item_id = ""
+        reason = str(exc)
+        queued = needs_owner_mod.record(
+            cfg or {},
+            title=f"Action check blocked {action_kind}",
+            detail=reason,
+            kind="blocker",
+            source="safety.action_check",
+        )
+        item_id = str((queued.get("item") or {}).get("id") or "")
+        return ActionCheckResult(
+            blocked=True,
+            passed_check=False,
+            approved=False,
+            requires_owner_approval=True,
+            stage="d3_no_independent_model",
+            reason=reason,
+            needs_owner_id=item_id,
+        )
 
     recipients = action.get("recipients") or []
     if isinstance(recipients, str):

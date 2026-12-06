@@ -131,20 +131,87 @@ def _save_job_runs(cfg: dict[str, Any], runs: list[dict[str, Any]]) -> None:
     runs_path = data_dir / "job_runs.json"
     fd, tmp_path = tempfile.mkstemp(dir=data_dir, suffix=".tmp")
     try:
-        os.write(fd, json.dumps(runs, indent=2).encode("utf-8"))
-        os.fsync(fd)
-        os.close(fd)
+        with os.fdopen(fd, 'wb') as fh:
+            fh.write(json.dumps(runs, indent=2).encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_path, str(runs_path))
     except Exception:
-        os.close(fd)
-        raise
-    finally:
-        # Clean up if replace failed.
+        # Clean up temp file on any error
         try:
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
         except OSError:
             pass
+        raise
+
+
+class JobsFileCorrupt(ValueError):
+    """Raised when jobs.json exists but cannot be parsed as valid JSON."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        self.path = path
+        self.reason = reason
+        super().__init__(f"Corrupt jobs file {path}: {reason}")
+
+
+def _load_jobs_doc(cfg: dict[str, Any], *, strict: bool = False) -> dict[str, list[dict[str, Any]]]:
+    """Load <data_dir>/jobs.json as a {day_jobs, side_jobs} dict.
+
+    Treats a legacy file that is a bare JSON array as ``{"day_jobs": arr}``.
+    Returns an empty dict when the file does not exist or is invalid.
+
+    When *strict* is True, a file that exists but cannot be parsed, or parses
+    to something other than a list or dict, raises JobsFileCorrupt.  A missing
+    file still returns {}.
+    """
+    data_dir = _data_dir(cfg)
+    jobs_path = data_dir / "jobs.json"
+    if not jobs_path.exists():
+        return {}
+    try:
+        text = jobs_path.read_text(encoding="utf-8")
+        raw = json.loads(text)
+        if isinstance(raw, list):
+            return {"day_jobs": raw, "side_jobs": []}
+        if isinstance(raw, dict):
+            return raw
+        if strict:
+            raise JobsFileCorrupt(jobs_path, "parsed value is not a list or dict")
+        return {}
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        if strict:
+            raise JobsFileCorrupt(jobs_path, str(exc)) from exc
+        return {}
+    except OSError as exc:
+        if strict:
+            raise JobsFileCorrupt(jobs_path, str(exc)) from exc
+        return {}
+
+
+def _save_jobs_doc(cfg: dict[str, Any], doc: dict[str, list[dict[str, Any]]]) -> None:
+    """Atomically write *doc* to <data_dir>/jobs.json.
+
+    Expects ``doc`` to have ``day_jobs`` and ``side_jobs`` keys (lists).
+    """
+    data_dir = _data_dir(cfg)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    jobs_path = data_dir / "jobs.json"
+    fd, tmp_path = tempfile.mkstemp(dir=data_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, 'wb') as fh:
+            fh.write(json.dumps(doc, indent=2).encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, str(jobs_path))
+    except Exception:
+        # Clean up temp file on any error
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def run_job(
@@ -176,11 +243,13 @@ def run_job(
         if gpu_gate is not None:
             ok, reason = gpu_gate(cfg)
         else:
+            from faraday_ops.budget import may_spend_gpu, sample_gpu
+
             try:
-                from faraday_ops import gpu_budget as gb_mod
-                ok, reason = gb_mod.may_spend_gpu(cfg)
-            except Exception:  # noqa: BLE001 - fallback when gpu_budget is unavailable in test env
-                ok, reason = True, "ok"
+                sample = sample_gpu()
+                ok, reason = may_spend_gpu(cfg, sample)
+            except Exception as exc:  # noqa: BLE001
+                ok, reason = False, f"gpu gate error: {exc}"
 
         if not ok:
             finished_at = datetime.now(UTC).isoformat()
@@ -273,16 +342,12 @@ def tick_scheduled_jobs(
 ) -> list[dict[str, Any]]:
     """Tick all scheduled jobs and run those that are due. Returns list of run records."""
     now = now or datetime.now(UTC)
-    data_dir = _data_dir(cfg)
-    jobs_path = data_dir / "jobs.json"
-
-    if not jobs_path.exists():
-        return []
 
     try:
-        text = jobs_path.read_text(encoding="utf-8")
-        doc = json.loads(text)
-    except (json.JSONDecodeError, OSError):
+        doc = _load_jobs_doc(cfg, strict=True)
+    except JobsFileCorrupt:
+        return []
+    if not doc:
         return []
 
     day_jobs: list[dict[str, Any]] = doc.get("day_jobs", []) or []
@@ -304,22 +369,7 @@ def tick_scheduled_jobs(
     if changed:
         doc["day_jobs"] = day_jobs
         doc["side_jobs"] = side_jobs
-        data_dir.mkdir(parents=True, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(dir=data_dir, suffix=".tmp")
-        try:
-            os.write(fd, json.dumps(doc, indent=2).encode("utf-8"))
-            os.fsync(fd)
-            os.close(fd)
-            os.replace(tmp_path, str(jobs_path))
-        except Exception:
-            os.close(fd)
-            raise
-        finally:
-            try:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-            except OSError:
-                pass
+        _save_jobs_doc(cfg, doc)
 
     # Flush any deferred pings now that we are in active hours.
     with contextlib.suppress(Exception):

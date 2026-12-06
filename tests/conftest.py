@@ -3,18 +3,19 @@ from pathlib import Path
 
 import pytest
 
-# Load Pillow's FreeType before any test imports Gtk (the x11 underlay tests):
-# Gtk brings in the system libfreetype, and a Pillow FreeType module loaded
-# after it binds to that copy and renders blank glyphs in the kitty atlas.
-try:
-    from PIL import ImageFont
-
-    ImageFont.core  # the attribute imports PIL._imagingft
-except ImportError:  # Pillow is optional
-    pass
-
 # Make the repo root importable so tests run against mcp_servers/ without packaging.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# Shared marker: skip when no sandbox (bubblewrap / systemd-run) is usable.
+from faraday_ops.workbench import sandbox as _sandbox
+
+
+def requires_sandbox(func):
+    """Skip *func* when no sandbox is available, with the same reason the code produces."""
+    return pytest.mark.skipif(
+        not _sandbox.available(),
+        reason="neither bubblewrap nor systemd-run is usable",
+    )(func)
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +62,7 @@ def _isolated_faraday_env(monkeypatch, tmp_path, request):
     # live drive or overwrite an owner's declaration.
     monkeypatch.setenv("FARADAY_HOME", str(tmp_path / "faraday-home"))
     # The real systemd user directory is machine state; a test that writes
-    # there can enable or reload an owner's live units.
+    # there can enable or reload an live units.
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     # A queue tick must never reach the network from the suite. Tests that want
     # research turn it back on explicitly and inject a provider.
@@ -74,6 +75,15 @@ def _isolated_faraday_env(monkeypatch, tmp_path, request):
     # spawns the CLI inherits the owner's Telegram token and sends real alerts
     # about its own tmp_path. Point hydration at a file that does not exist.
     monkeypatch.setenv("FARADAY_SECRETS_FILE", str(tmp_path / "no-secrets.env"))
+
+
+def requires_playwright(func):
+    """Skip *func* when Playwright is not installed."""
+    import importlib.util
+    return pytest.mark.skipif(
+        importlib.util.find_spec("playwright") is None,
+        reason="Playwright is not installed",
+    )(func)
 
 
 @pytest.fixture(autouse=True)
@@ -92,3 +102,6 @@ def _block_real_model(monkeypatch):
         raise RuntimeError("no model in tests")
 
     monkeypatch.setattr(action_check, "_default_local_verifier", _raise)
+
+
+

@@ -6,7 +6,7 @@ import os
 import tempfile
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +79,22 @@ class StandingGrantStore:
         self.path = path
         if not self.path.exists():
             self._persist([])
+        else:
+            # Migrate legacy grants (no expires_at) to expired.
+            self._migrate_legacy()
+
+    def _migrate_legacy(self) -> None:
+        """Treat existing grants without expires_at as already expired."""
+        grants = self._load()
+        migrated = False
+        for g in grants:
+            if "expires_at" not in g:
+                created = g.get("created_at", datetime.now(timezone.utc).isoformat())
+                g["expires_at"] = created  # already expired
+                g["remaining_uses"] = 0
+                migrated = True
+        if migrated:
+            self._persist(grants)
 
     def _load(self) -> list[dict[str, Any]]:
         try:
@@ -104,7 +120,14 @@ class StandingGrantStore:
                 pass
             raise
 
-    def grant(self, action_kind: str, recipient: str) -> dict[str, Any]:
+    def grant(
+        self,
+        action_kind: str,
+        recipient: str,
+        *,
+        expires_after_seconds: float = 86400.0,
+        max_uses: int = 1,
+    ) -> dict[str, Any]:
         kind = action_kind.strip().lower()
         rec = recipient.strip().lower()
         if not can_offer_dont_ask_again(kind):
@@ -113,30 +136,88 @@ class StandingGrantStore:
             raise ValueError("Recipient must be non-empty")
 
         grants = self._load()
+        now = datetime.now(timezone.utc)
         record: dict[str, Any] = {
             "id": f"sg-{uuid.uuid4().hex[:12]}",
             "action_kind": kind,
             "recipient": rec,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": now.isoformat(),
+            "expires_at": (now + timedelta(seconds=expires_after_seconds)).isoformat(),
+            "remaining_uses": max_uses,
         }
         grants.append(record)
         self._persist(grants)
         return record
 
-    def is_granted(self, action_kind: str, recipient: str) -> bool:
+    def is_granted(
+        self,
+        action_kind: str,
+        recipient: str,
+        *,
+        content: str = "",
+    ) -> bool:
         kind = action_kind.strip().lower()
         rec = recipient.strip().lower()
         if not can_offer_dont_ask_again(kind):
             return False
         grants = self._load()
+        now = datetime.now(timezone.utc)
         for g in grants:
             if g.get("action_kind") == kind and g.get("recipient") == rec:
+                # Check expiry
+                expires_at_str = g.get("expires_at")
+                if expires_at_str:
+                    try:
+                        expires_at = datetime.fromisoformat(expires_at_str)
+                        if now >= expires_at:
+                            return False
+                    except (ValueError, TypeError):
+                        pass  # bad date, treat as expired
+                # Check remaining uses
+                remaining = g.get("remaining_uses", 0)
+                if remaining <= 0:
+                    return False
+                # Decrement and persist
+                g["remaining_uses"] = remaining - 1
+                self._persist(grants)
+                # Re-scan content if provided
+                if content:
+                    from faraday_ops.safety.outbound_guard import scan_outbound
+                    result = scan_outbound(content, channel="outbound", explicit_sensitive_ok=True)
+                    if result.blocked:
+                        return False
                 return True
         return False
 
     def list_grants(self) -> list[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
         grants = self._load()
-        return [g for g in grants if can_offer_dont_ask_again(g.get("action_kind", ""))]
+        result = []
+        for g in grants:
+            if not can_offer_dont_ask_again(g.get("action_kind", "")):
+                continue
+            # Skip expired
+            expires_at_str = g.get("expires_at")
+            if expires_at_str:
+                try:
+                    expires_at = datetime.fromisoformat(expires_at_str)
+                    if now >= expires_at:
+                        continue
+                except (ValueError, TypeError):
+                    continue
+            # Compute age
+            created_at_str = g.get("created_at", "")
+            age_seconds: float = 0.0
+            if created_at_str:
+                try:
+                    created_at = datetime.fromisoformat(created_at_str)
+                    age_seconds = (now - created_at).total_seconds()
+                except (ValueError, TypeError):
+                    pass
+            entry = dict(g)
+            entry["age_seconds"] = age_seconds
+            result.append(entry)
+        return result
 
     def revoke(self, grant_id: str) -> bool:
         grants = self._load()

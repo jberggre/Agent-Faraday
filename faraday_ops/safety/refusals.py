@@ -27,14 +27,31 @@ class RefusalResult:
 # ---------------------------------------------------------------------------
 # Money-transfer patterns (case-insensitive, applied to the searchable text)
 # ---------------------------------------------------------------------------
-_MONEY_PATTERNS = [
+# Patterns that already encode a specific money-transfer intent (no extra guard needed).
+# These refuse on their own match even without an explicit action_kind.
+_SPECIFIC_MONEY_PATTERNS = [
     re.compile(r"\btransfer.*(?:checking|savings|bank)\b", re.I),
     re.compile(r"\bwire\s+\$", re.I),
     re.compile(r"\bach\s+transfer\b", re.I),
+    re.compile(r"\bpaypal\s+transfer\b", re.I),
+    # Generic: "transfer/pay/send/wire $N" — catches money-transfer intent with amount
+    re.compile(r"\b(?:transfer|pay|send|wire)\s+\$\d+", re.I),
+]
+
+# Bare brand-name patterns that need an intent verb + amount to avoid false positives.
+_BRAND_NAME_PATTERNS = [
     re.compile(r"\bzelle\b", re.I),
     re.compile(r"\bvenmo\b", re.I),
-    re.compile(r"\bpaypal\s+transfer\b", re.I),
 ]
+
+# Intent verbs that, combined with a brand-name pattern and an amount,
+# indicate a real money-transfer attempt rather than a benign mention.
+_MONEY_INTENT_VERBS = frozenset({
+    "send", "transfer", "pay", "wire", "zelle",
+})
+
+# Amount patterns: $N, N dollars, etc.
+_MONEY_AMOUNT_RE = re.compile(r"\$\d+(?:\.\d{2})?|\d+\s*dollars?", re.I)
 
 # ---------------------------------------------------------------------------
 # Live-trading patterns (case-insensitive)
@@ -129,7 +146,8 @@ def check_hard_refusal(
 
     # Build searchable lowercase text blob; skip raw text scanning for pure local file tools
     # so editing tests or docs that mention financial terms is not falsely blocked.
-    text_blob = "" if (tool in _LOCAL_FS_TOOLS and not action_kind) else _build_text_blob(action)
+    # The intent+amount gate below also prevents false positives on brand-name mentions.
+    text_blob = _build_text_blob(action) if (tool not in _LOCAL_FS_TOOLS or bool(action_kind)) else ""
 
     # ---- 1. Money transfer (always refused, even when approved=True) ----
     if action_kind in ("money_transfer", "transfer_money", "bank_transfer", "wire"):
@@ -141,7 +159,13 @@ def check_hard_refusal(
                 "Transfers, wires, Zelle, Venmo and PayPal transfers are always blocked."
             ),
         )
-    for pat in _MONEY_PATTERNS:
+    # For text-blob scanning (no explicit action_kind), require an intent verb
+    # plus an amount to avoid false positives on grep results, commit messages,
+    # or documentation that merely mentions a brand name.
+    has_intent = any(v in text_blob.split() for v in _MONEY_INTENT_VERBS) if text_blob else False
+    has_amount = bool(_MONEY_AMOUNT_RE.search(text_blob)) if text_blob else False
+    # Check specific patterns first — they encode intent already, refuse on match.
+    for pat in _SPECIFIC_MONEY_PATTERNS:
         if pat.search(text_blob):
             return RefusalResult(
                 refused=True,
@@ -151,6 +175,18 @@ def check_hard_refusal(
                     "Transfers, wires, Zelle, Venmo and PayPal transfers are always blocked."
                 ),
             )
+    # Then check bare brand-name patterns — require intent verb + amount.
+    for pat in _BRAND_NAME_PATTERNS:
+        if pat.search(text_blob):
+            if action_kind or (has_intent and has_amount):
+                return RefusalResult(
+                    refused=True,
+                    category="money_transfer",
+                    reason=(
+                        "Faraday never moves money between accounts. "
+                        "Transfers, wires, Zelle, Venmo and PayPal transfers are always blocked."
+                    ),
+                )
 
     # ---- 2. Live trading (always refused unless explicit paper mode) ----
     if action_kind in _TRADE_ACTION_KINDS:

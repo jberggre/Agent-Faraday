@@ -70,7 +70,7 @@ def test_every_spelling_of_a_root_delete_is_denied(command: str) -> None:
         "rg poweroff faraday_ops",
         "cat notes/mkfs.md",
         "echo 'see dd if= in the docs'",
-        "git push --force-with-lease origin main",
+        "git log --grep=force-with-lease",
         "systemctl --user restart faraday-daemon",
     ],
 )

@@ -9,6 +9,8 @@ from pathlib import Path
 from faraday_ops import agent_bench, budget
 from faraday_ops.workbench.model import FakeModel, ModelReply
 
+from tests.conftest import requires_sandbox
+
 TASKS = {
     "version": 1,
     "tasks": [
@@ -76,6 +78,7 @@ def test_the_shipped_task_file_is_well_formed() -> None:
         assert {"id", "prompt", "files", "check"} <= set(task)
 
 
+@requires_sandbox
 def test_every_shipped_check_fails_before_the_work(tmp_path: Path) -> None:
     """A check that passes on the untouched project would score free passes."""
     for task in agent_bench.load_tasks()["tasks"]:
@@ -251,6 +254,7 @@ def _ref_commit_three_files(ws: Path) -> None:
     (ws / "c.py").write_text('VERSION = "2.0"\n', encoding="utf-8")
 
 
+@requires_sandbox
 def test_tdd_red_green_check_fails_then_passes(tmp_path: Path) -> None:
     data = agent_bench.load_tasks()
     task = next(t for t in data["tasks"] if t["id"] == "tdd-red-green")
@@ -270,6 +274,7 @@ def test_tdd_red_green_check_fails_then_passes(tmp_path: Path) -> None:
     assert passed2 is True, f"reference solution should pass: {out2}"
 
 
+@requires_sandbox
 def test_search_one_file_check_fails_then_passes(tmp_path: Path) -> None:
     data = agent_bench.load_tasks()
     task = next(t for t in data["tasks"] if t["id"] == "search-one-file")
@@ -286,6 +291,7 @@ def test_search_one_file_check_fails_then_passes(tmp_path: Path) -> None:
     assert passed2 is True, f"reference solution should pass: {out2}"
 
 
+@requires_sandbox
 def test_script_in_subfolder_check_fails_then_passes(tmp_path: Path) -> None:
     data = agent_bench.load_tasks()
     task = next(t for t in data["tasks"] if t["id"] == "script-in-subfolder")
@@ -308,6 +314,7 @@ def test_script_in_subfolder_check_fails_then_passes(tmp_path: Path) -> None:
     assert passed2 is True, f"reference solution should pass: {out2}"
 
 
+@requires_sandbox
 def test_commit_three_files_check_fails_then_passes(tmp_path: Path) -> None:
     data = agent_bench.load_tasks()
     task = next(t for t in data["tasks"] if t["id"] == "commit-three-files")

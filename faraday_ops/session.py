@@ -561,7 +561,16 @@ def _argv_rule(argv: list[str]) -> str | None:
         sub, rest = _git_subcommand(args)
         operands = ([sub] if sub else []) + _operands(rest)
         if operands[:1] == ["push"]:
-            forced = "--force" in long_flags or "f" in _short_flags(args)
+            short = _short_flags(args)
+            forced = (
+                "--force" in long_flags
+                or "--force-with-lease" in long_flags
+                or "f" in short
+                or "-f" in args
+                or "--mirror" in long_flags
+                or "--delete" in long_flags
+                or "--prune" in long_flags
+            )
             if forced or any(arg.startswith("+") for arg in operands[1:]):
                 return "git push --force"
     if name in _SHELLS:

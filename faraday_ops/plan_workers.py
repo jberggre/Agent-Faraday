@@ -53,6 +53,10 @@ def dismiss_worker_worktree(
     """
     # 1. Check for uncommitted changes.
     dirty = snapshot_dirty_paths(worker.path)
+    if dirty is None:
+        raise DismissBlockedError(
+            "git status failed on worktree; cannot verify clean state."
+        )
     if dirty:
         raise DismissBlockedError(
             "Worker worktree has uncommitted changes; commit or merge before dismissing."
@@ -94,8 +98,16 @@ def dismiss_worker_worktree(
         raise
 
     # 4. Remove worktree and branch (NEVER -D).
-    _git(repo, "worktree", "remove", str(worker.path))
-    _git(repo, "branch", "-d", worker.branch)
+    wt_res = _git(repo, "worktree", "remove", str(worker.path))
+    if wt_res.returncode != 0:
+        raise DismissBlockedError(
+            f"git worktree remove failed: {wt_res.stderr.strip()}"
+        )
+    br_res = _git(repo, "branch", "-d", worker.branch)
+    if br_res.returncode != 0:
+        raise DismissBlockedError(
+            f"git branch -d failed: {br_res.stderr.strip()}"
+        )
 
     return {
         "dismissed": True,
@@ -113,10 +125,15 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def snapshot_dirty_paths(workspace: Path) -> set[str]:
-    """Run ``git -C <workspace> status --porcelain`` and return relative dirty/untracked paths."""
+def snapshot_dirty_paths(workspace: Path) -> set[str] | None:
+    """Run ``git -C <workspace> status --porcelain`` and return relative dirty/untracked paths.
+
+    Returns ``None`` when git status itself fails (unknown state → caller must refuse).
+    """
     res = _git(workspace, "status", "--porcelain")
-    if res.returncode != 0 or not res.stdout:
+    if res.returncode != 0:
+        return None
+    if not res.stdout:
         return set()
     paths: set[str] = set()
     for line in res.stdout.splitlines():
@@ -161,12 +178,20 @@ def scoped_git_commit(
             staged.append(p)
     elif baseline_status is not None:
         current = snapshot_dirty_paths(workspace)
+        if current is None:
+            raise RuntimeError(
+                "git status failed on workspace; cannot determine dirty paths."
+            )
         touched = sorted(current - baseline_status)
         if not touched:
             return ""
         staged = touched
     else:
         current = snapshot_dirty_paths(workspace)
+        if current is None:
+            raise RuntimeError(
+                "git status failed on workspace; cannot determine dirty paths."
+            )
         if not current:
             return ""
         staged = sorted(current)
@@ -182,7 +207,7 @@ def scoped_git_commit(
     if git("diff", "--cached", "--quiet").returncode == 0:
         return ""
 
-    commit_res = git("commit", "-q", "-m", title)
+    commit_res = git("commit", "-q", "-m", title, "--", *staged)
     if commit_res.returncode != 0:
         raise RuntimeError(
             "git commit failed: " + (commit_res.stderr or commit_res.stdout).strip()
