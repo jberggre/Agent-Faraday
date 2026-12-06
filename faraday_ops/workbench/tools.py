@@ -34,7 +34,7 @@ from .. import commitments as commitments_mod
 from .. import offload as offload_mod
 from .. import paths
 from .. import session as session_mod
-from . import documents
+from . import cache_env, documents
 from . import egress_run
 from . import gitsafe
 from . import sandbox as sandbox_mod
@@ -1306,7 +1306,7 @@ def _shell_env(ctx: ToolContext) -> dict[str, str]:
     if interpreter.is_dir():
         env["PATH"] = f"{interpreter}{os.pathsep}{env['PATH']}"
     env["HOME"] = str(ctx.workspace)
-    env["PYTHONUNBUFFERED"] = "1"
+    env.update(PYTHONUNBUFFERED="1", **cache_env.cache_env())
     return env
 
 
