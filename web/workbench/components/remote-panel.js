@@ -47,11 +47,16 @@ export function renderRemoteControlPanel(remote = {}) {
   // Pending confirmation section
   let pendingHtml = "";
   if (pending) {
+    const attFmt = String(pending.passkey_attestation_fmt || "none");
+    const attNote = attFmt === "none"
+      ? "Passkey: enrolled (platform/synced passkey; hardware attestation not verified)"
+      : `Passkey: enrolled (claimed ${esc(attFmt)}; hardware attestation not verified)`;
     pendingHtml = `
       <div class="fa-dash-card">
         <div class="fw-card-head"><h3>Confirm pairing</h3></div>
         <div class="fw-card-body">
           <p class="fw-footnote">Device: ${esc(pending.device_name)}</p>
+          <p class="fw-footnote">${attNote}</p>
           <p class="fw-footnote">Digits: <code>${esc(pending.confirm_digits)}</code></p>
           <div class="fw-form-actions">
             <button class="fa-btn fw-choice" data-action="remote-pair-confirm"
@@ -106,8 +111,14 @@ export function renderRemoteControlPanel(remote = {}) {
         <button class="fa-btn fw-choice fw-btn--primary" data-action="remote-open">Open for phones</button>
       </div>`;
   } else {
+    let browserLink = "";
+    if (remote.url) {
+      const href = String(remote.url).replace(/\/$/, "") + "/app";
+      browserLink = `<a class="fa-btn fw-choice" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Open in browser tab</a>`;
+    }
     actionButtons = `
       <div class="fw-form-actions">
+        ${browserLink}
         <button class="fa-btn fw-choice" data-action="remote-close">Close gateway</button>
         <button class="fa-btn fw-choice" data-action="remote-pair-qr">New QR code</button>
       </div>`;

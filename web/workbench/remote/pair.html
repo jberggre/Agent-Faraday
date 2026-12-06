@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Faraday Remote</title>
+<link rel="icon" type="image/png" href="/icon-192.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/remote.css">
 </head>
@@ -36,6 +37,7 @@
   <label for="rc-device-name">Device name</label>
   <input id="rc-device-name" type="text" placeholder="My phone" maxlength="64">
   <button id="rc-pair-btn" class="rc-btn rc-btn--primary">Pair</button>
+  <p id="rc-pair-error" class="rc-error" hidden></p>
   <div id="rc-confirm-display" class="rc-confirm-box" hidden>
     <p>Confirm these 6 digits on your host:</p>
     <code id="rc-confirm-digits"></code>
@@ -43,7 +45,17 @@
 </div>
 
 <!-- Thin Viewport (shown after pairing) -->
-<div id="rc-app-view" class="rc-app" hidden>
+<div id="rc-app-view" class="rc-app" data-active-tab="chat" hidden>
+  <!-- Unlock banner -->
+  <div id="rc-unlock-banner" class="rc-banner rc-banner--warn" hidden><span>Session locked — unlock with your passkey to continue.</span> <button type="button" id="rc-unlock-btn" class="rc-btn rc-btn--primary">Unlock</button></div>
+
+  <!-- Compact tab bar -->
+  <div id="rc-tabs" class="rc-tabs" role="tablist">
+    <button type="button" class="rc-tab is-active" data-rc-tab="chat">Chat</button>
+    <button type="button" class="rc-tab" data-rc-tab="sessions">Sessions</button>
+    <button type="button" class="rc-tab" data-rc-tab="approvals">Approvals</button>
+  </div>
+
   <!-- Session list sidebar / tabs -->
   <nav id="rc-sessions" class="rc-sidebar">
     <h3>Sessions</h3>

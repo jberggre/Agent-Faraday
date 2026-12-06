@@ -10,9 +10,10 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import config as config_mod
 
@@ -21,6 +22,34 @@ PING_LABELS = {
     "needs_decision": "Needs your decision",
     "blocked": "Blocked",
 }
+
+
+# ------------------------------------------------------------------ push hooks
+
+_push_hooks_lock = threading.Lock()
+_PUSH_HOOKS: list[Callable[[dict[str, Any]], Any]] = []
+
+
+def register_push_hook(cb: Callable[[dict[str, Any]], Any]) -> None:
+    """Register a callback that receives every proactive ping payload."""
+    with _push_hooks_lock:
+        if cb not in _PUSH_HOOKS:
+            _PUSH_HOOKS.append(cb)
+
+
+def unregister_push_hook(cb: Callable[[dict[str, Any]], Any]) -> None:
+    """Unregister a previously registered push-hook callback."""
+    with _push_hooks_lock:
+        try:
+            _PUSH_HOOKS.remove(cb)
+        except ValueError:
+            pass
+
+
+def _active_push_hooks() -> list[Callable[[dict[str, Any]], Any]]:
+    """Return a snapshot of the active push-hook list."""
+    with _push_hooks_lock:
+        return list(_PUSH_HOOKS)
 
 
 # ------------------------------------------------------------------ quiet hours
@@ -163,7 +192,8 @@ def send_proactive_ping(
         except Exception:  # noqa: BLE001 - missing env → no notifier
             notifier = None
 
-    if notifier is None and push_callback is None:
+    hooks = _active_push_hooks()
+    if notifier is None and push_callback is None and not hooks:
         return {"sent": False, "deferred": False, "reason": "no_channel"}
 
     # Quiet-hours check
@@ -193,6 +223,15 @@ def send_proactive_ping(
             "text": text,
             "at": moment.isoformat(),
         })
+    for hook in hooks:
+        with contextlib.suppress(Exception):
+            hook({
+                "kind": kind,
+                "title": title,
+                "detail": detail,
+                "text": text,
+                "at": moment.isoformat(),
+            })
 
     return {"sent": True, "deferred": False, "reason": "sent"}
 
@@ -214,6 +253,8 @@ def flush_deferred_pings(
     # If currently in quiet hours, do nothing
     if in_quiet_hours(moment, quiet_hours_str):
         return 0
+
+    hooks = _active_push_hooks()
 
     deferred_path = _deferred_path(cfg)
     queue = _load_deferred(deferred_path)
@@ -244,6 +285,15 @@ def flush_deferred_pings(
                 "text": text,
                 "at": entry.get("queued_at", moment.isoformat()),
             })
+        for hook in hooks:
+            with contextlib.suppress(Exception):
+                hook({
+                    "kind": entry["kind"],
+                    "title": entry["title"],
+                    "detail": entry.get("detail", ""),
+                    "text": text,
+                    "at": entry.get("queued_at", moment.isoformat()),
+                })
         delivered_count += 1
 
     # Clear delivered pings atomically

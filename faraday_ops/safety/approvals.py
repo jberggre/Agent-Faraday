@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,13 +13,22 @@ from typing import Any
 
 OUTWARD_CARD_KINDS = frozenset({"send", "post", "sign", "delete", "create_account", "purchase"})
 
-NEVER_STANDING_ACTIONS = frozenset({"purchase", "payment", "create_account", "delete", "money_transfer", "live_trading", "other_account"})
+ALLOW_STANDING_ACTIONS = frozenset({"send", "post", "sign"})
+
+NEVER_STANDING_ACTIONS = frozenset({
+    "purchase", "payment", "buy", "checkout", "order", "subscribe",
+    "create_account", "signup", "register",
+    "delete", "remove", "destroy",
+    "money_transfer", "transfer", "wire", "bank_transfer", "send_money",
+    "live_trading", "trade", "live_trade", "broker_order", "securities_trade",
+    "other_account",
+})
 
 
 def can_offer_dont_ask_again(action_kind: str, recipients: list[str] | tuple[str, ...] | None = None) -> bool:
-    """Return True when a standing grant *may* be offered for this action."""
+    """Return True ONLY when *action_kind* is explicitly allowlisted for standing grants (fail closed)."""
     kind = action_kind.strip().lower()
-    if not kind or kind in NEVER_STANDING_ACTIONS:
+    if not kind or kind in NEVER_STANDING_ACTIONS or kind not in ALLOW_STANDING_ACTIONS:
         return False
     if recipients is not None and len(recipients) == 0:
         return False
@@ -136,3 +146,125 @@ class StandingGrantStore:
             return False
         self._persist(grants)
         return True
+
+
+class OutwardApprovalQueue:
+    """Thread-safe outward approval card queue backed by a JSON file (mode 0600)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def _load(self) -> list[dict[str, Any]]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (json.JSONDecodeError, FileNotFoundError):
+            return []
+
+    def _persist(self, cards: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
+        closed = False
+        try:
+            os.write(fd, json.dumps(cards, indent=2).encode("utf-8"))
+            os.fsync(fd)
+            os.close(fd)
+            closed = True
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.path)
+        except Exception:
+            if not closed:
+                os.close(fd)
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def enqueue(self, card: dict[str, Any]) -> dict[str, Any]:
+        """Normalize and store a pending outward approval card."""
+        item = dict(card)
+        card_id = str(item.get("id") or item.get("card_id") or f"ap-{uuid.uuid4().hex[:12]}")
+        item["id"] = card_id
+        item["card_id"] = card_id
+        item["status"] = "pending"
+        item["allow_dont_ask_again"] = can_offer_dont_ask_again(
+            str(item.get("action_kind") or ""), item.get("recipients")
+        )
+        with self._lock:
+            cards = self._load()
+            existing_ids = {c.get("id") or c.get("card_id") for c in cards}
+            if card_id not in existing_ids:
+                cards.append(item)
+            self._persist(cards)
+        return dict(item)
+
+    def list_pending(self) -> list[dict[str, Any]]:
+        """Return copies of pending cards with recomputed allow_dont_ask_again."""
+        with self._lock:
+            cards = self._load()
+        result = []
+        for c in cards:
+            if c.get("status") == "pending":
+                rec = dict(c)
+                rec["allow_dont_ask_again"] = can_offer_dont_ask_again(
+                    str(rec.get("action_kind") or ""), rec.get("recipients")
+                )
+                result.append(rec)
+        return result
+
+    def decide(
+        self,
+        card_id: str,
+        decision: str,
+        *,
+        standing_store: StandingGrantStore | None = None,
+        grant_standing: bool = False,
+    ) -> dict[str, Any]:
+        """Approve or deny a pending outward approval card (single-use)."""
+        if decision not in ("approve", "deny"):
+            return {"ok": False, "error": "invalid_decision"}
+        with self._lock:
+            cards = self._load()
+            idx = None
+            for i, c in enumerate(cards):
+                if (c.get("id") or c.get("card_id")) == card_id and c.get("status") == "pending":
+                    idx = i
+                    break
+            if idx is None:
+                return {"ok": False, "error": "unknown_card"}
+
+            card = cards[idx]
+            action_kind = str(card.get("action_kind") or "")
+            recipients = card.get("recipients") or []
+            card["status"] = "approved" if decision == "approve" else "denied"
+            self._persist(cards)
+
+        standing_granted = False
+        if (
+            decision == "approve"
+            and grant_standing
+            and standing_store is not None
+            and can_offer_dont_ask_again(action_kind, recipients)
+        ):
+            for rec in recipients:
+                try:
+                    standing_store.grant(action_kind, rec)
+                except ValueError:
+                    return {
+                        "ok": True,
+                        "card_id": card_id,
+                        "decision": decision,
+                        "title": card.get("summary") or action_kind or "Approval",
+                        "standing_granted": False,
+                    }
+            standing_granted = bool(recipients)
+
+        return {
+            "ok": True,
+            "card_id": card_id,
+            "decision": decision,
+            "title": card.get("summary") or action_kind or "Approval",
+            "standing_granted": standing_granted,
+        }

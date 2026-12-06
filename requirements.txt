@@ -3,6 +3,7 @@
 # unpinned install would silently produce a different system each time.
 # Tested on Python 3.12 (Linux); the hub targets 3.12+.
 
+cryptography==50.0.2    # Remote Control ECDSA P-256 / WebAuthn verification
 mcp==2.3.0
 Pillow==13.0.0
 PyYAML==6.0.3

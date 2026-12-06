@@ -1,8 +1,10 @@
 """RC2: Dedicated Remote Control HTTP/SSE gateway security, TLS, proof-of-possession, and lifecycle tests."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import secrets
 import threading
 import time
 import urllib.error
@@ -14,6 +16,35 @@ import pytest
 from faraday_ops.remote.crypto import generate_p256_keypair, sign_p256
 from faraday_ops.remote.gateway import RemoteBridge, RemoteGateway
 from faraday_ops.remote.store import RemoteDeviceStore
+
+
+def _make_webauthn_assertion(
+    priv,
+    *,
+    nonce: str,
+    origin: str,
+    credential_id: str = "",
+    flags: int = 0x05,
+    sign_count: int = 1,
+    rp_id: str | None = None,
+) -> dict[str, str]:
+    if rp_id is None:
+        from urllib.parse import urlsplit
+        rp_id = (urlsplit(origin).hostname or "localhost").lower()
+    rp_id_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+    auth_data = rp_id_hash + bytes([flags]) + (sign_count).to_bytes(4, "big")
+    client_data = json.dumps({
+        "type": "webauthn.get",
+        "challenge": nonce,
+        "origin": origin,
+    }).encode("utf-8")
+    sig_b64 = sign_p256(priv, auth_data + hashlib.sha256(client_data).digest())
+    return {
+        "credential_id": credential_id,
+        "authenticator_data": base64.b64encode(auth_data).decode("ascii"),
+        "client_data_json": base64.b64encode(client_data).decode("ascii"),
+        "signature": sig_b64,
+    }
 
 
 def _req(
@@ -174,9 +205,17 @@ def test_gateway_full_cryptographic_pairing_signed_commands_unlock_and_sse_revok
     host, port = gw.start()
     base = f"http://{host}:{port}"
     priv, pub_b64 = generate_p256_keypair()
+    pk_priv, pk_pub = generate_p256_keypair()
+    cred_id = secrets.token_hex(16)
     try:
-        # 1. Host creates pairing QR; phone submits pairing token + real P-256 public key
+        # 1. Host creates pairing QR; phone submits pairing token + real P-256 public key + WebAuthn registration
+        from tests.test_remote_security_fixes import make_webauthn_registration
+
         pairing = store.create_pairing(host_url=base)
+        reg = make_webauthn_registration(
+            pk_pub, rp_id=host, origin=base, pairing_token=pairing["pairing_token"], cred_id_bytes=cred_id.encode("utf-8")
+        )
+        cred_id = reg["passkey_credential_id"]
         code, _, raw = _req(
             base + "/pair/start",
             method="POST",
@@ -184,6 +223,7 @@ def test_gateway_full_cryptographic_pairing_signed_commands_unlock_and_sse_revok
                 "pairing_token": pairing["pairing_token"],
                 "device_name": "owner-phone",
                 "public_key": pub_b64,
+                **reg,
             },
         )
         assert code == 200
@@ -272,8 +312,8 @@ def test_gateway_full_cryptographic_pairing_signed_commands_unlock_and_sse_revok
         assert code_dummy == 403
         ch2 = json.loads(raw_dummy)["challenge"]
 
-        # Approve WITH real cryptographic ECDSA signature over unlock challenge succeeds!
-        unlock_sig = sign_p256(priv, f"unlock:{device_id}:{ch2['challenge_id']}:{ch2['nonce']}".encode())
+        # Approve WITH real WebAuthn UP+UV passkey assertion over unlock challenge succeeds!
+        unlock_assertion = _make_webauthn_assertion(pk_priv, nonce=ch2["nonce"], origin=base, credential_id=cred_id, flags=0x05)
         code_ap1, _, raw_ap1 = _signed_post(
             base,
             "/approve",
@@ -282,7 +322,7 @@ def test_gateway_full_cryptographic_pairing_signed_commands_unlock_and_sse_revok
                 "counter": 4,
                 "nonce": "n-4",
                 "unlock_challenge_id": ch2["challenge_id"],
-                "unlock_assertion": unlock_sig,
+                "unlock_assertion": unlock_assertion,
             },
             token=token,
             priv_key=priv,
@@ -348,20 +388,22 @@ def test_gateway_rate_limits_pairing_and_blocks_shared_device_approvals_and_deni
     host, port = gw.start()
     base = f"http://{host}:{port}"
     priv, pub_b64 = generate_p256_keypair()
+    pk_priv2, pk_pub2 = generate_p256_keypair()
     try:
         statuses = []
         for _ in range(6):
             code, _, _ = _req(
                 base + "/pair/start",
                 method="POST",
-                body={"pairing_token": "wrong", "device_name": "attacker", "public_key": pub_b64},
+                body={"pairing_token": "wrong", "device_name": "attacker", "public_key": pub_b64, "passkey_credential_id": secrets.token_hex(16), "passkey_public_key": pk_pub2},
             )
             statuses.append(code)
         assert statuses[-1] == 429
 
         # Shared device sees NO approvals (even with valid PoP) and can NEITHER approve NOR deny
         p = store.create_pairing(host_url=base)
-        att = store.begin_phone_pairing(pairing_token=p["pairing_token"], device_name="shared-tablet", public_key=pub_b64)
+        pk_priv3, pk_pub3 = generate_p256_keypair()
+        att = store.begin_phone_pairing(pairing_token=p["pairing_token"], device_name="shared-tablet", public_key=pub_b64, passkey_credential_id=secrets.token_hex(16), passkey_public_key=pk_pub3)
         issued = store.confirm_pairing(att["attempt_id"], att["confirm_digits"], kind="shared")
         token = issued["device_token"]
         did = issued["device_id"]

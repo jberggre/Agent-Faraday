@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -17,7 +18,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .crypto import validate_p256_spki_b64, verify_p256_signature, verify_webauthn_assertion
+from .crypto import (
+    validate_p256_spki_b64,
+    validate_passkey_public_key_b64,
+    verify_p256_signature,
+    verify_webauthn_assertion,
+    verify_webauthn_registration,
+)
 
 
 class PairingError(ValueError):
@@ -278,6 +285,12 @@ class RemoteDeviceStore:
         pairing_token: str,
         device_name: str,
         public_key: str,
+        passkey_credential_id: str = "",
+        passkey_public_key: str = "",
+        passkey_attestation_object: str = "",
+        passkey_client_data_json: str = "",
+        expected_origin: str = "",
+        require_registration_proof: bool = False,
         client_ip: str = "",
         now: datetime | None = None,
     ) -> dict[str, Any]:
@@ -304,6 +317,51 @@ class RemoteDeviceStore:
             if pp.get("failed_confirms", 0) >= 3:
                 raise PairingError("Pairing token has been burned.")
 
+            rp_id = (urlsplit(pp.get("host_url", "https://localhost")).hostname or "localhost").lower()
+            att_fmt = "none"
+            aaguid_hex = ""
+
+            if require_registration_proof or passkey_attestation_object or passkey_client_data_json:
+                if not passkey_attestation_object or not passkey_client_data_json:
+                    raise PairingError("WebAuthn passkey registration proof is required for pairing.")
+                reg_origin = str(pp.get("host_url") or expected_origin or "").strip().rstrip("/")
+                ok_reg, reg_cid, reg_spki, att_fmt, aaguid_hex = verify_webauthn_registration(
+                    attestation_object_b64=passkey_attestation_object,
+                    client_data_json_b64=passkey_client_data_json,
+                    expected_origin=reg_origin,
+                    expected_rp_id=rp_id,
+                    expected_challenge_bytes=hashlib.sha256(pairing_token.encode("utf-8")).digest(),
+                )
+                if not ok_reg:
+                    raise PairingError("Invalid WebAuthn passkey registration proof.")
+                if passkey_credential_id and not hmac.compare_digest(passkey_credential_id.strip(), reg_cid):
+                    raise PairingError("Passkey credential ID does not match registration proof.")
+                if passkey_public_key:
+                    try:
+                        supplied_spki = validate_passkey_public_key_b64(passkey_public_key)
+                    except ValueError:
+                        raise PairingError("Passkey enrollment is required for pairing.") from None
+                    if base64.b64decode(supplied_spki) != base64.b64decode(reg_spki):
+                        raise PairingError("Passkey public key does not match registration proof.")
+                clean_cred_id = reg_cid
+                validated_passkey_pk = reg_spki
+            else:
+                if not passkey_credential_id or not isinstance(passkey_credential_id, str) or not passkey_credential_id.strip():
+                    raise PairingError("Passkey enrollment is required for pairing.")
+                if len(passkey_credential_id) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in passkey_credential_id):
+                    raise PairingError("Passkey enrollment is required for pairing.")
+                if not passkey_public_key or not isinstance(passkey_public_key, str) or not passkey_public_key.strip():
+                    raise PairingError("Passkey enrollment is required for pairing.")
+                try:
+                    validated_passkey_pk = validate_passkey_public_key_b64(passkey_public_key)
+                except ValueError:
+                    raise PairingError("Passkey enrollment is required for pairing.") from None
+                clean_cred_id = passkey_credential_id.strip()
+
+            # Compare canonical raw DER bytes so alternate encodings (urlsafe/unpadded/COSE) cannot bypass distinctness
+            if base64.b64decode(validated_passkey_pk) == base64.b64decode(validated_pk):
+                raise PairingError("Passkey public key must be separate from device key.")
+
             attempt_id = secrets.token_hex(12)
             confirm_digits = f"{secrets.randbelow(1_000_000):06d}"
             attempt_expires = now_dt + timedelta(minutes=5)
@@ -322,6 +380,11 @@ class RemoteDeviceStore:
                     "client_ip": client_ip,
                     "created_at": now_dt.isoformat(),
                     "expires_at": attempt_expires.isoformat(),
+                    "passkey_credential_id": clean_cred_id,
+                    "passkey_public_key": validated_passkey_pk,
+                    "passkey_rp_id": rp_id,
+                    "passkey_attestation_fmt": att_fmt,
+                    "passkey_aaguid": aaguid_hex,
                 },
             }
             self._save(data)
@@ -331,6 +394,7 @@ class RemoteDeviceStore:
             "confirm_digits": confirm_digits,
             "device_name": clean_name,
             "expires_at": attempt_expires.isoformat(),
+            "passkey_attestation_fmt": att_fmt,
         }
 
     def confirm_pairing(
@@ -380,6 +444,12 @@ class RemoteDeviceStore:
                 "token_hash": token_hash,
                 "device_name": attempt["device_name"],
                 "public_key": attempt["public_key"],
+                "passkey_credential_id": str(attempt.get("passkey_credential_id") or ""),
+                "passkey_public_key": str(attempt.get("passkey_public_key") or ""),
+                "passkey_rp_id": str(attempt.get("passkey_rp_id") or ""),
+                "passkey_attestation_fmt": str(attempt.get("passkey_attestation_fmt") or "none"),
+                "passkey_aaguid": str(attempt.get("passkey_aaguid") or ""),
+                "passkey_sign_count": 0,
                 "kind": "shared" if kind == "shared" else "personal",
                 "created_at": now_dt.isoformat(),
                 "last_seen": now_dt.isoformat(),
@@ -573,36 +643,47 @@ class RemoteDeviceStore:
             data["unlocks"] = unlocks
             self._save(data)
 
+        dev = (data.get("devices") or {}).get(device_id, {})
         return {
             "challenge_id": challenge_id,
             "nonce": nonce,
             "expires_at": expires_at.isoformat(),
+            "credential_id": str(dev.get("passkey_credential_id") or ""),
+            "rp_id": str(dev.get("passkey_rp_id") or ""),
         }
 
     @staticmethod
     def _verify_unlock_proof(
-        public_key_b64: str,
         *,
-        device_id: str,
-        challenge_id: str,
         nonce: str,
         assertion: str | dict[str, Any],
         expected_origin: str = "",
-    ) -> bool:
-        """Cryptographically verify either a WebAuthn UV assertion dict or ECDSA P-256 unlock signature."""
-        if isinstance(assertion, dict):
-            return verify_webauthn_assertion(
-                public_key_b64,
-                expected_challenge=nonce,
-                expected_origin=expected_origin,
-                authenticator_data_b64=str(assertion.get("authenticator_data") or ""),
-                client_data_json_b64=str(assertion.get("client_data_json") or ""),
-                signature_b64=str(assertion.get("signature") or ""),
-            )
-        if isinstance(assertion, str) and assertion.strip():
-            msg = f"unlock:{device_id}:{challenge_id}:{nonce}".encode()
-            return verify_p256_signature(public_key_b64, msg, assertion.strip())
-        return False
+        passkey_public_key: str = "",
+        credential_id: str = "",
+        expected_rp_id: str = "",
+        previous_sign_count: int = 0,
+    ) -> tuple[bool, int]:
+        """Cryptographically verify a WebAuthn UP+UV passkey assertion dict only.
+
+        Plain-string signatures and missing passkeys always fail closed (no fallback).
+        """
+        if not isinstance(assertion, dict):
+            return (False, 0)
+        if not passkey_public_key or not credential_id:
+            return (False, 0)
+        got_cid = str(assertion.get("credential_id") or "").strip()
+        if not got_cid or not hmac.compare_digest(got_cid, credential_id):
+            return (False, 0)
+        return verify_webauthn_assertion(
+            passkey_public_key,
+            expected_challenge=nonce,
+            expected_origin=expected_origin,
+            authenticator_data_b64=str(assertion.get("authenticator_data") or ""),
+            client_data_json_b64=str(assertion.get("client_data_json") or ""),
+            signature_b64=str(assertion.get("signature") or ""),
+            expected_rp_id=expected_rp_id,
+            previous_sign_count=previous_sign_count,
+        )
 
     def record_unlock(
         self,
@@ -630,16 +711,20 @@ class RemoteDeviceStore:
             if now_dt > datetime.fromisoformat(ch["expires_at"]):
                 return False
 
-            if not self._verify_unlock_proof(
-                str(dev.get("public_key") or ""),
-                device_id=device_id,
-                challenge_id=challenge_id,
+            verified, new_sign_count = self._verify_unlock_proof(
                 nonce=str(ch.get("nonce") or ""),
                 assertion=assertion,
                 expected_origin=expected_origin,
-            ):
+                passkey_public_key=str(dev.get("passkey_public_key") or ""),
+                credential_id=str(dev.get("passkey_credential_id") or ""),
+                expected_rp_id=str(dev.get("passkey_rp_id") or ""),
+                previous_sign_count=int(dev.get("passkey_sign_count") or 0),
+            )
+            if not verified:
                 return False
 
+            # Update passkey sign count on success
+            dev["passkey_sign_count"] = new_sign_count
             unlocks.pop(challenge_id, None)
             data["unlocks"] = unlocks
             dev["last_unlock_at"] = now_dt.isoformat()

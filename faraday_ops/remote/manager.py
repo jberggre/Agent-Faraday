@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from .crypto import require_cryptography
 from .gateway import RemoteBridge, RemoteGateway
 from .net import detect_tailscale_info, validate_bind_address
 from .store import PairingError, RemoteDeviceStore
@@ -59,7 +61,18 @@ class RemoteManager:
             "device_name": attempt["device_name"],
             "confirm_digits": attempt["confirm_digits"],
             "expires_at": attempt["expires_at"],
+            "passkey_attestation_fmt": attempt.get("passkey_attestation_fmt", "none"),
         }
+
+    def _public_url(self) -> str:
+        gw = self._gateway
+        if not gw or not gw.running:
+            return ""
+        info = self._detect_tailscale()
+        if info.get("magicdns") and info.get("ip") and gw.host == info["ip"]:
+            bound_port = gw._bound_port or int((self._cfg.get("remote") or {}).get("port", 8790))
+            return f"{gw.scheme}://{info['magicdns']}:{bound_port}"
+        return gw.url
 
     # -- public API --------------------------------------------------------
 
@@ -67,7 +80,7 @@ class RemoteManager:
         return {
             "ok": True,
             "running": bool(self._gateway and self._gateway.running),
-            "url": self._gateway.url if self._gateway else "",
+            "url": self._public_url(),
             "tailscale": self._detect_tailscale(),
             "devices": [d for d in self.store.list_devices() if not d.get("revoked")],
             "pending_attempt": self._pending_attempt_or_None(),
@@ -85,6 +98,11 @@ class RemoteManager:
         with self._lock:
             if self._gateway is not None and self._gateway.running:
                 return self.status()
+
+            try:
+                require_cryptography()
+            except RuntimeError as exc:
+                raise RemoteError(str(exc)) from None
 
             target_host = host.strip()
             info = self._detect_tailscale()
@@ -135,18 +153,39 @@ class RemoteManager:
                     allowed_hosts=allowed_hosts,
                     cfg=self._cfg,
                 )
-            except ValueError as exc:
+            except (ValueError, RuntimeError) as exc:
                 raise RemoteError(str(exc)) from None
             gw.start()
             self._gateway = gw
 
+        # Register proactive-ping push hook and bridge event publisher
+        with contextlib.suppress(Exception):
+            from .. import proactive_pings as _pp
+
+            _pp.register_push_hook(self.push_proactive_ping)
+        with contextlib.suppress(Exception):
+            set_ep = getattr(self.bridge, "set_event_publisher", None)
+            if callable(set_ep):
+                set_ep(getattr(self._gateway, "publish_event", None))
+
         return self.status()
+
+    def _detach_hooks(self) -> None:
+        with contextlib.suppress(Exception):
+            from .. import proactive_pings as _pp
+
+            _pp.unregister_push_hook(self.push_proactive_ping)
+        with contextlib.suppress(Exception):
+            set_ep = getattr(self.bridge, "set_event_publisher", None)
+            if callable(set_ep):
+                set_ep(None)
 
     def close_gateway(self) -> dict[str, Any]:
         with self._lock:
             if self._gateway is not None and self._gateway.running:
                 self._gateway.close()
             self._gateway = None
+        self._detach_hooks()
         return self.status()
 
     def create_pairing_qr(self) -> dict[str, Any]:
@@ -155,19 +194,7 @@ class RemoteManager:
                 'Press "Open for phones" first before generating a pairing QR.'
             )
 
-        gw = self._gateway
-        host_url = gw.url
-
-        # Prefer MagicDNS with actual gateway scheme & port when bound to Tailscale
-        info = self._detect_tailscale()
-        if (
-            info.get("magicdns")
-            and info.get("ip")
-            and gw.host == info["ip"]
-        ):
-            bound_port = gw._bound_port or int((self._cfg.get("remote") or {}).get("port", 8790))
-            host_url = f"{gw.scheme}://{info['magicdns']}:{bound_port}"
-
+        host_url = self._public_url()
         pairing = self.store.create_pairing(host_url=host_url)
         return {"ok": True, **pairing}
 
@@ -195,6 +222,7 @@ class RemoteManager:
             if not remaining and self._gateway is not None:
                 self._gateway.close()
                 self._gateway = None
+                self._detach_hooks()
 
         return {"ok": True, "revoked": device_id, **self.status()}
 
@@ -209,6 +237,7 @@ class RemoteManager:
             if self._gateway is not None:
                 self._gateway.close()
                 self._gateway = None
+        self._detach_hooks()
 
         return {"ok": True, "revoked_count": count, **self.status()}
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 from typing import Any
+
 
 # Standard 26-byte DER SPKI prefix for uncompressed NIST P-256 (secp256r1) public key:
 # SEQUENCE { SEQUENCE { OID ecPublicKey, OID prime256v1 }, BIT STRING (65 bytes: 0x04 || X || Y) }
@@ -13,13 +15,14 @@ _P256_SPKI_PREFIX = bytes.fromhex(
     "3059301306072a8648ce3d020106082a8648ce3d030107034200"
 )
 
-# NIST P-256 curve parameters (FIPS 186-4) for pure-Python fallback verification
-_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
-_A = _P - 3
-_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
-_GX = 0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296
-_GY = 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5
-_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+def require_cryptography() -> None:
+    """Import the cryptography package; raise RuntimeError if unavailable."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ec  # noqa: F401
+        from cryptography.hazmat.primitives import serialization  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError("cryptography package is required for Remote Control") from exc
 
 
 def _b64url_decode(value: str) -> bytes:
@@ -38,8 +41,9 @@ def _b64_decode_any(value: str) -> bytes:
     return base64.b64decode(s + pad, validate=True)
 
 
-def _parse_p256_spki_point(public_key_b64: str) -> tuple[int, int]:
-    """Decode and strictly validate a base64 SPKI DER uncompressed P-256 public key."""
+def validate_p256_spki_b64(public_key_b64: str) -> str:
+    """Validate and return a base64 SPKI DER P-256 public key, raising ValueError if invalid."""
+    require_cryptography()
     if not isinstance(public_key_b64, str) or not public_key_b64.strip():
         raise ValueError("public_key must be a non-empty base64 SPKI ECDSA P-256 key")
     try:
@@ -50,20 +54,194 @@ def _parse_p256_spki_point(public_key_b64: str) -> tuple[int, int]:
         raise ValueError("public_key must be a 91-byte SPKI DER uncompressed P-256 key")
     if not der.startswith(_P256_SPKI_PREFIX) or der[len(_P256_SPKI_PREFIX)] != 0x04:
         raise ValueError("public_key is not a valid P-256 SPKI uncompressed key")
-    raw = der[len(_P256_SPKI_PREFIX) + 1 :]
-    x = int.from_bytes(raw[:32], "big")
-    y = int.from_bytes(raw[32:], "big")
-    if not (0 <= x < _P and 0 <= y < _P):
-        raise ValueError("public_key coordinates out of range")
-    if (y * y - (x * x * x + _A * x + _B)) % _P != 0:
-        raise ValueError("public_key point is not on NIST P-256 curve")
-    return x, y
+    # Verify with cryptography that it is a real SECP256R1 public key
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    pub = serialization.load_der_public_key(der)
+    if not isinstance(pub, ec.EllipticCurvePublicKey):
+        raise ValueError("public_key is not an EC elliptic curve public key")
+    if not isinstance(pub.curve, ec.SECP256R1):
+        raise ValueError("public_key is not a P-256 (secp256r1) key")
+    # Return canonical standard padded base64 of the 91-byte SPKI DER
+    return base64.b64encode(der).decode("ascii")
 
 
-def validate_p256_spki_b64(public_key_b64: str) -> str:
-    """Validate and return a base64 SPKI DER P-256 public key, raising ValueError if invalid."""
-    _parse_p256_spki_point(public_key_b64)
-    return public_key_b64.strip()
+def _decode_cbor_item(data: bytes, offset: int, _depth: int = 0) -> tuple[Any, int]:
+    """Minimal RFC 8949 CBOR decoder for WebAuthn attestationObject and COSE keys."""
+    if _depth > 8:
+        raise ValueError("CBOR nesting too deep")
+    if offset >= len(data):
+        raise ValueError("truncated CBOR")
+    initial = data[offset]
+    offset += 1
+    major = initial >> 5
+    ai = initial & 0x1F
+
+    def _read_arg(add: int, pos: int) -> tuple[int, int]:
+        if add < 24:
+            return add, pos
+        if add == 24 and pos + 1 <= len(data):
+            return data[pos], pos + 1
+        if add == 25 and pos + 2 <= len(data):
+            return int.from_bytes(data[pos : pos + 2], "big"), pos + 2
+        if add == 26 and pos + 4 <= len(data):
+            return int.from_bytes(data[pos : pos + 4], "big"), pos + 4
+        raise ValueError("unsupported CBOR argument")
+
+    if major == 7:
+        if ai == 20:
+            return False, offset
+        if ai == 21:
+            return True, offset
+        if ai == 22:
+            return None, offset
+        raise ValueError("unsupported CBOR simple value")
+
+    arg, offset = _read_arg(ai, offset)
+    if major == 0:
+        return arg, offset
+    if major == 1:
+        return -1 - arg, offset
+    if major == 2:
+        end = offset + arg
+        if end > len(data):
+            raise ValueError("truncated CBOR bstr")
+        return data[offset:end], end
+    if major == 3:
+        end = offset + arg
+        if end > len(data):
+            raise ValueError("truncated CBOR tstr")
+        return data[offset:end].decode("utf-8"), end
+    if major == 4:
+        arr: list[Any] = []
+        for _ in range(arg):
+            val, offset = _decode_cbor_item(data, offset, _depth + 1)
+            arr.append(val)
+        return arr, offset
+    if major == 5:
+        out: dict[Any, Any] = {}
+        for _ in range(arg):
+            k, offset = _decode_cbor_item(data, offset, _depth + 1)
+            if not isinstance(k, (int, str, bytes)):
+                raise ValueError("unsupported CBOR map key type")
+            v, offset = _decode_cbor_item(data, offset, _depth + 1)
+            out[k] = v
+        return out, offset
+    raise ValueError("unsupported CBOR major type")
+
+
+def _cose_map_to_spki_b64(cose: Any) -> str:
+    if not isinstance(cose, dict):
+        raise ValueError("invalid COSE key structure")
+    # RFC 8152 COSE_Key for EC2 (kty=2), ES256 (alg=-7), P-256 (crv=1), x=(-2), y=(-3)
+    if cose.get(1) != 2 or cose.get(-1) != 1 or cose.get(3) not in (None, -7):
+        raise ValueError("COSE key must be EC2 P-256 (ES256)")
+    x_bytes, y_bytes = cose.get(-2), cose.get(-3)
+    if not isinstance(x_bytes, bytes) or not isinstance(y_bytes, bytes) or len(x_bytes) != 32 or len(y_bytes) != 32:
+        raise ValueError("COSE P-256 key coordinates must be 32-byte byte strings")
+    spki_der = _P256_SPKI_PREFIX + b"\x04" + x_bytes + y_bytes
+    return validate_p256_spki_b64(base64.b64encode(spki_der).decode("ascii"))
+
+
+def validate_passkey_public_key_b64(public_key_b64: str) -> str:
+    """Validate a P-256 passkey public key in either SPKI DER or COSE CBOR (EC2 ES256) format.
+
+    Returns the canonical padded standard base64 SPKI DER representation.
+    """
+    if not isinstance(public_key_b64, str) or not public_key_b64.strip():
+        raise ValueError("passkey public key must be a non-empty SPKI or COSE P-256 key")
+    try:
+        return validate_p256_spki_b64(public_key_b64)
+    except ValueError:
+        pass
+    try:
+        raw = _b64_decode_any(public_key_b64)
+        cose, end = _decode_cbor_item(raw, 0)
+    except Exception as exc:
+        raise ValueError("passkey public key is neither valid SPKI DER nor valid COSE P-256") from exc
+    if end != len(raw):
+        raise ValueError("trailing bytes in COSE key")
+    return _cose_map_to_spki_b64(cose)
+
+
+def verify_webauthn_registration(
+    *,
+    attestation_object_b64: str,
+    client_data_json_b64: str,
+    expected_origin: str,
+    expected_rp_id: str,
+    expected_challenge_bytes: bytes,
+) -> tuple[bool, str, str, str, str]:
+    """Verify a WebAuthn passkey registration (attestationObject + clientDataJSON).
+
+    Checks type=='webauthn.create', crossOrigin!=True, origin, rpIdHash, UP+UV+AT flags,
+    and extracts the attested credential ID + canonical P-256 SPKI key from authData.
+
+    Returns ``(ok, credential_id_b64url, spki_b64, fmt, aaguid_hex)``.
+    """
+    fail = (False, "", "", "", "")
+    if not expected_origin or not expected_origin.strip() or not expected_challenge_bytes:
+        return fail
+    try:
+        from urllib.parse import urlsplit
+
+        att_raw = _b64_decode_any(attestation_object_b64)
+        client_raw = _b64_decode_any(client_data_json_b64)
+        client_data: dict[str, Any] = json.loads(client_raw.decode("utf-8"))
+        att_obj, end = _decode_cbor_item(att_raw, 0)
+    except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError, RuntimeError, RecursionError):
+        return fail
+
+    if end != len(att_raw) or not isinstance(att_obj, dict) or not isinstance(client_data, dict):
+        return fail
+    if client_data.get("type") != "webauthn.create":
+        return fail
+    if client_data.get("crossOrigin") is True:
+        return fail
+
+    origin_host = (urlsplit(expected_origin.strip()).hostname or "").lower()
+    rp_id = (expected_rp_id or origin_host).strip().lower()
+    if not origin_host or not rp_id or rp_id != origin_host:
+        return fail
+
+    got_origin = str(client_data.get("origin") or "").rstrip("/").lower()
+    if got_origin != expected_origin.strip().rstrip("/").lower():
+        return fail
+
+    got_challenge = str(client_data.get("challenge") or "")
+    expected_b64url = base64.urlsafe_b64encode(expected_challenge_bytes).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(got_challenge, expected_b64url):
+        return fail
+
+    auth_data = att_obj.get("authData")
+    fmt = str(att_obj.get("fmt") or "none").strip()
+    if not isinstance(auth_data, bytes) or len(auth_data) < 55:
+        return fail
+
+    expected_rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+    if not hmac.compare_digest(auth_data[:32], expected_rp_hash):
+        return fail
+
+    flags = auth_data[32]
+    # Require UP (0x01), UV (0x04), and AT (0x40 - attested credential data present)
+    if not (flags & 0x01) or not (flags & 0x04) or not (flags & 0x40):
+        return fail
+
+    aaguid_hex = auth_data[37:53].hex()
+    cred_len = int.from_bytes(auth_data[53:55], "big")
+    if cred_len <= 0 or cred_len > 1024 or 55 + cred_len >= len(auth_data):
+        return fail
+    cred_id_bytes = auth_data[55 : 55 + cred_len]
+    cose_offset = 55 + cred_len
+    try:
+        cose_map, _cose_end = _decode_cbor_item(auth_data, cose_offset)
+        canonical_spki = _cose_map_to_spki_b64(cose_map)
+    except (ValueError, TypeError, RuntimeError, RecursionError):
+        return fail
+
+    cred_id_b64url = base64.urlsafe_b64encode(cred_id_bytes).decode("ascii").rstrip("=")
+    return (True, cred_id_b64url, canonical_spki, fmt, aaguid_hex)
 
 
 def _parse_ecdsa_sig(sig: bytes) -> tuple[int, int] | None:
@@ -89,77 +267,33 @@ def _parse_ecdsa_sig(sig: bytes) -> tuple[int, int] | None:
     return r, s
 
 
-def _ec_add(p1: tuple[int, int] | None, p2: tuple[int, int] | None) -> tuple[int, int] | None:
-    if p1 is None:
-        return p2
-    if p2 is None:
-        return p1
-    x1, y1 = p1
-    x2, y2 = p2
-    if x1 == x2:
-        if (y1 + y2) % _P == 0:
-            return None
-        lam = (3 * x1 * x1 + _A) * pow(2 * y1, -1, _P) % _P
-    else:
-        lam = (y2 - y1) * pow(x2 - x1, -1, _P) % _P
-    x3 = (lam * lam - x1 - x2) % _P
-    y3 = (lam * (x1 - x3) - y1) % _P
-    return x3, y3
-
-
-def _ec_mul(k: int, pt: tuple[int, int]) -> tuple[int, int] | None:
-    res: tuple[int, int] | None = None
-    addend: tuple[int, int] | None = pt
-    while k > 0:
-        if k & 1:
-            res = _ec_add(res, addend)
-        addend = _ec_add(addend, addend)
-        k >>= 1
-    return res
-
-
-def _verify_pure_p256(qx: int, qy: int, digest: bytes, r: int, s: int) -> bool:
-    if not (1 <= r < _N and 1 <= s < _N):
-        return False
-    z = int.from_bytes(digest, "big")
-    w = pow(s, -1, _N)
-    u1 = (z * w) % _N
-    u2 = (r * w) % _N
-    pt = _ec_add(_ec_mul(u1, (_GX, _GY)), _ec_mul(u2, (qx, qy)))
-    if pt is None:
-        return False
-    return (pt[0] % _N) == r
-
-
 def verify_p256_signature(public_key_b64: str, message: bytes, signature_b64: str) -> bool:
     """Verify an ECDSA-P256-SHA256 signature (raw 64-byte r||s or DER) against a base64 SPKI public key."""
     try:
-        qx, qy = _parse_p256_spki_point(public_key_b64)
-        sig_bytes = _b64_decode_any(signature_b64)
-    except (ValueError, TypeError):
-        return False
-
-    # Fast path with cryptography if available, else pure-Python FIPS 186-4 fallback
-    try:
+        require_cryptography()
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import ec, utils
+    except (ImportError, RuntimeError):
+        return False
 
+    try:
+        validate_p256_spki_b64(public_key_b64)
         der_key = _b64_decode_any(public_key_b64)
+        sig_bytes = _b64_decode_any(signature_b64)
         pub = serialization.load_der_public_key(der_key)
-        if not isinstance(pub, ec.EllipticCurvePublicKey):
-            return False
-        parsed = _parse_ecdsa_sig(sig_bytes)
-        if parsed is None:
-            return False
+    except (ValueError, TypeError, RuntimeError):
+        return False
+
+    if not isinstance(pub, ec.EllipticCurvePublicKey) or not isinstance(pub.curve, ec.SECP256R1):
+        return False
+    parsed = _parse_ecdsa_sig(sig_bytes)
+    if parsed is None:
+        return False
+    try:
         der_sig = utils.encode_dss_signature(parsed[0], parsed[1])
         pub.verify(der_sig, message, ec.ECDSA(hashes.SHA256()))
         return True
-    except ImportError:
-        parsed = _parse_ecdsa_sig(sig_bytes)
-        if parsed is None:
-            return False
-        return _verify_pure_p256(qx, qy, hashlib.sha256(message).digest(), parsed[0], parsed[1])
     except (InvalidSignature, ValueError, TypeError):
         return False
 
@@ -172,46 +306,80 @@ def verify_webauthn_assertion(
     authenticator_data_b64: str,
     client_data_json_b64: str,
     signature_b64: str,
-) -> bool:
-    """Verify a WebAuthn assertion with UP (0x01), UV (0x04), origin, and rpIdHash checks."""
+    expected_rp_id: str = "",
+    previous_sign_count: int = 0,
+) -> tuple[bool, int]:
+    """Verify a WebAuthn assertion with UP (0x01), UV (0x04), origin, rpIdHash checks, and sign-count.
+
+    Returns ``(verified, new_sign_count)`` where *new_sign_count* is the parsed
+    authenticator sign count on success, or ``0`` on failure.
+    """
     if not expected_origin or not expected_origin.strip():
-        return False
+        return (False, 0)
     try:
         from urllib.parse import urlsplit
 
         auth_data = _b64_decode_any(authenticator_data_b64)
         client_data_raw = _b64_decode_any(client_data_json_b64)
         client_data: dict[str, Any] = json.loads(client_data_raw.decode("utf-8"))
-        expected_rp_host = (urlsplit(expected_origin.strip()).hostname or "").lower()
     except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
+        return (False, 0)
 
-    if not isinstance(client_data, dict) or len(auth_data) < 37 or not expected_rp_host:
-        return False
+    if not isinstance(client_data, dict) or len(auth_data) < 37:
+        return (False, 0)
+
+    # crossOrigin MUST NOT be True (phishing protection)
+    if client_data.get("crossOrigin") is True:
+        return (False, 0)
+
+    # Resolve rp_id and verify it matches the expected origin's hostname
+    origin_host = (urlsplit(expected_origin.strip()).hostname or "").lower()
+    if not origin_host:
+        return (False, 0)
+    if expected_rp_id and expected_rp_id.strip():
+        rp_id = expected_rp_id.strip().lower()
+        if rp_id != origin_host:
+            return (False, 0)
+    else:
+        rp_id = origin_host
+
     # First 32 bytes of authenticatorData must match SHA-256(rpId)
-    expected_rp_hash = hashlib.sha256(expected_rp_host.encode("utf-8")).digest()
-    if auth_data[:32] != expected_rp_hash:
-        return False
+    expected_rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+    if not hmac.compare_digest(auth_data[:32], expected_rp_hash):
+        return (False, 0)
 
     flags = auth_data[32]
-    # Bit 0 (0x01): User Present (UP); Bit 2 (0x04): User Verified (UV, biometric/PIN unlock)
+    # Bit 0 (0x01): User Present (UP); Bit 2 (0x04): User Verified (UV)
     if not (flags & 0x01) or not (flags & 0x04):
-        return False
+        return (False, 0)
+
+    # Parse and check sign count (must never go backwards; non-zero counters must advance)
+    sign_count = int.from_bytes(auth_data[33:37], "big")
+    if sign_count < previous_sign_count:
+        return (False, 0)
+    if previous_sign_count > 0 and sign_count <= previous_sign_count:
+        return (False, 0)
 
     if client_data.get("type") != "webauthn.get":
-        return False
+        return (False, 0)
 
     got_origin = str(client_data.get("origin") or "").rstrip("/").lower()
     if got_origin != expected_origin.strip().rstrip("/").lower():
-        return False
+        return (False, 0)
 
     got_challenge = str(client_data.get("challenge") or "")
     expected_b64url = base64.urlsafe_b64encode(expected_challenge.encode("utf-8")).decode("ascii").rstrip("=")
-    if got_challenge not in (expected_challenge, expected_b64url):
-        return False
+    if not (
+        hmac.compare_digest(got_challenge, expected_b64url)
+        or hmac.compare_digest(got_challenge, expected_challenge)
+    ):
+        return (False, 0)
 
     signed_payload = auth_data + hashlib.sha256(client_data_raw).digest()
-    return verify_p256_signature(public_key_b64, signed_payload, signature_b64)
+    if not verify_p256_signature(public_key_b64, signed_payload, signature_b64):
+        return (False, 0)
+
+    return (True, sign_count)
 
 
 def generate_p256_keypair() -> tuple[Any, str]:

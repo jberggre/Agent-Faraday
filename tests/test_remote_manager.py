@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from faraday_ops.remote.crypto import generate_p256_keypair
+import secrets
 from faraday_ops.remote.manager import RemoteError, RemoteManager
 
 
@@ -40,10 +41,13 @@ def test_remote_manager_open_pair_confirm_and_auto_close_on_last_device_revoke(t
         assert "#t=" in qr["qr_url"]
         assert "<svg" in qr["qr_svg"]
 
+        pk_priv, pk_pub = generate_p256_keypair()
         att = mgr.store.begin_phone_pairing(
             pairing_token=qr["pairing_token"],
             device_name="pixel-owner",
             public_key=pub_b64,
+            passkey_credential_id=secrets.token_hex(16),
+            passkey_public_key=pk_pub,
             client_ip="100.80.1.9",
         )
         assert mgr.status()["pending_attempt"]["attempt_id"] == att["attempt_id"]

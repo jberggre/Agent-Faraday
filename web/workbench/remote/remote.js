@@ -28,6 +28,21 @@
     return btoa(String.fromCharCode(...new Uint8Array(buf)));
   }
 
+  function bytesToB64Url(buf) {
+    return bytesToB64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function b64UrlToBytes(str) {
+    const s = String(str || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+    const pad = "=".repeat((4 - (s.length % 4)) % 4);
+    const bin = atob(s + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
   async function sha256Hex(text) {
     const data = new TextEncoder().encode(text);
     const digest = await crypto.subtle.digest("SHA-256", data);
@@ -72,6 +87,63 @@
     }
   }
 
+  // IndexedDB persistence for paired session metadata
+  async function saveSessionState(state) {
+    try {
+      const db = await openKeyDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(state, "session");
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  async function loadSessionState() {
+    try {
+      const db = await openKeyDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get("session");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function clearSessionState() {
+    try {
+      const db = await openKeyDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).delete("session");
+        tx.oncomplete = resolve;
+        tx.onerror = resolve;
+      });
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  async function loadKeyPair() {
+    try {
+      const db = await openKeyDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get("device");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   // Extract #t=<token> from fragment and immediately scrub URL so it never leaks
   let pairingToken = "";
   function extractAndScrubToken() {
@@ -94,6 +166,7 @@
   let activeSessionId = "";
   let counter = 0;
   let sseController = null;
+  let streamingTextEl = null;
 
   function nextReplay() {
     counter += 1;
@@ -129,11 +202,12 @@
 
   async function signedPost(path, payload) {
     const replay = nextReplay();
+    await saveSessionState({ deviceId, deviceToken, counter });
     const full = { ...payload, ...replay };
     const raw = JSON.stringify(full);
     const bodyHash = await sha256Hex(raw);
     const sig = await signText(`POST:${path}:${replay.counter}:${replay.nonce}:${bodyHash}`);
-    return fetch(path, {
+    const res = await fetch(path, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -142,6 +216,57 @@
       },
       body: raw,
     });
+    if (res.status === 403) {
+      try {
+        const errBody = await res.clone().json();
+        if (errBody && errBody.error === "unlock_required") {
+          const banner = document.getElementById("rc-unlock-banner");
+          if (banner) banner.hidden = false;
+        }
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    return res;
+  }
+
+  async function fetchSignedSessions() {
+    const nonceRes = await fetch("/auth/nonce", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
+      body: "{}",
+    });
+    if (!nonceRes.ok) return null;
+    const nonceData = await nonceRes.json();
+    const sig = await signText(`sessions:${deviceId}:${nonceData.nonce}`);
+    const sessRes = await fetch("/sessions", {
+      headers: {
+        Authorization: "Bearer " + deviceToken,
+        "X-Device-Nonce-Id": nonceData.nonce_id,
+        "X-Device-Signature": sig,
+      },
+    });
+    if (sessRes.status === 403) {
+      const banner = document.getElementById("rc-unlock-banner");
+      if (banner) banner.hidden = false;
+      return null;
+    }
+    if (!sessRes.ok) return null;
+    const data = await sessRes.json();
+    const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    const approvals = Array.isArray(data.approvals) ? data.approvals : [];
+    renderSessions(sessions);
+    renderApprovals(approvals);
+    const active = sessions.find((s) => s.id === activeSessionId);
+    if (active && Array.isArray(active.messages)) {
+      const msgBox = document.getElementById("rc-messages");
+      if (msgBox) {
+        msgBox.textContent = "";
+        streamingTextEl = null;
+        active.messages.forEach(appendMessage);
+      }
+    }
+    return data;
   }
 
   // Tailscale check banner
@@ -186,11 +311,101 @@
     });
   }
 
+  // Tab bar switching (CSP-safe via data-active-tab attribute)
+  function switchTab(tabName) {
+    const name = tabName || "chat";
+    const tabs = document.querySelectorAll(".rc-tab");
+    tabs.forEach((t) => t.classList.toggle("is-active", t.getAttribute("data-rc-tab") === name));
+    const appView = document.getElementById("rc-app-view");
+    if (appView) appView.setAttribute("data-active-tab", name);
+  }
+
+  const tabBtns = document.querySelectorAll(".rc-tab");
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.getAttribute("data-rc-tab")));
+  });
+
   // Pairing flow
   async function startPairing() {
     const nameInput = document.getElementById("rc-device-name");
     const deviceName = (nameInput && nameInput.value.trim()) || "My phone";
-    const publicKey = await generateAndStoreKeyPair();
+    const errorEl = document.getElementById("rc-pair-error");
+    const showPairError = (msg) => {
+      if (errorEl) {
+        errorEl.textContent = msg;
+        errorEl.hidden = false;
+      }
+    };
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+
+    // Enroll a platform passkey via WebAuthn bound to the host pairing token challenge (required; no fallback)
+    let passkeyCredentialId = "";
+    let passkeyPublicKey = "";
+    let passkeyAttestationObject = "";
+    let passkeyClientDataJson = "";
+    if (!pairingToken) {
+      showPairError("Missing pairing token. Scan a fresh QR code from Dashboard -> Deploy.");
+      return;
+    }
+    if (!navigator.credentials || typeof navigator.credentials.create !== "function" || !window.PublicKeyCredential || !crypto.subtle) {
+      showPairError("This browser or device cannot enroll a platform passkey. Pairing requires HTTPS and device screen lock or biometrics.");
+      return;
+    }
+    try {
+      const challengeDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pairingToken));
+      const challengeBytes = new Uint8Array(challengeDigest);
+      const userIdBytes = new Uint8Array(16);
+      crypto.getRandomValues(userIdBytes);
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          rp: { name: "Faraday Remote", id: window.location.hostname },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          challenge: challengeBytes,
+          user: { id: userIdBytes, name: deviceName, displayName: deviceName },
+          authenticatorSelection: {
+            authenticatorAttachment: "platform",
+            userVerification: "required",
+          },
+          attestation: "none",
+          timeout: 120000,
+        },
+      });
+      if (
+        !cred
+        || !cred.rawId
+        || !cred.response
+        || !cred.response.attestationObject
+        || !cred.response.clientDataJSON
+        || typeof cred.response.getPublicKey !== "function"
+      ) {
+        showPairError("This browser did not return a complete platform passkey registration proof. Pairing cannot continue without a passkey.");
+        return;
+      }
+      const spkiBuf = cred.response.getPublicKey();
+      if (!spkiBuf) {
+        showPairError("This device did not expose an ES256 passkey public key. Pairing cannot continue without a passkey.");
+        return;
+      }
+      passkeyCredentialId = bytesToB64Url(cred.rawId);
+      passkeyPublicKey = bytesToB64(spkiBuf);
+      passkeyAttestationObject = bytesToB64(cred.response.attestationObject);
+      passkeyClientDataJson = bytesToB64(cred.response.clientDataJSON);
+    } catch (err) {
+      showPairError("Platform passkey enrollment failed: " + (err && err.message ? err.message : "passkeys not supported"));
+      return;
+    }
+
+    let publicKey = "";
+    try {
+      publicKey = await generateAndStoreKeyPair();
+    } catch (err) {
+      showPairError(err && err.message ? err.message : "Failed to create device signing key.");
+      return;
+    }
+
     const res = await fetch("/pair/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -198,9 +413,23 @@
         pairing_token: pairingToken,
         device_name: deviceName,
         public_key: publicKey,
+        passkey_credential_id: passkeyCredentialId,
+        passkey_public_key: passkeyPublicKey,
+        passkey_attestation_object: passkeyAttestationObject,
+        passkey_client_data_json: passkeyClientDataJson,
       }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      let detail = "Pairing was refused by the host.";
+      try {
+        const errData = await res.json();
+        if (errData && errData.error) detail = String(errData.error);
+      } catch (_) {
+        /* ignore */
+      }
+      showPairError(detail);
+      return;
+    }
     const data = await res.json();
     pairingToken = "";
     const confirmBox = document.getElementById("rc-confirm-display");
@@ -221,6 +450,8 @@
       if (data.status === "confirmed" && data.device_token) {
         deviceId = data.device_id || "";
         deviceToken = data.device_token;
+        // Persist session metadata alongside keypair
+        await saveSessionState({ deviceId, deviceToken, counter });
         const pairView = document.getElementById("rc-pair-view");
         const appView = document.getElementById("rc-app-view");
         if (pairView) pairView.hidden = true;
@@ -289,11 +520,48 @@
 
   function handleEvent(evType, data) {
     if (evType === "snapshot") {
+      streamingTextEl = null;
       renderSessions(data.sessions || []);
       renderApprovals(data.approvals || []);
+      const active = (data.sessions || []).find((s) => s.id === activeSessionId);
+      if (active && active.messages) {
+        const msgBox = document.getElementById("rc-messages");
+        if (msgBox) {
+          msgBox.textContent = "";
+          active.messages.forEach(appendMessage);
+        }
+      }
     } else if (evType === "message") {
+      streamingTextEl = null;
       appendMessage({ role: "user", text: data.prompt || data.text || "" });
+    } else if (evType === "run.delta") {
+      const chunk = String(data.text || "");
+      if (streamingTextEl) {
+        streamingTextEl.textContent += chunk;
+        const container = document.getElementById("rc-messages");
+        if (container) container.scrollTop = container.scrollHeight;
+      } else {
+        streamingTextEl = appendMessage({ role: "assistant", text: chunk });
+      }
+    } else if (evType === "run.done" || evType === "run.stopped" || evType === "run.failed" || evType === "run.cancelled") {
+      streamingTextEl = null;
+      const status = data.status || evType.replace("run.", "");
+      appendMessage({ role: "faraday", text: "[Run " + status + "]" });
+      fetchSignedSessions().catch(() => {});
+    } else if (evType === "approval.decided") {
+      const container = document.getElementById("rc-approvals");
+      if (container && data.card_id) {
+        const cards = container.querySelectorAll(".rc-approval");
+        cards.forEach((card) => {
+          if (card.getAttribute("data-card-id") === data.card_id) {
+            card.remove();
+          }
+        });
+      }
+    } else if (evType === "run.approval") {
+      fetchSignedSessions().catch(() => {});
     } else if (evType === "ping") {
+      streamingTextEl = null;
       appendMessage({ role: "faraday", text: (data.title || "Notice") + (data.detail ? ": " + data.detail : "") });
     }
   }
@@ -324,36 +592,48 @@
 
   function appendMessage(payload) {
     const container = document.getElementById("rc-messages");
-    if (!container) return;
+    if (!container) return null;
     const row = el("div", { className: "rc-msg" });
     row.appendChild(el("span", { className: "rc-msg-role", textContent: (payload.role || "host") + ": " }));
-    row.appendChild(el("span", { className: "rc-msg-text", textContent: payload.text || "" }));
+    const textSpan = el("span", { className: "rc-msg-text", textContent: payload.text || "" });
+    row.appendChild(textSpan);
     container.appendChild(row);
     container.scrollTop = container.scrollHeight;
+    return textSpan;
   }
 
   async function buildUnlockProof(challenge) {
-    // Prefer WebAuthn platform userVerification if available, else cryptographic device-key signature
-    if (navigator.credentials && window.PublicKeyCredential && challenge.credential_id) {
-      try {
-        const cred = await navigator.credentials.get({
-          publicKey: {
-            challenge: new TextEncoder().encode(challenge.nonce),
-            userVerification: "required",
-          },
-        });
-        if (cred && cred.response) {
-          return {
-            authenticator_data: bytesToB64(cred.response.authenticatorData),
-            client_data_json: bytesToB64(cred.response.clientDataJSON),
-            signature: bytesToB64(cred.response.signature),
-          };
-        }
-      } catch (_) {
-        /* fall back to ECDSA key signature if passkey not enrolled */
-      }
+    // Require WebAuthn platform passkey assertion with UP+UV; no fallback.
+    if (!navigator.credentials || typeof navigator.credentials.get !== "function" || !window.PublicKeyCredential) {
+      throw new Error("WebAuthn platform passkey is required for unlock.");
     }
-    return signText(`unlock:${deviceId}:${challenge.challenge_id}:${challenge.nonce}`);
+    if (!challenge || !challenge.credential_id || !challenge.nonce) {
+      throw new Error("Unlock challenge is missing the enrolled passkey credential.");
+    }
+    const cred = await navigator.credentials.get({
+      publicKey: {
+        challenge: new TextEncoder().encode(challenge.nonce),
+        rpId: challenge.rp_id || window.location.hostname,
+        allowCredentials: [
+          {
+            type: "public-key",
+            id: b64UrlToBytes(challenge.credential_id),
+            transports: ["internal"],
+          },
+        ],
+        userVerification: "required",
+        timeout: 120000,
+      },
+    });
+    if (!cred || !cred.response) {
+      throw new Error("Passkey assertion failed.");
+    }
+    return {
+      credential_id: cred.rawId ? bytesToB64Url(cred.rawId) : String(challenge.credential_id),
+      authenticator_data: bytesToB64(cred.response.authenticatorData),
+      client_data_json: bytesToB64(cred.response.clientDataJSON),
+      signature: bytesToB64(cred.response.signature),
+    };
   }
 
   function renderApprovals(cards) {
@@ -362,12 +642,39 @@
     container.textContent = "";
     cards.forEach((card) => {
       const row = el("div", { className: "rc-approval" });
+      row.setAttribute("data-card-id", card.card_id || "");
       row.appendChild(el("div", { className: "rc-approval-title", textContent: card.title || card.kind || "Approval" }));
       if (card.content) {
         row.appendChild(el("pre", { className: "rc-approval-body", textContent: String(card.content) }));
       }
+      // Show D4 outward fields when present
+      const metaFields = [];
+      if (Array.isArray(card.recipients) && card.recipients.length > 0) {
+        metaFields.push("To: " + card.recipients.join(", "));
+      } else if (typeof card.recipients === "string" && card.recipients.trim()) {
+        metaFields.push("To: " + card.recipients.trim());
+      }
+      if (card.item) metaFields.push("Item: " + card.item);
+      if (card.store) metaFields.push("Store: " + card.store);
+      if (card.total_with_fees) metaFields.push("Total: " + card.total_with_fees);
+      if (card.payment_method) metaFields.push("Payment: " + card.payment_method);
+      if (metaFields.length > 0) {
+        row.appendChild(el("div", { className: "rc-approval-meta", textContent: metaFields.join(" | ") }));
+      }
+
       const approveBtn = el("button", { className: "rc-btn rc-btn--primary", textContent: "Approve", type: "button" });
       const denyBtn = el("button", { className: "rc-btn rc-btn--danger", textContent: "Deny", type: "button" });
+
+      // "Don't ask again" checkbox ONLY when allow_dont_ask_again is true
+      let dontAskCheckbox = null;
+      if (card.allow_dont_ask_again === true) {
+        const cbId = "dontask-" + (card.card_id || "");
+        const cb = el("input", { type: "checkbox", id: cbId, className: "rc-dont-ask" });
+        const label = el("label", { textContent: "Don't ask again for this recipient", for: cbId });
+        dontAskCheckbox = cb;
+        row.appendChild(cb);
+        row.appendChild(label);
+      }
 
       approveBtn.addEventListener("click", async () => {
         if (!window.confirm("Unlock device and approve: " + (card.title || card.card_id) + "?")) return;
@@ -381,11 +688,16 @@
         const ch = chData.challenge;
         if (!ch || !ch.challenge_id) return;
         const assertion = await buildUnlockProof(ch);
-        await signedPost("/approve", {
+        const approvePayload = {
           card_id: card.card_id,
           unlock_challenge_id: ch.challenge_id,
           unlock_assertion: assertion,
-        });
+        };
+        // Pass grant_standing when "Don't ask again" is checked
+        if (dontAskCheckbox && dontAskCheckbox.checked) {
+          approvePayload.grant_standing = true;
+        }
+        await signedPost("/approve", approvePayload);
       });
 
       denyBtn.addEventListener("click", async () => {
@@ -418,34 +730,144 @@
     });
   }
 
+  // Unlock banner wiring
+  const unlockBanner = document.getElementById("rc-unlock-banner");
+  const unlockBtn = document.getElementById("rc-unlock-btn");
+  if (unlockBtn) {
+    unlockBtn.addEventListener("click", async () => {
+      // Request challenge
+      const chRes = await fetch("/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
+        body: JSON.stringify({ request_challenge: true }),
+      });
+      if (!chRes.ok) return;
+      const chData = await chRes.json();
+      const ch = chData.challenge;
+      if (!ch || !ch.challenge_id) return;
+      // Build passkey proof
+      const assertion = await buildUnlockProof(ch);
+      // Submit unlock
+      const submitRes = await fetch("/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
+        body: JSON.stringify({ challenge_id: ch.challenge_id, assertion }),
+      });
+      if (!submitRes.ok) return;
+      // Hide banner, reload sessions with signed PoP, reconnect SSE
+      if (unlockBanner) unlockBanner.hidden = true;
+      await fetchSignedSessions();
+      connectStream();
+    });
+  }
+
+  // Sign out handler (revokes device server-side first, then wipes all local state & caches)
+  async function signOut() {
+    if (sseController) sseController.abort();
+    if (deviceToken && deviceKeyPair && deviceKeyPair.privateKey) {
+      try {
+        await signedPost("/logout", {});
+      } catch (_) {
+        /* continue local wipe even if host is unreachable */
+      }
+    }
+    deviceId = "";
+    deviceToken = "";
+    deviceKeyPair = null;
+    pairingToken = "";
+    activeSessionId = "";
+    await clearKeyPair();
+    await clearSessionState();
+    try {
+      sessionStorage.clear();
+      localStorage.clear();
+    } catch (_) {
+      /* ignore */
+    }
+    // Wipe rendered conversation & approval DOM nodes immediately on sign-out
+    for (const id of ["rc-messages", "rc-approvals", "rc-sessions"]) {
+      const node = document.getElementById(id);
+      if (node) node.textContent = "";
+    }
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: "SIGN_OUT" });
+    }
+    const pairView = document.getElementById("rc-pair-view");
+    const appView = document.getElementById("rc-app-view");
+    if (appView) appView.hidden = true;
+    if (pairView) pairView.hidden = false;
+  }
+
   const signoutBtn = document.getElementById("rc-signout");
   if (signoutBtn) {
     signoutBtn.addEventListener("click", async () => {
-      if (sseController) sseController.abort();
+      await signOut();
+    });
+  }
+
+  // restoreSession: run on page load to persist paired session across browser-tab reloads
+  async function restoreSession() {
+    const sessionState = await loadSessionState();
+    const keyPair = await loadKeyPair();
+    if (!sessionState || !keyPair) return;
+
+    deviceId = sessionState.deviceId || "";
+    deviceToken = sessionState.deviceToken || "";
+    counter = sessionState.counter || 0;
+    deviceKeyPair = keyPair;
+
+    // Verify token is still valid via /whoami
+    const whoamiRes = await fetch("/whoami", {
+      headers: { Authorization: "Bearer " + deviceToken },
+    });
+    if (!whoamiRes.ok) {
+      // 401 unauthorized/revoked — clear IndexedDB and show pair view
+      await clearKeyPair();
+      await clearSessionState();
       deviceId = "";
       deviceToken = "";
       deviceKeyPair = null;
-      pairingToken = "";
-      activeSessionId = "";
-      await clearKeyPair();
-      try {
-        sessionStorage.clear();
-        localStorage.clear();
-      } catch (_) {
-        /* ignore */
-      }
-      // Wipe rendered conversation & approval DOM nodes immediately on sign-out
-      for (const id of ["rc-messages", "rc-approvals", "rc-sessions"]) {
-        const node = document.getElementById(id);
-        if (node) node.textContent = "";
-      }
-      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.controller.postMessage({ type: "SIGN_OUT" });
-      }
       const pairView = document.getElementById("rc-pair-view");
       const appView = document.getElementById("rc-app-view");
       if (appView) appView.hidden = true;
       if (pairView) pairView.hidden = false;
-    });
+      return;
+    }
+
+    // Token valid — hide install panel and pair view, show app view
+    const installPanel = document.getElementById("rc-install-panel");
+    const pairView = document.getElementById("rc-pair-view");
+    const appView = document.getElementById("rc-app-view");
+    if (installPanel) installPanel.hidden = true;
+    if (pairView) pairView.hidden = true;
+    if (appView) appView.hidden = false;
+
+    // Check unlock_valid
+    const whoamiData = await whoamiRes.json();
+    if (whoamiData.unlock_valid === false) {
+      const banner = document.getElementById("rc-unlock-banner");
+      if (banner) banner.hidden = false;
+      return;
+    }
+
+    // Fetch sessions with signed PoP nonce and connect stream
+    await fetchSignedSessions();
+    connectStream();
+  }
+
+  // On page load: if pathname is /app, hide install panel immediately; otherwise restore session
+  function initOnLoad() {
+    if (window.location.pathname === "/app") {
+      const installPanel = document.getElementById("rc-install-panel");
+      if (installPanel) installPanel.hidden = true;
+    }
+    // Try to restore a previously paired session
+    restoreSession();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initOnLoad);
+  } else {
+    initOnLoad();
   }
 })();

@@ -17,13 +17,14 @@ from socketserver import ThreadingMixIn
 from typing import Any
 from urllib.parse import urlsplit
 
+from .crypto import require_cryptography
 from .net import is_loopback_address, validate_bind_address
 from .store import PairingError, RateLimiter, RemoteDeviceStore
 
 CSP_HEADER = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
     "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
-    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    "form-action 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 )
 
 
@@ -68,7 +69,14 @@ class RemoteBridge:
             target["status"] = "stopped"
             return {"ok": True, "session_id": session_id, "stopped": True}
 
-    def decide_approval(self, card_id: str, decision: str, *, device_id: str) -> dict[str, Any]:
+    def decide_approval(
+        self,
+        card_id: str,
+        decision: str,
+        *,
+        device_id: str = "",
+        grant_standing: bool = False,
+    ) -> dict[str, Any]:
         with self._lock:
             idx = next((i for i, a in enumerate(self._approvals) if a.get("card_id") == card_id), None)
             if idx is None:
@@ -98,6 +106,9 @@ class RemoteGateway:
         "/sw.js": ("sw.js", "application/javascript; charset=utf-8"),
         "/remote.js": ("remote.js", "application/javascript; charset=utf-8"),
         "/remote.css": ("remote.css", "text/css; charset=utf-8"),
+        "/icon-192.png": ("icon-192.png", "image/png"),
+        "/icon-512.png": ("icon-512.png", "image/png"),
+        "/favicon.ico": ("icon-192.png", "image/png"),
     }
     DEFAULT_STATIC_DIR = Path(__file__).resolve().parents[2] / "web" / "workbench" / "remote"
 
@@ -119,6 +130,7 @@ class RemoteGateway:
         request_timeout_s: float = 10.0,
         push_sender: Any = None,
     ) -> None:
+        require_cryptography()
         self.host = validate_bind_address(host, allow_loopback=allow_loopback)
         self._tls_cert = Path(tls_cert) if tls_cert else None
         self._tls_key = Path(tls_key) if tls_key else None
@@ -212,6 +224,8 @@ class RemoteGateway:
     def push_proactive_ping(self, payload: dict[str, Any]) -> int:
         """D6 hook: deliver a proactive ping to active SSE streams and non-revoked Web Push devices."""
         self._proactive_log.append(dict(payload))
+        if len(self._proactive_log) > 100:
+            self._proactive_log = self._proactive_log[-100:]
         count = 0
         data = json.dumps({"type": "ping", **payload}, separators=(",", ":"))
         with self._lock:
@@ -308,6 +322,9 @@ class _ThreadingHTTPServerV6(_ThreadingHTTPServer):
 
 class _GatewayHandler(BaseHTTPRequestHandler):
     """Fixed-allowlist handler for the remote-control gateway."""
+
+    server_version = "Faraday"
+    sys_version = ""
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -430,6 +447,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             ("POST", "/stop"): self._handle_stop,
             ("POST", "/approve"): self._handle_approve,
             ("POST", "/deny"): self._handle_deny,
+            ("POST", "/logout"): self._handle_logout,
             ("POST", "/push/subscribe"): self._handle_push_subscribe,
         }
         fn = routes.get((method, path))
@@ -445,6 +463,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if self._gw().scheme == "https":
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         if no_store:
             self.send_header("Cache-Control", "no-store")
 
@@ -560,16 +581,23 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         if body is None:
             self._respond(400, {"ok": False, "error": "invalid_json"})
             return
+        origin = (self.headers.get("Origin") or "").strip()
         try:
             result = gw.store.begin_phone_pairing(
                 pairing_token=str(body.get("pairing_token") or ""),
                 device_name=str(body.get("device_name") or ""),
                 public_key=str(body.get("public_key") or ""),
+                passkey_credential_id=str(body.get("passkey_credential_id") or ""),
+                passkey_public_key=str(body.get("passkey_public_key") or ""),
+                passkey_attestation_object=str(body.get("passkey_attestation_object") or ""),
+                passkey_client_data_json=str(body.get("passkey_client_data_json") or ""),
+                expected_origin=origin,
+                require_registration_proof=True,
                 client_ip=src_ip,
             )
         except PairingError as exc:
             msg = str(exc)
-            code = 400 if any(w in msg.lower() for w in ("invalid", "expired", "no pending")) else 403
+            code = 400 if any(w in msg.lower() for w in ("invalid", "expired", "no pending", "passkey", "registration")) else 403
             self._respond(code, {"ok": False, "error": msg})
             return
         self._respond(200, {
@@ -765,6 +793,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         if not cid or not assertion:
             self._respond(400, {"ok": False, "error": "missing_challenge_or_assertion"})
             return
+        # Reject non-dict assertions (plain strings are no longer accepted)
+        if not isinstance(assertion, dict):
+            self._respond(403, {"ok": False, "error": "unlock_failed"})
+            return
         origin = (self.headers.get("Origin") or "").strip()
         if gw.store.record_unlock(
             device["device_id"], challenge_id=cid, assertion=assertion, expected_origin=origin
@@ -843,6 +875,11 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             return
         cid = str(body.get("unlock_challenge_id") or "").strip()
         assertion = body.get("unlock_assertion")
+        # Reject non-dict assertions (plain strings are no longer accepted)
+        if not isinstance(assertion, dict):
+            ch = gw.store.issue_unlock_challenge(device["device_id"])
+            self._respond(403, {"ok": False, "error": "approval_unlock_required", "challenge": ch})
+            return
         origin = (self.headers.get("Origin") or "").strip()
         if not cid or not assertion or not gw.store.unlock_valid(
             device["device_id"],
@@ -855,7 +892,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             self._respond(403, {"ok": False, "error": "approval_unlock_required", "challenge": ch})
             return
         card_id = str(body.get("card_id") or "").strip()
-        result = gw.bridge.decide_approval(card_id, "approve", device_id=device["device_id"])
+        result = gw.bridge.decide_approval(
+            card_id, "approve", device_id=device["device_id"], grant_standing=bool(body.get("grant_standing", False))
+        )
         if not result.get("ok"):
             self._respond(404, result)
             return
@@ -886,6 +925,20 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             return
         gw.publish_event("approval.decided", result)
         self._respond(200, result)
+
+    def _handle_logout(self) -> None:
+        device = self._authenticate()
+        if device is None:
+            return
+        gw = self._gw()
+        raw, body = self._read_raw_and_json()
+        if raw is None or body is None:
+            self._respond(400, {"ok": False, "error": "invalid_json"})
+            return
+        if not self._verify_signed_command(device, "POST", "/logout", raw, body):
+            return
+        gw.revoke_device(device["device_id"])
+        self._respond(200, {"ok": True, "logged_out": True})
 
     def _handle_push_subscribe(self) -> None:
         device = self._authenticate()

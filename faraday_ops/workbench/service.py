@@ -130,6 +130,12 @@ class WorkbenchService:
         self.customization_service = customization or CustomizationService(
             store=self.store
         )
+        # D4 standing grants and outward approval queue (scoped to data_dir or store dir, never real home in tests)
+        from ..safety.approvals import OutwardApprovalQueue, StandingGrantStore
+
+        approval_dir = Path((self.cfg.get("paths") or {}).get("data_dir") or self.store.path.parent)
+        self.standing_grants = StandingGrantStore(approval_dir / "standing_grants.json")
+        self.outward_approvals = OutwardApprovalQueue(approval_dir / "outward_approvals.json")
 
     def bootstrap(self) -> dict[str, Any]:
         connection = self.store.connection()
@@ -646,8 +652,9 @@ class WorkbenchService:
         approved: bool,
         *,
         grant_run: bool = False,
+        remember: bool = True,
     ) -> dict[str, Any]:
-        kwargs: dict[str, Any] = {"remember": True, "owner_press": True}
+        kwargs: dict[str, Any] = {"remember": bool(remember), "owner_press": True}
         if grant_run:
             kwargs["grant_run"] = True
         return self.runtime.approve(run_id, approval_id, approved, **kwargs)
@@ -709,12 +716,34 @@ class WorkbenchService:
 
         return devices_mod.status()
 
+    def queue_outward_approval(self, card: dict[str, Any]) -> dict[str, Any]:
+        """Queue an outward approval card for D4 review."""
+        return self.outward_approvals.enqueue(card)
+
+    def list_outward_approvals(self) -> list[dict[str, Any]]:
+        """Return pending outward approval cards."""
+        return self.outward_approvals.list_pending()
+
+    def decide_outward_approval(
+        self,
+        card_id: str,
+        decision: str,
+        *,
+        grant_standing: bool = False,
+    ) -> dict[str, Any]:
+        """Decide a pending outward approval card."""
+        return self.outward_approvals.decide(
+            card_id, decision, standing_store=self.standing_grants, grant_standing=grant_standing
+        )
+
     def _remote_manager(self):
         mgr = getattr(self, "_remote_mgr", None)
         if mgr is None:
             from ..remote.manager import RemoteManager
+            from ..remote.bridge import WorkbenchRemoteBridge
 
-            mgr = RemoteManager(cfg=self.cfg)
+            bridge = WorkbenchRemoteBridge(self)
+            mgr = RemoteManager(cfg=self.cfg, bridge=bridge)
             self._remote_mgr = mgr
         return mgr
 

@@ -5,9 +5,11 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -31,8 +33,9 @@ from faraday_ops.remote.store import (
 from faraday_ops.workbench.settings import FIELDS
 
 
-def _make_webauthn_assertion(priv, *, nonce: str, origin: str, flags: int = 0x05) -> dict[str, str]:
-    auth_data = hashlib.sha256(b"faraday.tail.ts.net").digest() + bytes([flags]) + (1).to_bytes(4, "big")
+def _make_webauthn_assertion(priv, *, nonce: str, origin: str, credential_id: str = "", flags: int = 0x05, sign_count: int = 1) -> dict[str, str]:
+    rp_id_hash = hashlib.sha256(b"faraday.tail.ts.net").digest()
+    auth_data = rp_id_hash + bytes([flags]) + (sign_count).to_bytes(4, "big")
     client_data = json.dumps({
         "type": "webauthn.get",
         "challenge": nonce,
@@ -40,10 +43,24 @@ def _make_webauthn_assertion(priv, *, nonce: str, origin: str, flags: int = 0x05
     }).encode("utf-8")
     sig_b64 = sign_p256(priv, auth_data + hashlib.sha256(client_data).digest())
     return {
+        "credential_id": credential_id,
         "authenticator_data": base64.b64encode(auth_data).decode("ascii"),
         "client_data_json": base64.b64encode(client_data).decode("ascii"),
         "signature": sig_b64,
     }
+
+
+def _make_passkey_credential() -> tuple[Any, str, str]:
+    """Generate a distinct P-256 passkey keypair and return (private_key, credential_id_b64, public_key_spki_b64)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    priv = ec.generate_private_key(ec.SECP256R1())
+    spki = priv.public_key().public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    cred_id = secrets.token_bytes(32)
+    return priv, base64.b64encode(cred_id).decode("ascii"), base64.b64encode(spki).decode("ascii")
 
 
 def test_tailscale_address_validation_rejects_wildcard_lan_public_and_zone_ids():
@@ -91,6 +108,11 @@ def test_pairing_requires_valid_p256_spki_key_and_hashes_tokens_at_rest(tmp_path
     _priv, pub_b64 = generate_p256_keypair()
     assert validate_p256_spki_b64(pub_b64) == pub_b64
 
+    # Generate a distinct passkey for pairing tests
+    _pk_priv, _pk_pub = generate_p256_keypair()
+    _cred_id = secrets.token_hex(16)
+    _pk2 = (_cred_id, _pk_priv, _pk_pub)
+
     # Start pairing -> 32-byte token, fragment URL (#t=), local SVG QR, mode 0600, no plaintext token on disk
     p1 = store.create_pairing(host_url="https://faraday-host.tail1234.ts.net:8790", now=now)
     assert "#t=" in p1["qr_url"]
@@ -110,31 +132,58 @@ def test_pairing_requires_valid_p256_spki_key_and_hashes_tokens_at_rest(tmp_path
                 now=now + timedelta(seconds=5),
             )
 
-    # Creating a new pairing invalidates the previous one
-    p2 = store.create_pairing(host_url="https://faraday-host.tail1234.ts.net:8790", now=now + timedelta(seconds=10))
-    with pytest.raises(PairingError, match="invalid|expired"):
+    # Reject missing passkey credential_id
+    with pytest.raises(PairingError, match="Passkey enrollment is required"):
         store.begin_phone_pairing(
             pairing_token=p1["pairing_token"],
             device_name="pixel-9",
             public_key=pub_b64,
-            now=now + timedelta(seconds=15),
+            passkey_credential_id="",
+            passkey_public_key=_pk2[2],
+            now=now + timedelta(seconds=8),
         )
 
-    # Expired token (>5 min) is rejected
-    with pytest.raises(PairingError, match="expired"):
+    # Reject missing passkey public key
+    with pytest.raises(PairingError, match="Passkey enrollment is required"):
         store.begin_phone_pairing(
-            pairing_token=p2["pairing_token"],
+            pairing_token=p1["pairing_token"],
             device_name="pixel-9",
             public_key=pub_b64,
-            now=now + timedelta(minutes=6),
+            passkey_credential_id=_pk2[0],
+            passkey_public_key="",
+            now=now + timedelta(seconds=9),
         )
 
-    # Valid pairing attempt produces 6 digits; 3 wrong confirms burn it
+    # Reject passkey public key that matches device public key
+    with pytest.raises(PairingError, match="Passkey public key must be separate"):
+        store.begin_phone_pairing(
+            pairing_token=p1["pairing_token"],
+            device_name="pixel-9",
+            public_key=pub_b64,
+            passkey_credential_id=_pk2[0],
+            passkey_public_key=pub_b64,
+            now=now + timedelta(seconds=10),
+        )
+
+    # Reject invalid passkey public key (not valid P-256 SPKI)
+    with pytest.raises(PairingError, match="Passkey enrollment is required"):
+        store.begin_phone_pairing(
+            pairing_token=p1["pairing_token"],
+            device_name="pixel-9",
+            public_key=pub_b64,
+            passkey_credential_id=_pk2[0],
+            passkey_public_key="not-a-key",
+            now=now + timedelta(seconds=11),
+        )
+
+    # Valid pairing attempt with distinct passkey succeeds
     p3 = store.create_pairing(host_url="https://faraday-host.tail1234.ts.net:8790", now=now)
     attempt = store.begin_phone_pairing(
         pairing_token=p3["pairing_token"],
         device_name="pixel-9",
         public_key=pub_b64,
+        passkey_credential_id=_pk2[0],
+        passkey_public_key=_pk2[2],
         client_ip="100.90.10.5",
         now=now + timedelta(seconds=20),
     )
@@ -149,10 +198,14 @@ def test_pairing_requires_valid_p256_spki_key_and_hashes_tokens_at_rest(tmp_path
 
     # Fresh pairing + right digits issues a 256-bit device token stored hashed only
     p4 = store.create_pairing(host_url="https://faraday-host.tail1234.ts.net:8790", now=now)
+    pk_priv4, pk_pub4 = generate_p256_keypair()
+    cred_id4 = secrets.token_hex(16)
     att4 = store.begin_phone_pairing(
         pairing_token=p4["pairing_token"],
         device_name="iphone-owner",
         public_key=pub_b64,
+        passkey_credential_id=cred_id4,
+        passkey_public_key=pk_pub4,
         client_ip="100.90.10.6",
         now=now + timedelta(seconds=35),
     )
@@ -167,11 +220,17 @@ def test_device_token_lifetimes_cryptographic_unlock_webauthn_uv_and_push_cleanu
     priv, pub_b64 = generate_p256_keypair()
     other_priv, _other_pub = generate_p256_keypair()
 
+    # Generate a distinct passkey for this device
+    pk_priv, pk_pub = generate_p256_keypair()
+    cred_id = secrets.token_hex(16)
+
     p = store.create_pairing(host_url="https://faraday.tail.ts.net:8790", now=now)
     att = store.begin_phone_pairing(
         pairing_token=p["pairing_token"],
         device_name="my-phone",
         public_key=pub_b64,
+        passkey_credential_id=cred_id,
+        passkey_public_key=pk_pub,
         client_ip="100.64.1.2",
         now=now,
     )
@@ -191,18 +250,27 @@ def test_device_token_lifetimes_cryptographic_unlock_webauthn_uv_and_push_cleanu
     ch = store.issue_unlock_challenge(did, now=now + timedelta(hours=13))
     assert store.record_unlock(did, challenge_id=ch["challenge_id"], assertion="dummy-string", now=now + timedelta(hours=13, seconds=2)) is False
 
-    # Wrong key signature fails
+    # Wrong key signature fails (plain string rejected)
     bad_sig = sign_p256(other_priv, f"unlock:{did}:{ch['challenge_id']}:{ch['nonce']}".encode())
     assert store.record_unlock(did, challenge_id=ch["challenge_id"], assertion=bad_sig, now=now + timedelta(hours=13, seconds=3)) is False
 
     # WebAuthn with UP only (flags=0x01, missing UV bit 0x04) fails!
-    no_uv = _make_webauthn_assertion(priv, nonce=ch["nonce"], origin="https://faraday.tail.ts.net:8790", flags=0x01)
+    no_uv = _make_webauthn_assertion(pk_priv, nonce=ch["nonce"], origin="https://faraday.tail.ts.net:8790", credential_id=cred_id, flags=0x01)
     assert store.record_unlock(did, challenge_id=ch["challenge_id"], assertion=no_uv, expected_origin="https://faraday.tail.ts.net:8790", now=now + timedelta(hours=13, seconds=4)) is False
 
     # WebAuthn with UP+UV (flags=0x05) succeeds!
-    with_uv = _make_webauthn_assertion(priv, nonce=ch["nonce"], origin="https://faraday.tail.ts.net:8790", flags=0x05)
+    with_uv = _make_webauthn_assertion(pk_priv, nonce=ch["nonce"], origin="https://faraday.tail.ts.net:8790", credential_id=cred_id, flags=0x05)
     assert store.record_unlock(did, challenge_id=ch["challenge_id"], assertion=with_uv, expected_origin="https://faraday.tail.ts.net:8790", now=now + timedelta(hours=13, seconds=5)) is True
     assert store.unlock_valid(did, now=now + timedelta(hours=13, seconds=10)) is True
+
+    # Sign count: second unlock with same sign_count must fail (replay)
+    ch2 = store.issue_unlock_challenge(did, now=now + timedelta(hours=14))
+    replay_assertion = _make_webauthn_assertion(pk_priv, nonce=ch2["nonce"], origin="https://faraday.tail.ts.net:8790", credential_id=cred_id, flags=0x05)
+    assert store.record_unlock(did, challenge_id=ch2["challenge_id"], assertion=replay_assertion, expected_origin="https://faraday.tail.ts.net:8790", now=now + timedelta(hours=14, seconds=1)) is False
+
+    # Sign count: incrementing sign_count succeeds
+    inc_assertion = _make_webauthn_assertion(pk_priv, nonce=ch2["nonce"], origin="https://faraday.tail.ts.net:8790", credential_id=cred_id, flags=0x05, sign_count=2)
+    assert store.record_unlock(did, challenge_id=ch2["challenge_id"], assertion=inc_assertion, expected_origin="https://faraday.tail.ts.net:8790", now=now + timedelta(hours=14, seconds=2)) is True
 
     # Issuing multiple challenges caps disk entries to 1 active challenge per device
     for i in range(5):

@@ -1,5 +1,5 @@
-/** Minimal service worker for Faraday Remote PWA (caches static shell only, never API/tokens). */
-const CACHE_NAME = "faraday-remote-v1";
+/** Minimal service worker for Faraday Remote PWA (network-first static shell, never caches API/tokens). */
+const CACHE_NAME = "faraday-remote-v2";
 const STATIC_ALLOWLIST = new Set([
   "/",
   "/pair",
@@ -7,6 +7,8 @@ const STATIC_ALLOWLIST = new Set([
   "/manifest.webmanifest",
   "/remote.js",
   "/remote.css",
+  "/icon-192.png",
+  "/icon-512.png",
 ]);
 
 function isStaticAsset(request) {
@@ -24,7 +26,11 @@ self.addEventListener("install", () => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys()
+      .then((names) => Promise.all(names.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n))))
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener("fetch", (event) => {
@@ -32,16 +38,17 @@ self.addEventListener("fetch", (event) => {
     // API endpoints and POST requests are NEVER cached.
     return;
   }
+  // Network-first so security patches to remote.js/pair.html apply immediately; cache is offline fallback only.
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((resp) => {
+    fetch(event.request)
+      .then((resp) => {
         if (resp.ok) {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
         return resp;
-      });
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });
 

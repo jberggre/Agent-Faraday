@@ -2,6 +2,7 @@
 
 /* Reset */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 
 html { font-size: 16px; }
 
@@ -20,6 +21,34 @@ body {
   text-align: center;
 }
 .rc-banner--info { background: #1b2438; color: #79c0ff; }
+.rc-banner--warn {
+  background: #3d2a00;
+  color: #f0b429;
+}
+
+/* Tabs */
+.rc-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  background: #161b22;
+  border-bottom: 1px solid #21262d;
+}
+.rc-tab {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: #8b949e;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.rc-tab:hover { background: #21262d; color: #c9d1d9; }
+.rc-tab.is-active {
+  background: #0d1117;
+  color: #e6edf3;
+  border-bottom: 2px solid #58a6ff;
+}
 
 /* Panels */
 .rc-panel {
@@ -30,6 +59,8 @@ body {
   border-radius: 8px;
 }
 .rc-panel h2 { font-size: 1.1rem; margin-bottom: 12px; color: #e6edf3; }
+.rc-panel ol { padding-left: 20px; margin: 6px 0 12px; }
+.rc-panel li { margin-bottom: 4px; font-size: 0.875rem; line-height: 1.4; }
 .rc-panel label { display: block; margin: 8px 0 4px; font-size: 0.875rem; color: #8b949e; }
 .rc-panel input[type="text"] {
   width: 100%; padding: 8px 12px; border-radius: 6px;
@@ -46,7 +77,11 @@ body {
 .rc-btn--danger { background: #da3633; color: #fff; }
 .rc-btn--ghost { background: transparent; color: #79c0ff; text-decoration: underline; }
 
-/* Confirm box */
+/* Confirm box & errors */
+.rc-error {
+  margin-top: 10px; padding: 10px 12px; border-radius: 6px;
+  background: #3d181a; color: #ff7b72; font-size: 0.875rem;
+}
 .rc-confirm-box {
   margin-top: 12px; padding: 12px; background: #0d1117; border-radius: 6px; text-align: center;
 }
@@ -89,10 +124,33 @@ body {
   background: #161b22; border-radius: 6px; font-size: 0.875rem;
 }
 .rc-approval-title { flex: 1; color: #e6edf3; }
+.rc-approval-body {
+  display: block; width: 100%; margin-top: 4px; padding: 6px 8px;
+  background: #0d1117; border-radius: 4px; font-size: 0.8rem; color: #c9d1d9;
+  white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+}
+.rc-approval-meta {
+  display: block; width: 100%; margin-top: 4px; padding: 4px 8px;
+  font-size: 0.75rem; color: #8b949e; background: #161b22; border-radius: 4px;
+}
+.rc-dont-ask { margin-right: 4px; }
+
+/* Mobile tab visibility (CSP-safe, no inline styles) */
+@media (max-width: 767px) {
+  .rc-app[data-active-tab="chat"] .rc-sidebar,
+  .rc-app[data-active-tab="chat"] .rc-approvals { display: none; }
+  .rc-app[data-active-tab="sessions"] .rc-main { display: none; }
+  .rc-app[data-active-tab="sessions"] .rc-sidebar { width: 100%; flex: 1; }
+  .rc-app[data-active-tab="approvals"] .rc-sidebar,
+  .rc-app[data-active-tab="approvals"] .rc-messages,
+  .rc-app[data-active-tab="approvals"] .rc-prompt-form { display: none; }
+}
 
 /* Desktop */
 @media (min-width: 768px) {
-  .rc-app { flex-direction: row; }
+  .rc-app { flex-direction: row; flex-wrap: wrap; }
+  .rc-app .rc-banner,
+  .rc-app .rc-tabs { width: 100%; }
   .rc-sidebar { width: 240px; }
 }
 
@@ -105,4 +163,10 @@ body {
   html { font-size: 14px; }
   .rc-prompt-form { flex-wrap: wrap; }
   .rc-prompt-form input { width: 100%; order: -1; }
+  .rc-tabs { gap: 2px; padding: 6px 8px; }
+  .rc-tab { padding: 5px 10px; font-size: 0.8rem; }
+  .rc-approval { flex-wrap: wrap; }
+  .rc-approval-title { width: 100%; }
+  /* Reduce vertical gap between stacked panels on narrow screens */
+  .rc-panel { margin-top: 12px; margin-bottom: 12px; }
 }
