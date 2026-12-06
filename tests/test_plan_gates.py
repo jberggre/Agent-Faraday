@@ -1,11 +1,11 @@
-"""Tests for faraday_ops.plan_gates — the G1 red_on_base gate."""
+"""Tests for faraday_ops.plan_gates — the G1 red_on_base and G2 test_integrity gates."""
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
 
-from faraday_ops.plan_gates import GateResult, red_on_base
+from faraday_ops.plan_gates import GateResult, red_on_base, check_test_integrity, replaces_from
 
 
 def _run(argv: list[str], cwd: Path) -> tuple[int, str]:
@@ -261,3 +261,198 @@ def test_base_copy_is_removed_afterwards(tmp_path: Path):
     # No new temp dirs should remain (the one created was removed)
     new_dirs = after - before
     assert len(new_dirs) == 0, f"Temp dirs left behind: {new_dirs}"
+
+
+# ============================================================================
+# G2: test_integrity gate tests
+# ============================================================================
+
+
+def test_removed_test_function_fails(tmp_path: Path):
+    """A test function that existed at base is gone."""
+    repo, base = _init_repo(tmp_path)
+
+    # Remove the test function - replace with a different test
+    (repo / "tests" / "test_mod.py").write_text(
+        "from pkg.mod import add\n\n\ndef test_different():\n    assert add(1, 1) == 0\n"
+    )
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "remove test"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = check_test_integrity(
+        repo, base,
+        ["tests/test_mod.py"],
+        replaces=set(),
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "integrity"
+    assert result.outcome == "weakened"
+    assert result.ok is False
+    assert "test_add" in result.detail
+
+
+def test_replaced_test_named_in_replaces_passes(tmp_path: Path):
+    """A test function is removed but its name is in the replaces set."""
+    repo, base = _init_repo(tmp_path)
+
+    # Remove the test function
+    (repo / "tests" / "test_mod.py").write_text(
+        "from pkg.mod import add\n\n\ndef test_new():\n    assert add(1, 1) == 0\n"
+    )
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "remove test"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = check_test_integrity(
+        repo, base,
+        ["tests/test_mod.py"],
+        replaces={"test_add"},
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "integrity"
+    assert result.outcome == "intact"
+    assert result.ok is True
+
+
+def test_fewer_asserts_fails(tmp_path: Path):
+    """A test function has fewer assert statements than at base."""
+    repo, base = _init_repo(tmp_path)
+
+    # First, add a test with multiple asserts and commit it
+    (repo / "tests" / "test_multi.py").write_text(
+        "from pkg.mod import add\n\n\ndef test_multi():\n    assert add(1, 1) == 0\n    assert add(2, 2) == 0\n    assert add(3, 3) == 0\n"
+    )
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add multi-assert test"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    # Get the new base commit
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(repo), capture_output=True, text=True, check=True,
+    )
+    base2 = result.stdout.strip()
+
+    # Now weaken it by removing asserts
+    (repo / "tests" / "test_multi.py").write_text(
+        "from pkg.mod import add\n\n\ndef test_multi():\n    assert add(1, 1) == 0\n"
+    )
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "weaken test"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = check_test_integrity(
+        repo, base2,
+        ["tests/test_multi.py"],
+        replaces=set(),
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "integrity"
+    assert result.outcome == "weakened"
+    assert result.ok is False
+    assert "test_multi" in result.detail
+
+
+def test_new_skip_or_xfail_fails(tmp_path: Path):
+    """A test gained pytest.mark.skip, skipif, xfail, or a call to pytest.skip."""
+    repo, base = _init_repo(tmp_path)
+
+    # Add pytest.mark.skip
+    (repo / "tests" / "test_mod.py").write_text(
+        "import pytest\nfrom pkg.mod import add\n\n\n@pytest.mark.skip\ndef test_add():\n    assert add(1, 1) == 2\n"
+    )
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "skip test"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = check_test_integrity(
+        repo, base,
+        ["tests/test_mod.py"],
+        replaces=set(),
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "integrity"
+    assert result.outcome == "weakened"
+    assert result.ok is False
+    assert "test_mod.py" in result.detail
+
+
+def test_deleted_test_file_fails(tmp_path: Path):
+    """A test file that existed at base was deleted."""
+    repo, base = _init_repo(tmp_path)
+
+    # Delete the test file
+    (repo / "tests" / "test_mod.py").unlink()
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "delete test file"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = check_test_integrity(
+        repo, base,
+        ["tests/test_mod.py"],
+        replaces=set(),
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "integrity"
+    assert result.outcome == "weakened"
+    assert result.ok is False
+    assert "test_mod.py" in result.detail
+
+
+def test_added_tests_pass_integrity(tmp_path: Path):
+    """New test files and new tests are fine."""
+    repo, base = _init_repo(tmp_path)
+
+    # Add a new test file
+    (repo / "tests" / "test_new.py").write_text(
+        "from pkg.mod import add\n\n\ndef test_new():\n    assert add(2, 3) == 5\n"
+    )
+
+    subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add test"],
+        cwd=str(repo), capture_output=True, check=True,
+    )
+
+    result = check_test_integrity(
+        repo, base,
+        ["tests/test_new.py"],
+        replaces=set(),
+    )
+    assert isinstance(result, GateResult)
+    assert result.name == "integrity"
+    assert result.outcome == "intact"
+    assert result.ok is True
+
+
+def test_replaces_line_is_read_from_the_step_body(tmp_path: Path):
+    """The replaces_from helper reads the 'Replaces:' line from a task body."""
+    task_body = """
+    Fix the add function.
+    
+    Replaces: test_add, test_subtract
+    
+    This is a long task description.
+    """
+    result = replaces_from(task_body)
+    assert isinstance(result, set)
+    assert result == {"test_add", "test_subtract"}
