@@ -383,3 +383,41 @@ def test_the_host_serves_a_plugin_view_when_core_has_none(tmp_path):
         instance.close()
         upstream.close()
         plugin_api.set_active(None)
+
+
+def test_skills_discovers_skills_from_plugin_data_dir(tmp_path):
+    """skills.roots/list_skills/find discover skills under a plugin's data_dir/skills."""
+    from faraday_ops import skills
+
+    plug_dir = tmp_path / "plug"
+    pkg_skill = plug_dir / "skills" / "demo-suite"
+    pkg_skill.mkdir(parents=True)
+    (pkg_skill / "SKILL.md").write_text(
+        "---\nname: demo-suite\ndescription: Demo workflow\n---\n\n# Demo Suite\n\nBody.\n",
+        encoding="utf-8",
+    )
+    agent_skill = plug_dir / "skills" / "builder"
+    agent_skill.mkdir(parents=True)
+    (agent_skill / "demo-task.md").write_text(
+        "---\nskill: demo-task\nagent: builder\ntasks: [demo_t]\nstop_when: done\n---\n\n# Demo Task\n\nSteps.\n",
+        encoding="utf-8",
+    )
+
+    def setup(host):
+        host.data_dir(plug_dir)
+
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("skillsplug", Plugin("skillsplug", setup))])
+    plugin_api.set_active(registry)
+    try:
+        roots = skills.roots(None)
+        assert ("plugin", plug_dir / "skills") in roots
+        found_suite = skills.find(None, "demo-suite")
+        assert found_suite is not None
+        assert found_suite.name == "demo-suite"
+        assert found_suite.source == "plugin"
+        found_agent = skills.find(None, "builder/demo-task")
+        assert found_agent is not None
+        assert found_agent.agent == "builder"
+        assert found_agent.source == "plugin"
+    finally:
+        plugin_api.set_active(None)

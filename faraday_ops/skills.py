@@ -81,6 +81,10 @@ def roots(cfg: dict[str, Any] | None = None) -> list[tuple[str, Path]]:
     if isinstance(extra, list):
         for raw in extra:
             rows.append(("extra", Path(str(raw)).expanduser()))
+    from . import plugin_data
+
+    for folder in plugin_data.dirs(plugin_data.SKILLS):
+        rows.append(("plugin", folder))
     return rows
 
 
