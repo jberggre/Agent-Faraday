@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from faraday_ops.plan_gates import GateResult, red_on_base, check_test_integrity, replaces_from, regressions, lint_and_size
 
 
@@ -226,7 +228,7 @@ def test_docs_only_step_skips_red(tmp_path: Path):
     assert result.ok is True
 
 
-def test_base_copy_is_removed_afterwards(tmp_path: Path):
+def test_base_copy_is_removed_afterwards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """After the gate no copy folder is left."""
     repo, base = _init_repo(tmp_path)
 
@@ -242,9 +244,12 @@ def test_base_copy_is_removed_afterwards(tmp_path: Path):
         cwd=str(repo), capture_output=True, check=True,
     )
 
-    # Track temp dirs before
+    # Isolate tempdir so concurrent xdist workers creating faraday-gate-* in /tmp do not race.
     import tempfile
-    before = set(Path(tempfile.gettempdir()).glob("faraday-gate-*"))
+    gate_tmp = tmp_path / "gate-tmp"
+    gate_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(gate_tmp))
+    before = set(gate_tmp.glob("faraday-gate-*"))
 
     result = red_on_base(
         repo, base,
@@ -254,7 +259,7 @@ def test_base_copy_is_removed_afterwards(tmp_path: Path):
     )
 
     # Track temp dirs after
-    after = set(Path(tempfile.gettempdir()).glob("faraday-gate-*"))
+    after = set(gate_tmp.glob("faraday-gate-*"))
 
     # The gate should have completed
     assert isinstance(result, GateResult)
