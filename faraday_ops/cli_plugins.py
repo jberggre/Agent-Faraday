@@ -14,7 +14,7 @@ def cmd_plugins(cfg: dict[str, Any], args: argparse.Namespace) -> int:
     registry = plugin_api.load_plugins(cfg)
     from . import cli as cli_mod
     from . import plugin_commands as plugin_commands_mod
-    plugin_commands_mod.report_clashes(registry, cli_mod._COMMANDS)
+    plugin_commands_mod.report_clashes(registry, cli_mod._CORE_COMMANDS)
     merged_cfg, config_errors = plugin_config.apply(cfg, registry)
     print(
         json.dumps(

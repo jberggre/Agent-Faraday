@@ -4627,7 +4627,7 @@ _COMMANDS = {
     "version": cmd_version,
     "help": cmd_help,
 }
-
+_CORE_COMMANDS: frozenset[str] = frozenset(_COMMANDS)
 
 def _rewrite_dir_shortcut(argv: list[str]) -> list[str]:
     """Turn `faraday <dir> ...` into `faraday app --project <dir> ...`."""

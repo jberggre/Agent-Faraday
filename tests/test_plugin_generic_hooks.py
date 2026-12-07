@@ -369,3 +369,34 @@ def test_cli_site_supervisor_monkeypatch_beats_registered_supervisor(monkeypatch
 
     assert code == 0
     assert built == []
+
+
+def test_cli_group_and_host_cli_same_name_do_not_false_clash(monkeypatch) -> None:
+    import io
+    import json as json_mod
+    from contextlib import redirect_stdout
+    from faraday_ops import cli
+
+    def setup(host: plugin_api.PluginHost) -> None:
+        host.cli("cad", "run cad", lambda argv: 0)
+        host.cli_group(
+            lambda sub, cmds: (sub.add_parser("cad"), cmds.__setitem__("cad", lambda c, a: 0)),
+            order_after={"cad": "doctor"},
+        )
+
+    ep = SimpleNamespace(name="p3d", load=lambda: plugin_api.Plugin("p3d", setup))
+    monkeypatch.setattr(plugin_api, "discover", lambda: [ep])
+    saved_cmds = dict(cli._COMMANDS)
+    plugin_api.set_active(None)
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf):
+            rc = cli.main(["plugins"])
+        assert rc == 0
+        payload = json_mod.loads(buf.getvalue())
+        assert payload["ok"] is True, payload
+        assert payload["failed"] == []
+    finally:
+        cli._COMMANDS.clear()
+        cli._COMMANDS.update(saved_cmds)
+        plugin_api.set_active(None)
