@@ -47,7 +47,7 @@ from .tools_base import (  # noqa: F401 - also the names other modules import fr
     _fail,
     MAX_OUTPUT,
     PRIVATE_DENIED_TOOLS,
-    protected_reason,
+    protected_reason, test_timeout_s,
     _schema,
     ToolContext,
     ToolError,
@@ -946,11 +946,9 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if approved and names and approved != f"{'build' if 'write' in need else 'ask'}:{names[0]}":
         return ToolResult(False, error='the helper changed; ask again')
     # The approval covers the first helper. A fallback only gets the prompt when the
-    # owner has already allowed that helper in this project (Antigravity never counts).
-    from . import consent as consent_mod
-
+    # owner has already allowed that helper in this project (or listed it for unattended builds).
     names = names[:1] + [
-        name for name in names[1:] if consent_mod.granted(ctx.cfg, str((ctx.project or ctx.workspace).resolve()), name, 'build' if 'write' in need else 'ask')
+        name for name in names[1:] if delegate.fallback_allowed(ctx.cfg, str((ctx.project or ctx.workspace).resolve()), name, "build" if "write" in need else "ask")
     ]
     object.__setattr__(ctx, "delegate_count", ctx.delegate_count + 1)
     run_cfg = _delegate_run_cfg(ctx)
@@ -1758,7 +1756,7 @@ def _test_run(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         return _fail(
             f"unknown test check {check!r}; use {', '.join(sorted(TEST_COMMANDS))}"
         )
-    return _run_argv(ctx, command(ctx))
+    return _run_argv(replace(ctx, timeout_s=test_timeout_s(ctx)), command(ctx))
 
 
 def _mcp_find(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:

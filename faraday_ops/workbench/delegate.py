@@ -211,6 +211,26 @@ def skill_guidance(
     return output if output != header else ""
 
 
+def fallback_allowed(cfg: dict[str, Any], workspace_key: str, name: str, action: str) -> bool:
+    """Whether *name* may serve as a fallback helper: project consent, or listed in unattended_writers."""
+    from . import consent as consent_mod
+
+    if consent_mod.granted(cfg, workspace_key, name, action):
+        return True
+    wb = cfg.get("workbench") or {}
+    rt = wb.get("runtime") if isinstance(wb, dict) else {}
+    dl = wb.get("delegate") if isinstance(wb, dict) else {}
+    if (
+        action == "build"
+        and isinstance(rt, dict)
+        and rt.get("unattended")
+        and isinstance(dl, dict)
+        and dl.get("auto_approve") != "all"
+    ):
+        return name in (dl.get("unattended_writers") or [])
+    return False
+
+
 def policy(session: Any, target: str) -> Any:
     """The session's verdict on a delegation: it sends the prompt out (a network call), and a build
     delegation may also change files, so it must pass the write rules as well."""

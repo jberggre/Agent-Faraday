@@ -253,6 +253,16 @@ def _fail(message: str, *, code: int | None = None) -> ToolResult:
     return ToolResult(False, error=message, exit_code=code)
 
 
+def test_timeout_s(ctx: ToolContext) -> float:
+    """Timeout for test_run: workbench.runtime.test_timeout_s, or max(ctx.timeout_s, 240.0)."""
+    wb = ctx.cfg.get("workbench") if isinstance(ctx.cfg, dict) else None
+    rt = wb.get("runtime") if isinstance(wb, dict) else None
+    raw = rt.get("test_timeout_s") if isinstance(rt, dict) else None
+    if raw is not None:
+        return max(1.0, float(raw))
+    return max(ctx.timeout_s, 240.0)
+
+
 def _schema(
     properties: dict[str, Any], required: tuple[str, ...] = ()
 ) -> dict[str, Any]:

@@ -159,3 +159,69 @@ def test_unattended_prompt_drops_the_delegate_first_rule(tmp_path: Path) -> None
     system_prompt = fake.calls[0]["messages"][0]["content"]
     assert "No helper that can write" in system_prompt
     assert "CRITICAL DELEGATION RULE" not in system_prompt
+
+
+def test_unattended_fallback_tries_next_listed_writer_without_project_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In an unattended run, a failed listed writer falls back to the next listed writer without prior consent."""
+    from faraday_ops import offload as offload_mod, session as session_mod
+    from faraday_ops.workbench.tools import ToolContext, ToolRegistry
+
+    _plan_in_config_order(monkeypatch)
+    cfg = _unattended_cfg(unattended_writers=["copilot", "opencode"])
+    cfg["offload"]["providers"] = [
+        {"name": "copilot", "mode": "batch", "command": ["assistant", "{prompt}"], "read_only": False, "family": "copilot"},
+        {"name": "opencode", "mode": "batch", "command": ["assistant", "{prompt}"], "read_only": False, "family": "opencode"},
+        {"name": "claude", "mode": "batch", "command": ["assistant", "{prompt}"], "read_only": False, "family": "claude"},
+    ]
+    cfg["offload"]["chain"] = ["copilot", "opencode", "claude"]
+    tried: list[str] = []
+
+    def fake_run(_cfg: dict[str, Any], name: str, _prompt: str, **_kwargs: Any) -> dict[str, Any]:
+        tried.append(name)
+        if len(tried) == 1:
+            return {"ok": False, "reason": "exceeded monthly quota"}
+        return {"ok": True, "stdout": f"done by {name}"}
+
+    monkeypatch.setattr(offload_mod, "run", fake_run)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    ctx = ToolContext(workspace, session_mod.Session(mode="build", perms="auto"), cfg=cfg)
+    result = ToolRegistry().call("delegate", {"prompt": "fix bug", "need": ["write"]}, ctx)
+    assert result.ok is True
+    assert len(tried) == 2
+    assert set(tried) == {"copilot", "opencode"}
+
+
+def test_test_run_uses_longer_timeout_than_default_60s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """test_run uses workbench.runtime.test_timeout_s (default >= 240s) instead of the 60s tool default."""
+    from faraday_ops import session as session_mod
+    from faraday_ops.workbench import tools as tools_mod
+    from faraday_ops.workbench.tools import ToolContext, ToolRegistry, ToolResult
+
+    seen: list[float] = []
+
+    def fake_run_argv(ctx: ToolContext, _argv: list[str], **_kwargs: Any) -> ToolResult:
+        seen.append(ctx.timeout_s)
+        return ToolResult(True, output="ok")
+
+    monkeypatch.setattr(tools_mod, "_run_argv", fake_run_argv)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    ctx_default = ToolContext(workspace, session_mod.Session(mode="build", perms="auto"), timeout_s=60.0, cfg={})
+    res1 = ToolRegistry().call("test_run", {"check": "pytest"}, ctx_default)
+    assert res1.ok is True
+    assert seen[-1] >= 240.0
+
+    ctx_cfg = ToolContext(
+        workspace,
+        session_mod.Session(mode="build", perms="auto"),
+        timeout_s=60.0,
+        cfg={"workbench": {"runtime": {"test_timeout_s": 300}}},
+    )
+    res2 = ToolRegistry().call("test_run", {"check": "pytest"}, ctx_cfg)
+    assert res2.ok is True
+    assert seen[-1] == 300.0
