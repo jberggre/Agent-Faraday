@@ -215,7 +215,7 @@ def test_ops_gateway_uses_provided_not_direct_import():
         plugin_api.set_active(None)
 
     # Test with empty registry (no gateway extension)
-    plugin_api.set_active(None)
+    plugin_api.set_active(plugin_api.Registry())
     try:
         # agents.default_known_tools() should return core + GATEWAY_TOOLS
         tools = agents.default_known_tools()

@@ -38,6 +38,7 @@ def _opportunity(project, *, private=False):
 
 @needs_pack
 def test_public_research_uses_bounded_evidence_queries_and_sourced_findings(tmp_path):
+    plugin_api.set_active(None)
     provider = FakeWeb(
         [
             {

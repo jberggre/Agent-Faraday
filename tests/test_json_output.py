@@ -64,10 +64,22 @@ def test_agents_lint_json_keeps_the_lint_exit_code(tmp_path):
 
 
 def _check_config(tmp_path: Path, with_db: bool) -> Path:
+    from faraday_ops import config as config_mod, plugin_api
+
     site = tmp_path / "site"
     (site / "data").mkdir(parents=True)
     if with_db:
         (site / "data" / "shop.db").write_bytes(b"")
+        prev = plugin_api.active()
+        plugin_api.set_active(plugin_api.load_plugins({}))
+        try:
+            for spec in config_mod.health_specs({"operator": {"site": {"cwd": str(site)}}}):
+                if spec.get("kind") == "file" and spec.get("path"):
+                    target = Path(spec["path"])
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"")
+        finally:
+            plugin_api.set_active(prev)
     config = tmp_path / "config.yaml"
     config.write_text(f"operator:\n  site:\n    cwd: {site}\n", encoding="utf-8")
     return config

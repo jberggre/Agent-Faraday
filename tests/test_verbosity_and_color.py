@@ -50,9 +50,21 @@ def _run(
 
 def _check_config(tmp_path: Path) -> Path:
     """Deterministic file+disk checks, and a notification channel that is absent."""
+    from faraday_ops import config as config_mod, plugin_api
+
     site = tmp_path / "site"
     (site / "data").mkdir(parents=True)
     (site / "data" / "shop.db").write_bytes(b"")
+    prev = plugin_api.active()
+    plugin_api.set_active(plugin_api.load_plugins({}))
+    try:
+        for spec in config_mod.health_specs({"operator": {"site": {"cwd": str(site)}}}):
+            if spec.get("kind") == "file" and spec.get("path"):
+                target = Path(spec["path"])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"")
+    finally:
+        plugin_api.set_active(prev)
     config = tmp_path / "config.yaml"
     config.write_text(
         "operator:\n"
