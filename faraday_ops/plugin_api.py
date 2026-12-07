@@ -91,6 +91,7 @@ class VerifierEntry:
     aliases: tuple[str, ...] = ()
     code_suffixes: tuple[str, ...] = ()
     informational: tuple[str, ...] = ()
+    publish: Callable[[str], dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,12 @@ class DataDirEntry:
     plugin: str
 
 
+@dataclass(frozen=True)
+class RuleCategoryEntry:
+    name: str
+    plugin: str
+
+
 @dataclass
 class Registry:
     tools: dict[str, ToolEntry] = field(default_factory=dict)
@@ -162,6 +169,7 @@ class Registry:
     sandbox_binds: dict[str, SandboxBindEntry] = field(default_factory=dict)
     goal_sources: dict[str, GoalSourceEntry] = field(default_factory=dict)
     data_dirs: dict[str, DataDirEntry] = field(default_factory=dict)
+    rule_categories: dict[str, RuleCategoryEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -179,7 +187,7 @@ class PluginHost:
             "tools": {}, "commands": {}, "jobs": {}, "checks": {},
             "web_tabs": {}, "console_views": {}, "config_sections": {},
             "provides": {}, "verifiers": {}, "made_kinds": {}, "sandbox_binds": {},
-            "goal_sources": {}, "data_dirs": {},
+            "goal_sources": {}, "data_dirs": {}, "rule_categories": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -272,7 +280,7 @@ class PluginHost:
         """Provide a module or object under *name* for other code to find via provided()."""
         self._stage("provides", name, obj)
 
-    def verifier(self, language: str, suffix: str, check_fn: Callable[[Path, str], list[Any]], *, aliases: tuple[str, ...] = (), code_suffixes: tuple[str, ...] = (), informational: tuple[str, ...] = ()) -> None:
+    def verifier(self, language: str, suffix: str, check_fn: Callable[[Path, str], list[Any]], *, aliases: tuple[str, ...] = (), code_suffixes: tuple[str, ...] = (), informational: tuple[str, ...] = (), publish: Callable[[str], dict[str, str]] | None = None) -> None:
         """Register a verifier for a new language."""
         for alias in aliases:
             if not alias:
@@ -283,7 +291,9 @@ class PluginHost:
         for extra in code_suffixes:
             if not extra.startswith(".") or len(extra) <= 1:
                 raise PluginError(f"code suffix {extra!r} must start with a dot and be longer than one character")
-        self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin, tuple(a.lower() for a in aliases), tuple(s.lower() for s in code_suffixes), tuple(informational)))
+        if publish is not None and not callable(publish):
+            raise PluginError(f"publish must be callable, got {type(publish).__name__}")
+        self._stage("verifiers", language, VerifierEntry(language, suffix, check_fn, self.plugin, tuple(a.lower() for a in aliases), tuple(s.lower() for s in code_suffixes), tuple(informational), publish))
 
     def made_kind(self, suffix: str, label: str) -> None:
         """Register a file suffix as a made-thing kind (e.g. ".demo")."""
@@ -297,6 +307,15 @@ class PluginHost:
         if not resolved.is_dir():
             raise PluginError(f"data_dir {path!r} is not an existing directory")
         self._stage("data_dirs", self.plugin, DataDirEntry(resolved, self.plugin))
+
+    def rule_category(self, name: str) -> None:
+        """Register a new rule category name."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,40}", name):
+            raise PluginError(f"rule category name {name!r} does not match ^[a-z][a-z0-9_]{{1,40}}$")
+        from . import knowledge as _knowledge_mod
+        if name in _knowledge_mod.RULE_CATEGORIES:
+            raise PluginError(f"rule category {name!r} is already a core category")
+        self._stage("rule_categories", name, RuleCategoryEntry(name, self.plugin))
 
     def sandbox_bind(self, path: Path, env: dict[str, str] | None = None) -> None:
         """Mount *path* read-only into the sandbox and set *env* variables."""

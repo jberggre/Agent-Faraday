@@ -109,6 +109,19 @@ RULE_CATEGORIES = (
     "operations",
 )
 
+
+def rule_categories() -> tuple[str, ...]:
+    """Core categories plus any plugin-registered ones, read at call time."""
+    from . import plugin_api as _pa
+    core = RULE_CATEGORIES
+    try:
+        registry = _pa.active()
+        extra = tuple(name for name in registry.rule_categories if name not in core)
+        return core + extra
+    except Exception:  # noqa: BLE001 - a broken registry must not break core categories
+        return core
+
+
 DIMENSION_KEY = "embedding_dimension"
 
 
@@ -675,9 +688,9 @@ class Knowledge:
         """Store one rule. Returns its id; refuses an unknown category."""
         category = (category or "").strip()
         rule_text = " ".join((rule_text or "").split())
-        if category not in RULE_CATEGORIES:
+        if category not in rule_categories():
             raise KnowledgeError(
-                f"unknown rule category {category!r}; allowed: {', '.join(RULE_CATEGORIES)}"
+                f"unknown rule category {category!r}; allowed: {', '.join(rule_categories())}"
             )
         if not rule_text:
             raise KnowledgeError("a rule needs text")

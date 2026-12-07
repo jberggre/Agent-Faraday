@@ -38,6 +38,7 @@ def tasks_path(cfg: dict[str, Any]) -> Path:
 
 def load_tasks(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     import yaml
+    from . import plugin_data
 
     target = Path(path) if path else config_mod.REPO_ROOT / DEFAULT_TASKS
     if not target.is_file():
@@ -49,10 +50,36 @@ def load_tasks(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     for task in tasks:
         if not isinstance(task, dict) or not task.get("id") or not task.get("prompt"):
             raise ValueError(f"{target} has a task without an id or prompt: {task!r}")
+
+    # When loading the default file, append plugin tasks in sorted plugin-name order
+    is_default = path is None or Path(path).resolve() == (config_mod.REPO_ROOT / DEFAULT_TASKS).resolve()
+    if is_default:
+        seen_ids = {str(t["id"]) for t in tasks}
+        for plugin_file in plugin_data.files(plugin_data.BENCHMARK_TASKS):
+            plugin_payload = yaml.safe_load(plugin_file.read_text(encoding="utf-8")) or {}
+            plugin_tasks = plugin_payload.get("tasks") or []
+            if not isinstance(plugin_tasks, list):
+                continue
+            for task in plugin_tasks:
+                if not isinstance(task, dict) or not task.get("id") or not task.get("prompt"):
+                    raise ValueError(f"{plugin_file} has a task without an id or prompt: {task!r}")
+                tid = str(task["id"])
+                if tid in seen_ids:
+                    raise ValueError(f"{plugin_file}: task id {tid!r} is already used")
+                seen_ids.add(tid)
+                tasks.append(task)
+
+    # Digest: sha256 over core file bytes + each plugin file bytes
+    digest_input = target.read_bytes()
+    if is_default:
+        for plugin_file in plugin_data.files(plugin_data.BENCHMARK_TASKS):
+            digest_input += plugin_file.read_bytes()
+    digest = hashlib.sha256(digest_input).hexdigest()[:16]
+
     return {
         "version": int(payload.get("version") or 1),
         "frozen": str(payload.get("frozen") or ""),
-        "digest": hashlib.sha256(target.read_bytes()).hexdigest()[:16],
+        "digest": digest,
         "path": str(target),
         "tasks": tasks,
     }

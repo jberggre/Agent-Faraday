@@ -28,7 +28,7 @@ from typing import Any, Protocol
 
 from . import config as config_mod
 from .embed import EmbedError, embed
-from .knowledge import RULE_CATEGORIES, Knowledge, KnowledgeError, database_path
+from .knowledge import rule_categories, Knowledge, KnowledgeError, database_path
 
 DEFAULT_MODEL = "deepseek-r1:14b"
 DEFAULT_HOST = "http://127.0.0.1:11434"
@@ -61,7 +61,7 @@ def collect_failures(
 
 def build_prompt(failures: list[dict[str, Any]], *, model: str = DEFAULT_MODEL) -> str:
     """The exact text sent to the model. Failure text is fenced and labelled."""
-    categories = ", ".join(RULE_CATEGORIES)
+    categories = ", ".join(rule_categories())
     blocks: list[str] = []
     for index, failure in enumerate(failures[:MAX_FAILURES_IN_PROMPT], start=1):
         snippet = str(failure.get("error_snippet") or "").strip()[:MAX_SNIPPET]
@@ -119,7 +119,7 @@ def parse_rules(raw: str) -> tuple[list[dict[str, str]], list[str]]:
             continue
         category = str(item.get("category") or "").strip()
         rule = " ".join(str(item.get("rule") or "").split())
-        if category not in RULE_CATEGORIES:
+        if category not in rule_categories():
             rejected.append(f"unknown category {category!r}")
             continue
         if not (MIN_RULE_CHARS <= len(rule) <= MAX_RULE_CHARS):

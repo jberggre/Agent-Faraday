@@ -483,15 +483,19 @@ def _publish(code: str, language: str, suffix: str, artifact_id: str) -> dict[st
     except OSError as exc:
         return {"error": f"cannot create the exports directory: {exc}"}
     if language not in LANGUAGES:
-        published: dict[str, str] = {}
-        for path in sorted(dirs["models"].glob(f"model-{artifact_id}.*")):
-            if path.is_file():
-                published["model"] = str(path)
-                break
-        thumbnail = dirs["previews"] / f"model-{artifact_id}.png"
-        if thumbnail.exists():
-            published["thumbnail"] = str(thumbnail)
-        return published
+        entry = plugin_api.active().verifiers.get(language)
+        if entry is not None and entry.publish is not None:
+            try:
+                return entry.publish(artifact_id)
+            except Exception as exc:  # noqa: BLE001 - a plugin hook failure is data, not a crash
+                return {"error": f"cannot publish {language} artifacts: {exc}"}
+        # Fall through to code writing for unknown languages without a publish hook
+        target = dirs["code"] / f"code-{artifact_id}{suffix}"
+        try:
+            target.write_text(code, encoding="utf-8")
+        except OSError as exc:
+            return {"error": f"cannot write {target}: {exc}"}
+        return {"code": str(target)}
     target = dirs["code"] / f"code-{artifact_id}{suffix}"
     try:
         target.write_text(code, encoding="utf-8")

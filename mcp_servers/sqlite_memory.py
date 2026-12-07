@@ -31,7 +31,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from faraday_ops.embed import EmbedError, embed
 from faraday_ops.knowledge import (
-    RULE_CATEGORIES,
+    rule_categories,
     Knowledge,
     KnowledgeError,
     resolve_db_path,
@@ -181,7 +181,7 @@ def memory_stats() -> dict[str, Any]:
             stats = knowledge.stats()
     except KnowledgeError as exc:
         return {"ok": False, "error": str(exc)}
-    stats["categories"] = list(RULE_CATEGORIES)
+    stats["categories"] = list(rule_categories())
     return {"ok": True, "stats": stats}
 
 
