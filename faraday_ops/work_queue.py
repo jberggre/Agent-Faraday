@@ -40,7 +40,7 @@ OrderBook = None
 margins_mod = None
 research_mod = None
 _shop_jobs = None
-_shop_installed_for: int | None = None
+_shop_installed_for: plugin_api.Registry | None = None
 
 
 def _orders():
@@ -69,15 +69,14 @@ def _ensure_shop() -> Any:
     """Install shop job sources into this module once per active registry."""
     global _shop_installed_for
     reg = plugin_api.active()
-    key = id(reg)
     shop = _shop()
     if shop is None:
         return None
-    if _shop_installed_for != key:
+    if _shop_installed_for is not reg:
         # Reset plugin-owned handlers/candidates surfaces by reinstalling.
         if hasattr(shop, "install"):
             shop.install(sys.modules[__name__])
-        _shop_installed_for = key
+        _shop_installed_for = reg
     return shop
 
 ANALYSE = "analyse"

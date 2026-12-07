@@ -54,6 +54,42 @@ def test_web_tab_static_assets_and_bootstrap_metadata_are_served(tmp_path):
 
         # Non-existent tab should fail
         assert plugin_data.web_tab_file("no-such-tab", "index.js") is None
+
+        # Verify WorkbenchService.bootstrap() exposes plugin_tabs metadata
+        from faraday_ops.workbench.service import WorkbenchService
+        svc = WorkbenchService({"paths": {"data_dir": str(tmp_path / "svc-data")}})
+        boot = svc.bootstrap()
+        assert any(t["id"] == "demo-tab" and t["title"] == "Demo Tab" for t in boot["plugin_tabs"])
+
+        # Verify WorkbenchHost serves /faraday/plugin-tabs/<tab_id>/<asset> and blocks traversal
+        import http.client
+        from faraday_ops.workbench import host as host_mod
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        (bundle / "index.html").write_text("<html></html>", encoding="utf-8")
+        sock = tmp_path / "missing.sock"
+        tok = tmp_path / "tok"
+        tok.write_text("t", encoding="utf-8")
+        srv = host_mod.WorkbenchHost(app_root=bundle, socket_path=sock, token_path=tok)
+        srv.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+            conn.request("GET", f"/faraday/?k={srv.nonce}", headers={"Host": f"127.0.0.1:{srv.port}"})
+            resp = conn.getresponse()
+            resp.read()
+            cookie = resp.getheader("Set-Cookie").split(";", 1)[0]
+            conn.request("GET", "/faraday/plugin-tabs/demo-tab/index.js", headers={"Host": f"127.0.0.1:{srv.port}", "Cookie": cookie})
+            ok_resp = conn.getresponse()
+            ok_body = ok_resp.read()
+            assert ok_resp.status == 200
+            assert ok_body == b"// demo tab script\n"
+            conn.request("GET", "/faraday/plugin-tabs/demo-tab/../secret.txt", headers={"Host": f"127.0.0.1:{srv.port}", "Cookie": cookie})
+            bad_resp = conn.getresponse()
+            bad_resp.read()
+            assert bad_resp.status == 404
+            conn.close()
+        finally:
+            srv.close()
     finally:
         plugin_api.set_active(None)
 

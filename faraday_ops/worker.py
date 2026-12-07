@@ -38,7 +38,7 @@ research_mod = None
 orders_mod = None
 OrderBook = None
 _shop_jobs = None
-_shop_installed_for: int | None = None
+_shop_installed_for: plugin_api.Registry | None = None
 _plugin_handler_keys: set[str] = set()
 
 
@@ -109,9 +109,8 @@ def _ensure_shop() -> Any:
     """Install plugin-provided shop handlers once per active registry."""
     global _shop_installed_for, _plugin_handler_keys
     reg = plugin_api.active()
-    key = id(reg)
     shop = _shop()
-    if _shop_installed_for != key:
+    if _shop_installed_for is not reg:
         for name in _plugin_handler_keys:
             HANDLERS.pop(name, None)
         _plugin_handler_keys = set()
@@ -119,7 +118,7 @@ def _ensure_shop() -> Any:
             handlers = getattr(shop, "HANDLERS", {}) or {}
             HANDLERS.update(handlers)
             _plugin_handler_keys = set(handlers.keys())
-        _shop_installed_for = key
+        _shop_installed_for = reg
     return shop
 
 

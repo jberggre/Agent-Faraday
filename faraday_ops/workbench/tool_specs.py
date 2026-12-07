@@ -561,7 +561,9 @@ def build_specs() -> dict[str, ToolSpec]:
                 name, entry.description, entry.schema, entry.kind, entry.handler, entry.preview,
             )
         else:
-            # Core tool wins; record the clash for the plugin.
-            registry.report.append({"name": entry.plugin, "ok": False, "error": f"tool {name!r} clashes with a core tool"})
+            # Core tool wins; record the clash for the plugin once per registry.
+            row = {"name": entry.plugin, "ok": False, "error": f"tool {name!r} clashes with a core tool"}
+            if row not in registry.report:
+                registry.report.append(row)
 
     return specs

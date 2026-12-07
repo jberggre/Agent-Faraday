@@ -8,7 +8,34 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _restore_sys_modules():
+    saved = {
+        k: v
+        for k, v in sys.modules.items()
+        if k == "faraday_ops"
+        or k.startswith("faraday_ops.")
+        or k == "mcp_servers"
+        or k.startswith("mcp_servers.")
+    }
+    try:
+        yield
+    finally:
+        for k in list(sys.modules):
+            if (
+                k == "faraday_ops"
+                or k.startswith("faraday_ops.")
+                or k == "mcp_servers"
+                or k.startswith("mcp_servers.")
+            ) and k not in saved:
+                sys.modules.pop(k, None)
+        sys.modules.update(saved)
+        saved["faraday_ops.plugin_api"].set_active(None) if "faraday_ops.plugin_api" in saved else None
 
 
 def _fresh():

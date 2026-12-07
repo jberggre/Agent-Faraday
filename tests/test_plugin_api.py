@@ -191,3 +191,11 @@ def test_a_setup_that_calls_sys_exit_is_isolated_but_ctrl_c_is_not() -> None:
 
     with pytest.raises(KeyboardInterrupt):
         plugin_api.load_plugins({}, entry_points=[_ep("k", Plugin("k", interrupted))])
+
+
+def test_bare_plugin_without_entry_point_load_is_rejected() -> None:
+    registry = plugin_api.load_plugins({}, entry_points=[Plugin("bare", lambda host: None)])
+    assert len(registry.report) == 1
+    assert registry.report[0]["name"] == "bare"
+    assert registry.report[0]["ok"] is False
+    assert "AttributeError" in registry.report[0]["error"]

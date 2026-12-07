@@ -371,7 +371,7 @@ def load_plugins(cfg: dict[str, Any], entry_points: Iterable[Any] | None = None)
                 raise PluginError("plugin name has no letters or digits")
             if key in seen:
                 raise PluginError(f"name {name!r} collides with {seen[key]!r} (same environment key)")
-            plugin = entry.load() if hasattr(entry, 'load') else entry
+            plugin = entry.load()
             if not isinstance(plugin, Plugin):
                 raise PluginError("entry point did not load a faraday_ops.plugin_api.Plugin")
             # Identity is the entry-point name, never what the plugin says it is.

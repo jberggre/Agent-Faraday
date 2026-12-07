@@ -40,7 +40,6 @@ def boom(_cfg, entry_points=None):
     raise AssertionError("load_plugins must not run at import time")
 
 plugin_api.load_plugins = boom
-plugin_api.set_active(plugin_api.Registry())
 
 import faraday_ops.config
 import faraday_ops.color
