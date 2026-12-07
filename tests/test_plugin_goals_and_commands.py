@@ -58,20 +58,23 @@ def test_plugin_goal_source_is_measured(tmp_path):
 
 
 def test_core_goal_sources():
-    plugin_api.set_active(None)
-    parsed_orders = goals.parse("## O\n- metric: x\n- target: 0\n- source: orders\n", path="g.md")
-    assert parsed_orders.goals[0].scorable is False
-    assert any("unknown source" in w["message"] for w in parsed_orders.warnings)
+    plugin_api.set_active(plugin_api.Registry())
+    try:
+        parsed_orders = goals.parse("## O\n- metric: x\n- target: 0\n- source: orders\n", path="g.md")
+        assert parsed_orders.goals[0].scorable is False
+        assert any("unknown source" in w["message"] for w in parsed_orders.warnings)
 
-    parsed_gate = goals.parse("## G\n- metric: x\n- target: 0\n- source: gate\n", path="g.md")
-    assert parsed_gate.goals[0].scorable is False
-    assert any("unknown source" in w["message"] for w in parsed_gate.warnings)
+        parsed_gate = goals.parse("## G\n- metric: x\n- target: 0\n- source: gate\n", path="g.md")
+        assert parsed_gate.goals[0].scorable is False
+        assert any("unknown source" in w["message"] for w in parsed_gate.warnings)
 
-    # core sources remain
-    for src in ("sites", "bench", "release"):
-        parsed = goals.parse(f"## S\n- metric: m\n- target: 0\n- source: {src}\n", path="g.md")
-        assert parsed.goals[0].source == src
-        assert parsed.goals[0].scorable is True
+        # core sources remain
+        for src in ("sites", "bench", "release"):
+            parsed = goals.parse(f"## S\n- metric: m\n- target: 0\n- source: {src}\n", path="g.md")
+            assert parsed.goals[0].source == src
+            assert parsed.goals[0].scorable is True
+    finally:
+        plugin_api.set_active(None)
 
 
 def test_repl_runs_a_plugin_command():
@@ -93,8 +96,11 @@ def test_repl_runs_a_plugin_command():
 
 
 def test_repl_has_no_cad_command():
-    plugin_api.set_active(None)
-    state = repl.ReplState(cfg={"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}})
-    result = repl._handle(state, "/cad")
-    assert result["ok"] is False
-    assert "unknown command" in result["output"].lower()
+    plugin_api.set_active(plugin_api.Registry())
+    try:
+        state = repl.ReplState(cfg={"models": {"roster": {}}, "offload": {"providers": []}, "daemon": {}})
+        result = repl._handle(state, "/cad")
+        assert result["ok"] is False
+        assert "unknown command" in result["output"].lower()
+    finally:
+        plugin_api.set_active(None)

@@ -166,6 +166,9 @@ def test_sandbox_mounts_plugin_binds(tmp_path, demo_registry):
 
 
 def test_sandbox_has_no_openscad_mount(tmp_path):
-    plugin_api.set_active(None)
-    cmd = sandbox.wrap(["echo", "hi"], tmp_path, "workspace-write")
-    assert "OPENSCADPATH" not in cmd
+    plugin_api.set_active(plugin_api.Registry())
+    try:
+        cmd = sandbox.wrap(["echo", "hi"], tmp_path, "workspace-write")
+        assert "OPENSCADPATH" not in cmd
+    finally:
+        plugin_api.set_active(None)

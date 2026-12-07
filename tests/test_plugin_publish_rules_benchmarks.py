@@ -291,17 +291,20 @@ def test_benchmark_tasks_come_from_plugin_folders(tmp_path, monkeypatch):
         ids = [t["id"] for t in result["tasks"]]
         assert "demo-one" in ids
         assert ids[-1] == "demo-one"
-        plugin_api.set_active(None)
+        plugin_api.set_active(plugin_api.Registry())
         no_plugin = benchmark.load_tasks()
         assert result["digest"] != no_plugin["digest"]
     finally:
         plugin_api.set_active(None)
 
-    plugin_api.set_active(None)
-    no_plugin = benchmark.load_tasks()
-    core_bytes = Path("config/benchmark_tasks.yaml").read_bytes()
-    expected_digest = hashlib.sha256(core_bytes).hexdigest()[:16]
-    assert no_plugin["digest"] == expected_digest
+    plugin_api.set_active(plugin_api.Registry())
+    try:
+        no_plugin = benchmark.load_tasks()
+        core_bytes = Path("config/benchmark_tasks.yaml").read_bytes()
+        expected_digest = hashlib.sha256(core_bytes).hexdigest()[:16]
+        assert no_plugin["digest"] == expected_digest
+    finally:
+        plugin_api.set_active(None)
 
 
 def test_an_explicit_tasks_file_is_loaded_exactly_as_written(tmp_path, monkeypatch):
