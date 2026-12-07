@@ -113,4 +113,70 @@ def _block_real_model(monkeypatch):
     monkeypatch.setattr(action_check, "_default_local_verifier", _raise)
 
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+SLOW_FILES: tuple[str, ...] = (
+    "tests/test_anthropic_model.py",
+    "tests/test_art_visibility.py",
+    "tests/test_budget.py",
+    "tests/test_completion.py",
+    "tests/test_connectors_live.py",
+    "tests/test_console_flow.py",
+    "tests/test_console_layout.py",
+    "tests/test_console_moods.py",
+    "tests/test_conversation_worktree_runs.py",
+    "tests/test_convtree_bring.py",
+    "tests/test_dashboard.py",
+    "tests/test_google_read.py",
+    "tests/test_headless_timeout.py",
+    "tests/test_help_and_color.py",
+    "tests/test_improve_apply.py",
+    "tests/test_improve_end_to_end.py",
+    "tests/test_improve_lessons_cycle.py",
+    "tests/test_improve_new_failures.py",
+    "tests/test_improve_store.py",
+    "tests/test_improve_trial.py",
+    "tests/test_install.py",
+    "tests/test_look_at_the_page.py",
+    "tests/test_measure_lessons.py",
+    "tests/test_model_check.py",
+    "tests/test_model_interrupt.py",
+    "tests/test_node.py",
+    "tests/test_offload.py",
+    "tests/test_offload_watch.py",
+    "tests/test_openai_compat_model.py",
+    "tests/test_owner_first.py",
+    "tests/test_owner_wait.py",
+    "tests/test_page_look.py",
+    "tests/test_parts.py",
+    "tests/test_run_time_and_stuck.py",
+    "tests/test_site_stage.py",
+    "tests/test_tui.py",
+    "tests/test_usage_widget.py",
+    "tests/test_verbosity_and_color.py",
+    "tests/test_verifier_gate.py",
+    "tests/test_version.py",
+    "tests/test_wo_t1.py",
+    "tests/test_workbench_gpu_extend.py",
+    "tests/test_workbench_hardening.py",
+    "tests/test_workbench_host.py",
+    "tests/test_workbench_procs.py",
+    "tests/test_workbench_runtime.py",
+)
+_SLOW_SET = frozenset(SLOW_FILES)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Mark known slow test files so `-m "not slow"` stays fast."""
+    del config
+    slow_marker = pytest.mark.slow
+    for item in items:
+        try:
+            rel = Path(item.path).resolve().relative_to(_REPO_ROOT).as_posix()
+        except ValueError:
+            continue
+        if rel in _SLOW_SET:
+            item.add_marker(slow_marker)
+
+
 
