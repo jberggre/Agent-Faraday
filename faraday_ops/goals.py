@@ -50,8 +50,6 @@ CORE_SOURCES = (
     "release",
 )
 SOURCES = CORE_SOURCES  # extended at runtime by plugin goal sources
-# Categories that mean "this money is not explained yet" in a ledger book.
-UNEXPLAINED_CATEGORIES = ("uncategorized", "uncategorised", "unknown", "unexplained", "misc")
 DEFAULT_RELEASE_CHECKLIST = "docs/release/CHECKLIST.md"
 KNOWN_KEYS = {
     "metric",
@@ -571,26 +569,6 @@ def _knowledge_rows(sql: str, params: tuple = ()) -> list[sqlite3.Row] | None:
             return None
 
 
-def _measure_ledger(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[str, Any]:
-    if not metric.endswith("_unexplained_cents"):
-        return _gap(metric, "ledger")
-    book = metric.removesuffix("_unexplained_cents")
-    path = config_mod.ledger_path(cfg)
-    if not path.is_file():
-        return {"measured": False, "value": None, "reason": f"no ledger at {path}"}
-    marks = ",".join("?" for _ in UNEXPLAINED_CATEGORIES)
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
-        try:
-            total = conn.execute(
-                f"SELECT COALESCE(SUM(amount_cents), 0) FROM ledger_entries "
-                f"WHERE book = ? AND lower(category) IN ({marks})",
-                (book, *UNEXPLAINED_CATEGORIES),
-            ).fetchone()[0]
-        except sqlite3.OperationalError:
-            return {"measured": False, "value": None, "reason": "the ledger has no entries table yet"}
-    return {"measured": True, "value": float(total), "reason": f"{total} cents uncategorised in the {book} book"}
-
-
 # Measures that also read the graph or the order book:
 # source -> fn(cfg, metric, moment, graph, book). Plugin goal sources use
 # the same signature and are looked up at call time.
@@ -600,7 +578,6 @@ _MEASURES = {
     "sites": _measure_sites,
     "bench": _measure_bench,
     "release": _measure_release,
-    "ledger": _measure_ledger,
 }
 
 

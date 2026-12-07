@@ -14,11 +14,6 @@ from mcp_servers import verifier_gate as vg
 
 from tests.conftest import requires_sandbox
 
-needs_mesh_pack = pytest.mark.skipif(
-    any(plugin_api.provided(name) is None for name in ("facecheck", "modelrecord", "print" + "check", "geometry")),
-    reason="shop pack not installed; mesh checks unavailable",
-)
-
 
 @pytest.fixture()
 def db(tmp_path):
@@ -88,13 +83,23 @@ def test_the_stage_is_absent_unless_asked_for(db):
     assert behaviour(result) == []
 
 
-@needs_mesh_pack
 def test_a_language_with_no_execution_check_fails_closed(db):
-    result = vg.verify_artifact("echo hi\n", "bash", db_path=db, behavioural=True)
-    assert result["verified"] is False
-    check = behaviour(result)[0]
-    assert check["ran"] is False
-    assert "no behavioural verifier" in check["output"]
+    """A plugin language with no behavioural verifier fails closed."""
+    registry = plugin_api.Registry()
+    host = plugin_api.PluginHost("fake-demo", registry)
+    host.verifier("demolang", ".demo", lambda path, artifact_id: [
+        vg.Check("demo_check", ran=True, ok=True, output="ok")
+    ])
+    registry.verifiers.update(host.staged["verifiers"])
+    plugin_api.set_active(registry)
+    try:
+        result = vg.verify_artifact("x", "demolang", db_path=db, behavioural=True)
+        assert result["verified"] is False
+        check = behaviour(result)[0]
+        assert check["ran"] is False
+        assert "no behavioural verifier" in check["output"]
+    finally:
+        plugin_api.set_active(None)
 
 
 @requires_sandbox

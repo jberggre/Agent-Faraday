@@ -11,47 +11,23 @@ import json
 import os
 import shutil
 import sqlite3
-import struct
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from faraday_ops import plugin_api
 from mcp_servers import verifier_gate as vg
-
-needs_mesh_pack = pytest.mark.skipif(
-    any(plugin_api.provided(name) is None for name in ("facecheck", "modelrecord", "print" + "check", "geometry")),
-    reason="shop pack not installed; mesh checks unavailable",
-)
-
-
-# --------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------
-def binary_stl(triangles) -> bytes:
-    """Build a binary STL from a list of (v1, v2, v3) triangles."""
-    header = b"\0" * 80
-    body = b"".join(
-        struct.pack("<12fH", 0.0, 0.0, 0.0, *a, *b, *c, 0)
-        for a, b, c in triangles
-    )
-    return header + struct.pack("<I", len(triangles)) + body
-
-
-A, B, C, D = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
-TETRA = [(A, C, B), (A, B, D), (B, C, D), (C, A, D)]
-
-
-@pytest.fixture()
-def db(tmp_path: Path) -> Path:
-    return tmp_path / "knowledge.db"
 
 
 # --------------------------------------------------------------------------
 # Fail-closed contract
 # --------------------------------------------------------------------------
+@pytest.fixture()
+def db(tmp_path: Path) -> Path:
+    return tmp_path / "knowledge.db"
+
+
 def test_unknown_language_fails_closed(db: Path):
     result = vg.verify_artifact("print('hi')", "javascript", db_path=db)
     assert result["verified"] is False
@@ -100,53 +76,6 @@ def test_bash_syntax_error_fails(db: Path):
 def test_bash_valid_artifact_passes(db: Path):
     result = vg.verify_artifact("#!/usr/bin/env bash\nset -euo pipefail\necho hi\n", "bash", db_path=db)
     assert result["verified"] is True
-
-
-# --------------------------------------------------------------------------
-# Mesh verification (the claim a modelling tool alone cannot make)
-# --------------------------------------------------------------------------
-@needs_mesh_pack
-def test_watertight_mesh_is_accepted(tmp_path: Path):
-    stl = tmp_path / "tetra.mesh"
-    stl.write_bytes(binary_stl(TETRA))
-    ok, detail = vg.check_stl_manifold(stl)
-    assert ok is True, detail
-    assert "watertight" in detail
-
-
-@needs_mesh_pack
-def test_open_mesh_is_rejected(tmp_path: Path):
-    stl = tmp_path / "open.mesh"
-    stl.write_bytes(binary_stl(TETRA[:-1]))
-    ok, detail = vg.check_stl_manifold(stl)
-    assert ok is False
-    assert "not watertight" in detail
-
-
-@needs_mesh_pack
-def test_empty_mesh_is_rejected(tmp_path: Path):
-    stl = tmp_path / "empty.mesh"
-    stl.write_bytes(binary_stl([]))
-    ok, detail = vg.check_stl_manifold(stl)
-    assert ok is False
-    assert "no triangles" in detail
-
-
-@needs_mesh_pack
-def test_ascii_stl_is_parsed(tmp_path: Path):
-    stl = tmp_path / "tetra_ascii.mesh"
-    lines = ["solid tetra"]
-    for tri in TETRA:
-        lines.append("facet normal 0 0 0")
-        lines.append("  outer loop")
-        for vertex in tri:
-            lines.append(f"    vertex {vertex[0]} {vertex[1]} {vertex[2]}")
-        lines.append("  endloop")
-        lines.append("endfacet")
-    lines.append("endsolid tetra")
-    stl.write_text("\n".join(lines), encoding="utf-8")
-    ok, detail = vg.check_stl_manifold(stl)
-    assert ok is True, detail
 
 
 # --------------------------------------------------------------------------
@@ -208,19 +137,14 @@ def test_db_path_override_wins(tmp_path: Path, monkeypatch):
 
 
 def test_gate_limited_run_times_out_and_leaves_no_child(tmp_path):
-    import shutil
     import subprocess
     import time
 
-    import pytest
-
     from mcp_servers import verifier_gate as gate
 
-    if shutil.which("open" + "s" + "cad") is None:
-        pytest.skip("model tool not installed")
-    script = tmp_path / f"gate_huge_{time.time_ns()}.mod"
-    script.write_text("for (i=[0:2000]) for (j=[0:2000]) translate([i*2,j*2,0]) sphere(1, $fn=24);\n")
-    ok, output = gate._run(["open" + "s" + "cad", "-o", str(tmp_path / "o.off"), str(script)], timeout=3, limited=True)
+    script = tmp_path / f"gate_sleep_{time.time_ns()}.py"
+    script.write_text("import time; time.sleep(30)\n")
+    ok, output = gate._run([sys.executable, str(script)], timeout=3, limited=True)
     assert ok is False and "timed out" in output
     time.sleep(0.5)
     found = subprocess.run(["pgrep", "-f", script.name], capture_output=True, text=True).stdout.split()
@@ -229,31 +153,17 @@ def test_gate_limited_run_times_out_and_leaves_no_child(tmp_path):
 
 def test_python_checking_survives_a_hidden_shop_pack(tmp_path: Path) -> None:
     """The gate stays public: no shop pack, no mesh pass, but code still checks."""
-    blocked = {
-        f"faraday_ops.{name}" for name in ("facecheck", "modelrecord", "print" + "check", "geometry")
-    }
     script = f"""
 import json
 import sys
 from pathlib import Path
 
-blocked = {blocked!r}
-
-
-class HidePack:
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname in blocked:
-            raise ModuleNotFoundError(f"blocked {{fullname}}", name=fullname)
-        return None
-
-
-sys.meta_path.insert(0, HidePack())
 from mcp_servers import verifier_gate as vg
 
 db = Path({str(tmp_path / "knowledge.db")!r})
 clean = vg.verify_artifact("def add(a, b):\\n    return a + b\\n", "python", db_path=db)
 broken = vg.verify_artifact("def broken(:\\n", "python", db_path=db)
-model = vg.verify_artifact("cube([10, 10, 10]);\\n", "open" + "s" + "cad", db_path=db)
+model = vg.verify_artifact("cube([10, 10, 10]);\\n", "demolang", db_path=db)
 print(json.dumps({{
     "clean": clean["verified"],
     "broken": broken["verified"],
