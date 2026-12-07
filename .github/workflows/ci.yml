@@ -61,4 +61,4 @@ jobs:
         run: |
           python -m venv /tmp/test-install
           /tmp/test-install/bin/pip install --no-deps --no-build-isolation .
-          /tmp/test-install/bin/python -I -c "import faraday_ops, mcp_servers.verifier_gate, mcp_servers.sqlite_memory, mcp_servers.system_health"
+          /tmp/test-install/bin/python -I -c "import faraday_ops, mcp_servers.verifier_gate, mcp_servers.sqlite_memory, mcp_servers.system_health; from faraday_ops import resources; assert resources.default_config_file().is_file(); assert resources.asset_dir('skills').is_dir()"

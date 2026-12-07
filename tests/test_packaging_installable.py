@@ -85,3 +85,37 @@ def test_interpreter_roots_includes_safe_pth_targets_and_skips_home(
     
     # $HOME should NOT be in roots
     assert str(home) not in roots, f"$HOME should not be mounted: {roots}"
+
+
+def test_setup_py_defines_build_py_staging_bundled_assets(tmp_path: Path) -> None:
+    """setup.py must stage runtime assets into build_lib/faraday_ops/_bundled for wheels."""
+    import ast
+    import importlib.util
+
+    repo_root = Path(__file__).resolve().parent.parent
+    setup_py = repo_root / "setup.py"
+    assert setup_py.is_file(), "setup.py missing: wheel builds omit _bundled assets"
+
+    source = setup_py.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(setup_py))
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    assert "BuildPy" in classes, "setup.py must define BuildPy(build_py)"
+    assert "stage_bundled" in source, "BuildPy must call stage_bundled()"
+    assert 'cmdclass={"build_py": BuildPy}' in source
+
+    if importlib.util.find_spec("setuptools") is not None:
+        from setuptools import Distribution
+
+        spec = importlib.util.spec_from_file_location("faraday_test_setup", setup_py)
+        assert spec is not None and spec.loader is not None
+        dist = Distribution({"name": "faraday", "packages": []})
+        namespace: dict[str, object] = {}
+        exec(compile(tree, str(setup_py), "exec"), {"__name__": "faraday_test_setup"}, namespace)
+        build_py_cls = namespace["BuildPy"]
+        cmd = build_py_cls(dist)  # type: ignore[operator]
+        cmd.editable_mode = False
+        cmd.build_lib = str(tmp_path)
+        cmd.run()
+        assert (tmp_path / "faraday_ops" / "_bundled" / "config" / "config.yaml").is_file()
+        assert (tmp_path / "faraday_ops" / "_bundled" / "skills").is_dir()
+        assert not (repo_root / "faraday_ops" / "_bundled").exists()
