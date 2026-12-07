@@ -1,7 +1,11 @@
 """Plugin goal sources and REPL commands (C8)."""
 from __future__ import annotations
 
+import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from faraday_ops import goals, plugin_api, repl
 from faraday_ops.plugin_api import Plugin
@@ -104,3 +108,98 @@ def test_repl_has_no_cad_command():
         assert "unknown command" in result["output"].lower()
     finally:
         plugin_api.set_active(None)
+
+
+def test_goal_source_with_graph_false_calls_three_args():
+    """with_graph=False (default) calls measure(cfg, metric, moment) with 3 args."""
+    calls = []
+    
+    def measure(cfg, metric, moment):
+        calls.append(("3-arg", cfg, metric, moment))
+        return {"measured": True, "value": 1.0, "reason": "ok"}
+    
+    def setup(host):
+        host.goal_source("three_arg", measure, agent=None)
+    
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("p", Plugin("p", setup))])
+    _use(registry)
+    
+    result = goals._measure({}, "test_metric", "three_arg")
+    assert result["measured"] is True
+    assert len(calls) == 1
+    assert calls[0][0] == "3-arg"
+
+
+def test_goal_source_with_graph_true_calls_five_args():
+    """with_graph=True calls measure(cfg, metric, moment, graph, book) with 5 args."""
+    calls = []
+    
+    def measure(cfg, metric, moment, graph, book):
+        calls.append(("5-arg", cfg, metric, moment, graph, book))
+        return {"measured": True, "value": 2.0, "reason": "ok"}
+    
+    def setup(host):
+        host.goal_source("five_arg", measure, agent=None, with_graph=True)
+    
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("p", Plugin("p", setup))])
+    _use(registry)
+    
+    result = goals._measure({}, "test_metric", "five_arg")
+    assert result["measured"] is True
+    assert len(calls) == 1
+    assert calls[0][0] == "5-arg"
+
+
+def test_goal_source_with_graph_true_does_not_swallow_internal_typeerror():
+    """An internal TypeError raised inside a with_graph=True measure function propagates directly."""
+    def measure(cfg, metric, moment, graph, book):
+        raise TypeError("internal bug in plugin")
+
+    def setup(host):
+        host.goal_source("buggy", measure, agent=None, with_graph=True)
+
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("p", Plugin("p", setup))])
+    _use(registry)
+
+    with pytest.raises(TypeError, match="internal bug in plugin"):
+        goals._measure({}, "test_metric", "buggy")
+
+
+def test_goal_source_with_graph_true_catches_expected_runtime_errors():
+    """Expected ValueError/OSError/sqlite3.Error in with_graph=True sources still produce unmeasured dicts."""
+    def measure(cfg, metric, moment, graph, book):
+        raise ValueError("bad metric input")
+
+    def setup(host):
+        host.goal_source("failing", measure, agent=None, with_graph=True)
+
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("p", Plugin("p", setup))])
+    _use(registry)
+
+    result = goals._measure({}, "test_metric", "failing")
+    assert result["measured"] is False
+    assert "bad metric input" in result["reason"]
+
+
+def test_public_gap_function():
+    """goals.gap is public and returns expected structure."""
+    result = goals.gap("test_metric", "test_source")
+    assert isinstance(result, dict)
+    assert result["measured"] is False
+    assert result["value"] is None
+    assert "test_source" in result["reason"]
+    assert "test_metric" in result["reason"]
+
+
+def test_public_knowledge_rows_function(tmp_path: Path, monkeypatch):
+    """goals.knowledge_rows queries the knowledge database and returns rows."""
+    db_path = tmp_path / "knowledge.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE items (name TEXT)")
+        conn.execute("INSERT INTO items VALUES ('ok')")
+        conn.commit()
+    monkeypatch.setattr("faraday_ops.knowledge.resolve_db_path", lambda: db_path)
+
+    rows = goals.knowledge_rows("SELECT name FROM items")
+    assert rows is not None
+    assert [row["name"] for row in rows] == ["ok"]

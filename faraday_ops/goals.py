@@ -486,12 +486,9 @@ def _measure(
     plugin_source = plugin_api.active().goal_sources.get(source)
     if plugin_source is not None:
         try:
-            return plugin_source.measure(cfg, metric, moment, graph, book)
-        except TypeError:
-            try:
-                return plugin_source.measure(cfg, metric, moment)
-            except (OSError, ValueError, sqlite3.Error) as exc:
-                return {"measured": False, "value": None, "reason": f"{source} failed: {exc}"}
+            if plugin_source.with_graph:
+                return plugin_source.measure(cfg, metric, moment, graph, book)
+            return plugin_source.measure(cfg, metric, moment)
         except (OSError, ValueError, sqlite3.Error) as exc:
             return {"measured": False, "value": None, "reason": f"{source} failed: {exc}"}
     return {
@@ -501,8 +498,11 @@ def _measure(
     }
 
 
-def _gap(metric: str, source: str) -> dict[str, Any]:
+def gap(metric: str, source: str) -> dict[str, Any]:
     return {"measured": False, "value": None, "reason": f"no measurement for {source} metric {metric!r} yet"}
+
+
+_gap = gap
 
 
 def _measure_sites(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[str, Any]:
@@ -556,7 +556,7 @@ def _measure_release(cfg: dict[str, Any], metric: str, moment: datetime) -> dict
     return {"measured": True, "value": float(open_items), "reason": f"{open_items} open, {done} done in {path.name}"}
 
 
-def _knowledge_rows(sql: str, params: tuple = ()) -> list[sqlite3.Row] | None:
+def knowledge_rows(sql: str, params: tuple = ()) -> list[sqlite3.Row] | None:
     from . import knowledge as knowledge_mod
 
     path = knowledge_mod.resolve_db_path()
@@ -568,6 +568,9 @@ def _knowledge_rows(sql: str, params: tuple = ()) -> list[sqlite3.Row] | None:
             return conn.execute(sql, params).fetchall()
         except sqlite3.OperationalError:
             return None
+
+
+_knowledge_rows = knowledge_rows
 
 
 # Measures that also read the graph or the order book:

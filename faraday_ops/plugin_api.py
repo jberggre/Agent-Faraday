@@ -140,6 +140,7 @@ class GoalSourceEntry:
     measure: Callable[..., dict[str, Any]]
     agent: tuple[str, str] | None
     plugin: str
+    with_graph: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,8 +274,8 @@ class PluginHost:
     def health(self, name: str, fn: Callable[[], dict[str, Any]]) -> None:
         self._stage("checks", name, CheckEntry(name, fn, self.plugin))
 
-    def goal_source(self, name: str, measure_fn: Callable[..., dict[str, Any]], agent: tuple[str, str] | None = None) -> None:
-        self._stage("goal_sources", name, GoalSourceEntry(name, measure_fn, agent, self.plugin))
+    def goal_source(self, name: str, measure_fn: Callable[..., dict[str, Any]], agent: tuple[str, str] | None = None, *, with_graph: bool = False) -> None:
+        self._stage("goal_sources", name, GoalSourceEntry(name, measure_fn, agent, self.plugin, with_graph))
 
     def secret(self, name: str) -> str | None:
         key = f"FARADAY_PLUGIN_{_norm(self.plugin)}__{_norm(name)}"
