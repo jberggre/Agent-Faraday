@@ -3963,37 +3963,14 @@ def cmd_run(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_plan(cfg: dict, args: argparse.Namespace) -> int:
     """Run a plan file task by task."""
-    import sys
-    from . import planrun, plan_gates
-    from .workbench import sandbox
-    from .config import data_dir
-
-    def _gates_fn(workspace, base, task_body):
-        return plan_gates.run_gates(
-            workspace, base, task_body,
-            python=sys.executable,
-            workers=16,
-            cache_dir=data_dir({}) / "gate-cache",
-        )
-
-    def _precheck_fn(until, workspace):
-        if not until:
-            return 1
-        argv = until.split() if isinstance(until, str) else list(until)
-        wrapped = sandbox.wrap(argv, workspace, "workspace-write")
-        result = subprocess.run(wrapped, capture_output=True, text=True, cwd=str(workspace), timeout=120, check=False)
-        return result.returncode
+    from . import plan_gates, planrun
 
     try:
         results = planrun.run_plan(
-            Path(args.plan),
-            Path(args.workspace),
-            until=args.until,
-            tries=args.tries,
-            runner=planrun.headless_runner(cfg),
-            commit=planrun.git_commit,
-            gates=_gates_fn,
-            precheck=_precheck_fn,
+            Path(args.plan), Path(args.workspace),
+            until=args.until, tries=args.tries,
+            runner=planrun.headless_runner(cfg), commit=planrun.git_commit,
+            gates=plan_gates.default_gates, precheck=plan_gates.default_precheck,
         )
     except (OSError, RuntimeError) as exc:
         print(f"[faraday] {exc}", file=sys.stderr)

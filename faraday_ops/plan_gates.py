@@ -545,3 +545,36 @@ def lint_and_size(
         outcome="lint ok",
         detail="no lint errors, no oversized files",
     )
+
+
+def default_gates(workspace: Path, base: str, task_body: str) -> list[GateResult]:
+    """Run all plan gates for CLI invocations using the active interpreter."""
+    import sys
+
+    from .config import data_dir
+
+    return run_gates(
+        workspace,
+        base,
+        task_body,
+        python=sys.executable,
+        workers=16,
+        cache_dir=data_dir({}) / "gate-cache",
+    )
+
+
+def default_precheck(until: str, workspace: Path) -> int:
+    """Run the step's until command in sandbox to skip already-passing steps."""
+    if not until:
+        return 1
+    argv = until.split() if isinstance(until, str) else list(until)
+    wrapped = sandbox.wrap(argv, workspace, "workspace-write")
+    result = subprocess.run(
+        wrapped,
+        capture_output=True,
+        text=True,
+        cwd=str(workspace),
+        timeout=120,
+        check=False,
+    )
+    return result.returncode
