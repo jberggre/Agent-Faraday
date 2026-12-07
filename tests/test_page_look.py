@@ -224,12 +224,29 @@ def test_the_tool_returns_the_report_and_attaches_the_picture_only_for_a_vision_
     assert shown.image and base64.b64decode(shown.image["b64"]).startswith(PNG)
 
 
-def test_chrome_is_not_left_running(tmp_path):
+def test_chrome_is_not_left_running(tmp_path, monkeypatch):
     import subprocess
+    import sys
 
-    def running() -> set[str]:
-        return set(subprocess.run(["pgrep", "-f", "page-look-profile"], capture_output=True, text=True).stdout.split())
+    marks: list[str] = []
+    orig_init = page_look._Chrome.__init__
 
-    before = running()  # another test run on this computer may have its own
-    page_look.look(page(tmp_path, "<p>x</p>"), tmp_path / "record")
-    assert running() <= before or shutil.which("pgrep") is None
+    def capture_mark(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        marks.append(self.mark)
+
+    monkeypatch.setattr(page_look._Chrome, "__init__", capture_mark)
+    unrelated = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(15)", "--user-data-dir=/tmp/page-look-profile-unrelated"]
+    )
+    try:
+        page_look.look(page(tmp_path, "<p>x</p>"), tmp_path / "record")
+        assert len(marks) == 1 and marks[0]
+        if shutil.which("pgrep") is not None:
+            left = subprocess.run(
+                ["pgrep", "-f", f"page-look-profile{marks[0]}"], capture_output=True, text=True
+            ).stdout.split()
+            assert left == []
+    finally:
+        unrelated.terminate()
+        unrelated.wait(timeout=5)

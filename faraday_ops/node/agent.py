@@ -149,6 +149,37 @@ def _alive(pid: Any) -> bool:
     return True
 
 
+def _stop_pid(pid: Any, wait_s: float = 2.0) -> bool:
+    """Terminate *pid*, reap it if it is a direct child, and wait until it is gone."""
+    try:
+        numeric = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if numeric <= 0 or not _alive(numeric):
+        return False
+    try:
+        os.kill(numeric, signal.SIGTERM)
+    except OSError:
+        return False
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        try:
+            done_pid, _ = os.waitpid(numeric, os.WNOHANG)
+            if done_pid == numeric:
+                return True
+        except ChildProcessError:
+            pass
+        if not _alive(numeric):
+            return True
+        time.sleep(0.05)
+    try:
+        os.kill(numeric, signal.SIGKILL)
+        os.waitpid(numeric, 0)
+    except (OSError, ChildProcessError):
+        pass
+    return True
+
+
 def _safe_relative(path: str) -> str:
     raw = str(path or "").strip().replace("\\", "/")
     if not raw or raw.startswith(("/", "~")):
@@ -193,13 +224,13 @@ def _decode(files: Any) -> list[tuple[str, bytes]]:
 
 
 def _free_port(bind: str, preferred: int | None = None) -> int:
-    candidates = [preferred] if preferred else []
-    candidates += list(range(PORT_BASE, PORT_BASE + PORT_COUNT))
+    offset = os.getpid() % PORT_COUNT
+    ring = [PORT_BASE + ((offset + i) % PORT_COUNT) for i in range(PORT_COUNT)]
+    candidates = ([preferred] if preferred else []) + ring
     for port in candidates:
         if not isinstance(port, int) or port <= 0:
             continue
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind((bind, port))
             except OSError:
@@ -298,15 +329,28 @@ def deploy_site(
         if chosen != int(previous.get("port") or 0):
             restarted = True
     else:
-        chosen = _free_port(bind, int(port) if port else None)
         restarted = True
+        chosen = int(port) if port else 0
     if restarted and previous.get("pid") and _alive(previous.get("pid")):
-        try:
-            os.kill(int(previous["pid"]), signal.SIGTERM)
-        except OSError:
-            pass
-        time.sleep(0.3)
-    pid = int(previous.get("pid") or 0) if not restarted and _alive(previous.get("pid")) else _start_server(directory, chosen, bind)
+        _stop_pid(previous["pid"])
+    if not restarted and _alive(previous.get("pid")):
+        pid = int(previous.get("pid") or 0)
+    elif port:
+        chosen = int(port)
+        pid = _start_server(directory, chosen, bind)
+    else:
+        last_err: NodeError | None = None
+        pid = 0
+        for _ in range(5):
+            chosen = _free_port(bind)
+            try:
+                pid = _start_server(directory, chosen, bind)
+                break
+            except NodeError as exc:
+                last_err = exc
+        else:
+            assert last_err is not None
+            raise last_err
     # Advertise an address that answers: loopback for a loopback bind, the machine's
     # LAN address only when the server listens on every interface.
     if bind in ("127.0.0.1", "::1", "localhost"):
@@ -341,11 +385,7 @@ def stop_site(*, site: str, home: Path | None = None) -> dict[str, Any]:
     stopped = False
     pid = record.get("pid")
     if pid and _alive(pid):
-        try:
-            os.kill(int(pid), signal.SIGTERM)
-            stopped = True
-        except OSError as exc:
-            raise NodeError(f"cannot stop pid {pid}: {exc}") from exc
+        stopped = _stop_pid(pid)
     record["pid"] = None
     record["stopped_at"] = _stamp()
     sites[name] = record

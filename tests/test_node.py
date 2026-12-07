@@ -517,6 +517,37 @@ def test_a_changed_bind_restarts_the_server_instead_of_reusing_the_old_one(node_
         agent_mod.stop_site(site="demo", home=node_home)
 
 
+def test_deploy_site_retries_port_race_and_reaps_replaced_server(node_home: Path, monkeypatch) -> None:
+    """A port claimed between _free_port and Popen is retried, and the old PID is reaped on restart."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+        blocker.bind(("127.0.0.1", 0))
+        taken_port = blocker.getsockname()[1]
+        real_free = agent_mod._free_port
+        ports = iter([taken_port])
+
+        def _fake_free(bind: str, preferred: int | None = None) -> int:
+            try:
+                return next(ports)
+            except StopIteration:
+                return real_free(bind, preferred)
+
+        monkeypatch.setattr(agent_mod, "_free_port", _fake_free)
+        first = agent_mod.deploy_site(
+            site="demo", files=[{"path": "index.html", "text": "one"}], bind="127.0.0.1", home=node_home
+        )
+    second = agent_mod.deploy_site(
+        site="demo", files=[{"path": "index.html", "text": "two"}], bind="0.0.0.0", home=node_home
+    )
+    try:
+        assert second["restarted"] is True
+        assert second["pid"] != first["pid"]
+        assert not agent_mod._alive(first["pid"])
+        status, body = _get(f"http://127.0.0.1:{second['port']}/")
+        assert status == 200 and b"two" in body
+    finally:
+        agent_mod.stop_site(site="demo", home=node_home)
+
+
 def test_collect_files_leaves_secrets_hidden_files_and_links_behind(tmp_path):
     from faraday_ops.node import agent as agent_mod
 
