@@ -24,12 +24,24 @@ except FileNotFoundError:
     DEFAULT_CONFIG = REPO_ROOT / "config" / "config.yaml"
 DATA_DIR_ENV = "FARADAY_DATA_DIR"
 
-_shop_site = plugin_api.provided("shop_site")
-# The config section that holds the public site's settings, named by the shop pack.
-PUBLIC_SECTION: str | None = getattr(_shop_site, "CONFIG_SECTION", None)
-SITE_DESCRIPTION: str = getattr(_shop_site, "SITE_DESCRIPTION", "Site")
-SITE_LABEL: str = getattr(_shop_site, "SITE_LABEL", "site")
-PUBLIC_URL_SETTING = f"{PUBLIC_SECTION}.public_url" if PUBLIC_SECTION else "the public site URL"
+def __getattr__(name: str) -> Any:
+    """Resolve the shop's config names against the active registry on demand."""
+    if name not in (
+        "PUBLIC_SECTION",
+        "SITE_DESCRIPTION",
+        "SITE_LABEL",
+        "PUBLIC_URL_SETTING",
+    ):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    _shop_site = plugin_api.provided("shop_site")
+    if name == "PUBLIC_SECTION":
+        return getattr(_shop_site, "CONFIG_SECTION", None)
+    if name == "SITE_DESCRIPTION":
+        return getattr(_shop_site, "SITE_DESCRIPTION", "Site")
+    if name == "SITE_LABEL":
+        return getattr(_shop_site, "SITE_LABEL", "site")
+    section = getattr(_shop_site, "CONFIG_SECTION", None)
+    return f"{section}.public_url" if section else "the public site URL"
 
 
 class ConfigError(RuntimeError):
@@ -118,9 +130,11 @@ def get(cfg: dict[str, Any], *keys: str, default: Any = None) -> Any:
 
 def public_site(cfg: dict[str, Any], *keys: str, default: Any = None) -> Any:
     """A setting from the public-site section; `default` when no pack names one."""
-    if PUBLIC_SECTION is None:
+    _shop_site = plugin_api.provided("shop_site")
+    public_section = getattr(_shop_site, "CONFIG_SECTION", None)
+    if public_section is None:
         return default
-    return get(cfg, PUBLIC_SECTION, *keys, default=default)
+    return get(cfg, public_section, *keys, default=default)
 
 
 def require(cfg: dict[str, Any], *keys: str) -> Any:
@@ -181,6 +195,7 @@ def site_config(cfg: dict[str, Any]) -> SiteConfig:
 
 def health_specs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Derive the checks from the operator section instead of duplicating them."""
+    _shop_site = plugin_api.provided("shop_site")
     specs: list[dict[str, Any]] = []
     site = get(cfg, "operator", "site", default={}) or {}
     if site.get("url"):

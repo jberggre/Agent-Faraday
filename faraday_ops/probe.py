@@ -334,6 +334,7 @@ def load_profile(
     timeout: float = DEFAULT_TIMEOUT_S,
 ) -> dict[str, Any]:
     """Cold request (load included), then a warm one, then what stayed resident."""
+    _ensure_shop()
     options = {"num_ctx": context, "temperature": 0.0, "num_predict": 48}
     messages = [{"role": "user", "content": "Reply with the single word: ready"}]
     unload_all(cfg, timeout)
@@ -477,6 +478,7 @@ def tool_trials(
 
 def smoke(cfg: dict[str, Any], *, timeout: float = 600.0) -> list[dict[str, Any]]:
     """One real turn per roster agent, through the contract, with its own model."""
+    _ensure_shop()
     from . import agents as agents_mod
 
     roster = agents_mod.load_roster()
@@ -532,6 +534,7 @@ def run(
     with_smoke: bool = False,
     timeout: float = DEFAULT_TIMEOUT_S,
 ) -> dict[str, Any]:
+    _ensure_shop()
     report: dict[str, Any] = {
         "ok": True,
         "at": datetime.now(UTC).isoformat(),
@@ -546,6 +549,7 @@ def run(
 
 
 def save(cfg: dict[str, Any], report: dict[str, Any], *, directory: str | Path | None = None) -> Path:
+    _ensure_shop()
     configured = directory or config_mod.get(cfg, "benchmark", "runs_dir", default="benchmark")
     target = Path(configured)
     if not target.is_absolute():
@@ -561,6 +565,7 @@ def save(cfg: dict[str, Any], report: dict[str, Any], *, directory: str | Path |
 
 def markdown(report: dict[str, Any]) -> str:
     """One row per measurement, so a doc can quote the run rather than a memory."""
+    _ensure_shop()
     load = report.get("load") or {}
     rows = [
         "| Measurement | Value |",
@@ -581,6 +586,15 @@ def markdown(report: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
-_shop_probe = plugin_api.provided("shop_probe")
-if _shop_probe is not None:
-    _shop_probe.install(sys.modules[__name__])
+_installed_registry: plugin_api.Registry | None = None
+
+
+def _ensure_shop() -> None:
+    global _installed_registry
+    registry = plugin_api.active()
+    if registry is _installed_registry:
+        return
+    _installed_registry = registry
+    shop = registry.provides.get("shop_probe")
+    if shop is not None:
+        shop.install(sys.modules[__name__])

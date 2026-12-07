@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Protocol
 
-from .config import SITE_LABEL
+from . import config as config_mod
 
 
 class Notifier(Protocol):
@@ -87,7 +87,7 @@ class TunnelSupervisor:
             if self.config.alert_down_only:
                 self._notify(
                     f"Cloudflare tunnel ({self.config.unit}) is DOWN — "
-                    f"your {SITE_LABEL} may be unreachable from the Internet."
+                    f"your {config_mod.SITE_LABEL} may be unreachable from the Internet."
                 )
             return TunnelResult("down", f"{self.config.unit} is not active")
 

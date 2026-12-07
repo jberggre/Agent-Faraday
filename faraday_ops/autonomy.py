@@ -155,6 +155,7 @@ def record_run(
     thermal gate. One clean run clears the streak: this is a rest, not a
     punishment that accumulates forever.
     """
+    _ensure_shop()
     moment = now or datetime.now(UTC)
     settings_now = settings(cfg)
     payload = load(cfg, path=path)
@@ -188,6 +189,7 @@ def quiet_now(cfg: dict[str, Any], now: datetime | None = None) -> str:
     Windows are the owner's wall clock (`system.timezone`), the same local day
     the GPU budget uses, not UTC.
     """
+    _ensure_shop()
     moment = budget_mod.local_now(cfg, now or datetime.now(UTC))
     for window in settings(cfg)["quiet_hours"]:
         try:
@@ -210,6 +212,7 @@ def gate(
     path: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """May planning start now? `next_plan_at` is the measured answer."""
+    _ensure_shop()
     moment = now or datetime.now(UTC)
     payload = load(cfg, path=path)
     window = quiet_now(cfg, moment)
@@ -227,6 +230,7 @@ def gate(
 
 
 def facet_of(goal: goals_mod.Goal) -> str:
+    _ensure_shop()
     declared = str(getattr(goal, "facet", "") or "").strip().lower()
     if declared in FACETS:
         return declared
@@ -239,6 +243,7 @@ def facet_of(goal: goals_mod.Goal) -> str:
 
 def coverage(goals: Iterable[goals_mod.Goal]) -> dict[str, dict[str, Any]]:
     """One row per facet, including the facets with no goal at all."""
+    _ensure_shop()
     rows: dict[str, dict[str, Any]] = {
         facet: {"facet": facet, "goals": [], "weight": 0.0, "scorable": 0} for facet in FACETS
     }
@@ -262,6 +267,7 @@ def pick_goal(
     an idle night rotates through the business instead of re-reading the same
     shelf. `focus` (set from the dashboard) wins outright when it names a facet.
     """
+    _ensure_shop()
     items = list(goals)
     if not items:
         return None
@@ -287,6 +293,7 @@ def status(
     now: datetime | None = None,
     path: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
+    _ensure_shop()
     moment = now or datetime.now(UTC)
     payload = load(cfg, path=path)
     goals_file = goals_mod.load(cfg)
@@ -309,6 +316,15 @@ def status(
     }
 
 
-_shop_autonomy = plugin_api.provided("shop_autonomy")
-if _shop_autonomy is not None:
-    _shop_autonomy.install(sys.modules[__name__])
+_installed_registry: plugin_api.Registry | None = None
+
+
+def _ensure_shop() -> None:
+    global _installed_registry
+    registry = plugin_api.active()
+    if registry is _installed_registry:
+        return
+    _installed_registry = registry
+    shop = registry.provides.get("shop_autonomy")
+    if shop is not None:
+        shop.install(sys.modules[__name__])

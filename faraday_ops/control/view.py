@@ -30,9 +30,6 @@ from .. import work_queue as work_queue_mod
 from .. import plugin_api
 from . import hostinfo, netinfo
 
-revenue_mod = plugin_api.provided("revenue")
-_shop_site = plugin_api.provided("shop_site")
-
 CACHE_TTL_S = 3.0
 _STARTED = time.monotonic()
 _CACHE_LOCK = threading.Lock()
@@ -134,6 +131,7 @@ def _build(cfg: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any
     base_dict = base.as_dict()
     jobs, jobs_at, jobs_stale = _slow("jobs", 15.0, lambda: _jobs(cfg))
     money_section: dict[str, Any] = {}
+    revenue_mod = plugin_api.provided("revenue")
     if revenue_mod is not None:
         money, money_at, money_stale = _slow("money", 30.0, lambda: _money(cfg))
         money_section = {
@@ -254,6 +252,7 @@ def _site(
     listener = next((row for row in listeners if row.get("port") == port), None)
     public_url = str(config_mod.public_site(cfg, "public_url", default="") or "")
     public_tls = _public_tls(public_url)
+    _shop_site = plugin_api.provided("shop_site")
     panels = {
         name: _slow(name, 10.0, lambda fn=fn: fn(site_cfg.cwd))[0]
         for name, fn in (_shop_site.panels() if _shop_site is not None else {}).items()
@@ -450,6 +449,7 @@ def _jobs(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def _money(cfg: dict[str, Any]) -> dict[str, Any]:
+    revenue_mod = plugin_api.provided("revenue")
     if revenue_mod is None:
         return {"available": False, "detail": "revenue unavailable"}
     report = revenue_mod.report(cfg)

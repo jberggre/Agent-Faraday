@@ -112,15 +112,10 @@ from . import plugin_commands as plugin_commands_mod
 from .tunnel import TunnelConfig, TunnelSupervisor
 
 
-_ledger_mod = plugin_api.provided("ledger")
-_orders_mod = plugin_api.provided("orders")
-_site_mod = plugin_api.provided("site")
-_shop_cli = plugin_api.provided("shop_cli")
-
-Ledger = getattr(_ledger_mod, "Ledger", None)
-OrderBook = getattr(_orders_mod, "OrderBook", None)
-SiteSupervisor = getattr(_site_mod, "SiteSupervisor", None)
-money = getattr(_ledger_mod, "money", None)
+Ledger = None
+OrderBook = None
+SiteSupervisor = None
+money = None
 
 
 def _max_steps_type(value: str) -> int:
@@ -229,7 +224,7 @@ def cmd_check(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_supervise(cfg: dict, args: argparse.Namespace) -> int:
-    if SiteSupervisor is None:
+    if (supervisor_cls := SiteSupervisor or getattr(plugin_api.provided("site"), "SiteSupervisor", None)) is None:
         return 0
     from . import paths
     from .watchdog_latch import WatchdogLatch
@@ -237,7 +232,7 @@ def cmd_supervise(cfg: dict, args: argparse.Namespace) -> int:
     notifier = build_notifier(cfg)
     # The latch owns the one-alert/one-recovery contract. Passing the notifier
     # to the supervisors as well would send a second message for the same edge.
-    supervisor = SiteSupervisor(config_mod.site_config(cfg), notifier=None)
+    supervisor = supervisor_cls(config_mod.site_config(cfg), notifier=None)
     latch = WatchdogLatch(paths.state_file("watchdog-latch.json"), notifier)
     interval = float(config_mod.get(cfg, "operator", "health_interval_s", default=60) or 60)
 
@@ -349,17 +344,20 @@ def cmd_notify_test(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_brief(cfg: dict, args: argparse.Namespace) -> int:
     shop_brief = plugin_api.provided("shop_brief")
+    ledger_cls = Ledger or getattr(plugin_api.provided("ledger"), "Ledger", None)
+    orders_cls = OrderBook or getattr(plugin_api.provided("orders"), "OrderBook", None)
+    money_fn = money or getattr(plugin_api.provided("ledger"), "money", None)
 
     # Always read ledger/order data so the shop_brief pack can use it.
-    if Ledger is None or OrderBook is None or money is None:
+    if ledger_cls is None or orders_cls is None or money_fn is None:
         open_orders: list = []
         counts: dict[str, int] = {}
         company_net: str | None = None
         family_net: str | None = None
         tax_held: str | None = None
     else:
-        ledger = Ledger(config_mod.ledger_path(cfg))
-        book = OrderBook(config_mod.order_book_path(cfg))
+        ledger = ledger_cls(config_mod.ledger_path(cfg))
+        book = orders_cls(config_mod.order_book_path(cfg))
         today = date.today()
         company = ledger.summary("company", year=today.year, month=today.month)
         family = ledger.summary("family", year=today.year, month=today.month)
@@ -367,7 +365,7 @@ def cmd_brief(cfg: dict, args: argparse.Namespace) -> int:
         counts = book.counts_by_status()
         company_net = str(company["net"])
         family_net = str(family["net"])
-        tax_held = money(int(company["tax_held_cents"]))
+        tax_held = money_fn(int(company["tax_held_cents"]))
 
     findings = run_checks(config_mod.health_specs(cfg))
 
@@ -1327,7 +1325,8 @@ _COMMAND_ORDER = [
 def _restore_command_order(sub: argparse._SubParsersAction) -> None:
     """Keep the historic help order when the shop parsers register later."""
     order = list(_COMMAND_ORDER)
-    for name, after in getattr(_shop_cli, "ORDER_AFTER", {}).items():
+    shop_cli = plugin_api.provided("shop_cli")
+    for name, after in getattr(shop_cli, "ORDER_AFTER", {}).items():
         order.insert(order.index(after) + 1 if after in order else len(order), name)
     order = [name for name in order if name in sub.choices]
     if len(order) != len(sub.choices):
@@ -2375,8 +2374,9 @@ def build_parser() -> argparse.ArgumentParser:
     # the verbosity flags and its colour flags after its own name as well as
     # before it. A command that keeps `--color` for its own argument takes
     # `--color-mode` for the process colour policy.
-    if _shop_cli is not None:
-        _shop_cli.register(sub, _COMMANDS)
+    shop_cli = plugin_api.provided("shop_cli")
+    if shop_cli is not None:
+        shop_cli.register(sub, _COMMANDS)
     _restore_command_order(sub)
 
     def wire(name: str, child: argparse.ArgumentParser) -> None:
@@ -4143,9 +4143,9 @@ def cmd_actions(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_cadence(cfg: dict, args: argparse.Namespace) -> int:
     """Inspect or steer the autonomous loop without opening the dashboard."""
-    from . import autonomy as autonomy_mod
-    from . import daemon as daemon_mod
+    from . import autonomy as autonomy_mod, daemon as daemon_mod
 
+    autonomy_mod._ensure_shop()
     if args.action == "status":
         result = autonomy_mod.status(cfg)
         result["paused"] = bool(daemon_mod.is_paused(cfg))

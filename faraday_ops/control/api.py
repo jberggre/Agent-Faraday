@@ -21,8 +21,6 @@ from ..dashboard import control as dashboard_control
 from ..outbox import DigestMismatch
 from .. import plugin_api
 
-_shop_site = plugin_api.provided("shop_site")
-
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -30,6 +28,7 @@ def _now() -> str:
 
 def config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
     """The safe parts of config. Values that can hold a credential are omitted."""
+    _shop_site = plugin_api.provided("shop_site")
     site = config_mod.get(cfg, "operator", "site", default={}) or {}
     tunnel = config_mod.get(cfg, "operator", "tunnel", default={}) or {}
     if not isinstance(site, dict):
@@ -629,6 +628,7 @@ def autonomy_action(cfg: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]
     from .. import daemon as daemon_mod
     from .. import sprint as sprint_mod
 
+    autonomy_mod._ensure_shop()
     action = str((body or {}).get("action") or "").strip().lower()
     if action == "pause":
         result = daemon_mod.pause(cfg, str((body or {}).get("duration") or "2h"))

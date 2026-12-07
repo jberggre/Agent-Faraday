@@ -91,6 +91,7 @@ EXAMPLE_IDS = ("product:widget", "decision:d-012", "rule:R-3")
 
 def register_entity_kind(kind: str, *, after: str | None = None) -> None:
     """Add an entity kind (a pack's noun), after `after` when that kind exists."""
+    _ensure_shop()
     global ENTITY_KINDS
     if kind in ENTITY_KINDS:
         return
@@ -112,6 +113,7 @@ RULE_CATEGORIES = (
 
 def rule_categories() -> tuple[str, ...]:
     """Core categories plus any plugin-registered ones, read at call time."""
+    _ensure_shop()
     from . import plugin_api as _pa
     core = RULE_CATEGORIES
     try:
@@ -138,6 +140,7 @@ def resolve_db_path(override: str | os.PathLike[str] | None = None) -> Path:
     Same precedence as `mcp_servers/verifier_gate.py`, deliberately: both modules
     write to the same file, so they must agree which file that is.
     """
+    _ensure_shop()
     if override:
         return Path(override).expanduser()
     env = os.environ.get("FARADAY_DB")
@@ -166,6 +169,7 @@ def database_path() -> Path:
     ends in `PermissionError: /var/lib/faraday`, which is what the first smoke test
     of `memory --init` did.
     """
+    _ensure_shop()
     env = os.environ.get("FARADAY_DB")
     if env:
         return Path(env).expanduser()
@@ -179,6 +183,7 @@ def database_path() -> Path:
 
 def configured_dimension() -> int:
     """The index dimension: env override, then config, then the 768 default."""
+    _ensure_shop()
     env = os.environ.get("FARADAY_EMBED_DIM")
     if env:
         try:
@@ -281,6 +286,7 @@ class Knowledge:
         dimension: int | None = None,
         load_vector: bool = True,
     ) -> None:
+        _ensure_shop()
         self.path = Path(path).expanduser() if path else database_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.dimension = int(dimension or configured_dimension())
@@ -957,10 +963,20 @@ class Knowledge:
 
 def ensure_schema(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Create the schema on a fresh node. Used by `faraday_ops memory --init`."""
+    _ensure_shop()
     with Knowledge(path) as knowledge:
         return knowledge.stats()
 
 
-_shop_knowledge = plugin_api.provided("shop_knowledge")
-if _shop_knowledge is not None:
-    _shop_knowledge.install(sys.modules[__name__])
+_installed_registry: plugin_api.Registry | None = None
+
+
+def _ensure_shop() -> None:
+    global _installed_registry
+    registry = plugin_api.active()
+    if registry is _installed_registry:
+        return
+    _installed_registry = registry
+    shop = registry.provides.get("shop_knowledge")
+    if shop is not None:
+        shop.install(sys.modules[__name__])

@@ -32,8 +32,16 @@ from . import plugin_api
 _cli_no_color = False
 _cli_choice: str | None = None
 CHOICES = ("auto", "always", "never")
-# Commands that use `--color` for their own argument; their mode flag is `--color-mode`.
-OWN_COLOR_COMMANDS: frozenset[str] = getattr(plugin_api.provided("shop_color"), "OWN_COLOR_COMMANDS", frozenset())
+
+
+def _own_color_commands() -> frozenset[str]:
+    return getattr(plugin_api.provided("shop_color"), "OWN_COLOR_COMMANDS", frozenset())
+
+
+def __getattr__(name: str) -> frozenset[str]:
+    if name == "OWN_COLOR_COMMANDS":
+        return _own_color_commands()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 BOLD_CYAN = "\x1b[1;36m"
 RESET = "\x1b[0m"
@@ -71,6 +79,7 @@ def from_argv(argv: Sequence[str]) -> tuple[bool, str | None]:
     no_color = False
     choice: str | None = None
     tokens = list(argv)
+    own_color_commands = _own_color_commands()
     command_at = _command_at(tokens)
     command = tokens[command_at] if command_at is not None else None
     index = 0
@@ -86,7 +95,7 @@ def from_argv(argv: Sequence[str]) -> tuple[bool, str | None]:
         elif token in ("--color", "--color-mode"):
             if (
                 token == "--color"
-                and command in OWN_COLOR_COMMANDS
+                and command in own_color_commands
                 and command_at is not None
                 and index > command_at
             ):
@@ -102,7 +111,7 @@ def from_argv(argv: Sequence[str]) -> tuple[bool, str | None]:
         elif token.startswith("--color-mode=") or (
             token.startswith("--color=")
             and not (
-                command in OWN_COLOR_COMMANDS
+                command in own_color_commands
                 and command_at is not None
                 and index > command_at
             )

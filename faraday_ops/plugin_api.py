@@ -330,13 +330,20 @@ def discover() -> Iterable[Any]:
 
 
 _active_registry: Registry | None = None
+_in_active_load = False
 
 
 def active() -> Registry:
     """Return the process-wide registry, loaded once with load_plugins({}) on first use."""
-    global _active_registry
+    global _active_registry, _in_active_load
     if _active_registry is None:
-        _active_registry = load_plugins({})
+        if _in_active_load:
+            return Registry()
+        _in_active_load = True
+        try:
+            _active_registry = load_plugins({})
+        finally:
+            _in_active_load = False
     return _active_registry
 
 
