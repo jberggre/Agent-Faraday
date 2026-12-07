@@ -33,13 +33,52 @@ from . import needs_owner as needs_owner_mod
 from .graph import Graph
 from . import plugin_api
 
-orders_mod = plugin_api.provided("orders")
-OrderBook = getattr(orders_mod, "OrderBook", None)
-# The pack's job sources and its focus words. `margins_mod` and `research_mod` stay
-# importable here because callers patch them on this module.
-margins_mod = plugin_api.provided("margins")
-research_mod = plugin_api.provided("research")
-_shop_jobs = plugin_api.provided("shop_jobs")
+# Resolved lazily so importing this module does not load plugins. Tests may
+# monkeypatch these module attrs directly.
+orders_mod = None
+OrderBook = None
+margins_mod = None
+research_mod = None
+_shop_jobs = None
+_shop_installed_for: int | None = None
+
+
+def _orders():
+    mod = orders_mod if orders_mod is not None else plugin_api.provided("orders")
+    return mod
+
+
+def _order_book():
+    mod = _orders()
+    return getattr(mod, "OrderBook", None) if mod is not None else None
+
+
+def _margins():
+    return margins_mod if margins_mod is not None else plugin_api.provided("margins")
+
+
+def _research():
+    return research_mod if research_mod is not None else plugin_api.provided("research")
+
+
+def _shop():
+    return _shop_jobs if _shop_jobs is not None else plugin_api.provided("shop_jobs")
+
+
+def _ensure_shop() -> Any:
+    """Install shop job sources into this module once per active registry."""
+    global _shop_installed_for
+    reg = plugin_api.active()
+    key = id(reg)
+    shop = _shop()
+    if shop is None:
+        return None
+    if _shop_installed_for != key:
+        # Reset plugin-owned handlers/candidates surfaces by reinstalling.
+        if hasattr(shop, "install"):
+            shop.install(sys.modules[__name__])
+        _shop_installed_for = key
+    return shop
 
 ANALYSE = "analyse"
 PREPARE = "prepare"
@@ -206,7 +245,7 @@ def rank_jobs(
 def candidates(
     cfg: dict[str, Any],
     *,
-    book: OrderBook | None = None,
+    book: Any = None,
     graph: Graph | None = None,
     now: datetime | None = None,
     goals_file: goals_mod.GoalsFile | None = None,
@@ -215,8 +254,9 @@ def candidates(
     moment = now or datetime.now(UTC)
     jobs: list[dict[str, Any]] = []
 
-    if _shop_jobs is not None:
-        jobs.extend(_shop_jobs.candidates(cfg, book=book, graph=graph, moment=moment))
+    shop = _ensure_shop()
+    if shop is not None:
+        jobs.extend(shop.candidates(cfg, book=book, graph=graph, moment=moment))
 
     for item in needs_owner_mod.open_items(cfg):
         jobs.append(
@@ -246,7 +286,7 @@ def candidates(
 def queue(
     cfg: dict[str, Any],
     *,
-    book: OrderBook | None = None,
+    book: Any = None,
     graph: Graph | None = None,
     now: datetime | None = None,
     goals_file: goals_mod.GoalsFile | None = None,
@@ -280,7 +320,7 @@ def tick(
     cfg: dict[str, Any],
     dry_run: bool = True,
     path: str | Path | None = None,
-    book: OrderBook | None = None,
+    book: Any = None,
     graph: Graph | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -315,5 +355,4 @@ def tick(
     }
 
 
-if _shop_jobs is not None:
-    _shop_jobs.install(sys.modules[__name__])
+# Shop sources are installed lazily via _ensure_shop() on first use.

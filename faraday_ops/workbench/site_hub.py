@@ -23,10 +23,15 @@ from . import gitsafe
 from . import preview as preview_mod
 from .errors import WorkbenchError
 
-try:
-    from .. import orders as _orders_mod
-except ImportError:  # excluded in public builds
-    _orders_mod = None  # type: ignore[assignment]
+from .. import plugin_api
+
+# Resolved lazily so importing this module does not load plugins. Tests may
+# monkeypatch `_orders_mod` directly.
+_orders_mod = None
+
+
+def _orders():
+    return _orders_mod if _orders_mod is not None else plugin_api.provided("orders")
 
 MAX_EDIT_HTML_BYTES = 512 * 1024
 MAX_EDIT_CSS_BYTES = 256 * 1024
@@ -371,7 +376,8 @@ def _unit_logs(unit_name: str, limit: int = 8) -> list[str]:
 
 
 def _collect_orders(cfg: dict[str, Any]) -> dict[str, Any]:
-    if _orders_mod is None:
+    orders_mod = _orders()
+    if orders_mod is None:
         return {"available": False, "counts": {}, "open_count": 0, "time_to_ship_hours": None, "recent": [], "detail": "orders module not included"}
     try:
         book_path = config_mod.order_book_path(cfg)
@@ -380,7 +386,7 @@ def _collect_orders(cfg: dict[str, Any]) -> dict[str, Any]:
     if not book_path.is_file():
         return {"available": False, "counts": {}, "open_count": 0, "time_to_ship_hours": None, "recent": [], "detail": "no orders recorded yet"}
     try:
-        book = _orders_mod.OrderBook(book_path)
+        book = orders_mod.OrderBook(book_path)
         counts = book.counts_by_status()
         open_rows = book.open_orders()
         rows = book.all_orders()[:8]

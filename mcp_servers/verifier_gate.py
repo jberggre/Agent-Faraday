@@ -50,10 +50,6 @@ if str(REPO_ROOT) not in sys.path:
 from faraday_ops.exports import GATE_SCRATCH_PREFIX, ensure_dirs
 from faraday_ops import plugin_api, verifier_extras
 
-facecheck_mod = plugin_api.provided("facecheck")
-modelrecord_mod = plugin_api.provided("modelrecord")
-geometry_mod = plugin_api.provided("geometry")
-
 SCHEMA_VERSION = 2
 
 # Temp artifacts are written under this prefix and removed after the run; the

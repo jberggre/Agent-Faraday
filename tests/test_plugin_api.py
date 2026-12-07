@@ -6,8 +6,26 @@ import json
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 
+import pytest
+
 from faraday_ops import cli, plugin_api
 from faraday_ops.plugin_api import Plugin
+
+
+@pytest.fixture(autouse=True)
+def _fresh_registry():
+    # Another test file may have purged faraday_ops from sys.modules, leaving this
+    # module holding stale references. Re-bind to the live modules so the lazy
+    # `from . import plugin_api` inside cli sees the same object we patch here.
+    global plugin_api, cli, Plugin
+    import importlib
+
+    plugin_api = importlib.import_module("faraday_ops.plugin_api")
+    cli = importlib.import_module("faraday_ops.cli")
+    Plugin = plugin_api.Plugin
+    plugin_api.set_active(None)
+    yield
+    plugin_api.set_active(None)
 
 
 def _ep(name, plugin=None, error=None):

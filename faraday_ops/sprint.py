@@ -52,7 +52,13 @@ from . import telemetry as telemetry_mod
 from . import work_queue as queue_mod
 from . import plugin_api
 
-research_mod = plugin_api.provided("research")
+# Resolved lazily so importing this module does not load plugins. Tests may
+# monkeypatch `sprint.research_mod` directly.
+research_mod = None
+
+
+def _research():
+    return research_mod if research_mod is not None else plugin_api.provided("research")
 
 try:  # POSIX; the hub is Linux and a lease without an atomic guard is not a lease
     import fcntl
@@ -1014,11 +1020,8 @@ def prompt_for(job: dict[str, Any], cfg: dict[str, Any] | None = None) -> str:
         lines.append(f"Context: {detail}")
     if cfg is not None:
         subject = str((job.get("payload") or {}).get("subject") or "")
-        research_text = (
-            research_mod.brief_text(cfg, subject)
-            if subject and research_mod is not None
-            else ""
-        )
+        research = _research()
+        research_text = research.brief_text(cfg, subject) if subject and research is not None else ""
         if research_text:
             lines.append("Sourced print research \u2014 read it, cite it, do not assume more:")
             lines.append(research_text)

@@ -34,7 +34,13 @@ from . import goals as goals_mod
 from . import needs_owner as needs_owner_mod
 from . import plugin_api
 
-research_mod = plugin_api.provided("research")
+# Resolved lazily so importing this module does not load plugins. Tests may
+# monkeypatch `initiative.research_mod` directly.
+research_mod = None
+
+
+def _research():
+    return research_mod if research_mod is not None else plugin_api.provided("research")
 
 NAME = "initiative.jsonl"
 OPEN = "open"
@@ -431,9 +437,10 @@ def execute(
     if kind != "research":
         fail(cfg, action_id, f"unknown action kind {kind!r}", now=moment, path=path)
         return {"action": "error", "ok": False, "detail": f"unknown action kind {kind!r}"}
-    if research_mod is None:
+    research = _research()
+    if research is None:
         return {"action": "skipped", "ok": True, "detail": "research unavailable"}
-    if not research_mod.enabled(cfg):
+    if not research.enabled(cfg):
         # Do not let a disabled research path become a silent hourly loop. The
         # action closes as failed and the owner gets one deduplicated decision.
         reason = "research is disabled"
@@ -450,7 +457,7 @@ def execute(
         )
         return {"action": "error", "ok": False, "detail": reason}
     subject = str((action.get("payload") or {}).get("subject") or action.get("title") or "")
-    brief = (dossier or research_mod.dossier)(cfg, subject, now=moment)
+    brief = (dossier or research.dossier)(cfg, subject, now=moment)
     if brief.get("ok"):
         sources = len(brief.get("sources") or [])
         detail = (

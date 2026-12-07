@@ -31,10 +31,36 @@ from . import work_queue as queue_mod
 from .graph import Graph
 from . import plugin_api
 
-catalogue_mod = plugin_api.provided("catalogue")
-research_mod = plugin_api.provided("research")
-orders_mod = plugin_api.provided("orders")
-OrderBook = getattr(orders_mod, "OrderBook", None)
+# Resolved lazily so importing this module does not load plugins. Tests may
+# monkeypatch these module attrs directly.
+catalogue_mod = None
+research_mod = None
+orders_mod = None
+OrderBook = None
+_shop_jobs = None
+_shop_installed_for: int | None = None
+_plugin_handler_keys: set[str] = set()
+
+
+def _catalogue():
+    return catalogue_mod if catalogue_mod is not None else plugin_api.provided("catalogue")
+
+
+def _research():
+    return research_mod if research_mod is not None else plugin_api.provided("research")
+
+
+def _orders():
+    return orders_mod if orders_mod is not None else plugin_api.provided("orders")
+
+
+def _order_book():
+    mod = _orders()
+    return getattr(mod, "OrderBook", None) if mod is not None else None
+
+
+def _shop():
+    return _shop_jobs if _shop_jobs is not None else plugin_api.provided("shop_jobs")
 
 DEFAULT_MAX_GPU_C = 78.0
 DEFAULT_ACTIONS = 3
@@ -78,14 +104,35 @@ HANDLERS = {
     "initiative_action": _initiative_action,
 }
 
-_shop_jobs = plugin_api.provided("shop_jobs")
-if _shop_jobs is not None:
-    HANDLERS.update(_shop_jobs.HANDLERS)
+
+def _ensure_shop() -> Any:
+    """Install plugin-provided shop handlers once per active registry."""
+    global _shop_installed_for, _plugin_handler_keys
+    reg = plugin_api.active()
+    key = id(reg)
+    shop = _shop()
+    if _shop_installed_for != key:
+        for name in _plugin_handler_keys:
+            HANDLERS.pop(name, None)
+        _plugin_handler_keys = set()
+        if shop is not None:
+            handlers = getattr(shop, "HANDLERS", {}) or {}
+            HANDLERS.update(handlers)
+            _plugin_handler_keys = set(handlers.keys())
+        _shop_installed_for = key
+    return shop
+
+
+def _handlers() -> dict[str, Any]:
+    _ensure_shop()
+    return HANDLERS
 
 
 def __getattr__(name: str) -> Any:
     """The pack's handlers stay reachable under their old module-level names."""
-    handler = getattr(_shop_jobs, "ALIASES", {}).get(name)
+    shop = _ensure_shop()
+    aliases = getattr(shop, "ALIASES", {}) if shop is not None else {}
+    handler = aliases.get(name)
     if handler is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return handler
@@ -119,9 +166,10 @@ def overnight(cfg: dict[str, Any], *, path: str | Path | None = None, since: dat
             if record.get("action") == "queued_for_owner":
                 owner_items += 1
     designs = 0
-    if catalogue_mod is not None:
+    catalogue = _catalogue()
+    if catalogue is not None:
         try:
-            designs = len(catalogue_mod.index(cfg))
+            designs = len(catalogue.index(cfg))
         except (OSError, ValueError):
             designs = 0
     return {
@@ -142,7 +190,7 @@ def run_tick(
     limit: int | None = None,
     path: str | Path | None = None,
     stop: str | Path | None = None,
-    book: OrderBook | None = None,
+    book: Any = None,
     graph: Graph | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -150,6 +198,7 @@ def run_tick(
     moment = now or datetime.now(UTC)
     journal = Path(path) if path else queue_mod.journal_path(cfg)
     stop_file = Path(stop) if stop else kill_switch(cfg)
+    _ensure_shop()
 
     if stop_file.exists():
         return {"ok": False, "reason": f"kill switch present: {stop_file}", "executed": [], "skipped": []}
@@ -215,8 +264,9 @@ def run_tick(
             )
 
     executed: list[dict[str, Any]] = []
+    handlers = _handlers()
     for job in runnable[:cap]:
-        handler = HANDLERS.get(job["kind"])
+        handler = handlers.get(job["kind"])
         if handler is None:
             outcome = {"action": "no_handler", "ok": False, "detail": job["kind"]}
         else:

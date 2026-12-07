@@ -50,7 +50,13 @@ from . import telemetry as telemetry_mod
 from . import worker as worker_mod
 from . import plugin_api
 
-research_mod = plugin_api.provided("research")
+# Resolved lazily so importing this module does not load plugins. Tests may
+# monkeypatch `daemon.research_mod` directly.
+research_mod = None
+
+
+def _research():
+    return research_mod if research_mod is not None else plugin_api.provided("research")
 
 STATE_NAME = "daemon_state.json"
 LOCK_NAME = "daemon.lock"
@@ -459,14 +465,15 @@ def handle_command(
     elif command in ("look", "click", "type", "key"):
         result.update(_desktop_action(cfg, command, argument, moment))
     elif command == "research":
-        if research_mod is None:
+        research = _research()
+        if research is None:
             result["reply"] = "Research is not available in this build."
         elif not argument:
             result.update({"ok": False, "reply": "Research what? /research Sparky bobblehead"})
         else:
-            brief = research_mod.dossier(cfg, argument)
+            brief = research.dossier(cfg, argument)
             result.update({"ok": bool(brief.get("ok")), "brief": brief.get("brief")})
-            result["reply"] = research_mod.summary(brief)
+            result["reply"] = research.summary(brief)
     elif command == "approve":
         items = needs_owner_mod.open_items(cfg)
         target = next((item for item in items if str(item.get("id")) == argument), None)
