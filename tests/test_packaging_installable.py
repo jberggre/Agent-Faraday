@@ -119,3 +119,23 @@ def test_setup_py_defines_build_py_staging_bundled_assets(tmp_path: Path) -> Non
         assert (tmp_path / "faraday_ops" / "_bundled" / "config" / "config.yaml").is_file()
         assert (tmp_path / "faraday_ops" / "_bundled" / "skills").is_dir()
         assert not (repo_root / "faraday_ops" / "_bundled").exists()
+
+
+def test_release_workflow_and_ruff_exclude_handle_bundled_assets() -> None:
+    """Release workflow must not stage _bundled before ruff, and ruff must exclude _bundled."""
+    repo_root = Path(__file__).resolve().parent.parent
+
+    pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    exclude = pyproject["tool"]["ruff"].get("extend-exclude", [])
+    assert "faraday_ops/_bundled" in exclude, f"ruff extend-exclude missing faraday_ops/_bundled: {exclude}"
+
+    manifest = repo_root / "MANIFEST.in"
+    assert manifest.is_file(), "MANIFEST.in missing: sdist builds omit runtime asset directories"
+    manifest_text = manifest.read_text(encoding="utf-8")
+    for asset_dir in ("config", "skills", "mcp_servers", "web/workbench"):
+        assert f"recursive-include {asset_dir}" in manifest_text, f"MANIFEST.in missing {asset_dir}"
+
+    release_yml = (repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    ruff_pos = release_yml.find("ruff check")
+    assert ruff_pos != -1
+    assert "stage_bundled" not in release_yml[:ruff_pos], "stage_bundled() must not run before ruff check"

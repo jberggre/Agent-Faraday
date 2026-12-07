@@ -1,0 +1,6 @@
+include LICENSE README.md setup.py pyproject.toml
+recursive-include config *
+recursive-include skills *
+recursive-include mcp_servers *
+recursive-include web/workbench *
+global-exclude __pycache__ *.py[cod] .DS_Store

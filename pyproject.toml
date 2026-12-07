@@ -41,6 +41,7 @@ include = ["faraday_ops*", "mcp_servers*", "ui*"]
 faraday_ops = ["site_templates/**/*", "_bundled/**/*"]
 
 [tool.ruff]
+extend-exclude = ["faraday_ops/_bundled"]
 # Ruff's default rules plus the codes this tree already annotates with a reason:
 # BLE001 (a deliberate blind `except`) and S110/S112 (a deliberate pass or
 # continue). Selecting them makes the existing directives real suppressions

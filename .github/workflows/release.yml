@@ -23,16 +23,20 @@ jobs:
           pip install -r requirements-dev.txt
           pip install build
 
-      - name: Stage package assets and run verification
+      - name: Run verification
         run: |
-          python -c "from faraday_ops import resources; resources.stage_bundled()"
-          ruff check mcp_servers faraday_ops tests
+          ruff check setup.py mcp_servers faraday_ops tests daemons tools
           python -m faraday_ops agents --lint
           node --test web/workbench/test/*.test.mjs
           python -m pytest tests -q
 
       - name: Build wheel and sdist
-        run: python -m build
+        run: |
+          python -m build
+          python -m venv /tmp/test-wheel
+          /tmp/test-wheel/bin/pip install --no-deps dist/*.whl
+          /tmp/test-wheel/bin/python -I -c "import faraday_ops, mcp_servers.verifier_gate, mcp_servers.sqlite_memory, mcp_servers.system_health; from faraday_ops import resources; assert resources.default_config_file().is_file(); assert resources.asset_dir('skills').is_dir()"
+          rm -rf /tmp/test-wheel
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
