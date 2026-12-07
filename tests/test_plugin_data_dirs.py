@@ -150,7 +150,7 @@ def test_a_sibling_shop_roster_file_is_ignored(tmp_path):
     overlay.write_text(_minimal_agent_yaml())
 
     def setup(host):
-        host.provide("shop_site", SimpleNamespace())
+        host.site_extension("shop", description="Shop", label="shop")
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("shopplug", Plugin("shopplug", setup))])
     plugin_api.set_active(registry)

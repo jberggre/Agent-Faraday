@@ -521,11 +521,8 @@ def brief(roster: Roster, agent: str, task_id: str, skills_dir: str | Path | Non
 # Lint (CI + bootstrap)
 # --------------------------------------------------------------------------
 def default_known_tools() -> frozenset[str]:
-    """Every tool a model agent could legitimately name.
+    """Every tool a model agent could legitimately name."""
 
-    Imported lazily: `mcp_servers.ops_gateway` imports this module, so a
-    module-level import here would be circular.
-    """
     from mcp_servers import sqlite_memory, system_health
 
     from . import plugin_api
@@ -535,14 +532,13 @@ def default_known_tools() -> frozenset[str]:
         | frozenset(system_health.TOOLS)
         | {VERIFIER_TOOL}
     )
-    shop = plugin_api.provided("shop_site")
-    if shop is None or any(plugin_api.provided(name) is None for name in shop.GATEWAY_REQUIRES):
+    gw_extensions = plugin_api.active().gateway_extensions
+    if not gw_extensions:
         return tools | GATEWAY_TOOLS
-    ops_gw = plugin_api.provided("ops_gateway")
-    if ops_gw is None:
-        return tools | GATEWAY_TOOLS
-
-    return tools | frozenset(ops_gw.TOOLS)
+    for ext in gw_extensions.values():
+        if not ext.requires or all(plugin_api.provided(r) is not None for r in ext.requires):
+            tools |= frozenset(ext.tools)
+    return tools
 
 
 def pending_requirements(roster: Roster) -> list[str]:

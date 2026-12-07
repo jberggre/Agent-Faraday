@@ -34,6 +34,8 @@ def cmd_plugins(cfg: dict[str, Any], args: argparse.Namespace) -> int:
                 "made_kinds": sorted(registry.made_kinds),
                 "sandbox_binds": sorted(registry.sandbox_binds),
                 "goal_sources": sorted(registry.goal_sources),
+                "site_extensions": sorted(registry.site_extensions),
+                "gateway_extensions": sorted(registry.gateway_extensions),
                 "config_errors": config_errors,
             },
             indent=2,

@@ -153,6 +153,26 @@ class RuleCategoryEntry:
     plugin: str
 
 
+@dataclass(frozen=True)
+class SiteExtensionEntry:
+    section: str
+    description: str
+    label: str
+    config_echo: Any
+    health_specs: Any
+    panels: Any
+    gap_weights: Any
+    plugin: str
+
+
+@dataclass(frozen=True)
+class GatewayExtensionEntry:
+    tools: tuple[str, ...]
+    brief_fn: Any
+    requires: tuple[str, ...]
+    plugin: str
+
+
 @dataclass
 class Registry:
     tools: dict[str, ToolEntry] = field(default_factory=dict)
@@ -170,6 +190,8 @@ class Registry:
     goal_sources: dict[str, GoalSourceEntry] = field(default_factory=dict)
     data_dirs: dict[str, DataDirEntry] = field(default_factory=dict)
     rule_categories: dict[str, RuleCategoryEntry] = field(default_factory=dict)
+    site_extensions: dict[str, SiteExtensionEntry] = field(default_factory=dict)
+    gateway_extensions: dict[str, GatewayExtensionEntry] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -188,6 +210,7 @@ class PluginHost:
             "web_tabs": {}, "console_views": {}, "config_sections": {},
             "provides": {}, "verifiers": {}, "made_kinds": {}, "sandbox_binds": {},
             "goal_sources": {}, "data_dirs": {}, "rule_categories": {},
+            "site_extensions": {}, "gateway_extensions": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -321,6 +344,34 @@ class PluginHost:
         """Mount *path* read-only into the sandbox and set *env* variables."""
         key = str(path)
         self._stage("sandbox_binds", key, SandboxBindEntry(path, env or {}, self.plugin))
+
+    def site_extension(
+        self,
+        section: str,
+        *,
+        description: str = "Site",
+        label: str = "site",
+        config_echo: Any = None,
+        health_specs: Any = None,
+        panels: Any = None,
+        gap_weights: Any = None,
+    ) -> None:
+        """Register a site extension that contributes config, health, panels and gap weights."""
+        self._stage("site_extensions", section, SiteExtensionEntry(
+            section, description, label, config_echo, health_specs, panels, gap_weights, self.plugin,
+        ))
+
+    def gateway_extension(
+        self,
+        *,
+        tools: tuple[str, ...] = (),
+        brief_fn: Any = None,
+        requires: tuple[str, ...] = (),
+    ) -> None:
+        """Register a gateway extension that contributes tools and a brief function."""
+        self._stage("gateway_extensions", self.plugin, GatewayExtensionEntry(
+            tools, brief_fn, requires, self.plugin,
+        ))
 
 
 def discover() -> Iterable[Any]:

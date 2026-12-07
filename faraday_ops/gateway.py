@@ -469,10 +469,14 @@ def live_facts(cfg: dict[str, Any]) -> str:
         return ""
     try:
         from . import plugin_api
-        ops_gw = plugin_api.provided("ops_gateway")
-        if ops_gw is None:
+        gw_extensions = plugin_api.active().gateway_extensions
+        if not gw_extensions:
             return ""
-        brief = ops_gw.ops_brief(persona="nebula")
+        for ext in gw_extensions.values():
+            if ext.brief_fn is not None:
+                brief = ext.brief_fn(persona="nebula")
+                if brief:
+                    return str(brief.get("text") or "").strip()[:FACTS_CHARS]
     except Exception:  # noqa: BLE001 - missing facts must not block a reply
         return ""
     return str(brief.get("text") or "").strip()[:FACTS_CHARS]

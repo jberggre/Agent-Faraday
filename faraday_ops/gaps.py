@@ -266,7 +266,9 @@ def scan(cfg: dict[str, Any], *, root: str | Path | None = None) -> dict[str, An
         "sheets": 2.0,
         "cli": 2.0,
     }
-    weights.update(getattr(plugin_api.provided("shop_site"), "GAP_WEIGHTS", {}))
+    for ext in plugin_api.active().site_extensions.values():
+        if ext.gap_weights:
+            weights.update(ext.gap_weights)
     for module in untested:
         impact = weights.get(module, 1.5)
         candidates.append(

@@ -193,16 +193,13 @@ def test_jobs_runner_ticks_due_plugin_jobs(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_ops_gateway_uses_provided_not_direct_import():
-    # Test with fake ops_gateway provided
-    fake_gw = SimpleNamespace(
-        TOOLS=("demo_gw_tool",),
-        ops_brief=lambda persona="nebula": {"text": f"gw:{persona}"}
-    )
-    fake_shop = SimpleNamespace(GATEWAY_REQUIRES=())
-
+    # Test with fake gateway extension registered
     def setup(host):
-        host.provide("ops_gateway", fake_gw)
-        host.provide("shop_site", fake_shop)
+        host.gateway_extension(
+            tools=("demo_gw_tool",),
+            brief_fn=lambda persona="nebula": {"text": f"gw:{persona}"},
+            requires=(),
+        )
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("gwplug", Plugin("gwplug", setup))])
     plugin_api.set_active(registry)
@@ -217,7 +214,7 @@ def test_ops_gateway_uses_provided_not_direct_import():
     finally:
         plugin_api.set_active(None)
 
-    # Test with empty registry (no ops_gateway provided)
+    # Test with empty registry (no gateway extension)
     plugin_api.set_active(None)
     try:
         # agents.default_known_tools() should return core + GATEWAY_TOOLS

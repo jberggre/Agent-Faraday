@@ -33,14 +33,15 @@ def __getattr__(name: str) -> Any:
         "PUBLIC_URL_SETTING",
     ):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    _shop_site = plugin_api.provided("shop_site")
+    exts = plugin_api.active().site_extensions
+    ext = next(iter(exts.values())) if exts else None
     if name == "PUBLIC_SECTION":
-        return getattr(_shop_site, "CONFIG_SECTION", None)
+        return getattr(ext, "section", None) if ext is not None else None
     if name == "SITE_DESCRIPTION":
-        return getattr(_shop_site, "SITE_DESCRIPTION", "Site")
+        return ext.description if ext is not None else "Site"
     if name == "SITE_LABEL":
-        return getattr(_shop_site, "SITE_LABEL", "site")
-    section = getattr(_shop_site, "CONFIG_SECTION", None)
+        return ext.label if ext is not None else "site"
+    section = ext.section if ext is not None else None
     return f"{section}.public_url" if section else "the public site URL"
 
 
@@ -130,8 +131,9 @@ def get(cfg: dict[str, Any], *keys: str, default: Any = None) -> Any:
 
 def public_site(cfg: dict[str, Any], *keys: str, default: Any = None) -> Any:
     """A setting from the public-site section; `default` when no pack names one."""
-    _shop_site = plugin_api.provided("shop_site")
-    public_section = getattr(_shop_site, "CONFIG_SECTION", None)
+    exts = plugin_api.active().site_extensions
+    ext = next(iter(exts.values())) if exts else None
+    public_section = ext.section if ext is not None else None
     if public_section is None:
         return default
     return get(cfg, public_section, *keys, default=default)
@@ -205,7 +207,8 @@ def site_config(cfg: dict[str, Any]) -> SiteConfig:
 
 def health_specs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Derive the checks from the operator section instead of duplicating them."""
-    _shop_site = plugin_api.provided("shop_site")
+    exts = plugin_api.active().site_extensions
+    ext = next(iter(exts.values())) if exts else None
     specs: list[dict[str, Any]] = []
     site = get(cfg, "operator", "site", default={}) or {}
     if site.get("url"):
@@ -213,8 +216,8 @@ def health_specs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     if site.get("cwd"):
         cwd = Path(str(site["cwd"]))
         specs.append({"kind": "disk", "path": str(cwd), "warn_pct": 85, "crit_pct": 95})
-        if _shop_site is not None:
-            specs.extend(_shop_site.health_specs(cwd))
+        if ext is not None and ext.health_specs is not None:
+            specs.extend(ext.health_specs(cwd))
     backup = get(cfg, "backup", default={}) or {}
     if isinstance(backup, dict) and backup:
         # The directory defaults to the same one `backup --state` writes, so a

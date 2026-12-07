@@ -266,11 +266,13 @@ def _site(
     listener = next((row for row in listeners if row.get("port") == port), None)
     public_url = str(config_mod.public_site(cfg, "public_url", default="") or "")
     public_tls = _public_tls(public_url)
-    _shop_site = plugin_api.provided("shop_site")
-    panels = {
-        name: _slow(name, 10.0, lambda fn=fn: fn(site_cfg.cwd))[0]
-        for name, fn in (_shop_site.panels() if _shop_site is not None else {}).items()
-    }
+    _site_extensions = plugin_api.active().site_extensions
+    panels: dict[str, Any] = {}
+    for ext in _site_extensions.values():
+        if ext.panels is not None:
+            result = ext.panels(site_cfg.cwd) if callable(ext.panels) else ext.panels
+            if isinstance(result, dict):
+                panels.update(result)
     declared_summary = _declared_summary(declared)
     alignment: list[str] = []
     if declared is not None:

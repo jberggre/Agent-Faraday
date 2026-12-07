@@ -106,7 +106,19 @@ def test_config_and_color_attributes_resolve_from_active_registry() -> None:
     class FakeColor:
         OWN_COLOR_COMMANDS = frozenset({"orders"})
 
-    _active(shop_site=FakeSite, shop_color=FakeColor)
+    registry = plugin_api.Registry()
+    registry.provides.update(shop_site=FakeSite, shop_color=FakeColor)
+    registry.site_extensions["shop_site"] = plugin_api.SiteExtensionEntry(
+        section="shop",
+        description="Shop",
+        label="shop",
+        config_echo=None,
+        health_specs=None,
+        panels=None,
+        gap_weights=None,
+        plugin="shop_site",
+    )
+    plugin_api.set_active(registry)
 
     assert config.PUBLIC_SECTION == "shop"
     assert config.SITE_DESCRIPTION == "Shop"
@@ -142,7 +154,19 @@ def test_control_api_and_view_use_late_registered_plugins() -> None:
                 "errors": [],
             }
 
-    _active(shop_site=FakeSite, revenue=FakeRevenue)
+    registry = plugin_api.Registry()
+    registry.provides.update(revenue=FakeRevenue)
+    registry.site_extensions["shop_site"] = plugin_api.SiteExtensionEntry(
+        section="shop_site",
+        description="Site",
+        label="site",
+        config_echo=FakeSite.config_echo,
+        health_specs=None,
+        panels=None,
+        gap_weights=None,
+        plugin="shop_site",
+    )
+    plugin_api.set_active(registry)
 
     summary = control_api.config_summary({})
     assert summary["shop"] == {"enabled": True}

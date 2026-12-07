@@ -28,7 +28,7 @@ def _now() -> str:
 
 def config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
     """The safe parts of config. Values that can hold a credential are omitted."""
-    _shop_site = plugin_api.provided("shop_site")
+    site_extensions = plugin_api.active().site_extensions
     site = config_mod.get(cfg, "operator", "site", default={}) or {}
     tunnel = config_mod.get(cfg, "operator", "tunnel", default={}) or {}
     if not isinstance(site, dict):
@@ -86,7 +86,7 @@ def config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
                 "unit": tunnel.get("unit"),
             },
         },
-        **(_shop_site.config_echo(cfg) if _shop_site is not None else {}),
+        **{k: v for ext in site_extensions.values() if ext.config_echo is not None and callable(ext.config_echo) for k, v in (ext.config_echo(cfg) or {}).items()},
         "payments": {
             "provider": config_mod.get(cfg, "payments", "provider"),
             "mode": config_mod.get(cfg, "payments", "mode"),
