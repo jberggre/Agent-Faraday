@@ -224,7 +224,7 @@ def cmd_check(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_supervise(cfg: dict, args: argparse.Namespace) -> int:
-    if (supervisor_cls := SiteSupervisor or getattr(plugin_api.provided("site"), "SiteSupervisor", None)) is None:
+    if (supervisor_cls := SiteSupervisor or next(iter(plugin_api.active().site_supervisors.values()), None)) is None:
         return 0
     from . import paths
     from .watchdog_latch import WatchdogLatch
@@ -348,43 +348,10 @@ def cmd_notify_test(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_brief(cfg: dict, args: argparse.Namespace) -> int:
-    shop_brief = plugin_api.provided("shop_brief")
-    ledger_cls = Ledger or getattr(plugin_api.provided("ledger"), "Ledger", None)
-    orders_cls = OrderBook or getattr(plugin_api.provided("orders"), "OrderBook", None)
-    money_fn = money or getattr(plugin_api.provided("ledger"), "money", None)
-
-    # Always read ledger/order data so the shop_brief pack can use it.
-    if ledger_cls is None or orders_cls is None or money_fn is None:
-        open_orders: list = []
-        counts: dict[str, int] = {}
-        company_net: str | None = None
-        family_net: str | None = None
-        tax_held: str | None = None
-    else:
-        ledger = ledger_cls(config_mod.ledger_path(cfg))
-        book = orders_cls(config_mod.order_book_path(cfg))
-        today = date.today()
-        company = ledger.summary("company", year=today.year, month=today.month)
-        family = ledger.summary("family", year=today.year, month=today.month)
-        open_orders = book.open_orders(limit=200)
-        counts = book.counts_by_status()
-        company_net = str(company["net"])
-        family_net = str(family["net"])
-        tax_held = money_fn(int(company["tax_held_cents"]))
-
     findings = run_checks(config_mod.health_specs(cfg))
-
-    if shop_brief is not None:
-        text = shop_brief.build_brief(
-            persona=args.persona,
-            findings=findings,
-            open_orders=len(open_orders),
-            orders_by_status=counts,
-            company_net=company_net,
-            family_net=family_net,
-            tax_held=tax_held,
-            pending_prints=[o.title for o in open_orders if o.status == "printing"],
-        )
+    builder = next(iter(plugin_api.active().brief_builders.values()), None)
+    if builder is not None:
+        text = builder(cfg=cfg, persona=args.persona, findings=findings)
     else:
         text = build_brief(
             persona=args.persona,
@@ -1330,9 +1297,9 @@ _COMMAND_ORDER = [
 def _restore_command_order(sub: argparse._SubParsersAction) -> None:
     """Keep the historic help order when the shop parsers register later."""
     order = list(_COMMAND_ORDER)
-    shop_cli = plugin_api.provided("shop_cli")
-    for name, after in getattr(shop_cli, "ORDER_AFTER", {}).items():
-        order.insert(order.index(after) + 1 if after in order else len(order), name)
+    for group in plugin_api.active().cli_groups.values():
+        for name, after in group.order_after.items():
+            order.insert(order.index(after) + 1 if after in order else len(order), name)
     order = [name for name in order if name in sub.choices]
     if len(order) != len(sub.choices):
         return
@@ -2374,9 +2341,8 @@ def build_parser() -> argparse.ArgumentParser:
     # the verbosity flags and its colour flags after its own name as well as
     # before it. A command that keeps `--color` for its own argument takes
     # `--color-mode` for the process colour policy.
-    shop_cli = plugin_api.provided("shop_cli")
-    if shop_cli is not None:
-        shop_cli.register(sub, _COMMANDS)
+    for group in plugin_api.active().cli_groups.values():
+        group.register(sub, _COMMANDS)
     _restore_command_order(sub)
 
     def wire(name: str, child: argparse.ArgumentParser) -> None:

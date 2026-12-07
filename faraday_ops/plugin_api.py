@@ -173,6 +173,13 @@ class GatewayExtensionEntry:
     plugin: str
 
 
+@dataclass(frozen=True)
+class CliGroupEntry:
+    register: Callable[[Any, Any], None]
+    order_after: dict[str, str]
+    plugin: str
+
+
 @dataclass
 class Registry:
     tools: dict[str, ToolEntry] = field(default_factory=dict)
@@ -192,6 +199,17 @@ class Registry:
     rule_categories: dict[str, RuleCategoryEntry] = field(default_factory=dict)
     site_extensions: dict[str, SiteExtensionEntry] = field(default_factory=dict)
     gateway_extensions: dict[str, GatewayExtensionEntry] = field(default_factory=dict)
+    cli_colors: dict[str, Any] = field(default_factory=dict)
+    site_supervisors: dict[str, Any] = field(default_factory=dict)
+    brief_builders: dict[str, Any] = field(default_factory=dict)
+    cli_groups: dict[str, CliGroupEntry] = field(default_factory=dict)
+    research_backends: dict[str, Any] = field(default_factory=dict)
+    work_sources: dict[str, Any] = field(default_factory=dict)
+    orders_providers: dict[str, Any] = field(default_factory=dict)
+    revenue_providers: dict[str, Any] = field(default_factory=dict)
+    autonomy_extensions: dict[str, Any] = field(default_factory=dict)
+    knowledge_extensions: dict[str, Any] = field(default_factory=dict)
+    probe_extensions: dict[str, Any] = field(default_factory=dict)
 
 
 class PluginError(RuntimeError):
@@ -211,6 +229,11 @@ class PluginHost:
             "provides": {}, "verifiers": {}, "made_kinds": {}, "sandbox_binds": {},
             "goal_sources": {}, "data_dirs": {}, "rule_categories": {},
             "site_extensions": {}, "gateway_extensions": {},
+            "cli_colors": {}, "site_supervisors": {}, "brief_builders": {},
+            "cli_groups": {}, "research_backends": {}, "work_sources": {},
+            "orders_providers": {}, "revenue_providers": {},
+            "autonomy_extensions": {}, "knowledge_extensions": {},
+            "probe_extensions": {},
         }
 
     def _stage(self, bucket: str, name: str, entry: Any) -> None:
@@ -372,6 +395,50 @@ class PluginHost:
         self._stage("gateway_extensions", self.plugin, GatewayExtensionEntry(
             tools, brief_fn, requires, self.plugin,
         ))
+
+    def cli_colors(self, commands: Iterable[str]) -> None:
+        """Contribute command names that own their `--color` argument."""
+        self._stage("cli_colors", self.plugin, frozenset(commands))
+
+    def site_supervisor(self, cls: Any) -> None:
+        """Contribute the site supervisor class."""
+        self._stage("site_supervisors", self.plugin, cls)
+
+    def brief_builder(self, fn: Callable[..., Any]) -> None:
+        """Contribute a brief builder callable."""
+        self._stage("brief_builders", self.plugin, fn)
+
+    def cli_group(self, register_fn: Callable[[Any, Any], None], *, order_after: dict[str, str] | None = None) -> None:
+        """Contribute a group of CLI commands and their help order."""
+        self._stage("cli_groups", self.plugin, CliGroupEntry(register_fn, dict(order_after or {}), self.plugin))
+
+    def research_backend(self, backend: Any) -> None:
+        """Contribute a research backend module."""
+        self._stage("research_backends", self.plugin, backend)
+
+    def work_source(self, source: Any) -> None:
+        """Contribute a work source (catalogue, margins or shop jobs)."""
+        self._stage("work_sources", self.plugin, source)
+
+    def orders_provider(self, provider: Any) -> None:
+        """Contribute an orders provider module."""
+        self._stage("orders_providers", self.plugin, provider)
+
+    def revenue_provider(self, provider: Any) -> None:
+        """Contribute a revenue provider module."""
+        self._stage("revenue_providers", self.plugin, provider)
+
+    def autonomy_extension(self, install_fn: Callable[[Any], None]) -> None:
+        """Contribute an autonomy extension installer."""
+        self._stage("autonomy_extensions", self.plugin, install_fn)
+
+    def knowledge_extension(self, install_fn: Callable[[Any], None]) -> None:
+        """Contribute a knowledge extension installer."""
+        self._stage("knowledge_extensions", self.plugin, install_fn)
+
+    def probe_extension(self, install_fn: Callable[[Any], None]) -> None:
+        """Contribute a probe extension installer."""
+        self._stage("probe_extensions", self.plugin, install_fn)
 
 
 def discover() -> Iterable[Any]:

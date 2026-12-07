@@ -35,7 +35,7 @@ CHOICES = ("auto", "always", "never")
 
 
 def _own_color_commands() -> frozenset[str]:
-    return getattr(plugin_api.provided("shop_color"), "OWN_COLOR_COMMANDS", frozenset())
+    return frozenset().union(*plugin_api.active().cli_colors.values())
 
 
 def __getattr__(name: str) -> frozenset[str]:

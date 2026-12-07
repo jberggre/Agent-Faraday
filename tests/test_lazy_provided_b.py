@@ -131,7 +131,7 @@ def test_daemon_initiative_and_sprint_see_late_registered_research_plugin(monkey
 
     fake = FakeResearch()
     reg = plugin_api.Registry()
-    reg.provides["research"] = fake
+    reg.research_backends["p"] = fake
     plugin_api.set_active(reg)
 
     monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
@@ -194,8 +194,8 @@ def test_work_queue_and_worker_see_late_registered_plugins(monkeypatch, tmp_path
             return [{"id": "d1"}]
 
     reg = plugin_api.Registry()
-    reg.provides["shop_jobs"] = FakeShopJobs()
-    reg.provides["catalogue"] = FakeCatalogue()
+    reg.work_sources["shop"] = FakeShopJobs()
+    reg.work_sources["catalogue"] = FakeCatalogue()
     plugin_api.set_active(reg)
 
     monkeypatch.setattr(work_queue, "_shop_jobs", None, raising=False)
@@ -248,7 +248,7 @@ def test_site_hub_collect_orders_uses_provided_orders(monkeypatch, tmp_path):
         OrderBook = FakeBook
 
     reg = plugin_api.Registry()
-    reg.provides["orders"] = FakeOrders()
+    reg.orders_providers["p"] = FakeOrders()
     plugin_api.set_active(reg)
 
     monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))

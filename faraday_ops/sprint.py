@@ -58,7 +58,9 @@ research_mod = None
 
 
 def _research():
-    return research_mod if research_mod is not None else plugin_api.provided("research")
+    if research_mod is not None:
+        return research_mod
+    return next(iter(plugin_api.active().research_backends.values()), None)
 
 try:  # POSIX; the hub is Linux and a lease without an atomic guard is not a lease
     import fcntl

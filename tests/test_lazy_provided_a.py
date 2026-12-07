@@ -24,13 +24,6 @@ from faraday_ops.notify import RecordingNotifier
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _active(**provides):
-    registry = plugin_api.Registry()
-    registry.provides.update(provides)
-    plugin_api.set_active(registry)
-    return registry
-
-
 def test_importing_bootstrap_modules_does_not_call_load_plugins(tmp_path: Path) -> None:
     assert plugin_api.ENTRY_POINT_GROUP == "faraday.plugins"
     script = """
@@ -107,7 +100,7 @@ def test_config_and_color_attributes_resolve_from_active_registry() -> None:
         OWN_COLOR_COMMANDS = frozenset({"orders"})
 
     registry = plugin_api.Registry()
-    registry.provides.update(shop_site=FakeSite, shop_color=FakeColor)
+    registry.cli_colors["shop_color"] = FakeColor.OWN_COLOR_COMMANDS
     registry.site_extensions["shop_site"] = plugin_api.SiteExtensionEntry(
         section="shop",
         description="Shop",
@@ -155,7 +148,7 @@ def test_control_api_and_view_use_late_registered_plugins() -> None:
             }
 
     registry = plugin_api.Registry()
-    registry.provides.update(revenue=FakeRevenue)
+    registry.revenue_providers["shop"] = FakeRevenue
     registry.site_extensions["shop_site"] = plugin_api.SiteExtensionEntry(
         section="shop_site",
         description="Site",
@@ -195,9 +188,9 @@ class Pack:
         calls[self.key] = calls.get(self.key, 0) + 1
 
 
-def activate(key, pack):
+def activate(bucket, key, pack):
     registry = plugin_api.Registry()
-    registry.provides[key] = pack
+    getattr(registry, bucket)[key] = pack.install
     plugin_api.set_active(registry)
 
 
@@ -221,19 +214,19 @@ def use_probe(module):
 
 
 cases = [
-    ("faraday_ops.autonomy", "shop_autonomy", use_autonomy),
-    ("faraday_ops.knowledge", "shop_knowledge", use_knowledge),
-    ("faraday_ops.probe", "shop_probe", use_probe),
+    ("faraday_ops.autonomy", "autonomy_extensions", "shop_autonomy", use_autonomy),
+    ("faraday_ops.knowledge", "knowledge_extensions", "shop_knowledge", use_knowledge),
+    ("faraday_ops.probe", "probe_extensions", "shop_probe", use_probe),
 ]
 
-for module_name, key, use in cases:
+for module_name, bucket, key, use in cases:
     first = Pack(key)
-    activate(key, first)
+    activate(bucket, key, first)
     module = __import__(module_name, fromlist=["*"])
     assert calls.get(key, 0) == 0, f"{module_name} installed at import"
     use(module)
     assert calls.get(key, 0) == 1, f"{module_name} did not install on first use"
-    activate(key, Pack(key))
+    activate(bucket, key, Pack(key))
     use(module)
     assert calls.get(key, 0) == 2, f"{module_name} did not reinstall on a new registry"
 """
@@ -279,15 +272,20 @@ def test_cli_site_and_brief_resolve_lazily_without_breaking_monkeypatch(
 
     seen: dict[str, object] = {}
 
-    def fake_build_brief(**kwargs):
-        seen.update(kwargs)
+    def fake_build_brief(cfg, persona, findings):
+        ledger = FakeLedger(config.ledger_path(cfg))
+        company = ledger.summary("company", year=2026, month=1)
+        seen.update(
+            cfg=cfg,
+            persona=persona,
+            findings=findings,
+            tax_held=fake_money(int(company["tax_held_cents"])),
+        )
         return "brief text"
 
-    _active(
-        ledger=SimpleNamespace(Ledger=FakeLedger, money=fake_money),
-        orders=SimpleNamespace(OrderBook=FakeOrders),
-        shop_brief=SimpleNamespace(build_brief=fake_build_brief),
-    )
+    registry = plugin_api.Registry()
+    registry.brief_builders["shop"] = fake_build_brief
+    plugin_api.set_active(registry)
 
     monkeypatch.setattr(cli, "run_checks", lambda _specs: [])
     monkeypatch.setattr(cli.config_mod, "health_specs", lambda _cfg: [])

@@ -31,7 +31,9 @@ _orders_mod = None
 
 
 def _orders():
-    return _orders_mod if _orders_mod is not None else plugin_api.provided("orders")
+    if _orders_mod is not None:
+        return _orders_mod
+    return next(iter(plugin_api.active().orders_providers.values()), None)
 
 MAX_EDIT_HTML_BYTES = 512 * 1024
 MAX_EDIT_CSS_BYTES = 256 * 1024

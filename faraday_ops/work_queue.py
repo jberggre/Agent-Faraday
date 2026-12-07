@@ -43,9 +43,14 @@ _shop_jobs = None
 _shop_installed_for: plugin_api.Registry | None = None
 
 
+def _sources():
+    return plugin_api.active().work_sources.values()
+
+
 def _orders():
-    mod = orders_mod if orders_mod is not None else plugin_api.provided("orders")
-    return mod
+    if orders_mod is not None:
+        return orders_mod
+    return next(iter(plugin_api.active().orders_providers.values()), None)
 
 
 def _order_book():
@@ -54,15 +59,21 @@ def _order_book():
 
 
 def _margins():
-    return margins_mod if margins_mod is not None else plugin_api.provided("margins")
+    if margins_mod is not None:
+        return margins_mod
+    return next(iter(_sources()), None)
 
 
 def _research():
-    return research_mod if research_mod is not None else plugin_api.provided("research")
+    if research_mod is not None:
+        return research_mod
+    return next(iter(plugin_api.active().research_backends.values()), None)
 
 
 def _shop():
-    return _shop_jobs if _shop_jobs is not None else plugin_api.provided("shop_jobs")
+    if _shop_jobs is not None:
+        return _shop_jobs
+    return next((source for source in _sources() if hasattr(source, "candidates")), None)
 
 
 def _ensure_shop() -> Any:

@@ -589,12 +589,14 @@ def markdown(report: dict[str, Any]) -> str:
 _installed_registry: plugin_api.Registry | None = None
 
 
-def _ensure_shop() -> None:
+def _ensure_extensions() -> None:
     global _installed_registry
     registry = plugin_api.active()
     if registry is _installed_registry:
         return
     _installed_registry = registry
-    shop = registry.provides.get("shop_probe")
-    if shop is not None:
-        shop.install(sys.modules[__name__])
+    for extension in registry.probe_extensions.values():
+        extension(sys.modules[__name__])
+
+
+_ensure_shop = _ensure_extensions

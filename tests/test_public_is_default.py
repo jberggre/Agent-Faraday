@@ -37,24 +37,8 @@ PRIVATE_MODULES: tuple[str, ...] = (
     "storefront", "trend_scout", "shop_tool_specs", "ops_gateway",
 )
 
-# Temporary remaining C22 provided("<name>") / provides.get("<name>") targets.
-# Each key maps to a one-line reason why it is still present in core.
-PRIVATE_KNOWN: dict[str, str] = {
-    "catalogue": "C22 will move catalogue lookups to a generic hook",
-    "ledger": "C22 will move ledger lookups to a generic hook",
-    "margins": "C22 will move margins lookups to a generic hook",
-    "orders": "C22 will move orders lookups to a generic hook",
-    "research": "C22 will move research lookups to a generic hook",
-    "revenue": "C22 will move revenue lookups to a generic hook",
-    "shop_autonomy": "C22 will move shop_autonomy lookups to a generic hook",
-    "shop_brief": "C22 will move shop_brief lookups to a generic hook",
-    "shop_cli": "C22 will move shop_cli lookups to a generic hook",
-    "shop_color": "C22 will move shop_color lookups to a generic hook",
-    "shop_jobs": "C22 will move shop_jobs lookups to a generic hook",
-    "shop_knowledge": "C22 will move shop_knowledge lookups to a generic hook",
-    "shop_probe": "C22 will move shop_probe lookups to a generic hook",
-    "site": "C22 will move site lookups to a generic hook",
-}
+# No private provided("<name>") / provides.get("<name>") lookups may remain.
+PRIVATE_KNOWN: dict[str, str] = {}
 
 # Files that legitimately import private module names as part of their own
 # internal structure (e.g. workbench/catalogue.py is a real module, not a
@@ -62,6 +46,8 @@ PRIVATE_KNOWN: dict[str, str] = {
 IMPORT_EXEMPT_FILES: set[str] = {
     "faraday_ops/workbench/service.py",
     "faraday_ops/workbench/team_apply.py",
+    "faraday_ops/workbench/automations.py",
+    "faraday_ops/workbench/runtime.py",
 }
 
 

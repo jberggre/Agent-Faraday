@@ -131,7 +131,7 @@ def _build(cfg: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any
     base_dict = base.as_dict()
     jobs, jobs_at, jobs_stale = _slow("jobs", 15.0, lambda: _jobs(cfg))
     money_section: dict[str, Any] = {}
-    revenue_mod = plugin_api.provided("revenue")
+    revenue_mod = next(iter(plugin_api.active().revenue_providers.values()), None)
     if revenue_mod is not None:
         money, money_at, money_stale = _slow("money", 30.0, lambda: _money(cfg))
         money_section = {
@@ -465,7 +465,7 @@ def _jobs(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def _money(cfg: dict[str, Any]) -> dict[str, Any]:
-    revenue_mod = plugin_api.provided("revenue")
+    revenue_mod = next(iter(plugin_api.active().revenue_providers.values()), None)
     if revenue_mod is None:
         return {"available": False, "detail": "revenue unavailable"}
     report = revenue_mod.report(cfg)

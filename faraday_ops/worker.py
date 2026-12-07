@@ -42,16 +42,26 @@ _shop_installed_for: plugin_api.Registry | None = None
 _plugin_handler_keys: set[str] = set()
 
 
+def _sources():
+    return plugin_api.active().work_sources.values()
+
+
 def _catalogue():
-    return catalogue_mod if catalogue_mod is not None else plugin_api.provided("catalogue")
+    if catalogue_mod is not None:
+        return catalogue_mod
+    return next((source for source in _sources() if hasattr(source, "index")), None)
 
 
 def _research():
-    return research_mod if research_mod is not None else plugin_api.provided("research")
+    if research_mod is not None:
+        return research_mod
+    return next(iter(plugin_api.active().research_backends.values()), None)
 
 
 def _orders():
-    return orders_mod if orders_mod is not None else plugin_api.provided("orders")
+    if orders_mod is not None:
+        return orders_mod
+    return next(iter(plugin_api.active().orders_providers.values()), None)
 
 
 def _order_book():
@@ -60,7 +70,9 @@ def _order_book():
 
 
 def _shop():
-    return _shop_jobs if _shop_jobs is not None else plugin_api.provided("shop_jobs")
+    if _shop_jobs is not None:
+        return _shop_jobs
+    return next((source for source in _sources() if hasattr(source, "candidates")), None)
 
 DEFAULT_MAX_GPU_C = 78.0
 DEFAULT_ACTIONS = 3
