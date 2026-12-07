@@ -24,6 +24,7 @@ nobody's goal.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -561,7 +562,7 @@ def _knowledge_rows(sql: str, params: tuple = ()) -> list[sqlite3.Row] | None:
     path = knowledge_mod.resolve_db_path()
     if not path.is_file():
         return None
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         try:
             return conn.execute(sql, params).fetchall()

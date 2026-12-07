@@ -1,6 +1,7 @@
 """Opt-in nightly and weekly orchestration for improvement opportunities."""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -62,7 +63,7 @@ def _projects(cfg: dict[str, Any]) -> list[dict[str, Any]]:
         try:
             import sqlite3
 
-            with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2) as connection:
+            with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)) as connection:
                 for (raw,) in connection.execute("SELECT path FROM projects ORDER BY path"):
                     path = str(Path(str(raw)).expanduser().resolve())
                     found.setdefault(
