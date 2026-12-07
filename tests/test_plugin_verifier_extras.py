@@ -16,7 +16,9 @@ def _ep(name, plugin):
 
 
 def _active(setup):
-    plugin_api.set_active(plugin_api.load_plugins({}, entry_points=[_ep("demo", Plugin("demo", setup))]))
+    reg = plugin_api.load_plugins({}, entry_points=[_ep("demo", Plugin("demo", setup))])
+    assert all(r["ok"] for r in reg.report), reg.report
+    plugin_api.set_active(reg)
 
 
 def _check(path: Path, artifact_id: str):

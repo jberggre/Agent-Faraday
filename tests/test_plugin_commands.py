@@ -121,14 +121,15 @@ def test_a_plugin_command_beats_the_directory_shortcut(monkeypatch, tmp_path):
     assert seen == [[]]
 
 
-def test_core_wins_a_name_clash_and_the_clash_is_reported(monkeypatch):
+def test_core_wins_a_name_clash_and_the_clash_is_reported(monkeypatch, capsys):
     def handler(argv):
         return 9
 
     def setup(host):
         host.cli("version", "clash", handler)
 
-    registry = plugin_api.load_plugins({}, entry_points=[_ep("acme", plugin_api.Plugin("acme", setup))])
+    ep = _ep("acme", plugin_api.Plugin("acme", setup))
+    registry = plugin_api.load_plugins({}, entry_points=[ep])
     plugin_api.set_active(registry)
     code = cli.main(["version"])
     assert code == 0
@@ -140,6 +141,12 @@ def test_core_wins_a_name_clash_and_the_clash_is_reported(monkeypatch):
     assert registry.report[1]["ok"] is False
     plugin_commands.report_clashes(registry, cli._COMMANDS)
     assert len(registry.report) == 2
+    monkeypatch.setattr(plugin_api, "discover", lambda: [ep])
+    capsys.readouterr()
+    assert cli.main(["plugins"]) == 0
+    import json
+    payload = json.loads(capsys.readouterr().out)
+    assert any(row["name"] == "acme" for row in payload["failed"])
 
 
 def test_an_unknown_command_still_goes_to_argparse(monkeypatch):
@@ -235,8 +242,9 @@ def test_without_a_plugin_mission_and_drive_are_unknown_commands():
     result = repl.handle(state, "/mission")
     assert result["ok"] is False
     assert "unknown command" in result["output"]
-    result = repl.handle(state, "/drive x")
+    result = repl.handle(state, "/drive x", approve=lambda *_a: True)
     assert result["ok"] is False
+    assert "unknown command" in result["output"]
 
 
 def test_cli_and_repl_do_not_import_the_autopilot_modules():

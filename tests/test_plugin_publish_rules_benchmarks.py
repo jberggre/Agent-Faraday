@@ -46,6 +46,7 @@ def test_a_plugin_publish_hook_names_the_artifacts_of_a_verified_answer(tmp_path
         host.verifier("demolang", ".demo", check_fn, publish=pub)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         result = vg.verify_artifact("x", "demolang", db_path=tmp_path / "k.db")
@@ -69,6 +70,7 @@ def test_a_plugin_language_without_a_publish_hook_gets_its_code_written_like_a_c
         host.verifier("demolang", ".demo", check_fn)  # no publish
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         result = vg.verify_artifact("hello", "demolang", db_path=tmp_path / "k.db")
@@ -98,6 +100,7 @@ def test_a_publish_hook_that_raises_is_an_error_string_not_a_pass_or_a_crash(tmp
         host.verifier("demolang", ".demo", check_fn, publish=pub)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         result = vg.verify_artifact("x", "demolang", db_path=tmp_path / "k.db")
@@ -128,6 +131,7 @@ def test_publish_is_not_asked_when_the_checks_fail(tmp_path, monkeypatch):
         host.verifier("demolang", ".demo", check_fn, publish=pub)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         result = vg.verify_artifact("x", "demolang", db_path=tmp_path / "k.db")
@@ -153,6 +157,7 @@ def test_a_core_language_never_uses_a_plugin_publish_hook(tmp_path, monkeypatch)
         host.verifier("python", ".py", check_fn, publish=pub)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         result = vg.verify_artifact("print('hi')", "python", db_path=tmp_path / "k.db")
@@ -175,6 +180,7 @@ def test_a_plugin_can_add_a_rule_category(tmp_path, monkeypatch):
         host.rule_category("demo_rules")
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         cats = knowledge.rule_categories()
@@ -199,6 +205,7 @@ def test_the_reflection_prompt_and_filter_use_plugin_categories(tmp_path, monkey
         host.rule_category("demo_rules")
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         prompt = reflect.build_prompt([{"language": "python", "attempt": 1, "model": "m", "error_snippet": "err"}])
@@ -252,6 +259,7 @@ def test_the_memory_server_reports_plugin_categories(tmp_path, monkeypatch):
         host.rule_category("demo_rules")
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         from mcp_servers import sqlite_memory
@@ -276,6 +284,7 @@ def test_benchmark_tasks_come_from_plugin_folders(tmp_path, monkeypatch):
         host.data_dir(plugin_dir)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         result = benchmark.load_tasks()
@@ -305,6 +314,7 @@ def test_an_explicit_tasks_file_is_loaded_exactly_as_written(tmp_path, monkeypat
         host.data_dir(plugin_dir)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         explicit = tmp_path / "explicit.yaml"
@@ -329,6 +339,7 @@ def test_a_plugin_task_id_that_core_already_has_is_refused(tmp_path, monkeypatch
         host.data_dir(plugin_dir)
 
     registry = plugin_api.load_plugins({}, entry_points=[_ep("demolang", _make_plugin("demolang", setup))])
+    assert all(r["ok"] for r in registry.report)
     plugin_api.set_active(registry)
     try:
         with pytest.raises(ValueError, match=clash_id):

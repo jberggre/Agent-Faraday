@@ -336,6 +336,7 @@ def test_the_host_serves_a_plugin_view_when_core_has_none(tmp_path):
     plug_views = plug_dir / "web" / "views"
     plug_views.mkdir(parents=True)
     (plug_views / "demo-tab.js").write_text("// plugin demo\n")
+    (plug_views / "core.js").write_text("// plugin shadow\n")
 
     def setup(host):
         host.data_dir(plug_dir)

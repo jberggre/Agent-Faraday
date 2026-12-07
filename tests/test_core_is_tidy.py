@@ -9,7 +9,6 @@ These tests pin the C15 cleanup:
 from __future__ import annotations
 
 import ast
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -104,24 +103,36 @@ def test_the_scan_still_measures_a_release_goal(tmp_path, monkeypatch):
     assert skipped == []
 
 
+def _string_parts(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _string_parts(node.left)
+        right = _string_parts(node.right)
+        if left is not None and right is not None:
+            return left + right
+    if isinstance(node, ast.JoinedStr):
+        parts = [_string_parts(v) for v in node.values if isinstance(v, ast.Constant)]
+        if len(parts) == len(node.values) and all(p is not None for p in parts):
+            return "".join(p for p in parts if p is not None)
+    return None
+
+
 def test_no_test_writes_a_guarded_word_in_pieces():
     tests_dir = ROOT / "tests"
     self_name = Path(__file__).name
-    pattern = re.compile(
-        r'''(?:"[^"\n]*"|'[^'\n]*')(?:\s*\+\s*(?:"[^"\n]*"|'[^'\n]*'))+'''
-    )
     offenders: list[str] = []
     for path in sorted(tests_dir.glob("*.py")):
         if path.name == self_name:
             continue
         text = path.read_text(encoding="utf-8")
-        for run in pattern.findall(text):
-            try:
-                joined = ast.literal_eval("(" + run + ")")
-            except (ValueError, SyntaxError):
-                continue
-            if not isinstance(joined, str):
-                continue
-            if TERMS.search(joined):
-                offenders.append(f"{path.name}: {joined!r}")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.BinOp, ast.JoinedStr)):
+                joined = _string_parts(node)
+                if joined and TERMS.search(joined):
+                    offenders.append(f"{path.name}:{node.lineno}: {joined!r}")
     assert offenders == [], "guarded words written in pieces:\n" + "\n".join(offenders)
