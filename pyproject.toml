@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "faraday"
-license = "MIT"
+license = { text = "MIT" }
 description = "Faraday: the local-first operator harness, console and scheduler"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -34,7 +34,7 @@ faraday = "faraday_ops.entry:main"
 version = { attr = "faraday_ops.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["faraday_ops*", "ui*"]
+include = ["faraday_ops*", "mcp_servers*", "ui*"]
 
 # The site scaffold's templates and staged runtime assets are data, not modules.
 [tool.setuptools.package-data]

@@ -160,6 +160,10 @@ def _check(
     return Check(tool, ran=True, ok=ok, output=output)
 
 
+# Public alias for plugins that need to run command execution checks.
+run_check = _check
+
+
 # --------------------------------------------------------------------------
 # Behavioural verification
 #

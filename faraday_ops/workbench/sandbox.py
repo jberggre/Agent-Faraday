@@ -239,6 +239,43 @@ def _plugin_binds() -> list[tuple[Path, dict[str, str]]]:
     return result
 
 
+def _pth_roots(roots_to_scan: list[str]) -> list[str]:
+    """Directories referenced by .pth files in site-packages, excluding $HOME and its ancestors.
+
+    A .pth file can point to a directory outside the interpreter prefix (editable installs,
+    path installs, etc.). Those directories must be mounted read-only in the sandbox, but
+    never $HOME or any ancestor of it, which would expose private files.
+    """
+    home = Path.home().resolve()
+    roots: list[str] = []
+    ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for prefix in roots_to_scan:
+        site_packages = Path(prefix) / "lib" / ver / "site-packages"
+        if not site_packages.is_dir():
+            continue
+        for pth_file in sorted(site_packages.glob("*.pth")):
+            try:
+                lines = pth_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            for raw in lines:
+                line = raw.strip()
+                if not line or line.startswith("#") or line.startswith("import "):
+                    continue
+                target = Path(line)
+                if not target.is_absolute():
+                    target = site_packages / target
+                for candidate in (target.absolute(), target.resolve()):
+                    if not candidate.is_dir():
+                        continue
+                    if home.is_relative_to(candidate) or home.is_relative_to(candidate.resolve()):
+                        continue
+                    path = str(candidate)
+                    if path not in roots and not any(path.startswith(root + "/") for root in SYSTEM_RO):
+                        roots.append(path)
+    return roots
+
+
 def _interpreter_roots() -> list[str]:
     """Interpreter trees to mount read-only, never the home directory itself.
 
@@ -255,6 +292,8 @@ def _interpreter_roots() -> list[str]:
                 continue
             if path not in roots and not any(path.startswith(root + "/") for root in SYSTEM_RO):
                 roots.append(path)
+    # Add directories referenced by .pth files in site-packages.
+    roots.extend(_pth_roots([sys.prefix, sys.base_prefix]))
     return roots
 
 
