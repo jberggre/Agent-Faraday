@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Faraday pre-push gate for the public repository (Agent-Faraday).
+#
+# Installed via: git config core.hooksPath .githooks
+#
+# Acts ONLY when the destination remote URL points to Agent-Faraday. For that
+# remote it allows only `refs/heads/main` and `refs/tags/v*`, and runs the
+# private-repo secret/term scanner on the exact tree being pushed before any
+# objects leave the machine. If the scanner cannot be found, it fails closed.
+# Forks and the private remote are unaffected.
+set -euo pipefail
+
+remote_url="${2:-}"
+shopt -s nocasematch
+if ! [[ "$remote_url" =~ /Agent-Faraday(\.git)?/?$|:[^/]+/Agent-Faraday(\.git)?/?$ ]]; then
+  exit 0
+fi
+shopt -u nocasematch
+
+repo_root="$(git rev-parse --show-toplevel)"
+scan_shas=()
+
+while read -r local_ref local_sha remote_ref _remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+  if [ "$local_ref" = "(delete)" ] || [[ "${local_sha:-}" =~ ^0+$ ]]; then
+    continue
+  fi
+  if [ "$remote_ref" != "refs/heads/main" ] && [[ "$remote_ref" != refs/tags/v* ]]; then
+    {
+      echo "pre-push: refusing to push '${remote_ref}' to public remote '${remote_url}'."
+      echo "pre-push: only main and v* tags may be pushed to Agent-Faraday."
+    } >&2
+    exit 1
+  fi
+  scan_shas+=("$local_sha")
+done
+
+if [ "${#scan_shas[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+scanner=""
+if [ -n "${FARADAY_PUBLIC_SCAN+x}" ]; then
+  if [ -f "$FARADAY_PUBLIC_SCAN" ]; then
+    scanner="$FARADAY_PUBLIC_SCAN"
+  fi
+else
+  for candidate in \
+    "${repo_root}/../project-faraday/faraday_private/owner/tools/public_scan.py" \
+    "${repo_root}/../project-faraday/tools/public_scan.py" \
+    "${HOME:-}/Desktop/project-faraday/faraday_private/owner/tools/public_scan.py" \
+    "${HOME:-}/Desktop/project-faraday/tools/public_scan.py"; do
+    if [ -f "$candidate" ]; then
+      scanner="$candidate"
+      break
+    fi
+  done
+fi
+
+if [ -z "$scanner" ]; then
+  {
+    echo "pre-push: private scanner (public_scan.py) not found; failing closed."
+    echo "pre-push: set FARADAY_PUBLIC_SCAN=/path/to/public_scan.py or keep project-faraday beside this clone."
+  } >&2
+  exit 1
+fi
+
+py="${FARADAY_PUBLIC_SCAN_PYTHON:-python3}"
+tmp_stage="$(mktemp -d)"
+trap 'rm -rf "$tmp_stage"' EXIT
+
+# Export the exact committed tree being pushed so local gitignored files never false-trigger.
+seen_shas=""
+for sha in "${scan_shas[@]}"; do
+  case " $seen_shas " in
+    *" $sha "*) continue ;;
+  esac
+  seen_shas="$seen_shas $sha"
+  sub_stage="${tmp_stage}/${sha}"
+  mkdir -p "$sub_stage"
+  git -C "$repo_root" archive "$sha" | tar -xf - -C "$sub_stage"
+  if ! "$py" "$scanner" "$sub_stage" --summary; then
+    echo "pre-push: public_scan failed on ${sha}; push to '${remote_url}' blocked." >&2
+    exit 1
+  fi
+done
+
+exit 0
