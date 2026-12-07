@@ -276,3 +276,42 @@ def test_repl_plugin_command_sees_current_repl_cfg():
     assert result["ok"] is True
     assert seen == [cfg]
     assert plugin_commands.current_repl_cfg() is None
+
+
+def test_plugin_cli_policy_gates_plan_mode_and_smart_write():
+    calls = []
+
+    def handler(argv):
+        calls.append(argv)
+        return {"ok": True, "output": "built"}
+
+    def policy(args):
+        return ("write", " ".join(args).strip()) if args else None
+
+    def setup(host):
+        host.cli("demo-write", "write artifact", handler, policy=policy)
+
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("acme", plugin_api.Plugin("acme", setup))])
+    plugin_api.set_active(registry)
+
+    # Without args, policy returns None (read-only)
+    assert repl.command_policy(repl.ReplState(cfg={}), "/demo-write", []) is None
+    assert repl.command_policy(repl.ReplState(cfg={}), "/demo-write", ["x.txt"]) == ("write", "x.txt")
+
+    # Plan mode refuses before handler runs
+    plan_state = repl.ReplState(cfg={}, session=repl.session_mod.Session(mode="plan", perms="yolo"))
+    blocked = repl.handle(plan_state, "/demo-write x.txt")
+    assert blocked["ok"] is False
+    assert blocked["policy"]["rule"] == "mode.plan"
+    assert calls == []
+
+    # Smart mode auto-approves write without prompting
+    smart_state = repl.ReplState(cfg={}, session=repl.session_mod.Session(perms="smart"))
+    allowed = repl.handle(
+        smart_state,
+        "/demo-write x.txt",
+        approve=lambda *_a: (_ for _ in ()).throw(AssertionError("prompted")),
+    )
+    assert allowed["ok"] is True
+    assert allowed["policy"]["rule"] == "perms.smart.write"
+    assert calls == [["x.txt"]]

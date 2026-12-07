@@ -124,6 +124,9 @@ def command_policy(
         if args and args[0].lower() == "run":
             return "shell", target
         return None
+    entry = plugin_commands_mod.lookup(command.lstrip("/"))
+    if entry is not None and entry.policy is not None:
+        return entry.policy(args)
     return None
 
 

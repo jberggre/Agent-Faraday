@@ -65,6 +65,7 @@ class CommandEntry:
     help: str
     handler: Callable[[list[str]], int]
     plugin: str
+    policy: Callable[[list[str]], tuple[str, str] | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -256,8 +257,15 @@ class PluginHost:
             raise PluginError("multi_target needs plan_cover=True")
         self._stage("tools", name, ToolEntry(name, description, schema, handler, kind, self.plugin, preview, plan_cover, multi_target))
 
-    def cli(self, name: str, help: str, handler: Callable[[list[str]], int]) -> None:
-        self._stage("commands", name, CommandEntry(name, help, handler, self.plugin))
+    def cli(
+        self,
+        name: str,
+        help: str,
+        handler: Callable[[list[str]], int],
+        *,
+        policy: Callable[[list[str]], tuple[str, str] | None] | None = None,
+    ) -> None:
+        self._stage("commands", name, CommandEntry(name, help, handler, self.plugin, policy))
 
     def job(self, name: str, fn: Callable[[], Any], interval_s: float) -> None:
         self._stage("jobs", name, JobEntry(name, fn, float(interval_s), self.plugin))
