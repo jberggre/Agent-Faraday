@@ -232,7 +232,12 @@ def cmd_supervise(cfg: dict, args: argparse.Namespace) -> int:
     notifier = build_notifier(cfg)
     # The latch owns the one-alert/one-recovery contract. Passing the notifier
     # to the supervisors as well would send a second message for the same edge.
-    supervisor = supervisor_cls(config_mod.site_config(cfg), notifier=None)
+    try:
+        site_cfg = config_mod.site_config(cfg)
+    except config_mod.ConfigError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+    supervisor = supervisor_cls(site_cfg, notifier=None)
     latch = WatchdogLatch(paths.state_file("watchdog-latch.json"), notifier)
     interval = float(config_mod.get(cfg, "operator", "health_interval_s", default=60) or 60)
 
@@ -1339,15 +1344,10 @@ def _restore_command_order(sub: argparse._SubParsersAction) -> None:
         helps.setdefault(action.dest, action)
     sub._choices_actions[:] = [helps[name] for name in order if name in helps]
 
-
-
-
-
 def add_health_parser(sub: argparse._SubParsersAction) -> None:
     ok = sub.add_parser("ok", help="after a restart: check everything, fix what it can, say what is left")
     ok.add_argument("--campaign", action="store_true", help="also start the validation campaign loop if all is good")
     ok.add_argument("--json", action="store_true", help="the result as JSON")
-
     bootcheck = sub.add_parser("bootcheck", help="after a restart: confirm every service is running")
     bootcheck.add_argument("--wait-s", type=float, default=240.0, help="how long to let slow services come up first")
     bootcheck.add_argument("--no-restart", action="store_true", help="report only; restart nothing")

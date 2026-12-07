@@ -423,6 +423,9 @@ def collect_telemetry(cfg: dict[str, Any], *, snapshot: dict[str, Any] | None = 
     unit_name = str(unit_info.get("name") or "")
     logs = _unit_logs(unit_name) if include_logs and unit_name else []
     listeners = ((net.get("listeners") or {}).get("rows") or [])[:12]
+    # When no site is configured, include a detail message in activity
+    site_configured = bool(snap_site.get("url")) or config_mod.site_config_or_none(cfg) is not None
+    activity_detail = "" if site_configured else str(snap_site.get("detail") or "no site configured")
     return {
         "orders": _collect_orders(cfg),
         "activity": {
@@ -433,6 +436,7 @@ def collect_telemetry(cfg: dict[str, Any], *, snapshot: dict[str, Any] | None = 
             "public_http": snap_site.get("public_http") or {},
             "netdev": net.get("netdev") or {},
             "recent_logs": logs,
+            **({"detail": activity_detail} if activity_detail else {}),
         },
         "network": {
             "tailscale": net.get("tailscale") or {},

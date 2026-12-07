@@ -97,13 +97,13 @@ def _build(cfg: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any
         drift = units_mod.drift(specs)
     except Exception as exc:  # noqa: BLE001
         drift = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
-    site_cfg = config_mod.site_config(cfg)
-    disk_paths = [str(site_cfg.cwd or ""), "/"]
+    site_cfg = config_mod.site_config_or_none(cfg)
+    disk_paths = [str(site_cfg.cwd or ""), "/"] if site_cfg is not None else ["/"]
     host = hostinfo.read(disk_paths=disk_paths)
     sqlite_path = config_mod.get(cfg, "storage", "sqlite_path", default=None)
     sensors = sensors_mod.snapshot(
         db_path=sqlite_path,
-        disk_path=site_cfg.cwd,
+        disk_path=site_cfg.cwd if site_cfg is not None else None,
     )
     # The public probe opens a TLS connection and `ss`/`ip`/`ps` each fork a
     # process. Network reachability does not change every three seconds, so a
@@ -242,7 +242,21 @@ def _site(
     runtime: list[dict[str, Any]],
     network: dict[str, Any],
 ) -> dict[str, Any]:
-    site_cfg = config_mod.site_config(cfg)
+    site_cfg = config_mod.site_config_or_none(cfg)
+    if site_cfg is None:
+        return {
+            "configured": False,
+            "detail": "no site configured",
+            "url": "",
+            "public_url": "",
+            "unit": {"name": "", "active": "unconfigured", "running": False, "sub": "", "pid": None, "since": None, "file_state": ""},
+            "process": {"pid": None, "name": None, "bind": None, "port": None, "listening": False},
+            "http": {"ok": False, "detail": "no site configured"},
+            "public_tls": None,
+            "public_http": None,
+            "declared": None,
+            "alignment": [],
+        }
     parsed = urllib.parse.urlsplit(site_cfg.url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     live = next((row for row in runtime if row.get("name") == "site"), None)

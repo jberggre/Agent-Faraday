@@ -176,8 +176,11 @@ def order_book_path(cfg: dict[str, Any]) -> Path:
     return data_dir(cfg) / "faraday.db"
 
 
-def site_config(cfg: dict[str, Any]) -> SiteConfig:
-    site = require(cfg, "operator", "site")
+def site_config_or_none(cfg: dict[str, Any]) -> SiteConfig | None:
+    """Return SiteConfig if operator.site is present, else None."""
+    site = get(cfg, "operator", "site", default=None)
+    if site is None:
+        return None
     if not isinstance(site, dict):
         raise ConfigError("operator.site must be a mapping")
     return SiteConfig(
@@ -191,6 +194,13 @@ def site_config(cfg: dict[str, Any]) -> SiteConfig:
         log_path=site.get("log_path"),
         unit=str(site.get("unit") or ""),
     )
+
+
+def site_config(cfg: dict[str, Any]) -> SiteConfig:
+    result = site_config_or_none(cfg)
+    if result is None:
+        raise ConfigError("no site configured: add operator.site to ~/.faraday/config.yaml")
+    return result
 
 
 def health_specs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
