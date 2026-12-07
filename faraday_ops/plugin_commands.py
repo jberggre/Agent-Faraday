@@ -4,10 +4,18 @@ from __future__ import annotations
 import io
 import sys
 from collections.abc import Iterable
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
+from contextvars import ContextVar
 from typing import Any
 
 from . import plugin_api
+
+_repl_cfg: ContextVar[dict[str, Any] | None] = ContextVar("faraday_repl_cfg", default=None)
+
+
+def current_repl_cfg() -> dict[str, Any] | None:
+    """Return the active REPL state config during a `run_in_repl` invocation, if any."""
+    return _repl_cfg.get()
 
 
 def lookup(name: str) -> plugin_api.CommandEntry | None:
@@ -89,18 +97,23 @@ def as_repl_result(value: Any, output: str = "") -> dict[str, Any]:
     return {"ok": value in (None, 0), "output": output, "exit": False}
 
 
-def run_in_repl(name: str, args: list[str]) -> dict[str, Any] | None:
+def run_in_repl(
+    name: str, args: list[str], *, cfg: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     """Run a plugin command in the REPL, capturing stdout+stderr. Returns None if no such command."""
     entry = plugin_api.active().commands.get(name)
     if entry is None:
         return None
     buffer = io.StringIO()
+    token = _repl_cfg.set(cfg)
     try:
         with redirect_stdout(buffer), redirect_stderr(buffer):
             result = entry.handler(list(args))
         return as_repl_result(result, buffer.getvalue())
     except Exception as exc:  # noqa: BLE001 - a plugin command must not crash the REPL
         return {"ok": False, "output": f"{type(exc).__name__}: {exc}", "exit": False}
+    finally:
+        _repl_cfg.reset(token)
 
 
 def help_lines() -> list[str]:

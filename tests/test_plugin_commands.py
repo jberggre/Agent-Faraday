@@ -255,3 +255,24 @@ def test_cli_and_repl_do_not_import_the_autopilot_modules():
     assert not re.search(r"from \. import (self_build|conductor|drive)\b", cli_text)
     assert not re.search(r"from \. import (self_build|conductor|drive)\b", repl_text)
     assert not hasattr(cli, "unshipped_commands")
+
+
+def test_repl_plugin_command_sees_current_repl_cfg():
+    seen = []
+
+    def handler(argv):
+        del argv
+        seen.append(plugin_commands.current_repl_cfg())
+        return {"ok": True, "output": "ok"}
+
+    def setup(host):
+        host.cli("cfg-probe", "read repl cfg", handler)
+
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("acme", plugin_api.Plugin("acme", setup))])
+    plugin_api.set_active(registry)
+    cfg = {"self_build": {"mission": {"provider": "copilot"}}}
+    state = repl.ReplState(cfg=cfg)
+    result = repl.handle(state, "/cfg-probe")
+    assert result["ok"] is True
+    assert seen == [cfg]
+    assert plugin_commands.current_repl_cfg() is None

@@ -1223,7 +1223,7 @@ def _handle(
                 custom_commands_mod.expand(custom, arguments),
                 on_delta=on_delta,
             )
-        plugin_result = plugin_commands_mod.run_in_repl(command.lstrip("/"), args)
+        plugin_result = plugin_commands_mod.run_in_repl(command.lstrip("/"), args, cfg=state.cfg)
         if plugin_result is not None:
             return plugin_result
         return {"ok": False, "output": f"unknown command {command}; /help", "exit": False}
