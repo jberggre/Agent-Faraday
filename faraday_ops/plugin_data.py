@@ -7,6 +7,7 @@ All functions read ``plugin_api.active()`` when called, never at import time.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 # Well-known file / directory names inside a plugin data folder.
 AGENTS = "agents.yaml"
@@ -55,3 +56,48 @@ def web_file(relative: str) -> Path | None:
             continue
         return candidate
     return None
+
+
+def web_tabs() -> list[dict[str, Any]]:
+    """Return metadata for all registered web tabs, sorted by id."""
+    from . import plugin_api
+    registry = plugin_api.active()
+    return [
+        {"id": e.id, "title": e.title, "plugin": e.plugin, "has_api": e.api is not None}
+        for e in sorted(registry.web_tabs.values(), key=lambda x: x.id)
+    ]
+
+
+def web_tab_file(tab_id: str, relative: str) -> Path | None:
+    """Resolve a file inside a web tab's static directory, or None if invalid."""
+    from . import plugin_api
+    from .workbench.host import STATIC_TYPES
+    
+    registry = plugin_api.active()
+    entry = registry.web_tabs.get(tab_id)
+    if entry is None:
+        return None
+    
+    # Prevent path traversal
+    if ".." in Path(relative).parts or Path(relative).is_absolute():
+        return None
+    
+    static_root = entry.static_dir.resolve()
+    try:
+        candidate = (entry.static_dir / relative).resolve(strict=True)
+    except (FileNotFoundError, OSError):
+        return None
+    
+    # Must be inside the static directory
+    if not candidate.is_relative_to(static_root):
+        return None
+    
+    # Must be a file
+    if not candidate.is_file():
+        return None
+    
+    # Must have a known static type
+    if candidate.suffix.lower() not in STATIC_TYPES:
+        return None
+    
+    return candidate

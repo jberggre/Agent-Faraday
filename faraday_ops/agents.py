@@ -538,9 +538,11 @@ def default_known_tools() -> frozenset[str]:
     shop = plugin_api.provided("shop_site")
     if shop is None or any(plugin_api.provided(name) is None for name in shop.GATEWAY_REQUIRES):
         return tools | GATEWAY_TOOLS
-    from mcp_servers import ops_gateway
+    ops_gw = plugin_api.provided("ops_gateway")
+    if ops_gw is None:
+        return tools | GATEWAY_TOOLS
 
-    return tools | frozenset(ops_gateway.TOOLS)
+    return tools | frozenset(ops_gw.TOOLS)
 
 
 def pending_requirements(roster: Roster) -> list[str]:

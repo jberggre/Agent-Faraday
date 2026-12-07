@@ -468,9 +468,11 @@ def live_facts(cfg: dict[str, Any]) -> str:
     if not bool(config_mod.get(cfg, "gateway", "facts", default=True)):
         return ""
     try:
-        from mcp_servers import ops_gateway
-
-        brief = ops_gateway.ops_brief(persona="nebula")
+        from . import plugin_api
+        ops_gw = plugin_api.provided("ops_gateway")
+        if ops_gw is None:
+            return ""
+        brief = ops_gw.ops_brief(persona="nebula")
     except Exception:  # noqa: BLE001 - missing facts must not block a reply
         return ""
     return str(brief.get("text") or "").strip()[:FACTS_CHARS]

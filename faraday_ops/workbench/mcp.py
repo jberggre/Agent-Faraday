@@ -495,16 +495,21 @@ class McpManager:
                 ) from exc
             if isinstance(overlay, dict) and isinstance(overlay.get("servers"), dict):
                 for server_id, patch in overlay["servers"].items():
-                    if server_id not in raw["servers"] or not isinstance(patch, dict):
+                    if not isinstance(patch, dict):
                         continue
-                    spec = raw["servers"][server_id]
-                    if isinstance(spec, dict):
-                        for key, value in patch.items():
-                            if key in {"read_only", "agents", "tools", "env_names"} and isinstance(value, list):
-                                current = spec.get(key) or []
-                                spec[key] = list(dict.fromkeys([*current, *value]))
-                            else:
-                                spec[key] = value
+                    if server_id not in raw["servers"]:
+                        # Plugin is adding a brand-new server
+                        raw["servers"][server_id] = dict(patch)
+                    else:
+                        # Plugin is patching an existing server
+                        spec = raw["servers"][server_id]
+                        if isinstance(spec, dict):
+                            for key, value in patch.items():
+                                if key in {"read_only", "agents", "tools", "env_names"} and isinstance(value, list):
+                                    current = spec.get(key) or []
+                                    spec[key] = list(dict.fromkeys([*current, *value]))
+                                else:
+                                    spec[key] = value
         servers: dict[str, McpServer] = {}
         for server_id, spec in raw["servers"].items():
             if not re.fullmatch(

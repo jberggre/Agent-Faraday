@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .. import plugin_data
 from .. import agents as agents_mod
 from .. import budget as budget_mod
 from .. import connectors as connectors_mod
@@ -185,8 +186,7 @@ class WorkbenchService:
                 "workspaces": len(workspaces),
                 "runs": runs,
             },
-            "workspaces": workspaces,
-            "recent_runs": recent_runs,
+            "workspaces": workspaces, "recent_runs": recent_runs, "plugin_tabs": plugin_data.web_tabs(),
         }
 
     def runs(self, workspace: str = "", limit: int = 10) -> dict[str, Any]:

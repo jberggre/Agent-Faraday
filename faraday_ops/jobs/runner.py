@@ -333,6 +333,57 @@ def mark_job_run_done(
     raise KeyError(f"Run {run_id} not found")
 
 
+def run_plugin_jobs(cfg: dict[str, Any], *, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Run plugin-registered jobs that are due. Returns run records."""
+    now = now or datetime.now(UTC)
+    from .. import plugin_api
+    registry = plugin_api.active()
+    if not registry.jobs:
+        return []
+    data_dir = _data_dir(cfg)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    runs_path = data_dir / "plugin_job_runs.json"
+    # Load last-run timestamps
+    last_runs: dict[str, str] = {}
+    if runs_path.exists():
+        try:
+            last_runs = json.loads(runs_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            last_runs = {}
+    results: list[dict[str, Any]] = []
+    changed = False
+    for entry in sorted(registry.jobs.values(), key=lambda x: x.name):
+        last_run_at = last_runs.get(entry.name)
+        last_dt = _parse_last_run(last_run_at)
+        due = last_dt is None or (now - last_dt).total_seconds() >= entry.interval_s
+        if not due:
+            continue
+        try:
+            entry.fn()
+        except Exception as exc:  # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).debug("plugin job %s failed: %s", entry.name, exc)
+        last_runs[entry.name] = now.isoformat()
+        changed = True
+        results.append({"job_name": entry.name, "plugin": entry.plugin, "ran_at": now.isoformat()})
+    if changed:
+        fd, tmp_path = tempfile.mkstemp(dir=data_dir, suffix=".tmp")
+        try:
+            with os.fdopen(fd, 'wb') as fh:
+                fh.write(json.dumps(last_runs, indent=2).encode("utf-8"))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, str(runs_path))
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+    return results
+
+
 def tick_scheduled_jobs(
     cfg: dict[str, Any],
     *,
@@ -346,9 +397,9 @@ def tick_scheduled_jobs(
     try:
         doc = _load_jobs_doc(cfg, strict=True)
     except JobsFileCorrupt:
-        return []
+        doc = {}
     if not doc:
-        return []
+        doc = {}
 
     day_jobs: list[dict[str, Any]] = doc.get("day_jobs", []) or []
     side_jobs: list[dict[str, Any]] = doc.get("side_jobs", []) or []
@@ -370,6 +421,10 @@ def tick_scheduled_jobs(
         doc["day_jobs"] = day_jobs
         doc["side_jobs"] = side_jobs
         _save_jobs_doc(cfg, doc)
+
+    # Run plugin-registered jobs
+    plugin_results = run_plugin_jobs(cfg, now=now)
+    results.extend(plugin_results)
 
     # Flush any deferred pings now that we are in active hours.
     with contextlib.suppress(Exception):

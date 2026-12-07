@@ -447,6 +447,18 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._static(APP_PATH)
             if route.startswith(APP_PREFIX + "/assets/"):
                 return self._static(route[len(APP_PREFIX + "/assets/") :])
+            if route.startswith(APP_PREFIX + "/plugin-tabs/"):
+                # Plugin web tab static assets: /faraday/plugin-tabs/<tab_id>/<asset>
+                parts = route[len(APP_PREFIX + "/plugin-tabs/") :].split("/", 1)
+                if len(parts) == 2:
+                    tab_id, asset = parts
+                    from .. import plugin_data
+                    resolved = plugin_data.web_tab_file(tab_id, asset)
+                    if resolved is not None:
+                        ctype = STATIC_TYPES.get(resolved.suffix.lower())
+                        if ctype is not None:
+                            return self._send(200, resolved.read_bytes(), ctype)
+                return self._refuse(404, "not found")
         if route == API_PREFIX or route.startswith(API_PREFIX + "/"):
             return self._proxy(method, parsed)
         self._refuse(404, "not found")

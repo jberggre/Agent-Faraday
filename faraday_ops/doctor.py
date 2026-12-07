@@ -186,4 +186,18 @@ def run_doctor(cfg: dict[str, Any], probes: dict[str, Callable[[], tuple[bool, s
         if not ok:
             entry["fix"] = FIXES.get(name, f"Check `{name}` configuration.")
         checks.append(entry)
+    # Plugin health checks
+    from . import plugin_api
+    registry = plugin_api.active()
+    for c in sorted(registry.checks.values(), key=lambda x: (x.plugin, x.name)):
+        try:
+            res = c.fn()
+        except Exception as exc:  # noqa: BLE001
+            res = {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+        checks.append({
+            "name": f"plugin:{c.plugin}:{c.name}",
+            "ok": bool(res.get("ok", True)) if isinstance(res, dict) else bool(res),
+            "required": False,
+            "detail": str(res.get("detail") or "") if isinstance(res, dict) else "",
+        })
     return {"ok": all(c["ok"] for c in checks if c["required"]), "checks": checks}
