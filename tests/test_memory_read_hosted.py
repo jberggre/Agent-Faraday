@@ -8,7 +8,7 @@ import pytest
 from faraday_ops import session
 from faraday_ops.workbench.tools import ToolContext, ToolRegistry
 
-SECRET = "SECRET-MEMORY-LINE"
+SECRET = "fake-owner-memory-line-for-tests"
 HOSTED_SEAT = {"seats": {"chat_providers": {"free-cloud-x": {"allow_hosted": True}}}}
 LOCAL_ONLY = {"workbench": {"runtime": {"provider": "ollama"}}}
 
