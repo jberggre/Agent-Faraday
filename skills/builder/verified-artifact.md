@@ -20,7 +20,8 @@ third opinion.
    verified separately.
 2. Prefer the modules that already exist: `faraday_ops/` for operator duties,
    `faraday_ops/config.py` for config access, `urllib` rather than a new HTTP
-   dependency, integer cents for money.
+   dependency, integer cents for money. For bash file-age queries in days (such
+   as "older than 24 hours"), prefer POSIX `find ... -mtime` over `-mmin`.
 3. Before writing, call `sqlite_memory.rules_search` with the language and task.
    A rule that matches is a failure the weekly reflection already paid for; apply
    it rather than rediscovering it at attempt 3.

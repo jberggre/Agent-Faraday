@@ -257,6 +257,8 @@ def _retry_lost_tool_call(
     told = [*messages, {"role": "user", "content": said + "."}]
     again, _lost = chat_once(told, simpler, on_delta=on_delta, should_cancel=should_cancel)
     usage = {key: reply.usage.get(key, 0) + again.usage.get(key, 0) for key in ("prompt", "completion")}
+    if "cached" in reply.usage or "cached" in again.usage:
+        usage["cached"] = reply.usage.get("cached", 0) + again.usage.get("cached", 0)
     return ModelReply(again.text, again.tool_calls, usage, again.truncated)
 
 
@@ -635,10 +637,17 @@ class OpenAICompatModel:
                     if isinstance(packet.get("error"), dict | str):
                         raise ModelError(f"provider error: {packet['error']}")
                     if isinstance(packet.get("usage"), dict):
+                        raw_usage = packet["usage"]
                         usage = {
-                            "prompt": int(packet["usage"].get("prompt_tokens") or 0),
-                            "completion": int(packet["usage"].get("completion_tokens") or 0),
+                            "prompt": int(raw_usage.get("prompt_tokens") or 0),
+                            "completion": int(raw_usage.get("completion_tokens") or 0),
                         }
+                        details = raw_usage.get("prompt_tokens_details")
+                        if isinstance(details, dict) and details.get("cached_tokens") is not None:
+                            usage["cached"] = int(details.get("cached_tokens") or 0)
+                    timings = packet.get("timings")
+                    if isinstance(timings, dict) and timings.get("cache_n") is not None:
+                        usage["cached"] = int(timings.get("cache_n") or 0)
                     for choice in packet.get("choices") or []:
                         if choice.get("finish_reason") == "length":
                             truncated = True

@@ -279,3 +279,39 @@ def test_local_openai_retries_when_server_drops_a_nested_tool_call(monkeypatch):
     assert seen_tools == [["fs_multi_edit", "fs_patch"], ["fs_patch"]]
     assert reply.tool_calls == [{"name": "fs_patch", "arguments": {}}]
     assert reply.usage == {"prompt": 24, "completion": 24}
+
+
+def test_captures_cached_tokens_from_llama_timings_or_prompt_details(monkeypatch):
+    import io
+    import urllib.request
+
+    streams = iter(
+        [
+            (
+                b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],'
+                b'"usage":{"prompt_tokens":1200,"completion_tokens":12},'
+                b'"timings":{"cache_n":1140}}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+            (
+                b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],'
+                b'"usage":{"prompt_tokens":900,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":750}}}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        ]
+    )
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Resp(next(streams)))
+    cfg = {"workbench": {"runtime": {"base_url": "http://127.0.0.1:8080/v1", "model": "qwen4:35b-a3b"}}}
+    model = OpenAICompatModel(cfg, "builder")
+    r1 = model.chat([{"role": "user", "content": "hi"}], [])
+    r2 = model.chat([{"role": "user", "content": "hi2"}], [])
+    assert r1.usage == {"prompt": 1200, "completion": 12, "cached": 1140}
+    assert r2.usage == {"prompt": 900, "completion": 9, "cached": 750}
