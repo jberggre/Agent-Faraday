@@ -3967,16 +3967,14 @@ def cmd_run(cfg: dict, args: argparse.Namespace) -> int:
 
 def cmd_plan(cfg: dict, args: argparse.Namespace) -> int:
     """Run a plan file task by task."""
-    from . import planrun
+    from . import plan_gates, planrun
 
     try:
         results = planrun.run_plan(
-            Path(args.plan),
-            Path(args.workspace),
-            until=args.until,
-            tries=args.tries,
-            runner=planrun.headless_runner(cfg),
-            commit=planrun.git_commit,
+            Path(args.plan), Path(args.workspace),
+            until=args.until, tries=args.tries,
+            runner=planrun.headless_runner(cfg), commit=planrun.git_commit,
+            gates=plan_gates.default_gates, precheck=plan_gates.default_precheck,
         )
     except (OSError, RuntimeError) as exc:
         print(f"[faraday] {exc}", file=sys.stderr)

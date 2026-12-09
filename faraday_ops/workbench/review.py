@@ -156,12 +156,18 @@ def review(row: dict[str, Any], events: Sequence[dict[str, Any]], approvals: Seq
     ]
     changed = _changed(events)
     notes, advice = _what_went_wrong(status, reason, events, asked, changed)
+    failure_class = (
+        failure.classify_run_failure(reason, events)
+        if status == "failed" or _timed_out(status, reason)
+        else ""
+    )
     usage = ended.get("usage") if isinstance(ended.get("usage"), dict) else {}
     return {
         "ok": True,
         "run_id": _clean(row.get("id"), 80),
         "prompt": _clean(row.get("prompt"), 400),
         "status": status,
+        "failure_class": failure_class,
         "ending": failure.friendly_reason(reason) if status == "failed" or _timed_out(status, reason) else {
             "succeeded": "It finished.", "cancelled": "You stopped it.", "running": "It is still working.",
         }.get(status, "It has not finished."),

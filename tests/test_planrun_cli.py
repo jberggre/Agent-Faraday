@@ -27,7 +27,7 @@ def test_until_and_tries_are_passed_on(monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: list[tuple] = []
     recorded_kwargs: dict = {}
 
-    def _recorder(plan, workspace, *, until="", tries=3, runner=None, commit=None):
+    def _recorder(plan, workspace, *, until="", tries=3, runner=None, commit=None, gates=None, precheck=None):
         recorded.append((plan, workspace))
         recorded_kwargs["until"] = until
         recorded_kwargs["tries"] = tries

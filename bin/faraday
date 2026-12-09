@@ -29,4 +29,4 @@ fi
 # The checkout is not installed as a package. Put its root on the module path so
 # `python -m faraday_ops` resolves regardless of the caller's working directory.
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
-exec "$PY" -m faraday_ops "$@"
+exec "$PY" -P -m faraday_ops "$@"
