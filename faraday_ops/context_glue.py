@@ -210,6 +210,20 @@ def build_owner_context(
     return "\n\n".join(sections)
 
 
+def owner_memory_allowed(cfg: dict[str, Any], *, private: bool) -> bool:
+    """May the owner's memory files enter this run? The same rule as build_owner_context.
+
+    A private run never uses a hosted model (the runtime refuses one), so it may. Any other run
+    may only when no hosted model is reachable, since a hosted fallback sees the whole history.
+    """
+    if private:
+        return True
+    try:
+        return not hosted_reachable(cfg)
+    except Exception:  # noqa: BLE001 - fail closed: treat as hosted if we cannot check
+        return False
+
+
 def hosted_reachable(cfg: dict[str, Any]) -> bool:
     from .workbench import model as workbench_model
 

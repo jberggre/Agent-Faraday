@@ -1848,9 +1848,11 @@ def _mail_draft(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 
 
 def _memory_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    from .. import memoryfiles
+    from .. import context_glue, memoryfiles
 
-    del ctx, args
+    del args
+    if not context_glue.owner_memory_allowed(ctx.cfg, private=ctx.private):
+        return _fail("owner memory stays out of runs a hosted model can see (a hosted seat is enabled)")
     return ToolResult(
         True,
         output="\n\n".join(f"# {n}\n{memoryfiles.read(n) or '(empty)'}" for n in memoryfiles.NAMES),
