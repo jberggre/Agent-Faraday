@@ -273,6 +273,16 @@ Additional findings from this run:
 
 ### Agentic loop & `architect` thinking probes (2026-12-08)
 
-* **`faraday benchmark --agentic --run`** (`builder`, `qwen4:35b-a3b` on `llama-swap` `-ncmoe 18` inside bubblewrap): **8/9 passed (88.9%) in 93.9 s total** (`fix-off-by-one`: 19.6 s incl. cold load vs 37.8 s on Ollama 2026-12-02; warm 6–9 step coding tasks: 6.6–16.4 s). The lone miss (`write-tests`) wrote valid tests combining `push` and `pop` into 2 functions instead of 3.
-* **Single-shot `faraday benchmark --run`** (`builder`, `qwen4:35b-a3b` on `llama-swap`): **8/10 passed** (vs 7/10 baseline on 2026-11-25; Python 4/4, Bash 2/3, OpenSCAD 2/3).
+* **`faraday benchmark --agentic --run`** (`builder`, `qwen4:35b-a3b` on `llama-swap` `-ncmoe 18` inside bubblewrap): **8/9 passed (88.9%) in 93.9 s** on the initial run (`fix-off-by-one`: 19.6 s incl. cold load vs 37.8 s on Ollama 2026-12-02; warm 6–9 step coding tasks: 6.6–16.4 s), and **8/9 passed (88.9%) in 99.45 s** on re-verification (`fix-off-by-one`: 18.45 s; `tdd-red-green`: 10.66 s; `search-one-file`: 5.63 s). The lone miss (`write-tests`) wrote valid pytest tests combining `push` and `pop` into 2 functions instead of 3.
+* **KV prefix-cache reuse (`timings.cache_n`):** Measured live across the 6-turn `tdd-red-green` workbench run on `qwen4:35b-a3b` (`26.5 s` from cold state): `sys_len` stayed identical (`8,546` chars), and turns 2–6 hit **99.3%, 99.7%, 98.5%, 99.8%, and 99.6%** cached prompt tokens (**41,260 / 41,518 = 99.4%** aggregate reuse).
+* **Single-shot `faraday benchmark --run`** (`builder`, `qwen4:35b-a3b` on `llama-swap`): improved from **8/10** (`/var/lib/faraday/benchmark/run-20261209T005634-5c6023.json`) to **9/10 (0.90)** (`/var/lib/faraday/benchmark/run-20261209T015457-5c6023.json`, `benchmark.compare` `ok: true`, `regressions: []`, improvement: `sh-stale-files` after clarifying POSIX `find ... -mtime` in `skills/builder/verified-artifact.md`). Remaining single miss: `scad-bracket` (missing `hull`).
 * **`qwen4:35b-a3b` (`think: on`, 65,536 ctx) vs `deepseek-r1:14b` (`architect`):** `qwen4:35b-a3b` scored **6/6 JSON**, **3/3 tools** at **75.5–76.6 tok/s**, and gave a sharper ADR reply, but took **45.14 s** (2,349 tokens) vs `deepseek-r1:14b`'s **21.79 s** (1,050 tokens). Kept `deepseek-r1:14b` on `architect` with measured host/roster grounding injected by `runner.py`.
+
+### Follow-up engine experiments (2026-12-08)
+
+* **`gemma4:26b-a4b` speculative decoding in `llama-server b13056`** (32k ctx, `q8_0` KV, `--mmproj`, `cache_prompt: false`, `think: false`, 512-tok Python generation):
+  * Baseline `llama-server` (`-ncmoe 10`, 14,849 MiB VRAM): **74.22–76.99 tok/s**.
+  * DFlash Q8_0 (`williamliao/gemma-4-26B-A4B-it-DFlash-GGUF`, `--spec-type draft-dflash --spec-draft-n-max 6`): `-ncmoe 10` OOMed allocating compute pp buffers; `-ncmoe 12` fit at **15,713 MiB** VRAM and reached **89.65–90.88 tok/s** (379/788 draft tokens accepted, +18% vs `llama-server` baseline).
+  * EAGLE-3 Q4_K_M (`williamliao/gemma-4-26B-A4B-it-speculator.eagle3-F16-GGUF`, `--spec-type draft-eagle3 --spec-draft-n-max 4`): `-ncmoe 10` OOMed; `-ncmoe 12` fit at **15,373 MiB** VRAM and reached **81.36–82.29 tok/s** (327/736 draft tokens accepted).
+  * **Verdict:** Keep `vision` (`gemma4:26b-a4b`) on Ollama, which remains faster (**116.90 tok/s**, 1.29× DFlash) at lower VRAM (**15,036 MiB**).
+* **`ik_llama.cpp` feasibility check:** GitHub Releases (`ikawrakow/ik_llama.cpp`) lists only tag `t0002` with zero prebuilt binaries, and this host has no `nvcc`, `docker`, or `podman` installed. Left unbuilt cleanly; `llama-server b13056` (`77.59–80.38 tok/s` on `qwen4:35b-a3b`) remains the MoE backend.
