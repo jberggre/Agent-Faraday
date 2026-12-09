@@ -15,7 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import memory_hygiene
+from . import config as config_mod
+from . import memory_hygiene, session_extract
 from .exports import GATE_SCRATCH_PREFIX, resolve_exports_dir
 from .knowledge import Knowledge, KnowledgeError, database_path
 
@@ -128,14 +129,32 @@ def run(
     now: float | None = None,
     goals_source: str | Path | None = None,
     goals_backup_dir: str | Path | None = None,
+    cfg: dict[str, Any] | None = None,
+    workbench_db: str | Path | None = None,
+    extract_sessions: bool | None = None,
+    extract_client: Any = None,
+    max_extract_sessions: int = 5,
 ) -> dict[str, Any]:
     """One refresh. Returns what happened, including what could not be done."""
     exports = Path(exports_dir) if exports_dir else resolve_exports_dir()
     scratch = Path(tmp_dir) if tmp_dir else Path("/tmp")
     report: dict[str, Any] = {"database": None, "pruned": {}, "errors": [], "goals": {}}
 
+    should_extract = (db_path is None) if extract_sessions is None else bool(extract_sessions)
     db = Path(db_path) if db_path else database_path()
     if db.exists():
+        if should_extract:
+            try:
+                loaded_cfg = cfg if cfg is not None else config_mod.load()
+                report["session_extract"] = session_extract.extract_completed_sessions(
+                    loaded_cfg,
+                    workbench_db=workbench_db,
+                    knowledge_db=db,
+                    max_sessions=max_extract_sessions,
+                    client=extract_client,
+                )
+            except Exception as exc:  # noqa: BLE001 - extraction failure must not block refresh
+                report["session_extract"] = {"ok": False, "written": 0, "error": str(exc)}
         try:
             with Knowledge(db, load_vector=True) as knowledge:
                 report["hygiene"] = memory_hygiene.run(knowledge, now=now)
@@ -176,11 +195,16 @@ def snapshot_report(report: dict[str, Any]) -> str:
     state = database.get("status") or ("error" if database.get("error") else "refreshed")
     pruned = report.get("pruned") or {}
     goals = report.get("goals") or {}
-    tail = f"; goals backed up to {Path(goals['copied']).name}" if goals.get("copied") else ""
-    return (
+    extracted = int((report.get("session_extract") or {}).get("written") or 0)
+    parts = [
         f"database {state}; pruned {len(pruned.get('scratch') or [])} scratch file(s), "
-        f"{len(pruned.get('previews') or [])} preview(s){tail}"
-    )
+        f"{len(pruned.get('previews') or [])} preview(s)"
+    ]
+    if extracted > 0:
+        parts.append(f"; extracted {extracted} memory fact(s)")
+    if goals.get("copied"):
+        parts.append(f"; goals backed up to {Path(goals['copied']).name}")
+    return "".join(parts)
 
 
 __all__ = [

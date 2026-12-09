@@ -65,3 +65,65 @@ def test_one_fact_and_one_connector_reach_every_surface(tmp_path: Path, monkeypa
     # 4. Workbench prompt context contains the exact same owner fact.
     prompt_ctx = context_glue.build_owner_context({"data_dir": str(tmp_path / "data")}, query="")
     assert fact in prompt_ctx
+
+
+def test_persona_config_and_gateway_seen_kb_ids_dedup(tmp_path: Path, monkeypatch) -> None:
+    from faraday_ops import gateway
+
+    data_dir = tmp_path / "data"
+    faraday_home = tmp_path / "fhome"
+    data_dir.mkdir(parents=True)
+    faraday_home.mkdir(parents=True)
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("FARADAY_HOME", str(faraday_home))
+
+    with knowledge_mod.Knowledge(data_dir / "knowledge.db") as kb:
+        kb.add_document(
+            "doc-nebula-1",
+            "llama-swap setup",
+            "llama-swap serves qwen4 on port 8080 cleanly.",
+            persona_scope="nebula",
+            source="note",
+        )
+
+    cfg = {
+        "data_dir": str(data_dir),
+        "memory": {"persona": "nebula"},
+        "daemon": {"telegram": {"owner_ids": [7]}},
+        "offload": {"secrets_file": str(tmp_path / "no-secrets.env")},
+        "gateway": {"facts": False},
+    }
+
+    ctx = context_glue.build_owner_context(cfg, query="How does llama-swap work?")
+    assert "llama-swap setup" in ctx
+
+    prompts: list[str] = []
+
+    def fake_ask(_cfg: dict, prompt: str) -> dict:
+        prompts.append(prompt)
+        return {"ok": True, "text": "ok", "model": "fake", "reason": "", "agent": "dispatcher"}
+
+    sent: list[tuple[int, str]] = []
+
+    def fake_send(chat_id: int, text: str) -> None:
+        sent.append((chat_id, text))
+
+    fake_send.delivers = True  # type: ignore[attr-defined]
+
+    upd1 = {
+        "update_id": 1,
+        "message": {"message_id": 1, "from": {"id": 7, "is_bot": False}, "chat": {"id": 7, "type": "private"}, "text": "Tell me about llama-swap"},
+    }
+    upd2 = {
+        "update_id": 2,
+        "message": {"message_id": 2, "from": {"id": 7, "is_bot": False}, "chat": {"id": 7, "type": "private"}, "text": "Remind me about llama-swap again"},
+    }
+
+    gateway.handle_update(cfg, upd1, send=fake_send, ask=fake_ask)
+    gateway.handle_update(cfg, upd2, send=fake_send, ask=fake_ask)
+
+    assert len(prompts) == 2
+    assert "Relevant knowledge:" in prompts[0]
+    assert "llama-swap setup" in prompts[0]
+    assert "Relevant knowledge:" not in prompts[1]
+    assert gateway.load_session(cfg, 7)["seen_kb_ids"] == ["doc-nebula-1"]

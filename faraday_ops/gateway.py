@@ -814,7 +814,10 @@ def handle_update(
     session = load_session(cfg, chat_id)
     prompt = build_prompt(session, text, facts=live_facts(cfg))
     with contextlib.suppress(Exception):
-        owner = context_glue.build_owner_context(cfg, query=text)
+        seen_ids = {str(x) for x in (session.get("seen_kb_ids") or []) if x}
+        owner = context_glue.build_owner_context(cfg, query=text, seen_ids=seen_ids)
+        if seen_ids:
+            session["seen_kb_ids"] = sorted(seen_ids)[-100:]
         if owner:
             prompt = f"{owner}\n\n{prompt}"
     report = (ask or ask_agent)(cfg, prompt)

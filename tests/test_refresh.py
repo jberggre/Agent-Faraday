@@ -114,3 +114,68 @@ def test_run_checkpoints_a_real_database(tmp_path: Path, monkeypatch):
     assert report["ok"] is True
     assert report["database"]["rules"] == 1
     assert report["database"]["checkpoint"]["checkpointed"] >= 0
+
+
+def test_run_extracts_sessions_when_enabled_and_skips_by_default_for_explicit_db(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    kb_path = tmp_path / "knowledge.db"
+    wb_path = tmp_path / "workbench.db"
+    with Knowledge(kb_path):
+        pass
+    with sqlite3.connect(wb_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT, prompt TEXT, status TEXT, updated_at TEXT);
+            CREATE TABLE run_events (run_id TEXT, seq INTEGER, kind TEXT, data TEXT);
+            """
+        )
+        conn.execute(
+            "INSERT INTO runs (id, session_id, prompt, status, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("r1", "s1", "Use 8080 for llama-swap.", "succeeded", "2026-12-08T10:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO run_events (run_id, seq, kind, data) VALUES (?, ?, ?, ?)",
+            (
+                "r1",
+                1,
+                "run.done",
+                '{"text": "Configured llama-swap on port 8080 as the local OpenAI backend."}',
+            ),
+        )
+
+    calls = 0
+
+    def fake_client(system_prompt: str, user_prompt: str) -> str:
+        nonlocal calls
+        calls += 1
+        del system_prompt, user_prompt
+        return (
+            '{"facts": [{"kind": "decision", "topic": "llama-swap", '
+            '"content": "llama-swap listens on port 8080.", "entity": "llama-swap"}]}'
+        )
+
+    skipped = refresh.run(
+        db_path=kb_path,
+        workbench_db=wb_path,
+        tmp_dir=tmp_path,
+        exports_dir=tmp_path / "exports",
+        extract_client=fake_client,
+        now=NOW,
+    )
+    assert "session_extract" not in skipped
+    assert calls == 0
+
+    ran = refresh.run(
+        cfg={"data_dir": str(tmp_path / "data")},
+        db_path=kb_path,
+        workbench_db=wb_path,
+        tmp_dir=tmp_path,
+        exports_dir=tmp_path / "exports",
+        extract_sessions=True,
+        extract_client=fake_client,
+        now=NOW,
+    )
+    assert ran["ok"] is True
+    assert ran["session_extract"]["written"] == 1
+    assert calls == 1
+    assert "extracted 1 memory fact(s)" in refresh.snapshot_report(ran)

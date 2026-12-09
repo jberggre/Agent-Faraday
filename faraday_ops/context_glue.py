@@ -155,6 +155,12 @@ def _knowledge_hits(
     return docs_block, rules_block
 
 
+def default_persona(cfg: dict[str, Any]) -> str:
+    """Configured memory persona name, falling back to 'sparky'."""
+    value = config_mod.get(cfg or {}, "memory", "persona", default="sparky")
+    return str(value or "sparky").strip() or "sparky"
+
+
 def build_owner_context(
     cfg: dict[str, Any],
     *,
@@ -162,11 +168,12 @@ def build_owner_context(
     query: str = "",
     max_memory_chars: int = 1200,
     max_kb_hits: int = 3,
-    persona: str = "sparky",
+    persona: str | None = None,
     seen_ids: set[str] | None = None,
     max_bm25: float | None = None,
     include_rules: bool = True,
 ) -> str:
+    effective_persona = default_persona(cfg) if persona is None else persona
     level = _experience_level(store)
     sections = [
         GROUND_TRUTH_DIRECTIVE,
@@ -185,7 +192,7 @@ def build_owner_context(
             cfg,
             query,
             max_kb_hits,
-            persona=persona,
+            persona=effective_persona,
             seen_ids=seen_ids,
             max_bm25=max_bm25,
             include_rules=include_rules,
