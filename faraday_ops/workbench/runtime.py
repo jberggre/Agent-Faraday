@@ -127,9 +127,9 @@ EXPLORE_LIMIT = 12
 HANDOFF_TOOLS = frozenset({"delegate", "agent_spawn"})
 PROGRESS_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch", "delegate", "agent_spawn"})
 def _user_profile_context(
-    store: WorkbenchStore, cfg: dict[str, Any] | None = None, query: str = ""
+    store: WorkbenchStore, cfg: dict[str, Any] | None = None, query: str = "", hosted: bool = False
 ) -> str:
-    return context_glue.build_owner_context(cfg or {}, store=store, query=query)
+    return context_glue.build_owner_context(cfg or {}, store=store, query=query, hosted=hosted)
 
 
 REWRITE_LIMIT = 3  # writes to one path beyond this many are not progress
@@ -2000,7 +2000,9 @@ class AgentRuntime:
             )
         else:
             system.append(f"Screen tools unavailable: {screen_reason}")
-        system.append(_user_profile_context(self.store, self.cfg, control.request.prompt))
+        system.append(
+            _user_profile_context(self.store, self.cfg, control.request.prompt, hosted=not local_provider)
+        )
         system.append(
             "Questions about your own state (what needs the owner, what you have been doing, messages you "
             "sent, whether services are running, how the shop or the system is) are answered only from "

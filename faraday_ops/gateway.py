@@ -816,7 +816,13 @@ def handle_update(
     with contextlib.suppress(Exception):
         seen_ids = {str(x) for x in (session.get("seen_kb_ids") or []) if x}
         persona = context_glue.default_persona(cfg) if is_owner else "sparky"
-        owner = context_glue.build_owner_context(cfg, query=text, persona=persona, seen_ids=seen_ids)
+        owner = context_glue.build_owner_context(
+            cfg,
+            query=text,
+            persona=persona,
+            seen_ids=seen_ids,
+            hosted=context_glue.hosted_reachable(cfg),
+        )
         if seen_ids:
             session["seen_kb_ids"] = sorted(seen_ids)[-100:]
         if owner:
