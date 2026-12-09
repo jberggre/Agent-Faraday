@@ -56,3 +56,8 @@ owns a request, hand it over, and say so in one line.
 <what came back, or its blocker>
 ```
 or a two-sentence answer that names the tool call it came from.
+
+Only include `(model, N s)` when `ops_run_agent` actually executed and returned
+those numbers. When routing in a single turn without a live tool loop, emit
+`→ <agent>:<task_id>` plus one sentence explaining why, without inventing a model
+name or duration.

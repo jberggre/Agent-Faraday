@@ -1,0 +1,91 @@
+# Project Faraday — llama-swap configuration for llama-server (RTX 4070 Ti SUPER 16 GB)
+# Measured 2026-12-08 (docs/MODEL-ROSTER.md). Model files are symlinked from Ollama's
+# blob store by `scripts/ollama_blob_paths.py --sync-links`, and all models share a
+# single-resident exclusive group so VRAM never stacks.
+healthCheckTimeout: 120
+logLevel: info
+startPort: 10001
+
+macros:
+  models_dir: "${env.HOME}/.local/share/faraday/models"
+
+models:
+  "qwen4:35b-a3b":
+    cmd: |
+      llama-server
+      --host 127.0.0.1
+      --port ${PORT}
+      -m ${models_dir}/qwen4-35b-a3b.gguf
+      -c 65536
+      -ncmoe 18
+      -ngl 99
+      -t 8
+      -fa on
+      -np 1
+      -b 4096
+      -ub 2048
+      -ctk q8_0
+      -ctv q8_0
+      -fit off
+      -lm none
+      --metrics
+    ttl: 300
+
+  "deepseek-r1:14b":
+    cmd: |
+      llama-server
+      --host 127.0.0.1
+      --port ${PORT}
+      -m ${models_dir}/deepseek-r1-14b.gguf
+      -c 32768
+      -ngl 99
+      -t 8
+      -fa on
+      -np 1
+      -ctk q8_0
+      -ctv q8_0
+      --reasoning-format deepseek
+      --metrics
+    ttl: 300
+
+  "gemma4:26b-a4b":
+    cmd: |
+      llama-server
+      --host 127.0.0.1
+      --port ${PORT}
+      -m ${models_dir}/gemma4-26b-a4b.gguf
+      --mmproj ${models_dir}/gemma4-26b-a4b-mmproj.gguf
+      -c 32768
+      -ncmoe 10
+      -ngl 99
+      -t 8
+      -fa on
+      -np 1
+      -fit off
+      -lm none
+      --metrics
+    ttl: 300
+
+  "gemma4:12b":
+    cmd: |
+      llama-server
+      --host 127.0.0.1
+      --port ${PORT}
+      -m ${models_dir}/gemma4-12b.gguf
+      -c 65536
+      -ngl 99
+      -t 8
+      -fa on
+      -np 1
+      --metrics
+    ttl: 300
+
+groups:
+  single_gpu:
+    swap: true
+    exclusive: true
+    members:
+      - "qwen4:35b-a3b"
+      - "deepseek-r1:14b"
+      - "gemma4:26b-a4b"
+      - "gemma4:12b"

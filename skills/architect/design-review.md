@@ -33,6 +33,9 @@ was chosen, what it costs, and what would make us revisit it.
 * No code in a design review. Hand the artifact to
   `builder:verified_artifact`.
 * No shell execution, no service restarts, no site edits.
+* Never invent hardware specs, core counts, or benchmark numbers not provided in
+  the request or read from a tool; if a number is missing, state that it is
+  not provided / unmeasured.
 * Never propose a second writer on the site SQLite file.
 * Never propose model-written trade execution.
 * Never propose a third ledger book.

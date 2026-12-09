@@ -46,8 +46,48 @@ def test_the_brief_is_the_system_prompt_and_the_request_is_the_user_turn(cfg):
 def test_the_architect_runs_at_its_own_measured_context(cfg):
     client = capture()
     runner.run_agent(cfg, "architect", "design_review", "plan", client=client)
-    options = client.calls[0]["payload"]["options"]
-    assert options["num_ctx"] == 16384
+    call = client.calls[0]
+    assert call["url"].endswith("/v1/chat/completions")
+    assert call["payload"]["max_tokens"] == 2048
+
+    ollama_cfg = {
+        **cfg,
+        "models": {
+            **cfg.get("models", {}),
+            "roster": {
+                **cfg.get("models", {}).get("roster", {}),
+                "architect": {"provider": "ollama", "context_tokens": 16384},
+            },
+        },
+    }
+    ollama_client = capture()
+    runner.run_agent(ollama_cfg, "architect", "design_review", "plan", client=ollama_client)
+    assert ollama_client.calls[0]["payload"]["options"]["num_ctx"] == 16384
+
+
+def test_llama_cpp_provider_parses_openai_response_and_think(cfg):
+    calls: list[dict] = []
+
+    def openai_client(url, payload, timeout_s):
+        calls.append({"url": url, "payload": payload, "timeout_s": timeout_s})
+        return {
+            "choices": [{"message": {"content": "```python\nx = 1\n```"}}],
+            "usage": {"prompt_tokens": 42, "completion_tokens": 9},
+        }
+
+    result = runner.run_agent(
+        cfg,
+        "builder",
+        "verified_artifact",
+        "write x=1",
+        client=openai_client,
+        verify=lambda code, lang, model=None, task_id=None: {"verified": True, "artifact_sha256": "deadbeef"},
+    )
+    assert result["ok"] is True
+    assert result["tokens"] == {"prompt": 42, "completion": 9}
+    assert calls[0]["url"].endswith("/v1/chat/completions")
+    assert calls[0]["payload"]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert calls[0]["payload"]["reasoning_effort"] == "none"
 
 
 def test_an_unknown_task_is_refused_without_calling_a_model(cfg):

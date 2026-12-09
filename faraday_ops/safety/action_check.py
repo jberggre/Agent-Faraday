@@ -137,6 +137,9 @@ def _default_local_verifier(
             "format": "json",
         }
     ).encode("utf-8")
+    from .. import gpu as gpu_mod
+
+    gpu_mod.prepare_provider_vram(cfg or {}, "ollama")
     req = urllib.request.Request(
         url,
         data=payload,

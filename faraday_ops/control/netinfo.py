@@ -331,6 +331,44 @@ def ollama(host: str) -> dict[str, Any]:
     }
 
 
+def llama_cpp(host: str) -> dict[str, Any]:
+    if not host:
+        return {"available": False, "detail": "models.local_llama_host is not configured"}
+    base = host if "://" in host else f"http://{host}"
+    base = base.rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    running_payload, run_err = _json_url(f"{root}/running")
+    models_payload, mod_err = _json_url(f"{root}/v1/models")
+    running: list[dict[str, Any]] = []
+    if isinstance(running_payload, dict):
+        for item in running_payload.get("running") or []:
+            if isinstance(item, dict):
+                running.append(
+                    {
+                        "name": item.get("model") or item.get("name") or "unknown",
+                        "state": item.get("state") or "running",
+                    }
+                )
+    installed: list[str] = []
+    if isinstance(models_payload, dict):
+        installed = [
+            str(m.get("id"))
+            for m in models_payload.get("data") or []
+            if isinstance(m, dict) and m.get("id")
+        ]
+    from .. import gpu as gpu_mod
+
+    reading = gpu_mod.read_gpu()
+    return {
+        "available": isinstance(running_payload, dict) or isinstance(models_payload, dict),
+        "host": root,
+        "detail": run_err or mod_err,
+        "running": running,
+        "installed": installed,
+        "vram": reading.as_dict(),
+    }
+
+
 def tailscale() -> dict[str, Any]:
     if not shutil.which("tailscale"):
         return {"available": False, "detail": "tailscale is not installed"}
@@ -465,6 +503,7 @@ def snapshot(cfg: dict[str, Any]) -> dict[str, Any]:
         "error": f"{config_mod.PUBLIC_URL_SETTING} is not configured",
     }
     ollama_host = str(config_mod.get(cfg, "models", "local_ollama_host", default="") or "")
+    llama_host = str(config_mod.get(cfg, "models", "local_llama_host", default="") or "")
     return {
         "tunnel": {
             "unit": tunnel_unit,
@@ -482,6 +521,7 @@ def snapshot(cfg: dict[str, Any]) -> dict[str, Any]:
         "netdev": netdev(),
         "processes": processes(),
         "ollama": ollama(ollama_host),
+        "llama_cpp": llama_cpp(llama_host),
         "tailscale": tailscale(),
         "wireguard": wireguard(),
         "edge": {

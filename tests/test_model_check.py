@@ -74,3 +74,18 @@ def test_a_ready_fallback_is_enough(ollama):
     host, _seen, _reply = ollama
     both = cfg(host, "missing:1b", fallbacks=[{"provider": "ollama", "model": "small:4b"}])
     assert modelcheck.status(both) == (True, "")
+
+
+def test_local_llama_cpp_model_must_be_listed(ollama):
+    ok_cfg = {
+        "models": {"local_llama_host": "http://127.0.0.1:8080/v1"},
+        "workbench": {"runtime": {"provider": "llama_cpp", "model": "qwen4:35b-a3b"}},
+    }
+    assert modelcheck.status(ok_cfg, openai_installed=lambda _u: {"qwen4:35b-a3b"}) == (True, "")
+    done, hint = modelcheck.status(ok_cfg, openai_installed=lambda _u: {"deepseek-r1:14b"})
+    assert done is False and "qwen4:35b-a3b" in hint
+    down, down_hint = modelcheck.status(
+        ok_cfg,
+        openai_installed=lambda _u: (_ for _ in ()).throw(OSError("refused")),
+    )
+    assert down is False and "not answering" in down_hint

@@ -1880,7 +1880,9 @@ def add_ops_parser(sub: argparse._SubParsersAction) -> None:
     bench.add_argument("--task", action="append", default=None, help="with --agentic: only this task id")
 
     probe = sub.add_parser("probe", help="measure one model on this card: load, VRAM, JSON, tools")
-    probe.add_argument("--model", required=True, help="an Ollama tag, e.g. gpt-oss-heretic:20b")
+    probe.add_argument("--model", required=True, help="model tag or name, e.g. qwen4:35b-a3b")
+    probe.add_argument("--backend", choices=["ollama", "openai"], default="ollama", help="inference backend")
+    probe.add_argument("--base-url", default=None, help="OpenAI-compatible base URL (for --backend openai)")
     probe.add_argument("--context", type=int, default=32768, help="num_ctx to load at")
     probe.add_argument("--trials", type=int, default=5, help="attempts per JSON schema and tool call")
     probe.add_argument("--think", choices=["on", "off"], default=None, help="reasoning, when the model has it")
@@ -3470,6 +3472,8 @@ def cmd_probe(cfg: dict, args: argparse.Namespace) -> int:
             think=think,
             with_smoke=bool(args.smoke),
             timeout=float(args.timeout),
+            backend=str(getattr(args, "backend", "ollama") or "ollama"),
+            base_url=getattr(args, "base_url", None),
         )
     except probe_mod.ProbeError as exc:
         print(f"[faraday] {exc}", file=sys.stderr)

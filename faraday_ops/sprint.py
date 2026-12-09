@@ -735,6 +735,10 @@ def unload_model(
         sender(f"{host}/api/generate", {"model": chosen, "keep_alive": 0, "prompt": ""}, 30.0)
     except (OSError, ValueError, urllib.error.URLError) as exc:
         return {"ok": False, "model": chosen, "reason": f"unload did not complete: {exc}"}
+    if post is None:
+        from . import gpu as gpu_mod
+
+        gpu_mod.unload_llama_models(cfg)
     return {"ok": True, "model": chosen, "reason": ""}
 
 

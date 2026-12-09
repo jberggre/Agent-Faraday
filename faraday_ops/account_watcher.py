@@ -156,6 +156,9 @@ def triage_with_local_model(
     else:
         import urllib.request
 
+        from . import gpu as gpu_mod
+
+        gpu_mod.prepare_provider_vram(cfg, "ollama")
         req = urllib.request.Request(
             f"{host}/api/generate",
             data=json.dumps({

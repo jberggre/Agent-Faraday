@@ -104,6 +104,13 @@ _FIELDS: list[SettingField] = [
         "HTTP(S) endpoint for local chat.",
     ),
     SettingField(
+        "models.local_llama_host",
+        "llama.cpp / llama-swap host",
+        "url",
+        "models",
+        "Optional OpenAI-compatible base URL for local llama-server / llama-swap.",
+    ),
+    SettingField(
         "models.roster.dispatcher.model",
         "Dispatcher model",
         "string",

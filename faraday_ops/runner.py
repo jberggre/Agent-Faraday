@@ -39,6 +39,7 @@ from . import config as config_mod
 from . import verifier_extras
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
+DEFAULT_LLAMA_HOST = "http://127.0.0.1:8080/v1"
 DEFAULT_TIMEOUT_S = 300.0
 DEFAULT_CONTEXT_TOKENS = 8192
 DEFAULT_MAX_TOKENS = 1024
@@ -82,6 +83,12 @@ def host(cfg: dict[str, Any]) -> str:
     return configured.rstrip("/") or DEFAULT_HOST
 
 
+def llama_host(cfg: dict[str, Any]) -> str:
+    configured = str(config_mod.get(cfg, "models", "local_llama_host", default=DEFAULT_LLAMA_HOST))
+    cleaned = configured.strip().rstrip("/") or DEFAULT_LLAMA_HOST
+    return cleaned if cleaned.endswith("/v1") else f"{cleaned}/v1"
+
+
 def settings(cfg: dict[str, Any], agent: str) -> dict[str, Any]:
     """Tuning for one agent, from `models.roster.<agent>` in config.yaml.
 
@@ -91,6 +98,7 @@ def settings(cfg: dict[str, Any], agent: str) -> dict[str, Any]:
     node = config_mod.get(cfg, "models", "roster", agent, default={}) or {}
     think = node.get("think")
     return {
+        "provider": str(node.get("provider") or "ollama").strip().lower(),
         "context_tokens": int(node.get("context_tokens", DEFAULT_CONTEXT_TOKENS)),
         "max_tokens": int(node.get("max_tokens", DEFAULT_MAX_TOKENS)),
         "temperature": float(node.get("temperature", DEFAULT_TEMPERATURE)),
@@ -249,33 +257,59 @@ def run_agent(
     gated = agents_mod.VERIFIER_TOOL in task.tools
     requires_artifact = task.requires_artifact
     rounds = max(1, int(spec.max_attempts)) if gated else 1
+    single_turn_note = (
+        "\n\n## Runtime Mode\n"
+        "- This turn runs without a live tool-call loop: answer directly in plain text "
+        "(or a single fenced code block if code was requested). Do not emit tool-call "
+        "tags/markup, and do not invent execution timings or unprovided hardware specs."
+    )
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": agents_mod.brief(active, agent, task_id)},
+        {"role": "system", "content": agents_mod.brief(active, agent, task_id) + single_turn_note},
         {"role": "user", "content": text},
     ]
 
-    url = f"{host(cfg)}/api/chat"
+    provider = tuning.get("provider") or "ollama"
+    use_openai = provider in ("llama_cpp", "llama-cpp", "openai")
+    url = f"{llama_host(cfg)}/chat/completions" if use_openai else f"{host(cfg)}/api/chat"
     limit = float(timeout_s or DEFAULT_TIMEOUT_S)
+    if client is None:
+        from . import gpu as gpu_mod
+
+        gpu_mod.prepare_provider_vram(cfg, provider)
     post = client or _post
     attempts: list[dict[str, Any]] = []
     content = ""
     verdict: dict[str, Any] | None = None
 
     for attempt in range(1, rounds + 1):
-        payload: dict[str, Any] = {
-            "model": spec.model,
-            "stream": False,
-            "messages": messages,
-            "options": {
+        if use_openai:
+            payload = {
+                "model": spec.model,
+                "stream": False,
                 "temperature": tuning["temperature"],
-                "num_ctx": tuning["context_tokens"],
-                "num_predict": tuning["max_tokens"],
-            },
-        }
-        if tuning["keep_alive"]:
-            payload["keep_alive"] = tuning["keep_alive"]
-        if tuning["think"] is not None:
-            payload["think"] = tuning["think"]
+                "max_tokens": tuning["max_tokens"],
+                "messages": messages,
+            }
+            if tuning["think"] is False:
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+                payload["reasoning_effort"] = "none"
+            elif tuning["think"] is True:
+                payload["chat_template_kwargs"] = {"enable_thinking": True}
+        else:
+            payload = {
+                "model": spec.model,
+                "stream": False,
+                "messages": messages,
+                "options": {
+                    "temperature": tuning["temperature"],
+                    "num_ctx": tuning["context_tokens"],
+                    "num_predict": tuning["max_tokens"],
+                },
+            }
+            if tuning["keep_alive"]:
+                payload["keep_alive"] = tuning["keep_alive"]
+            if tuning["think"] is not None:
+                payload["think"] = tuning["think"]
         try:
             reply = post(url, payload, limit)
         except (OSError, ValueError, urllib.error.URLError) as exc:
@@ -285,11 +319,18 @@ def run_agent(
             return report
 
         tokens = report["tokens"]
-        tokens["prompt"] += int(reply.get("prompt_eval_count") or 0)
-        tokens["completion"] += int(reply.get("eval_count") or 0)
+        if use_openai and "choices" in reply:
+            usage = reply.get("usage") or {}
+            tokens["prompt"] += int(usage.get("prompt_tokens") or 0)
+            tokens["completion"] += int(usage.get("completion_tokens") or 0)
+            choices = reply.get("choices") or [{}]
+            msg = (choices[0] if isinstance(choices, list) and choices else {}) or {}
+            content = str((msg.get("message") or {}).get("content") or "").strip()
+        else:
+            tokens["prompt"] += int(reply.get("prompt_eval_count") or 0)
+            tokens["completion"] += int(reply.get("eval_count") or 0)
+            content = str((reply.get("message") or {}).get("content") or "").strip()
         report["tokens_total"] = tokens["prompt"] + tokens["completion"]
-
-        content = str((reply.get("message") or {}).get("content") or "").strip()
         if not gated:
             break
         verdict = gate(

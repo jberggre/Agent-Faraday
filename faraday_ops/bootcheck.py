@@ -78,6 +78,21 @@ def _ollama_answers(cfg: dict[str, Any]) -> bool:
         return False
 
 
+def _llama_answers(cfg: dict[str, Any]) -> bool:
+    raw = str(config_mod.get(cfg, "models", "local_llama_host", default="") or "").strip().rstrip("/")
+    if not raw:
+        return True
+    root = raw[:-3] if raw.endswith("/v1") else raw
+    for path in ("/running", "/health", "/v1/models"):
+        try:
+            with urllib.request.urlopen(f"{root}{path}", timeout=3) as response:
+                if 200 <= int(response.status) < 300:
+                    return True
+        except (OSError, urllib.error.URLError, ValueError):
+            pass
+    return False
+
+
 def _service_sandbox() -> tuple[bool, str]:
     """Can a build start in the context the services run in? Asked from a transient user unit, not this shell.
 
@@ -160,6 +175,9 @@ def run(
             problems.append(f"{name} is {states[name]}" + (f" after {tries} restarts" if restarted else ""))
     if not model_up:
         problems.append("the model server (ollama) is not answering; run `sudo systemctl restart ollama`")
+    llama_up = _llama_answers(cfg)
+    if not llama_up:
+        problems.append("llama-swap is not answering; run `systemctl --user restart faraday-llama.service`")
     gpu_ok = gpu()
     if not gpu_ok:
         problems.append("the GPU cannot be read (nvidia-smi is silent), so local models stay off")
@@ -172,6 +190,7 @@ def run(
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "units": units,
         "ollama": model_up,
+        "llama_cpp": llama_up,
         "gpu_readable": gpu_ok,
         "sandbox": sandbox_ok,
         "problems": problems,

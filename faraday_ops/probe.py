@@ -100,21 +100,97 @@ TOOL_EXPECTED_FIRST = "build_server"
 
 
 class ProbeError(RuntimeError):
-    """The Ollama host refused the request or never answered."""
+    """The inference host refused the request or never answered."""
 
 
 # --------------------------------------------------------------------------
-# Talking to Ollama
+# Talking to Ollama or an OpenAI-compatible server (e.g. llama-server)
 # --------------------------------------------------------------------------
 def host(cfg: dict[str, Any]) -> str:
     return runner_mod.host(cfg)
+
+
+def openai_base_url(cfg: dict[str, Any], base_url: str | None = None) -> str:
+    configured = base_url or config_mod.get(
+        cfg, "models", "local_llama_host", default="http://127.0.0.1:8080/v1"
+    )
+    cleaned = str(configured or "http://127.0.0.1:8080/v1").strip().rstrip("/")
+    if not cleaned.endswith("/v1"):
+        cleaned = f"{cleaned}/v1"
+    return cleaned
+
+
+def build_openai_chat_payload(
+    model: str,
+    messages: list[dict[str, Any]],
+    *,
+    temperature: float = 0.0,
+    max_tokens: int = MAX_TOKENS,
+    tools: list[dict[str, Any]] | None = None,
+    think: bool | None = None,
+) -> dict[str, Any]:
+    """Build a request body for llama-server POST /v1/chat/completions."""
+    payload: dict[str, Any] = {
+        "stream": False,
+        "cache_prompt": False,
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if tools:
+        payload["tools"] = tools
+    if think is False:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+        payload["reasoning_effort"] = "none"
+    elif think is True:
+        payload["chat_template_kwargs"] = {"enable_thinking": True}
+    return payload
+
+
+def normalize_openai_reply(raw: dict[str, Any]) -> dict[str, Any]:
+    """Convert an OpenAI/llama-server response into Ollama-compatible shape."""
+    choices = raw.get("choices") or [{}]
+    choice = (choices[0] if isinstance(choices, list) and choices else None) or {}
+    message = choice.get("message") or {}
+    usage = raw.get("usage") or {}
+    timings = raw.get("timings") or {}
+    return {
+        "message": {
+            "content": str(message.get("content") or ""),
+            "thinking": str(message.get("reasoning_content") or ""),
+            "tool_calls": list(message.get("tool_calls") or []),
+        },
+        "eval_count": int(usage.get("completion_tokens") or 0),
+        "prompt_eval_count": int(usage.get("prompt_tokens") or 0),
+        "timings": dict(timings) if isinstance(timings, dict) else {},
+    }
+
+
+def _extract_tps(reply: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Return (prompt_tok_s, decode_tok_s) from either llama-server timings or Ollama durations."""
+    timings = reply.get("timings")
+    if isinstance(timings, dict) and timings:
+        pp = timings.get("prompt_per_second")
+        tg = timings.get("predicted_per_second")
+        return (
+            round(float(pp), 2) if isinstance(pp, int | float) else None,
+            round(float(tg), 2) if isinstance(tg, int | float) else None,
+        )
+    prompt_eval = reply.get("prompt_eval_count")
+    prompt_ns = reply.get("prompt_eval_duration")
+    eval_count = reply.get("eval_count")
+    eval_ns = reply.get("eval_duration")
+    pp_tps = round(float(prompt_eval) / (float(prompt_ns) / 1e9), 2) if prompt_eval and prompt_ns else None
+    tg_tps = round(float(eval_count) / (float(eval_ns) / 1e9), 2) if eval_count and eval_ns else None
+    return pp_tps, tg_tps
 
 
 def _request(url: str, payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     request = Request(url, data=data, headers={"Content-Type": "application/json"})
     try:
-        with urlopen(request, timeout=timeout) as response:  # the owner's own Ollama
+        with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
     except OSError as exc:
         raise ProbeError(f"{url}: {exc}") from exc
@@ -142,12 +218,30 @@ def unload(cfg: dict[str, Any], model: str, timeout: float = 120.0) -> None:
         time.sleep(0.5)
 
 
-def unload_all(cfg: dict[str, Any], timeout: float = 120.0) -> None:
+def unload_all(
+    cfg: dict[str, Any],
+    timeout: float = 120.0,
+    *,
+    backend: str = "ollama",
+    base_url: str | None = None,
+) -> None:
     """An empty card before a measurement, or the delta belongs to someone else."""
-    for entry in ps(cfg):
-        name = str(entry.get("name") or entry.get("model") or "")
-        if name:
-            unload(cfg, name, timeout)
+    # Always evict Ollama if reachable so shared VRAM is clear before any probe.
+    try:
+        for entry in ps(cfg, timeout=5.0):
+            name = str(entry.get("name") or entry.get("model") or "")
+            if name:
+                unload(cfg, name, timeout)
+    except ProbeError:
+        if backend == "ollama":
+            raise
+    if backend == "openai":
+        root = openai_base_url(cfg, base_url).removesuffix("/v1")
+        try:
+            _request(f"{root}/api/models/unload", {}, timeout=10.0)
+        except ProbeError:
+            # Standalone llama-server has no llama-swap unload route; ignore cleanly.
+            pass
 
 
 def vram_mib() -> dict[str, int]:
@@ -194,7 +288,21 @@ def chat(
     keep_alive: str | int | None = None,
     think: bool | None = None,
     timeout: float = DEFAULT_TIMEOUT_S,
+    backend: str = "ollama",
+    base_url: str | None = None,
 ) -> dict[str, Any]:
+    if backend == "openai":
+        opts = options or {}
+        payload = build_openai_chat_payload(
+            model,
+            messages,
+            temperature=float(opts.get("temperature", 0.0)),
+            max_tokens=int(opts.get("num_predict", MAX_TOKENS)),
+            tools=tools,
+            think=think,
+        )
+        raw = _request(f"{openai_base_url(cfg, base_url)}/chat/completions", payload, timeout)
+        return normalize_openai_reply(raw)
     payload: dict[str, Any] = {
         "model": model,
         "stream": False,
@@ -332,31 +440,43 @@ def load_profile(
     context: int = DEFAULT_CONTEXT,
     think: bool | None = None,
     timeout: float = DEFAULT_TIMEOUT_S,
+    backend: str = "ollama",
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     """Cold request (load included), then a warm one, then what stayed resident."""
     _ensure_shop()
     options = {"num_ctx": context, "temperature": 0.0, "num_predict": 48}
     messages = [{"role": "user", "content": "Reply with the single word: ready"}]
-    unload_all(cfg, timeout)
+    unload_all(cfg, timeout, backend=backend, base_url=base_url)
     before = vram_mib()
     started = time.perf_counter()
-    first = chat(cfg, model, messages, options=options, think=think, timeout=timeout)
+    first = chat(
+        cfg, model, messages, options=options, think=think, timeout=timeout, backend=backend, base_url=base_url
+    )
     cold_s = round(time.perf_counter() - started, 2)
     warm_started = time.perf_counter()
-    chat(cfg, model, messages, options=options, think=think, timeout=timeout)
+    second = chat(
+        cfg, model, messages, options=options, think=think, timeout=timeout, backend=backend, base_url=base_url
+    )
     warm_s = round(time.perf_counter() - warm_started, 2)
-    entry = resident(cfg, model) or {}
+    entry = resident(cfg, model) or {} if backend == "ollama" else {}
     size = int(entry.get("size") or 0)
     size_vram = int(entry.get("size_vram") or 0)
     after = vram_mib()
     before_used = before.get("used_mib")
     after_used = after.get("used_mib")
+    pp_tps, tg_tps = _extract_tps(second)
+    if pp_tps is None and tg_tps is None:
+        pp_tps, tg_tps = _extract_tps(first)
     return {
+        "backend": backend,
         "model": model,
         "context": context,
         "think": think,
         "cold_s": cold_s,
         "warm_s": warm_s,
+        "prompt_tok_s": pp_tps,
+        "decode_tok_s": tg_tps,
         "answer": answer(first)[:80],
         "thought": bool((first.get("message") or {}).get("thinking")),
         "eval_tokens": int(first.get("eval_count") or 0),
@@ -382,10 +502,13 @@ def json_trials(
     context: int = DEFAULT_CONTEXT,
     think: bool | None = None,
     timeout: float = DEFAULT_TIMEOUT_S,
+    backend: str = "ollama",
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     """Every schema, every trial, scored. Temperature 0 would hide the flakiness."""
     options = {"num_ctx": context, "temperature": 0.2}
     rows: list[dict[str, Any]] = []
+    decode_samples: list[float] = []
     for schema in SCHEMAS:
         check = CHECKS[str(schema["check"])]
         passed = 0
@@ -400,8 +523,13 @@ def json_trials(
                 options=options,
                 think=think,
                 timeout=timeout,
+                backend=backend,
+                base_url=base_url,
             )
             latencies.append(time.perf_counter() - started)
+            _, tg = _extract_tps(reply)
+            if tg is not None:
+                decode_samples.append(tg)
             ok, reason = check(parse_json_object(answer(reply)))
             if ok:
                 passed += 1
@@ -424,6 +552,7 @@ def json_trials(
         "passed": total,
         "of": possible,
         "rate": round(total / possible, 3) if possible else 0.0,
+        "mean_decode_tok_s": round(sum(decode_samples) / len(decode_samples), 2) if decode_samples else None,
         "schemas": rows,
     }
 
@@ -436,6 +565,8 @@ def tool_trials(
     context: int = DEFAULT_CONTEXT,
     think: bool | None = None,
     timeout: float = DEFAULT_TIMEOUT_S,
+    backend: str = "ollama",
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     options = {"num_ctx": context, "temperature": 0.2}
     passed = 0
@@ -451,6 +582,8 @@ def tool_trials(
                 tools=[TOOL_SCHEMA],
                 think=think,
                 timeout=timeout,
+                backend=backend,
+                base_url=base_url,
             )
         except ProbeError as exc:
             # A model whose template has no tool section answers 400, and that
@@ -533,15 +666,24 @@ def run(
     think: bool | None = None,
     with_smoke: bool = False,
     timeout: float = DEFAULT_TIMEOUT_S,
+    backend: str = "ollama",
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     _ensure_shop()
     report: dict[str, Any] = {
         "ok": True,
         "at": datetime.now(UTC).isoformat(),
+        "backend": backend,
         "model": model,
-        "load": load_profile(cfg, model, context=context, think=think, timeout=timeout),
-        "json": json_trials(cfg, model, trials=trials, context=context, think=think, timeout=timeout),
-        "tools": tool_trials(cfg, model, trials=trials, context=context, think=think, timeout=timeout),
+        "load": load_profile(
+            cfg, model, context=context, think=think, timeout=timeout, backend=backend, base_url=base_url
+        ),
+        "json": json_trials(
+            cfg, model, trials=trials, context=context, think=think, timeout=timeout, backend=backend, base_url=base_url
+        ),
+        "tools": tool_trials(
+            cfg, model, trials=trials, context=context, think=think, timeout=timeout, backend=backend, base_url=base_url
+        ),
     }
     if with_smoke:
         report["smoke"] = smoke(cfg, timeout=timeout)
@@ -567,13 +709,16 @@ def markdown(report: dict[str, Any]) -> str:
     """One row per measurement, so a doc can quote the run rather than a memory."""
     _ensure_shop()
     load = report.get("load") or {}
+    backend = report.get("backend") or load.get("backend") or "ollama"
     rows = [
         "| Measurement | Value |",
         "|---|---|",
+        f"| backend | `{backend}` |",
         f"| model | `{report.get('model')}` |",
         f"| context | {load.get('context')} |",
         f"| cold request (load included) | {load.get('cold_s')} s |",
         f"| warm request | {load.get('warm_s')} s |",
+        f"| prompt / decode speed | {load.get('prompt_tok_s')} / {load.get('decode_tok_s')} tok/s |",
         f"| thinking tokens in the load turn | {'yes' if load.get('thought') else 'no'} ({load.get('eval_tokens')} tokens) |",
         f"| VRAM the card lost to this model | {load.get('vram_delta_mib')} MiB |",
         f"| Ollama's own report | {load.get('api_size_vram_mib')} MiB of {load.get('api_size_mib')} ({load.get('api_gpu_share_pct')}% GPU) |",

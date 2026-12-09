@@ -194,11 +194,11 @@ if a real artifact ever comes back truncated.
 
 | Role | Model | Settings | Why |
 |---|---|---|---|
-| dispatcher | `gemma4:12b` | resident, 65,536 ctx, `think: false`, keep 24 h | 0.16 s routing turns; measured 11.4 GB |
-| vision | `gemma4:26b-a4b` | cold, 32,768 ctx, `think: false`, 512 tokens, keep 5 m | 10/10 JSON, 5/5 tools, 14.6 GB of the card; 12b is the fallback |
-| architect | `deepseek-r1:14b` | cold, 16,384 ctx, keep 5 m | 16k keeps it on the card (measured 15 GB at 16k) |
-| builder | `qwen3.6:35b-a3b` | cold, 65,536 ctx, `think: false`, keep 5 m | thinking off made it answer: 1.9 s, 1,746 tokens, gate on the first attempt; benchmark baseline 7/10 |
-| embedder | `nomic-embed-text` | batch | unchanged |
+| dispatcher | `gemma4:12b` | `ollama`, resident, 65,536 ctx, `think: false`, keep 24 h | 195.4 tok/s via `gemma4-assistant` draft; 0.16 s routing turns; 11.4 GB |
+| vision | `gemma4:26b-a4b` | `ollama`, cold, 32,768 ctx, `think: false`, 512 tokens, keep 5 m | 116.9 tok/s via draft, 10/10 JSON, 5/5 tools, 15.0 GB of the card; 12b is the fallback |
+| architect | `deepseek-r1:14b` | `llama_cpp`, cold, 32,768 ctx, `max_tokens: 2048`, `q8_0` KV | 64.0 tok/s 100% GPU at 32k (12.4 GB), 1.36× Ollama at 16k |
+| builder | `qwen4:35b-a3b` | `llama_cpp`, cold, 65,536 ctx, `think: false`, `-ncmoe 18`, `q8_0` KV | 77.6 tok/s on 512-tok code vs Ollama 46.2 tok/s (1.68× faster); 14.5 GB VRAM |
+| embedder | `nomic-embed-text` | `ollama`, batch | unchanged (274 MB, 768-d `knowledge.db` index) |
 
 `OLLAMA_MAX_LOADED_MODELS=1` was already set in the service environment and was
 read back, not assumed. One model resident at a time is what makes these numbers
@@ -238,3 +238,35 @@ card, 1.2 s per routing turn, and it is the **unaltered** model, not the
 abliterated one the plan named. Swapping the dispatcher to it changes the
 model's alignment posture, which is the owner's call, so the roster stays on
 `gemma4:12b` until that call is made.
+
+## Inference engine A/B: Ollama 0.40.16 vs llama.cpp b13056 (2026-12-08)
+
+All five installed chat models were measured on this host (RTX 4070 Ti SUPER
+16,376 MiB VRAM, i7-14700K, 31 GiB DDR5, driver 595.99.02) using the **exact
+same GGUF blobs** from `/usr/share/ollama/.ollama/models/blobs/` via
+`faraday probe` (`--backend ollama` vs `--backend openai` against `llama-server`
+`b13056` CUDA 12.8 with `-fa on -np 1`, `"cache_prompt": false`) and
+`llama-bench`. Ollama was unloaded before every `llama.cpp` measurement.
+
+### `llama-bench` kernel sweeps (oversized MoE models, `-fa 1 -p 512 -n 64`)
+
+| Model | Key flags | Prompt (`pp512`) | Decode (`tg64`) | Notes |
+|---|---|---|---|---|
+| `qwen4:35b-a3b` (`qwen4exp`, 33.59 GiB, 41 layers) | `-ncmoe 28 -t 8 -b 4096 -ub 4096 -ctk q8_0 -ctv q8_0` | 719.45 tok/s | 66.36 tok/s | 8 P-cores (`-t 8`) beats `-t 12`/`16` on DDR5-bound decode |
+| `qwen4:35b-a3b` | `-ncmoe 26 -t 12 -b 4096 -ub 2048 -ctk f16 -ctv q8_0` | 783.56 tok/s | 62.39 tok/s | |
+| `gemma4:26b-a4b` (`gemma4`, 15.89 GiB, 30 layers) | `-ncmoe 8 -t 8 -b 2048 -ub 512` | 1,492.25 tok/s | 80.17 tok/s | `-ncmoe 4` OOMs on 16 GB card; `-t 12` hits 1,688.44 / 78.35 |
+
+### End-to-end `faraday probe` A/B (matched context, 10 JSON + 5 tool trials)
+
+| Model (Role) | Ctx | Ollama 0.40.16 (`tok/s`, VRAM, JSON, Tools) | `llama-server b13056` (`tok/s`, VRAM, JSON, Tools) | Speedup / Verdict |
+|---|---|---|---|---|
+| `qwen4:35b-a3b` (`builder`, `think: false`) | 65,536 | 54.87 tok/s JSON (46.19 tok/s on 512-tok code), 14,728 MiB, 10/10, 5/5 | **77.59 tok/s** (`-ncmoe 18`, 14,497 MiB, 1.88 GiB spare; **80.38 tok/s** at `-ncmoe 16`), 10/10, 5/5 | **1.68× faster** on 512-tok code → **adopt `llama_cpp`** |
+| `deepseek-r1:14b` (`architect`) | 16,384 | 47.83 tok/s (93% GPU, 14,150 MiB), 10/10, 0/5 | **64.97 tok/s** (100% GPU, 11,618 MiB; **64.02 tok/s** at 32k `q8_0` KV = 12,395 MiB), 10/10, 0/5 | **1.36× faster** + fits 32k on GPU → **adopt `llama_cpp`** |
+| `gemma4:26b-a4b` (`vision`, `think: false`) | 32,768 | **116.90 tok/s**, 15,036 MiB, 10/10, 5/5 | 73.51 tok/s (`-ncmoe 10 --mmproj`, 14,814 MiB), 10/10, 5/5, vision `"Red"` in 0.37 s | **Ollama 1.59× faster** (uses `gemma4-assistant` draft) → **keep Ollama** |
+| `gemma4:12b` (`dispatcher`, `think: false`) | 65,536 | **195.36 tok/s**, 11,374 MiB, 10/10, 5/5 | 70.52 tok/s, 8,980 MiB, 10/10, 5/5 | **Ollama 2.77× faster** (uses `gemma4-assistant` draft) → **keep Ollama** |
+| `gpt-oss:20b` (control, `think: false`) | 32,768 | **139.81 tok/s**, 13,998 MiB, 10/10, 5/5 | 133.49 tok/s, 12,868 MiB, **6/10 JSON, 0/5 tools** | Harmony template gap on raw blob → **keep Ollama** |
+
+Additional findings from this run:
+* **Speculative decoding (`ngram-mod`):** on `qwen4:35b-a3b` (`-ncmoe 18`) over the 512-token RingBuffer prompt, `--spec-type ngram-mod` accepted 14/64 draft tokens and slightly regressed decode from **77.59** to **74.70 tok/s**; omitted from the production preset.
+* **Bundled `gemma4-assistant` draft blobs:** Ollama executes these natively, explaining the 1.6×–2.8× throughput advantage on `gemma4:26b-a4b` and `gemma4:12b`. Upstream `llama-server b13056` rejects those Ollama-format draft blobs (`--spec-type draft-dspark requires a DFlash draft model`).
+* **Hybrid engine decision:** Run **`builder` (`qwen4:35b-a3b`)** and **`architect` (`deepseek-r1:14b`)** on `llama-server` behind **`llama-swap` v280** (`127.0.0.1:8080`), while keeping **`dispatcher` (`gemma4:12b`)**, **`vision` (`gemma4:26b-a4b`)**, and **`embedder` (`nomic-embed-text`)** on Ollama, with `faraday_ops/gpu.py` coordinating cross-engine VRAM eviction under the single-resident lock.

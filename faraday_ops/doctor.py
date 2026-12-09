@@ -60,6 +60,23 @@ def check_ollama(cfg: dict[str, Any]) -> tuple[bool, str]:
         return False, f"ollama not reachable at {host}: {exc}"
 
 
+def check_llama_cpp(cfg: dict[str, Any]) -> tuple[bool, str]:
+    raw = str(config_mod.get(cfg, "models", "local_llama_host", default="") or "").strip().rstrip("/")
+    if not raw:
+        return True, "llama_cpp not configured"
+    root = raw[:-3] if raw.endswith("/v1") else raw
+    last_exc: Exception | str = "unexpected HTTP status"
+    for path in ("/running", "/health", "/v1/models"):
+        try:
+            with urllib.request.urlopen(f"{root}{path}", timeout=2) as response:
+                if response.status == 200:
+                    return True, f"llama_cpp answering at {root}"
+                last_exc = f"HTTP {response.status} on {path}"
+        except (OSError, urllib.error.URLError, ValueError) as exc:
+            last_exc = exc
+    return False, f"llama_cpp not reachable at {root}: {last_exc}"
+
+
 def check_models(cfg: dict[str, Any]) -> tuple[bool, str]:
     """Can this machine run a local worker model at all? A warning, never a failure."""
     from . import hardware, modelplan
@@ -152,6 +169,7 @@ PROBE_FUNCS: dict[str, Callable[[dict[str, Any]], tuple[bool, str]]] = {
     "data_dir": check_data_dir,
     "sandbox": check_sandbox,
     "ollama": check_ollama,
+    "llama_cpp": check_llama_cpp,
     "models": check_models,
     "numpy": check_numpy,
     "plugins": check_plugins,
@@ -166,6 +184,7 @@ FIXES: dict[str, str] = {
     "data_dir": "Create `~/.faraday/data` with write permissions (`mkdir -p ~/.faraday/data`).",
     "sandbox": "Install bubblewrap (`sudo apt install bubblewrap` on Debian/Ubuntu) and run `tools/fix_sandbox.sh` if user namespaces are restricted.",
     "ollama": "Install and start Ollama (`ollama serve`), or configure a hosted OpenAI/Anthropic provider in `config.yaml`.",
+    "llama_cpp": "Start `llama-swap` (`systemctl --user start faraday-llama.service`) or clear `models.local_llama_host`.",
     "models": "Run `faraday models suggest` to pick a model for this machine or configure a hosted fallback in `config.yaml`.",
     "numpy": "Install numpy in the virtualenv (`uv pip install numpy`) to enable `faraday eye`.",
     "plugins": "Run `faraday plugins` to inspect the failing plugin entry and fix or remove it.",

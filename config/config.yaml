@@ -63,6 +63,7 @@ ui:
 
 models:
   local_ollama_host: "http://127.0.0.1:11434"
+  local_llama_host: "http://127.0.0.1:8080/v1"
   # One resident model, by the roster's own design rather than as a workaround:
   # the dispatcher holds the card and the two cold agents swap under that lock
   #. The builder is 35B of MoE weights, so part of it lives in the
@@ -99,16 +100,18 @@ models:
       # stops fitting: gemma4:12b at 10,862 MiB, which scored 5/10 here.
       context_tokens: 32768
     architect:
+      provider: "llama_cpp"
       model: "deepseek-r1:14b" # already the DeepSeek-R1-Distill-Qwen-14B tag
       keep_alive: "5m"         # a long keep_alive here just evicts the dispatcher
       temperature: 0.2
-      # The one number that matters for this card: 39% GPU at 65536 (61% spilled
-      # to CPU) against 91% at 16384. A scoped design review does not need 64k,
-      # and asking for it is what produced a four-minute silent stall on
-      # 2026-11-20. faraday_ops.runner sends this as num_ctx.
-      context_tokens: 16384
+      # Measured 2026-12-08 (docs/MODEL-ROSTER.md): llama-server b13056 runs 100% GPU
+      # at 64.0 tok/s even at 32768 ctx with q8_0 KV cache (12,395 / 16,376 MiB), vs
+      # Ollama's 47.8 tok/s at 16384 ctx. max_tokens 2048 gives R1 room for <think> + reply.
+      context_tokens: 32768
+      max_tokens: 2048
     builder:                   # Senior Builder and Analyst, one cold path
-      model: "qwen4:35b-a3b"   # MoE: 3B active per token; 41% on the GPU at 64k (measured 2026-12-06)
+      provider: "llama_cpp"
+      model: "qwen4:35b-a3b"   # MoE: 3B active per token; -ncmoe 18 hits 77.6 tok/s vs Ollama 46.2 tok/s (measured 2026-12-08)
       keep_alive: "5m"
       temperature: 0.1
       # Thinking is OFF, measured 2026-11-25. With the analysis channel
@@ -118,8 +121,8 @@ models:
       # verifier_gate on the first attempt in 1.9 s and 1,746 tokens (against
       # 19.8 s and 2,762 tokens), so the cap stays at the inherited 1024.
       think: false
-      context_tokens: 65536    # measured 98% GPU at 64k
-      note: "22GB Q4 on disk, but measured 98% GPU at 64k on this card"
+      context_tokens: 65536    # measured 14,497 / 16,376 MiB in llama-server (-ncmoe 18, q8_0 KV)
+      note: "33.6 GiB GGUF with expert-only CPU offload (-ncmoe 18) in llama-server"
     embedder:
       model: "nomic-embed-text"
   context:
@@ -1061,10 +1064,11 @@ seats:
   chat_providers:
     local-dispatcher: {provider: ollama, model: "gemma4:12b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
     local-vision: {provider: ollama, model: "gemma4:26b-a4b", think: false, context_tokens: 32768, tools_measured: true, private_ok: true}
-    local-architect: {provider: ollama, model: "deepseek-r1:14b", context_tokens: 16384, tools_measured: false, private_ok: true}
+    local-architect: {provider: llama_cpp, model: "deepseek-r1:14b", context_tokens: 32768, max_tokens: 2048, tools_measured: false, private_ok: true}
     # Measured 2026-12-06 (`faraday probe --model qwen4:35b-a3b --think off --context 65536`): JSON 10/10, tools 5/5, warm 0.15s,
     # 41% on the GPU. On three real build steps it beat qwen3.6 (one defect fewer, 299 s vs 351 s); see the owner's decision 2026-12-06.
-    local-builder: {provider: ollama, model: "qwen4:35b-a3b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
+    # Measured 2026-12-08: llama-server (-ncmoe 18) hits 77.6 tok/s vs Ollama 46.2 tok/s on 512-tok code generation.
+    local-builder: {provider: llama_cpp, model: "qwen4:35b-a3b", think: false, context_tokens: 65536, tools_measured: true, private_ok: true}
     # Measured 2026-11-29 against live OpenRouter `:free` endpoint: both emitted native function tool_calls at $0.00 cost.
     free-cloud-nemotron: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "nvidia/nemotron-3-ultra-550b-a55b:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}
     free-cloud-gemma4: {provider: openai, base_url: "https://openrouter.ai/api/v1", model: "google/gemma-4-31b-it:free", api_key_env: "OPENROUTER_API_KEY", free_tier: true, allow_hosted: true, context_tokens: 131072, tools_measured: true, private_ok: false}

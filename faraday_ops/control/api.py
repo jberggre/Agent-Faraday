@@ -107,6 +107,7 @@ def config_summary(cfg: dict[str, Any]) -> dict[str, Any]:
         },
         "models": {
             "local_ollama_host": config_mod.get(cfg, "models", "local_ollama_host"),
+            "local_llama_host": config_mod.get(cfg, "models", "local_llama_host"),
             "roster": model_rows,
         },
         "personas": persona_names,

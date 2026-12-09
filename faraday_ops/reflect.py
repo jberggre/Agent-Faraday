@@ -150,12 +150,24 @@ class LlmClient(Protocol):
 class OllamaClient:
     """Minimal `/api/generate` client, standard library only."""
 
-    def __init__(self, model: str = DEFAULT_MODEL, host: str | None = None, *, timeout: float = 300.0) -> None:
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        host: str | None = None,
+        *,
+        timeout: float = 300.0,
+        cfg: dict[str, Any] | None = None,
+    ) -> None:
         self.model = model
         self.host = (host or os.environ.get(HOST_ENV) or DEFAULT_HOST).rstrip("/")
         self.timeout = timeout
+        self.cfg = cfg
 
     def generate(self, prompt: str) -> str:
+        if self.cfg is not None:
+            from . import gpu as gpu_mod
+
+            gpu_mod.prepare_provider_vram(self.cfg, "ollama")
         payload = {
             "model": self.model,
             "prompt": prompt,
@@ -241,7 +253,7 @@ def run(
 
             try:
                 with gpu_mod.local_model_lease(config, f"reflect:{model}", ttl_s=1800.0):
-                    answer = OllamaClient(model, host).generate(prompt)
+                    answer = OllamaClient(model, host, cfg=config).generate(prompt)
             except gpu_mod.GpuRefused as exc:
                 result["ok"] = False
                 result["reason"] = f"gpu lease: {exc}"

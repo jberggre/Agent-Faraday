@@ -1,0 +1,19 @@
+[Unit]
+Description=Faraday llama-swap + llama-server local inference proxy (127.0.0.1:8080)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/faraday
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Reading Ollama's GGUF blobs requires either ACL read access on /usr/share/ollama/.ollama/models/blobs
+# or running as a system service with SupplementaryGroups=ollama.
+ExecStartPre=-%h/faraday/scripts/ollama_blob_paths.py --sync-links %h/.local/share/faraday/models
+ExecStart=%h/.local/bin/llama-swap -config %h/faraday/config/llama_swap.yaml -listen 127.0.0.1:8080
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=default.target

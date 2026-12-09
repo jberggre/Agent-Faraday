@@ -178,3 +178,53 @@ def test_a_call_that_streams_past_its_wall_clock_cap_fails_with_a_reason(monkeyp
 
     with pytest.raises(model_mod.ModelError, match="wall-clock cap"):
         model_mod.OpenAICompatModel(cfg, "builder").chat([{"role": "user", "content": "x"}], [])
+
+
+def test_llama_cpp_provider_resolves_local_and_passes_think_and_truncation(server):
+    cfg = {
+        "models": {"local_llama_host": server},
+        "workbench": {
+            "runtime": {
+                "provider": "llama_cpp",
+                "model": "qwen4:35b-a3b",
+                "think": False,
+                "max_tokens": 512,
+            }
+        },
+    }
+    resolved = model_mod.effective_spec(cfg, cfg["workbench"]["runtime"])
+    assert resolved["base_url"] == server
+    assert model_mod._is_hosted(resolved, cfg["workbench"]["runtime"]) is False
+
+    built = model_mod.build_model(cfg, "builder")
+    assert isinstance(built, OpenAICompatModel)
+    reply = built.chat([{"role": "user", "content": "hi"}], [])
+    assert reply.truncated is False
+    seen = _Handler.seen[-1]["body"]
+    assert seen["max_tokens"] == 512
+    assert seen["chat_template_kwargs"] == {"enable_thinking": False}
+    assert seen["reasoning_effort"] == "none"
+
+
+def test_finish_reason_length_marks_reply_truncated(monkeypatch):
+    import io
+    import urllib.request
+
+    chunks = (
+        b'data: {"choices":[{"delta":{"content":"cut"}}]}\n\n'
+        b'data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":5,"completion_tokens":3}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Resp(chunks))
+    cfg = {"workbench": {"runtime": {"base_url": "http://127.0.0.1:8080/v1", "model": "qwen4:35b-a3b"}}}
+    reply = OpenAICompatModel(cfg, "builder").chat([{"role": "user", "content": "hi"}], [])
+    assert reply.text == "cut"
+    assert reply.truncated is True

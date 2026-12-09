@@ -311,6 +311,9 @@ class OllamaModel:
     ) -> tuple[ModelReply, bool]:
         if should_cancel is not None and should_cancel():
             raise ModelCancelled("run cancelled before the model request")
+        from .. import gpu as gpu_mod
+
+        gpu_mod.prepare_provider_vram(self.cfg, "ollama")
         payload: dict[str, Any] = {
             "model": self.model,
             "stream": True,
@@ -486,6 +489,8 @@ class OpenAICompatModel:
         api_key_env: str | None = None,
         timeout_s: float | None = None,
         temperature: float | None = None,
+        max_tokens: int | None = None,
+        think: bool | None = None,
         free_tier: bool | None = None,
         ledger: Any = None,
     ) -> None:
@@ -511,6 +516,16 @@ class OpenAICompatModel:
             if temperature is not None
             else config_mod.get(cfg, "models", "roster", agent, "temperature", default=0.1)
         )
+        raw_max_tokens = (
+            max_tokens
+            if max_tokens is not None
+            else section.get("max_tokens")
+        )
+        self.max_tokens = int(raw_max_tokens) if raw_max_tokens is not None else None
+        raw_think = think if think is not None else section.get("think")
+        if raw_think is None:
+            raw_think = config_mod.get(cfg, "models", "roster", agent, "think", default=None)
+        self.think: bool | None = bool(raw_think) if isinstance(raw_think, bool) else None
         self.free_tier = bool(section.get("free_tier") if free_tier is None else free_tier)
         if not self.base_url.startswith(("http://", "https://")):
             raise ModelError("workbench.runtime.base_url must be an http(s) URL")
@@ -536,6 +551,12 @@ class OpenAICompatModel:
                 self.ledger.check(self.model)
             except SpendRefused as exc:
                 raise ModelError(str(exc)) from exc
+        if self.ledger is None and not _is_hosted({"provider": "openai", "base_url": self.base_url}):
+            from .. import gpu as gpu_mod
+
+            root = gpu_mod.llama_swap_root(self.cfg)
+            if root and self.base_url.startswith(root):
+                gpu_mod.prepare_provider_vram(self.cfg, "llama_cpp")
         payload: dict[str, Any] = {
             "model": self.model,
             "stream": True,
@@ -543,6 +564,14 @@ class OpenAICompatModel:
             "temperature": self.temperature,
             "messages": _openai_messages(messages, google=_is_google(self.base_url)),
         }
+        if self.max_tokens is not None:
+            payload["max_tokens"] = self.max_tokens
+        if not _is_hosted({"provider": "openai", "base_url": self.base_url}):
+            if self.think is False:
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+                payload["reasoning_effort"] = "none"
+            elif self.think is True:
+                payload["chat_template_kwargs"] = {"enable_thinking": True}
         if tools:
             payload["tools"] = tools
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
@@ -556,6 +585,7 @@ class OpenAICompatModel:
             method="POST",
         )
         text: list[str] = []
+        truncated = False
         fragments: list[dict[str, Any]] = []
         usage: dict[str, int] = {}
         reasoning = ReasoningStreamFilter()
@@ -584,6 +614,8 @@ class OpenAICompatModel:
                             "completion": int(packet["usage"].get("completion_tokens") or 0),
                         }
                     for choice in packet.get("choices") or []:
+                        if choice.get("finish_reason") == "length":
+                            truncated = True
                         delta = choice.get("delta") or {}
                         chunk = delta.get("content")
                         if isinstance(chunk, str) and chunk:
@@ -614,7 +646,7 @@ class OpenAICompatModel:
                     "completion": sum(len(piece) for piece in text) // 3,
                 }
             self.ledger.record(self.model, usage)
-        return ModelReply(strip_reasoning("".join(text)), _assemble_tool_calls(fragments), usage)
+        return ModelReply(strip_reasoning("".join(text)), _assemble_tool_calls(fragments), usage, truncated)
 
 
 def _assemble_tool_calls(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -716,19 +748,31 @@ class FallbackModel:
         raise failed
 
 
-PROVIDERS = {"ollama": OllamaModel, "openai": OpenAICompatModel, "anthropic": None}
+PROVIDERS = {
+    "ollama": OllamaModel,
+    "openai": OpenAICompatModel,
+    "llama_cpp": OpenAICompatModel,
+    "anthropic": None,
+}
 
 
 def effective_spec(cfg: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
-    """`spec` with the host an Ollama model will really use filled in.
+    """`spec` with the host an Ollama or llama_cpp model will really use filled in.
 
     A spec with no `host` talks to `models.local_ollama_host`, which may be another machine.
     """
     out = dict(spec)
-    if str(out.get("provider") or "ollama").strip().lower() == "ollama" and not out.get("host"):
+    provider = str(out.get("provider") or "ollama").strip().lower()
+    if provider == "ollama" and not out.get("host"):
         host = config_mod.get(cfg, "models", "local_ollama_host", default="")
         if host:
             out["host"] = host
+    elif provider == "llama_cpp" and not out.get("base_url"):
+        base_url = config_mod.get(
+            cfg, "models", "local_llama_host", default="http://127.0.0.1:8080/v1"
+        )
+        if base_url:
+            out["base_url"] = base_url
     return out
 
 
@@ -745,7 +789,7 @@ def _is_hosted(spec: dict[str, Any], section: dict[str, Any] | None = None) -> b
         # A remote Ollama server is a different machine, even though it costs nothing.
         host = urllib.parse.urlparse(str(spec.get("host") or "")).hostname or ""
         return host not in ("", "localhost", "127.0.0.1", "::1")
-    if provider == "openai":
+    if provider in ("openai", "llama_cpp"):
         url = spec.get("base_url") or (section or {}).get("base_url") or ""
         host = urllib.parse.urlparse(str(url)).hostname or ""
         return host not in ("", "localhost", "127.0.0.1", "::1")
@@ -774,16 +818,19 @@ def _one(cfg: dict[str, Any], agent: str, spec: dict[str, Any]) -> Any:
         from .spend import SpendLedger
 
         runtime_section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
-        is_hosted = _is_hosted(spec, runtime_section)
-        free_tier = bool(spec.get("free_tier"))
+        resolved_spec = effective_spec(cfg, spec)
+        is_hosted = _is_hosted(resolved_spec, runtime_section)
+        free_tier = bool(resolved_spec.get("free_tier"))
         return OpenAICompatModel(
             cfg,
             agent,
-            base_url=spec.get("base_url"),
-            model=spec.get("model"),
-            api_key_env=spec.get("api_key_env"),
-            timeout_s=spec.get("model_timeout_s"),
-            temperature=spec.get("temperature"),
+            base_url=resolved_spec.get("base_url"),
+            model=resolved_spec.get("model"),
+            api_key_env=resolved_spec.get("api_key_env"),
+            timeout_s=resolved_spec.get("model_timeout_s"),
+            temperature=resolved_spec.get("temperature"),
+            max_tokens=resolved_spec.get("max_tokens"),
+            think=resolved_spec.get("think"),
             free_tier=free_tier,
             ledger=SpendLedger(cfg) if (is_hosted and not free_tier) else None,
         )

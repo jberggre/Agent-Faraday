@@ -394,6 +394,104 @@ def resident_models(
     return names
 
 
+def llama_swap_root(cfg: dict[str, Any]) -> str:
+    """Base URL of the local llama-swap/llama-server proxy, or '' when unconfigured."""
+    raw = str(config_mod.get(cfg, "models", "local_llama_host", default="") or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    return raw[:-3] if raw.endswith("/v1") else raw
+
+
+def llama_running_models(
+    cfg: dict[str, Any], *, getter: Callable[[str, float], dict[str, Any]] | None = None
+) -> list[str]:
+    """Models currently loaded under llama-swap (`GET /running`)."""
+    root = llama_swap_root(cfg)
+    if not root:
+        return []
+    try:
+        payload = (getter or http_get)(f"{root}/running", 5.0)
+    except (OSError, ValueError, urllib.error.URLError):
+        return []
+    names: list[str] = []
+    for entry in payload.get("running") or []:
+        if isinstance(entry, dict):
+            name = str(entry.get("model") or entry.get("name") or "").strip()
+            if name:
+                names.append(name)
+        elif isinstance(entry, str) and entry.strip():
+            names.append(entry.strip())
+    return names
+
+
+def unload_ollama_models(
+    cfg: dict[str, Any],
+    *,
+    getter: Callable[[str, float], dict[str, Any]] | None = None,
+    poster: Callable[[str, dict[str, Any], float], dict[str, Any]] | None = None,
+    settle_s: float = 15.0,
+) -> list[str]:
+    """Evict all resident Ollama models (`keep_alive: 0`) and wait until unloaded."""
+    names = resident_models(cfg, getter=getter)
+    if not names:
+        return []
+    host = _host(cfg)
+    for name in names:
+        with contextlib.suppress(OSError, ValueError, urllib.error.URLError):
+            (poster or http_post)(
+                f"{host}/api/generate",
+                {"model": name, "keep_alive": 0, "prompt": ""},
+                30.0,
+            )
+    deadline = time.monotonic() + max(0.0, settle_s)
+    while resident_models(cfg, getter=getter) and time.monotonic() < deadline:
+        time.sleep(0.25)
+    return names
+
+
+def unload_llama_models(
+    cfg: dict[str, Any],
+    *,
+    getter: Callable[[str, float], dict[str, Any]] | None = None,
+    poster: Callable[[str, dict[str, Any], float], dict[str, Any]] | None = None,
+    settle_s: float = 15.0,
+) -> list[str]:
+    """Evict all models loaded under llama-swap (`POST /api/models/unload`)."""
+    root = llama_swap_root(cfg)
+    if not root:
+        return []
+    running = llama_running_models(cfg, getter=getter)
+    if not running:
+        return []
+    with contextlib.suppress(OSError, ValueError, urllib.error.URLError):
+        (poster or http_post)(f"{root}/api/models/unload", {}, 30.0)
+    deadline = time.monotonic() + max(0.0, settle_s)
+    while llama_running_models(cfg, getter=getter) and time.monotonic() < deadline:
+        time.sleep(0.25)
+    return running
+
+
+def prepare_provider_vram(
+    cfg: dict[str, Any],
+    target_provider: str,
+    *,
+    getter: Callable[[str, float], dict[str, Any]] | None = None,
+    poster: Callable[[str, dict[str, Any], float], dict[str, Any]] | None = None,
+) -> list[str]:
+    """Ensure the competing local engine does not hold VRAM before loading a model.
+
+    No-op unless ``models.local_llama_host`` is configured.
+    """
+    if not llama_swap_root(cfg):
+        return []
+    provider = str(target_provider or "").strip().lower()
+    if provider in ("llama_cpp", "llama-cpp", "openai"):
+        return unload_ollama_models(cfg, getter=getter, poster=poster)
+    if provider == "ollama":
+        return unload_llama_models(cfg, getter=getter, poster=poster)
+    return []
+
+
 # --------------------------------------------------------------------------
 # Acquire
 # --------------------------------------------------------------------------
@@ -543,6 +641,7 @@ def acquire(
                     )
                 except (OSError, ValueError, urllib.error.URLError):
                     pass
+        llama_unloaded = tuple(unload_llama_models(cfg, getter=getter, poster=poster, settle_s=5.0))
         current = read_gpu(smi_runner)
         if not current.measured or current.used_mb is None:
             sprint_mod.release(lease, owner, token=token)
@@ -590,7 +689,7 @@ def acquire(
             need_mb=need,
             reading=current,
             resident_before=resident,
-            unloaded=resident,
+            unloaded=resident + llama_unloaded,
             poll_s=poll_s if poll_s is not None else DEFAULT_POLL_S,
             ttl_s=ttl_s,
             lease_token=token,
