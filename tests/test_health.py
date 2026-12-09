@@ -268,3 +268,28 @@ def test_worst_of():
     assert health.worst([]) is Severity.OK
     assert health.worst([Severity.OK, Severity.WARN]) is Severity.WARN
     assert health.worst([Severity.WARN, Severity.CRITICAL, Severity.OK]) is Severity.CRITICAL
+
+
+def test_an_empty_wal_file_does_not_make_an_old_database_look_fresh(tmp_path: Path) -> None:
+    # A process that only reads a WAL database creates an empty -wal file stamped now.
+    db = tmp_path / "site.db"
+    db.write_bytes(b"x")
+    old = time.time() - 400 * 3600
+    os.utime(db, (old, old))
+    Path(f"{db}-wal").write_bytes(b"")
+
+    finding = health.check_file_freshness(db, max_age_hours=24)
+
+    assert finding.severity is Severity.CRITICAL
+
+
+def test_a_wal_file_with_writes_still_counts_as_fresh(tmp_path: Path) -> None:
+    db = tmp_path / "site.db"
+    db.write_bytes(b"x")
+    old = time.time() - 400 * 3600
+    os.utime(db, (old, old))
+    Path(f"{db}-wal").write_bytes(b"\x37\x7f\x06\x82" + b"\x00" * 28)
+
+    finding = health.check_file_freshness(db, max_age_hours=24)
+
+    assert finding.severity is Severity.OK

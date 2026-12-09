@@ -141,7 +141,8 @@ def check_file_freshness(
         return Finding(name, Severity.CRITICAL, f"missing: {target}")
     mtime = target.stat().st_mtime
     wal = Path(f"{target}-wal")
-    if wal.exists():
+    # A reader alone creates an empty -wal stamped now; only a WAL holding writes counts.
+    if wal.exists() and wal.stat().st_size > 0:
         mtime = max(mtime, wal.stat().st_mtime)
     age_h = ((now if now is not None else time.time()) - mtime) / 3600.0
     detail = f"last modified {age_h:.1f}h ago (limit {max_age_hours:.0f}h)"
