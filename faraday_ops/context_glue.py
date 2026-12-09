@@ -172,6 +172,7 @@ def build_owner_context(
     seen_ids: set[str] | None = None,
     max_bm25: float | None = None,
     include_rules: bool = True,
+    hosted: bool = False,
 ) -> str:
     effective_persona = default_persona(cfg) if persona is None else persona
     level = _experience_level(store)
@@ -180,25 +181,54 @@ def build_owner_context(
         "User Profile & Experience\n"
         f"Experience level: {level}. {EXPERIENCE_GUIDANCE[level]}",
     ]
-    for name in (memoryfiles.USER, memoryfiles.MEMORY):
-        try:
-            content = memoryfiles.read(name, max_chars=max_memory_chars)
-        except Exception:  # noqa: BLE001 - unreadable memory is skipped
-            content = ""
-        if content.strip():
-            sections.append(f"{name}:\n{content}")
-    if query.strip():
-        docs_block, rules_block = _knowledge_hits(
-            cfg,
-            query,
-            max_kb_hits,
-            persona=effective_persona,
-            seen_ids=seen_ids,
-            max_bm25=max_bm25,
-            include_rules=include_rules,
-        )
-        if docs_block:
-            sections.append(docs_block)
-        if rules_block:
-            sections.append(rules_block)
+    try:
+        hosted = hosted or hosted_reachable(cfg)
+    except Exception:  # noqa: BLE001 - fail closed: treat as hosted if we cannot check
+        hosted = True
+    if not hosted:
+        for name in (memoryfiles.USER, memoryfiles.MEMORY):
+            try:
+                content = memoryfiles.read(name, max_chars=max_memory_chars)
+            except Exception:  # noqa: BLE001 - unreadable memory is skipped
+                content = ""
+            if content.strip():
+                sections.append(f"{name}:\n{content}")
+        if query.strip():
+            docs_block, rules_block = _knowledge_hits(
+                cfg,
+                query,
+                max_kb_hits,
+                persona=effective_persona,
+                seen_ids=seen_ids,
+                max_bm25=max_bm25,
+                include_rules=include_rules,
+            )
+            if docs_block:
+                sections.append(docs_block)
+            if rules_block:
+                sections.append(rules_block)
     return "\n\n".join(sections)
+
+
+def hosted_reachable(cfg: dict[str, Any]) -> bool:
+    from .workbench import model as workbench_model
+
+    runtime_section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
+    spec = {}
+    provider = str(runtime_section.get("provider") or "").strip()
+    if provider:
+        spec["provider"] = provider
+    spec = workbench_model.effective_spec(cfg, spec)
+    if workbench_model._is_hosted(spec, runtime_section):
+        return True
+
+    def _has_allow_hosted(value: Any) -> bool:
+        if isinstance(value, dict):
+            if value.get("allow_hosted"):
+                return True
+            return any(_has_allow_hosted(v) for v in value.values())
+        if isinstance(value, list):
+            return any(_has_allow_hosted(v) for v in value)
+        return False
+
+    return _has_allow_hosted(cfg)
