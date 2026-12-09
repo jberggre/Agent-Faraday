@@ -68,24 +68,26 @@ def _format_transcript(messages: Sequence[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _parse_facts_json(raw_text: str) -> list[dict[str, str]]:
+def _parse_facts_json(raw_text: str, *, strict: bool = False) -> list[dict[str, str]] | None:
+    """The facts in a model reply. With strict, a reply that is not a readable facts object is None."""
+    unreadable: list[dict[str, str]] | None = None if strict else []
     text = (raw_text or "").strip()
     if not text:
-        return []
+        return unreadable
     fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if fence:
         text = fence.group(1)
     start = text.find("{")
     end = text.rfind("}")
     if start < 0 or end <= start:
-        return []
+        return unreadable
     try:
         parsed = json.loads(text[start : end + 1])
     except json.JSONDecodeError:
-        return []
+        return unreadable
     rows = parsed.get("facts") if isinstance(parsed, dict) else None
     if not isinstance(rows, list):
-        return []
+        return unreadable
     cleaned: list[dict[str, str]] = []
     for item in rows[:MAX_FACTS_PER_SESSION]:
         if not isinstance(item, dict):
@@ -112,7 +114,7 @@ def _ollama_generate(cfg: dict[str, Any], model: str, prompt: str, timeout: floa
         "stream": False,
         "think": False,
         "format": "json",
-        "options": {"temperature": 0.1, "num_predict": 512},
+        "options": {"temperature": 0.1, "num_predict": 1024},
     }
     req = urllib.request.Request(
         f"{host}/api/generate",
@@ -131,8 +133,12 @@ def extract_facts(
     *,
     client: Callable[[str, str], str] | None = None,
     model: str | None = None,
-) -> list[dict[str, str]]:
-    """Ask the fast local model to distill durable facts/decisions from a transcript."""
+    strict: bool = False,
+) -> list[dict[str, str]] | None:
+    """Ask the fast local model to distill durable facts/decisions from a transcript.
+
+    With strict, a reply that could not be read returns None, so the caller can try again later.
+    """
     if not is_extractable_session(messages):
         return []
     transcript = _format_transcript(messages)
@@ -145,7 +151,7 @@ def extract_facts(
     )
     prompt = _EXTRACTION_PROMPT + transcript
     raw = client(chosen_model, prompt) if client is not None else _ollama_generate(cfg, chosen_model, prompt)
-    return _parse_facts_json(raw)
+    return _parse_facts_json(raw, strict=strict)
 
 
 def _slug(text: str) -> str:
@@ -218,6 +224,32 @@ def _ensure_extracted_table(kb: Knowledge) -> None:
         )
         """
     )
+    kb.conn.execute(
+        "CREATE TABLE IF NOT EXISTS extract_attempts (run_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL)"
+    )
+
+
+MAX_ATTEMPTS = 3  # a run whose reply cannot be read or stored is tried this many times, then given up
+
+
+def _failed_attempt(kb: Knowledge, row: sqlite3.Row) -> bool:
+    """Count a failed try; after MAX_ATTEMPTS record the run as done with 0 facts. True when given up."""
+    run_id = str(row["id"])
+    kb.conn.execute(
+        "INSERT INTO extract_attempts (run_id, attempts) VALUES (?, 1) "
+        "ON CONFLICT(run_id) DO UPDATE SET attempts = attempts + 1",
+        (run_id,),
+    )
+    attempts = int(kb.conn.execute("SELECT attempts FROM extract_attempts WHERE run_id = ?", (run_id,)).fetchone()[0])
+    gave_up = attempts >= MAX_ATTEMPTS
+    if gave_up:
+        kb.conn.execute(
+            "INSERT OR REPLACE INTO extracted_sessions (run_id, session_id, facts_written, extracted_at) "
+            "VALUES (?, ?, 0, ?)",
+            (run_id, str(row["session_id"] or ""), datetime.now(UTC).isoformat()),
+        )
+    kb.conn.commit()
+    return gave_up
 
 
 def _messages_for_run(conn: sqlite3.Connection, row: sqlite3.Row) -> list[dict[str, str]]:
@@ -278,15 +310,6 @@ def extract_completed_sessions(
     if not wb_path.is_file():
         return {"ok": True, "processed": 0, "written": 0, "reason": "no workbench.db"}
 
-    with sqlite3.connect(wb_path) as wb_conn:
-        wb_conn.row_factory = sqlite3.Row
-        runs = wb_conn.execute(
-            "SELECT id, session_id, prompt, updated_at FROM runs "
-            "WHERE status = 'succeeded' ORDER BY updated_at DESC LIMIT ?",
-            (max(1, int(max_sessions)) * 4,),
-        ).fetchall()
-        candidates = [(row, _messages_for_run(wb_conn, row)) for row in runs]
-
     should_embed = (client is None) if use_embeddings is None else bool(use_embeddings)
     effective_embed_fn = embed_fn if embed_fn is not None else (_default_embed_fn(cfg) if should_embed else None)
 
@@ -300,18 +323,27 @@ def extract_completed_sessions(
             str(r["run_id"])
             for r in kb.conn.execute("SELECT run_id FROM extracted_sessions").fetchall()
         }
+        # Newest first, but every run not yet extracted is reachable, not only the newest few.
+        with sqlite3.connect(wb_path) as wb_conn:
+            wb_conn.row_factory = sqlite3.Row
+            runs = wb_conn.execute(
+                "SELECT id, session_id, prompt, updated_at FROM runs "
+                "WHERE status = 'succeeded' ORDER BY updated_at DESC"
+            ).fetchall()
+            pending = [row for row in runs if str(row["id"]) not in already][: max(1, int(max_sessions))]
+            candidates = [(row, _messages_for_run(wb_conn, row)) for row in pending]
+
         extracted_batch: list[tuple[sqlite3.Row, list[dict[str, str]]]] = []
         for row, messages in candidates:
-            if len(extracted_batch) >= max_sessions:
-                break
             run_id = str(row["id"])
-            if run_id in already:
-                continue
-            facts = extract_facts(cfg, messages, client=client)
+            facts = extract_facts(cfg, messages, client=client, strict=True)
             if dry_run:
-                details.append({"run_id": run_id, "facts": facts, "dry_run": True})
+                details.append({"run_id": run_id, "facts": facts or [], "dry_run": True})
                 processed += 1
-                extracted_batch.append((row, facts))
+                continue
+            if facts is None:
+                gave_up = _failed_attempt(kb, row)
+                details.append({"run_id": run_id, "error": "the model's reply could not be read", "gave_up": gave_up})
                 continue
             extracted_batch.append((row, facts))
 
@@ -320,12 +352,17 @@ def extract_completed_sessions(
             # does not oscillate between the chat model and the embedder.
             for row, facts in extracted_batch:
                 run_id = str(row["id"])
-                res = persist_facts(
-                    kb,
-                    facts,
-                    session_id=str(row["session_id"] or run_id),
-                    embed_fn=effective_embed_fn if kb.vector_enabled else None,
-                )
+                try:
+                    res = persist_facts(
+                        kb,
+                        facts,
+                        session_id=str(row["session_id"] or run_id),
+                        embed_fn=effective_embed_fn if kb.vector_enabled else None,
+                    )
+                except KnowledgeError as exc:
+                    gave_up = _failed_attempt(kb, row)
+                    details.append({"run_id": run_id, "error": str(exc)[:300], "gave_up": gave_up})
+                    continue
                 kb.conn.execute(
                     "INSERT OR REPLACE INTO extracted_sessions (run_id, session_id, facts_written, extracted_at) "
                     "VALUES (?, ?, ?, ?)",
