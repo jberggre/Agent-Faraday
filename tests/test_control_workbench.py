@@ -794,6 +794,7 @@ def test_the_models_route_lists_providers_and_local_models(tmp_path, monkeypatch
     assert status == 200
     assert [item["id"] for item in payload["providers"]] == [
         "ollama",
+        "llama_cpp",
         "openai",
         "anthropic",
     ]
