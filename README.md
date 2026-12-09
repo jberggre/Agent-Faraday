@@ -148,6 +148,31 @@ python -m pytest tests -q
 node --test web/workbench/test/*.test.mjs
 ```
 
+### Plan runs check their own work
+
+`faraday plan run` builds a plan one step at a time. After the model says a step is done and the
+step's check passes, `faraday_ops/plan_gates.py` runs four gates before anything is committed. A
+failed gate counts as a failed try, and its findings go into the next try's prompt.
+
+- **Red on base:** the step's new or changed tests must fail on the code from before the step.
+  If they pass there, the defect was already fixed or the test cannot fail.
+- **Test integrity:** no test removed, no assertion dropped, no skip added, unless the step names
+  the tests it replaces on a `Replaces:` line.
+- **Regressions:** the full suite runs before and after the step. Any test that newly fails or
+  errors blocks the step. The "before" result is cached per commit.
+- **Lint and size:** ruff on the changed files, and no growth in a Python file already over 2,000
+  lines.
+
+A step whose check already passes before the model starts is reported as "already passes".
+
+Measured on 2026-12-08:
+- The full suite takes about 140 s under the sandbox with 16 workers.
+- A gated step costs about one suite run once the base result is cached: 147 s measured, against
+  308 s for the same step with no cache.
+
+Not measured yet: how many bad steps the gates catch, and how many good steps they reject. The
+replay of saved failures that will measure this has not run.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
