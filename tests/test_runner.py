@@ -90,6 +90,22 @@ def test_llama_cpp_provider_parses_openai_response_and_think(cfg):
     assert calls[0]["payload"]["reasoning_effort"] == "none"
 
 
+def test_architect_brief_includes_grounded_hardware_and_roster(cfg):
+    client = capture()
+    grounded = {
+        **cfg,
+        "system": {
+            **cfg.get("system", {}),
+            "hardware": {"gpu": "NVIDIA GeForce RTX 4070 Ti SUPER", "vram_gb": 16, "ram_gb": 31},
+        },
+    }
+    runner.run_agent(grounded, "architect", "design_review", "review", client=client)
+    system_prompt = client.calls[0]["payload"]["messages"][0]["content"]
+    assert "Grounded Host & Roster Context" in system_prompt
+    assert "RTX 4070 Ti SUPER" in system_prompt
+    assert "qwen4:35b-a3b (llama_cpp" in system_prompt
+
+
 def test_an_unknown_task_is_refused_without_calling_a_model(cfg):
     client = capture()
     result = runner.run_agent(cfg, "architect", "deploy_everything", "do it", client=client)

@@ -238,6 +238,28 @@ def _nested_list(tool: dict[str, Any]) -> bool:
     )
 
 
+def _retry_lost_tool_call(
+    chat_once: Callable[..., tuple[ModelReply, bool]],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    on_delta: Callable[[str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+) -> ModelReply:
+    """Run one turn and retry once without nested-object tools if the server dropped a call."""
+    reply, lost = chat_once(messages, tools, on_delta=on_delta, should_cancel=should_cancel)
+    simpler = [tool for tool in tools if not _nested_list(tool)] if lost else []
+    if not simpler or len(simpler) == len(tools):
+        return reply
+    said = "Your last tool call was malformed and was not run. Carry on with the next step using only the tools you have"
+    if any((tool.get("function") or {}).get("name") == "fs_patch" for tool in simpler):
+        said += ": fs_patch for one change to one file"
+    told = [*messages, {"role": "user", "content": said + "."}]
+    again, _lost = chat_once(told, simpler, on_delta=on_delta, should_cancel=should_cancel)
+    usage = {key: reply.usage.get(key, 0) + again.usage.get(key, 0) for key in ("prompt", "completion")}
+    return ModelReply(again.text, again.tool_calls, usage, again.truncated)
+
+
 class OllamaModel:
     """Streaming ``/api/chat`` adapter for the configured local Ollama host."""
 
@@ -283,19 +305,9 @@ class OllamaModel:
         should_cancel: Callable[[], bool] | None = None,
     ) -> ModelReply:
         tools = [tool for tool in tools if not self._unwritable(tool)]
-        reply, lost = self._chat_once(messages, tools, on_delta=on_delta, should_cancel=should_cancel)
-        simpler = [tool for tool in tools if not _nested_list(tool)] if lost else []
-        if not simpler or len(simpler) == len(tools):
-            return reply
-        # The server could not read the call and dropped it. The same request gives the same
-        # nothing, so ask once more without the shapes a small model gets wrong.
-        said = "Your last tool call was malformed and was not run. Carry on with the next step using only the tools you have"
-        if any((tool.get("function") or {}).get("name") == "fs_patch" for tool in simpler):
-            said += ": fs_patch for one change to one file"
-        told = [*messages, {"role": "user", "content": said + "."}]
-        again, _lost = self._chat_once(told, simpler, on_delta=on_delta, should_cancel=should_cancel)
-        usage = {key: reply.usage.get(key, 0) + again.usage.get(key, 0) for key in ("prompt", "completion")}
-        return ModelReply(again.text, again.tool_calls, usage, again.truncated)
+        return _retry_lost_tool_call(
+            self._chat_once, messages, tools, on_delta=on_delta, should_cancel=should_cancel
+        )
 
     def _unwritable(self, tool: dict[str, Any]) -> bool:
         """gemma closes fs_multi_edit's nested list wrongly and the call is lost; fs_patch does the same work."""
@@ -542,6 +554,18 @@ class OpenAICompatModel:
         on_delta: Callable[[str], None] | None = None,
         should_cancel: Callable[[], bool] | None = None,
     ) -> ModelReply:
+        return _retry_lost_tool_call(
+            self._chat_once, messages, tools, on_delta=on_delta, should_cancel=should_cancel
+        )
+
+    def _chat_once(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        on_delta: Callable[[str], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> tuple[ModelReply, bool]:
         if should_cancel is not None and should_cancel():
             raise ModelCancelled("run cancelled before the model request")
         if self.ledger is not None:
@@ -551,7 +575,8 @@ class OpenAICompatModel:
                 self.ledger.check(self.model)
             except SpendRefused as exc:
                 raise ModelError(str(exc)) from exc
-        if self.ledger is None and not _is_hosted({"provider": "openai", "base_url": self.base_url}):
+        is_local = self.ledger is None and not _is_hosted({"provider": "openai", "base_url": self.base_url})
+        if is_local:
             from .. import gpu as gpu_mod
 
             root = gpu_mod.llama_swap_root(self.cfg)
@@ -566,7 +591,7 @@ class OpenAICompatModel:
         }
         if self.max_tokens is not None:
             payload["max_tokens"] = self.max_tokens
-        if not _is_hosted({"provider": "openai", "base_url": self.base_url}):
+        if is_local:
             if self.think is False:
                 payload["chat_template_kwargs"] = {"enable_thinking": False}
                 payload["reasoning_effort"] = "none"
@@ -586,6 +611,7 @@ class OpenAICompatModel:
         )
         text: list[str] = []
         truncated = False
+        thought = False
         fragments: list[dict[str, Any]] = []
         usage: dict[str, int] = {}
         reasoning = ReasoningStreamFilter()
@@ -617,6 +643,8 @@ class OpenAICompatModel:
                         if choice.get("finish_reason") == "length":
                             truncated = True
                         delta = choice.get("delta") or {}
+                        if delta.get("reasoning_content"):
+                            thought = True
                         chunk = delta.get("content")
                         if isinstance(chunk, str) and chunk:
                             text.append(chunk)
@@ -646,7 +674,9 @@ class OpenAICompatModel:
                     "completion": sum(len(piece) for piece in text) // 3,
                 }
             self.ledger.record(self.model, usage)
-        return ModelReply(strip_reasoning("".join(text)), _assemble_tool_calls(fragments), usage, truncated)
+        calls = _assemble_tool_calls(fragments)
+        lost = is_local and not (text or calls or truncated or thought) and usage.get("completion", 0) >= LOST_CALL_TOKENS
+        return ModelReply(strip_reasoning("".join(text)), calls, usage, truncated), lost
 
 
 def _assemble_tool_calls(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:

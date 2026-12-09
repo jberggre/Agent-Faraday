@@ -196,6 +196,35 @@ def gate(
     }
 
 
+def _grounding_context(cfg: dict[str, Any], agent: str) -> str:
+    """Compact measured host/roster facts for single-turn architect reviews."""
+    if agent != "architect":
+        return ""
+    lines: list[str] = ["\n\n## Grounded Host & Roster Context"]
+    hw = config_mod.get(cfg, "system", "hardware", default={}) or {}
+    if isinstance(hw, dict) and hw:
+        bits = [
+            f"{k}: {hw[k]}"
+            for k in ("cpu", "gpu", "vram_gb", "ram_gb", "os")
+            if hw.get(k) is not None
+        ]
+        if bits:
+            lines.append("- Host hardware: " + ", ".join(bits))
+    roster_cfg = config_mod.get(cfg, "models", "roster", default={}) or {}
+    if isinstance(roster_cfg, dict) and roster_cfg:
+        parts = []
+        for role, node in roster_cfg.items():
+            if not isinstance(node, dict):
+                continue
+            prov = node.get("provider") or "ollama"
+            model = node.get("model") or "?"
+            ctx = node.get("context_tokens")
+            parts.append(f"{role}={model} ({prov}" + (f", ctx={ctx}" if ctx else "") + ")")
+        if parts:
+            lines.append("- Configured roster: " + "; ".join(parts))
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 def run_agent(
     cfg: dict[str, Any],
     agent: str,
@@ -264,7 +293,10 @@ def run_agent(
         "tags/markup, and do not invent execution timings or unprovided hardware specs."
     )
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": agents_mod.brief(active, agent, task_id) + single_turn_note},
+        {
+            "role": "system",
+            "content": agents_mod.brief(active, agent, task_id) + single_turn_note + _grounding_context(cfg, agent),
+        },
         {"role": "user", "content": text},
     ]
 

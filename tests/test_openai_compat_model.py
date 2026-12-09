@@ -228,3 +228,54 @@ def test_finish_reason_length_marks_reply_truncated(monkeypatch):
     reply = OpenAICompatModel(cfg, "builder").chat([{"role": "user", "content": "hi"}], [])
     assert reply.text == "cut"
     assert reply.truncated is True
+
+
+def test_local_openai_retries_when_server_drops_a_nested_tool_call(monkeypatch):
+    import io
+    import urllib.request
+
+    seen_tools: list[list[str]] = []
+    streams = iter(
+        [
+            (
+                b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":16}}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+            (
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"fs_patch","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":14,"completion_tokens":8}}\n\n'
+                b"data: [DONE]\n\n"
+            ),
+        ]
+    )
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        seen_tools.append([t["function"]["name"] for t in body.get("tools") or []])
+        return _Resp(next(streams))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "fs_multi_edit",
+                "parameters": {"type": "object", "properties": {"edits": {"type": "array", "items": {"type": "object"}}}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {"name": "fs_patch", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}},
+        },
+    ]
+    cfg = {"workbench": {"runtime": {"base_url": "http://127.0.0.1:8080/v1", "model": "qwen4:35b-a3b"}}}
+    reply = OpenAICompatModel(cfg, "builder").chat([{"role": "user", "content": "edit"}], tools)
+    assert seen_tools == [["fs_multi_edit", "fs_patch"], ["fs_patch"]]
+    assert reply.tool_calls == [{"name": "fs_patch", "arguments": {}}]
+    assert reply.usage == {"prompt": 24, "completion": 24}
