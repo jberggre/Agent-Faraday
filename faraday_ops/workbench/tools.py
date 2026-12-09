@@ -1853,10 +1853,8 @@ def _memory_read(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     del args
     if not context_glue.owner_memory_allowed(ctx.cfg, private=ctx.private):
         return _fail("owner memory stays out of runs a hosted model can see (a hosted seat is enabled)")
-    return ToolResult(
-        True,
-        output="\n\n".join(f"# {n}\n{memoryfiles.read(n) or '(empty)'}" for n in memoryfiles.NAMES),
-    )
+    text = "\n\n".join(f"# {n}\n{memoryfiles.read(n) or '(empty)'}" for n in memoryfiles.NAMES)
+    return ToolResult(True, output=text)
 
 
 COMMITMENT_TITLE_LIMIT = 200
