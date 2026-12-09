@@ -115,6 +115,17 @@ def test_stale_file_escalates(tmp_path: Path):
     assert health.check_file_freshness(target, max_age_hours=24, now=now).severity is Severity.CRITICAL
 
 
+def test_fresh_wal_keeps_stale_db_file_ok(tmp_path: Path):
+    target = tmp_path / "shop.db"
+    wal = tmp_path / "shop.db-wal"
+    target.write_text("x", encoding="utf-8")
+    wal.write_text("w", encoding="utf-8")
+    now = time.time()
+    os.utime(target, (now - 400 * 3600, now - 400 * 3600))
+    os.utime(wal, (now - 0.5 * 3600, now - 0.5 * 3600))
+    assert health.check_file_freshness(target, max_age_hours=24, now=now).severity is Severity.OK
+
+
 # -- state snapshot freshness ----------------------------------------------
 def make_snapshot(tmp_path: Path, moment: datetime):
     from faraday_ops.backup import create_state_snapshot

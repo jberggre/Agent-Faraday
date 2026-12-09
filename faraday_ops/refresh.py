@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import memory_hygiene
 from .exports import GATE_SCRATCH_PREFIX, resolve_exports_dir
 from .knowledge import Knowledge, KnowledgeError, database_path
 
@@ -136,7 +137,8 @@ def run(
     db = Path(db_path) if db_path else database_path()
     if db.exists():
         try:
-            with Knowledge(db, load_vector=False) as knowledge:
+            with Knowledge(db, load_vector=True) as knowledge:
+                report["hygiene"] = memory_hygiene.run(knowledge, now=now)
                 checkpoint = knowledge.checkpoint("TRUNCATE")
                 knowledge.optimize()
                 stats = knowledge.stats()

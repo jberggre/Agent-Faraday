@@ -131,13 +131,19 @@ def check_file_freshness(
     """Is the site database still being written to?
 
     A site that answers 200 while its database stopped changing is the failure
-    HTTP checks cannot see.
+    HTTP checks cannot see. When SQLite runs in WAL mode, active writes update
+    the sibling ``*-wal`` file without touching the main file's mtime, so use
+    the newest mtime across both.
     """
     target = Path(path)
     name = label or f"file {target}"
     if not target.exists():
         return Finding(name, Severity.CRITICAL, f"missing: {target}")
-    age_h = ((now if now is not None else time.time()) - target.stat().st_mtime) / 3600.0
+    mtime = target.stat().st_mtime
+    wal = Path(f"{target}-wal")
+    if wal.exists():
+        mtime = max(mtime, wal.stat().st_mtime)
+    age_h = ((now if now is not None else time.time()) - mtime) / 3600.0
     detail = f"last modified {age_h:.1f}h ago (limit {max_age_hours:.0f}h)"
     if age_h > max_age_hours * 2:
         return Finding(name, Severity.CRITICAL, detail)

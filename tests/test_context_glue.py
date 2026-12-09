@@ -99,3 +99,57 @@ def test_corrupt_knowledge_db_is_ignored(tmp_path: Path) -> None:
     (data / "knowledge.db").write_text("not a database", encoding="utf-8")
     out = context_glue.build_owner_context({}, query="shop")
     assert "Relevant knowledge" not in out
+
+
+def test_ground_truth_directive_and_social_closer_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "knowledge.db").write_bytes(b"")
+    called = []
+
+    class SpyKnowledge:
+        def __init__(self, *_a: object, **_kw: object) -> None:
+            called.append(True)
+
+        def __enter__(self) -> SpyKnowledge:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def search_documents(self, *_a: object, **_kw: object) -> list[dict]:
+            return []
+
+    monkeypatch.setattr("faraday_ops.knowledge.Knowledge", SpyKnowledge)
+    for ack in ("ok", "Thanks!", "got it", "proceed"):
+        out = context_glue.build_owner_context({}, query=ack)
+        assert "Authority Hierarchy" in out
+        assert "Relevant knowledge" not in out
+    assert called == []
+
+
+def test_seen_ids_dedup_and_rules_and_persona_scope(tmp_path: Path) -> None:
+    from faraday_ops.knowledge import Knowledge
+
+    data = tmp_path / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    with Knowledge(data / "knowledge.db", load_vector=False) as kb:
+        kb.add_document("doc-sparky", "llama", "llama-swap runs on 8080", persona_scope="sparky")
+        kb.add_document("doc-nebula", "llama", "nebula internal llama host", persona_scope="nebula")
+        kb.add_rule("operations", "Use llama-swap for llama-server lifecycle")
+
+    seen: set[str] = set()
+    first = context_glue.build_owner_context({}, query="llama", persona="sparky", seen_ids=seen)
+    assert "[llama]-swap runs on 8080" in first
+    assert "nebula internal" not in first
+    assert "Relevant system rules:" in first
+    assert "doc-sparky" in seen
+
+    second = context_glue.build_owner_context({}, query="llama", persona="sparky", seen_ids=seen)
+    assert "Relevant knowledge" not in second
+    assert "Relevant system rules" not in second
+
+    nebula_out = context_glue.build_owner_context({}, query="llama", persona="nebula")
+    assert "nebula internal" in nebula_out
