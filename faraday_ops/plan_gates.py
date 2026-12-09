@@ -49,17 +49,27 @@ def summarize(results: list[GateResult]) -> str:
     return ", ".join(parts) if parts else "no gates"
 
 
-def _default_runner(argv: list[str], cwd: Path) -> tuple[int, str]:
+# A full suite with -n 16 takes minutes, so the limit is generous; an overrun is reported, never raised.
+RUN_TIMEOUT_S = 1800
+TIMED_OUT = 124
+
+
+def _default_runner(argv: list[str], cwd: Path, timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
     """Run argv inside the workspace-write sandbox, return (exit_code, combined_output)."""
     wrapped = sandbox.wrap(argv, cwd, "workspace-write")
-    result = subprocess.run(
-        wrapped,
-        capture_output=True,
-        text=True,
-        cwd=str(cwd),
-        timeout=120,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            wrapped,
+            capture_output=True,
+            text=True,
+            cwd=str(cwd),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        partial = exc.stdout or b""
+        text = partial.decode("utf-8", "replace") if isinstance(partial, bytes) else str(partial)
+        return (TIMED_OUT, f"timed out after {timeout:.0f} s\n{text[-2000:]}")
     return (result.returncode, (result.stdout or "") + (result.stderr or ""))
 
 
@@ -102,8 +112,12 @@ def _remove_tree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
-def _make_base_copy(workspace: Path, base: str) -> Path:
-    """Export base into a new folder, then copy tests/ from the workspace on top."""
+class BaseUnavailable(RuntimeError):
+    """The base commit could not be exported, so no gate can compare against it."""
+
+
+def _make_base_copy(workspace: Path, base: str, *, overlay_tests: bool = True) -> Path:
+    """Export base into a new folder; with overlay_tests, copy tests/ from the workspace on top."""
     root = Path(tempfile.mkdtemp(prefix="faraday-gate-", dir=tempfile.gettempdir()))
     root.chmod(0o700)
     tree = root / "base"
@@ -113,12 +127,15 @@ def _make_base_copy(workspace: Path, base: str) -> Path:
     private_env = {**env, "GIT_INDEX_FILE": str(root / "index")}
 
     # Export the base commit into the tree
-    _git(workspace, ["read-tree", base], env=private_env)
-    _git(workspace, ["checkout-index", "--all", f"--prefix={tree}/"], env=private_env)
+    for args in (["read-tree", base], ["checkout-index", "--all", f"--prefix={tree}/"]):
+        done = _git(workspace, args, env=private_env)
+        if done.returncode != 0:
+            _remove_tree(root)
+            raise BaseUnavailable(f"git {args[0]} failed for base {base!r}: {done.stderr.strip()[:300]}")
 
     # Copy tests/ from the workspace on top (conftest.py, fixtures, etc.)
     ws_tests = workspace / "tests"
-    if ws_tests.is_dir():
+    if overlay_tests and ws_tests.is_dir():
         dst_tests = tree / "tests"
         if dst_tests.exists():
             shutil.rmtree(dst_tests)
@@ -142,6 +159,11 @@ def _classify_changed(changed: list[str]) -> tuple[list[str], list[str], list[st
         else:
             other_files.append(f)
     return test_files, product_files, other_files
+
+
+def _is_test_module(path: str) -> bool:
+    name = PurePosixPath(path).name
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
 def _count_pytest_results(output: str) -> tuple[int, int]:
@@ -183,12 +205,25 @@ def red_on_base(
             detail="product files changed but no test files",
         )
 
+    # Only test modules that still exist can run; helpers and conftest ride along in the overlay.
+    runnable = [f for f in test_files if _is_test_module(f) and (workspace / f).is_file()]
+    if not runnable:
+        if product_files:
+            return GateResult(
+                name="red", ok=False, outcome="no-tests",
+                detail="product files changed but no test module was added or changed",
+            )
+        return GateResult(
+            name="red", ok=True, outcome="not-applicable",
+            detail="only test helpers or removed tests changed",
+        )
+
     # There are test files — run them against the base copy
     base_copy = _make_base_copy(workspace, base)
     try:
         base_tree = base_copy / "base"
         # Build the pytest command for the changed test files
-        test_paths = [str(base_tree / f) for f in test_files]
+        test_paths = [str(base_tree / f) for f in runnable]
         argv = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", *test_paths]
         exit_code, output = runner(argv, base_tree)
 
@@ -208,8 +243,14 @@ def red_on_base(
                 detail=f"{failed} failed out of {total} ran",
             )
 
+        if exit_code != 0:
+            return GateResult(
+                name="red", ok=False, outcome="error",
+                detail=f"the tests could not run on the old code (exit {exit_code}): {output.strip()[-1500:]}",
+            )
+
         # exit_code == 0: tests pass on base
-        file_list = ", ".join(test_files)
+        file_list = ", ".join(runnable)
         return GateResult(
             name="red", ok=False, outcome="stale-or-hollow",
             detail=f"these tests pass without your change: either the defect is already fixed or the test cannot fail: {file_list}",
@@ -232,34 +273,50 @@ def replaces_from(task_body: str) -> set[str]:
     return set()
 
 
+def _count_asserts(node: ast.AST) -> int:
+    """Assert statements, assert* method calls (unittest, mocks) and pytest.raises/warns blocks."""
+    count = 0
+    for child in ast.walk(node):
+        if isinstance(child, ast.Assert):
+            count += 1
+        elif isinstance(child, ast.Call):
+            func = child.func
+            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+            if name.startswith("assert") or name in ("raises", "warns"):
+                count += 1
+    return count
+
+
 def _extract_test_functions(source: str) -> dict[str, int]:
-    """Parse Python source and return a dict mapping test function names to assert counts."""
+    """Map each test to its assert count, keyed by its qualified name (TestClass.test_x or test_x)."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return {}
-    
-    result = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
-            # Count assert statements in this function
-            assert_count = 0
-            for child in ast.walk(node):
-                if isinstance(child, ast.Assert):
-                    assert_count += 1
-            result[node.name] = assert_count
+
+    result: dict[str, int] = {}
+
+    def visit(body: list[ast.stmt], prefix: str) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                visit(node.body, f"{prefix}{node.name}.")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+                result[f"{prefix}{node.name}"] = _count_asserts(node)
+
+    visit(tree.body, "")
     return result
 
 
-def _has_skip_or_xfail(source: str) -> bool:
-    """Check if source contains pytest.mark.skip, skipif, xfail, or pytest.skip calls."""
-    # Look for decorators with skip/xfail
-    if re.search(r"@pytest\.mark\.(skip|skipif|xfail)", source):
-        return True
-    # Look for pytest.skip calls
-    if re.search(r"pytest\.skip\s*\(", source):
-        return True
-    return False
+_SKIP_MARKERS = re.compile(r"@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail)\s*\(|@unittest\.skip")
+
+
+def _skip_count(source: str) -> int:
+    """How many skip or xfail markers and calls the source holds."""
+    return len(_SKIP_MARKERS.findall(source))
+
+
+def _replaced(qualified: str, replaces: set[str]) -> bool:
+    return qualified in replaces or qualified.rsplit(".", 1)[-1] in replaces
 
 
 def check_test_integrity(
@@ -286,22 +343,25 @@ def check_test_integrity(
     for test_file in test_files:
         current_file = workspace / test_file
         
-        # Check if file was deleted
-        if not current_file.exists():
-            problems.append(f"{test_file}: file deleted")
-            continue
-        
         # Get the base version of this file from git
         base_result = _git(workspace, ["show", f"{base}:{test_file}"], env=env)
         base_source = base_result.stdout if base_result.returncode == 0 else ""
-        current_source = current_file.read_text(encoding="utf-8")
-        
         base_tests = _extract_test_functions(base_source)
+
+        # A deleted file is fine only when the step's Replaces: line names every test it held
+        if not current_file.exists():
+            kept_out = [t for t in base_tests if not _replaced(t, replaces)]
+            if kept_out:
+                problems.append(f"{test_file}: file deleted with {len(kept_out)} tests not named in Replaces: "
+                                + ", ".join(kept_out[:10]))
+            continue
+
+        current_source = current_file.read_text(encoding="utf-8", errors="replace")
         current_tests = _extract_test_functions(current_source)
-        
+
         # Check for removed test functions
         for test_name in base_tests:
-            if test_name not in current_tests and test_name not in replaces:
+            if test_name not in current_tests and not _replaced(test_name, replaces):
                 problems.append(f"{test_file}: test function {test_name} removed")
         
         # Check for fewer asserts
@@ -312,7 +372,7 @@ def check_test_integrity(
                     problems.append(f"{test_file}: test {test_name} has fewer asserts ({current_count} < {base_count})")
         
         # Check for new skip/xfail
-        if _has_skip_or_xfail(current_source) and not _has_skip_or_xfail(base_source):
+        if _skip_count(current_source) > _skip_count(base_source):
             problems.append(f"{test_file}: new skip or xfail marker added")
     
     if problems:
@@ -331,17 +391,38 @@ def check_test_integrity(
     )
 
 
+def _node_id(rest: str) -> str:
+    """The test id from a summary line's remainder, without pytest's ' - message' suffix."""
+    at = rest.find(" - ")
+    while at != -1:
+        head = rest[:at]
+        if head.count("[") == head.count("]"):
+            return head.strip()
+        at = rest.find(" - ", at + 3)
+    return rest.strip()
+
+
 def _parse_failed_ids(output: str) -> set[str]:
-    """Extract test IDs from pytest output lines like 'FAILED tests/test_mod.py::test_add'."""
+    """Test ids from 'FAILED id - msg' and 'ERROR id - msg' summary lines (the message is dropped)."""
     ids = set()
     for line in output.splitlines():
         line = line.strip()
-        if line.startswith("FAILED "):
-            # Extract the test ID after "FAILED "
-            test_id = line[7:].strip()
-            if test_id:
-                ids.add(test_id)
+        for prefix in ("FAILED ", "ERROR "):
+            if line.startswith(prefix):
+                test_id = _node_id(line[len(prefix):])
+                if test_id:
+                    ids.add(test_id)
     return ids
+
+
+_RESULT_LINE = re.compile(
+    r"\b(?:\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|deselected)|no tests ran)\b.*\bin \d+(?:\.\d+)?s\b"
+)
+
+
+def _finished(exit_code: int, output: str) -> bool:
+    """True when pytest ran to its result line with an exit code that means the ids can be trusted."""
+    return exit_code in (0, 1, 5) and bool(_RESULT_LINE.search(output))
 
 
 def _load_cached_failures(cache_dir: Path, base: str) -> set[str] | None:
@@ -384,17 +465,17 @@ def regressions(
     runner = run or _default_runner
     
     # Build pytest command
-    pytest_args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf"]
+    pytest_args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE"]
     if workers > 0:
         pytest_args.extend(["-n", str(workers)])
-    
+
     # Run tests in workspace
     ws_exit_code, ws_output = runner(pytest_args, workspace)
     ws_failures = _parse_failed_ids(ws_output)
-    
+
     # Check for collection error in workspace
     has_collection_error = ws_exit_code in (2, 3, 4) or "error collecting" in ws_output.lower()
-    
+
     if has_collection_error:
         return GateResult(
             name="regressions",
@@ -402,24 +483,33 @@ def regressions(
             outcome="regressed",
             detail=f"collection error: {ws_output[-500:] if len(ws_output) > 500 else ws_output}"
         )
-    
-    # Load or compute base failures
+
+    if not _finished(ws_exit_code, ws_output):
+        return GateResult(
+            name="regressions", ok=False, outcome="unknown",
+            detail=f"the suite ended without a result line (exit {ws_exit_code}): {ws_output.strip()[-1500:]}",
+        )
+
+    # Load or compute base failures, from the base exactly as it was (its own tests, not the step's)
     base_failures = _load_cached_failures(cache_dir, base) if cache_dir else None
-    
+
     if base_failures is None:
-        # Need to run tests on base
-        base_copy = _make_base_copy(workspace, base)
+        base_copy = _make_base_copy(workspace, base, overlay_tests=False)
         try:
             base_tree = base_copy / "base"
             base_exit_code, base_output = runner(pytest_args, base_tree)
-            base_failures = _parse_failed_ids(base_output)
-            
-            # Cache the base failures
-            if cache_dir:
-                _save_cached_failures(cache_dir, base, base_failures)
         finally:
             _remove_tree(base_copy)
-    
+        if not _finished(base_exit_code, base_output):
+            return GateResult(
+                name="regressions", ok=False, outcome="unknown",
+                detail=f"the suite on the base ended without a result line (exit {base_exit_code}): "
+                       f"{base_output.strip()[-1500:]}",
+            )
+        base_failures = _parse_failed_ids(base_output)
+        if cache_dir:
+            _save_cached_failures(cache_dir, base, base_failures)
+
     # Find new failures (failing now but not on base)
     new_failures = ws_failures - base_failures
     
@@ -457,6 +547,12 @@ def run_gates(
 ) -> list[GateResult]:
     """Run all gates for a step."""
     env = _git_env()
+    verified = _git(workspace, ["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], env=env) if base else None
+    if verified is None or verified.returncode != 0:
+        return [GateResult(
+            name="gates", ok=False, outcome="no-base",
+            detail=f"no base commit to compare with ({base or 'none recorded'}); the gates prove nothing without one",
+        )]
     # Get changed files: git diff --name-only base + untracked
     diff_result = _git(workspace, ["diff", "--name-only", base], env=env)
     changed = [f for f in diff_result.stdout.strip().splitlines() if f] if diff_result.returncode == 0 else []
@@ -465,14 +561,18 @@ def run_gates(
     untracked = [f for f in untracked_result.stdout.strip().splitlines() if f] if untracked_result.returncode == 0 else []
 
     all_changed = list(dict.fromkeys(changed + untracked))
-    
+
     replaces = replaces_from(task)
 
-    return [
-        red_on_base(workspace, base, all_changed, python=python, run=run),
-        check_test_integrity(workspace, base, all_changed, replaces),
-        regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
-    ]
+    try:
+        return [
+            red_on_base(workspace, base, all_changed, python=python, run=run),
+            check_test_integrity(workspace, base, all_changed, replaces),
+            regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
+            lint_and_size(workspace, base, all_changed, python=python, run=run),
+        ]
+    except BaseUnavailable as exc:
+        return [GateResult(name="gates", ok=False, outcome="no-base", detail=str(exc))]
 
 
 OVERSIZE_ALLOWANCE = 3
@@ -564,17 +664,8 @@ def default_gates(workspace: Path, base: str, task_body: str) -> list[GateResult
 
 
 def default_precheck(until: str, workspace: Path) -> int:
-    """Run the step's until command in sandbox to skip already-passing steps."""
+    """Run the step's until command in the sandbox, the way the step's check runs it (bash -c)."""
     if not until:
         return 1
-    argv = until.split() if isinstance(until, str) else list(until)
-    wrapped = sandbox.wrap(argv, workspace, "workspace-write")
-    result = subprocess.run(
-        wrapped,
-        capture_output=True,
-        text=True,
-        cwd=str(workspace),
-        timeout=120,
-        check=False,
-    )
-    return result.returncode
+    code, _output = _default_runner(["bash", "-c", until], workspace, timeout=600)
+    return code

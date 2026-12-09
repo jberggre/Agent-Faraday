@@ -470,7 +470,14 @@ def test_replaces_line_is_read_from_the_step_body(tmp_path: Path):
 
 def test_new_failure_is_a_regression(tmp_path: Path):
     """The step changes pkg/mod.py so an existing test breaks."""
-    repo, base = _init_repo(tmp_path)
+    repo, _ = _init_repo(tmp_path)
+    # _init_repo's add is already wrong, so make the base pass first: otherwise test_add fails on
+    # base too and only its message changes, which is not a regression.
+    (repo / "pkg" / "mod.py").write_text("def add(a, b):\n    return a + b\n")
+    subprocess.run(["git", "commit", "-qam", "correct base"], cwd=str(repo), capture_output=True, check=True)
+    base = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True,
+    ).stdout.strip()
 
     # The step breaks the add function so the existing test fails
     (repo / "pkg" / "mod.py").write_text("def add(a, b):\n    return a * b\n")
