@@ -31,7 +31,7 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
-    _git(repo, "config", "user.email", "test@test.com")
+    _git(repo, "config", "user.email", "test@example.com")
     _git(repo, "config", "user.name", "Test")
     _write(repo, {"pkg/__init__.py": "", **files})
     _git(repo, "add", ".")
@@ -66,7 +66,7 @@ def test_a_failure_that_only_changes_its_message_is_not_a_regression(tmp_path: P
 
 def test_a_new_setup_error_is_a_regression(tmp_path: Path):
     conftest = (
-        "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _prepared():\n"
+        "import pytest\n\n\n" "@pytest.fixture(autouse=True)\ndef _prepared():\n"
         "    from pkg import mod\n    mod.prepare()\n"
     )
     repo, base = _repo(
@@ -192,7 +192,7 @@ def test_a_removed_class_is_seen_when_another_class_has_the_same_test_name(tmp_p
 
 def test_a_second_skip_in_a_file_that_already_had_one_is_weakened(tmp_path: Path):
     one_skip = (
-        "import pytest\n\n\n@pytest.mark.skip(reason='old')\ndef test_a():\n    assert 1\n\n\n"
+        "import pytest\n\n\n" "@pytest.mark.skip(reason='old')\ndef test_a():\n    assert 1\n\n\n"
         "def test_b():\n    assert 1\n"
     )
     repo, base = _repo(tmp_path, {"pkg/mod.py": ADD_OK, "tests/test_mod.py": one_skip})

@@ -29,7 +29,7 @@ def _init_repo(tmp_path: Path) -> tuple[Path, str]:
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=str(repo), capture_output=True, check=True)
     subprocess.run(
-        ["git", "config", "user.email", "test@test.com"],
+        ["git", "config", "user.email", "test@example.com"],
         cwd=str(repo), capture_output=True, check=True,
     )
     subprocess.run(
@@ -125,7 +125,7 @@ def test_conftest_from_the_step_is_used_on_base(tmp_path: Path):
 
     # Add conftest with a fixture
     (repo / "tests" / "conftest.py").write_text(
-        "import pytest\n\n\n@pytest.fixture\ndef magic():\n    return 42\n"
+        "import pytest\n\n\n" "@pytest.fixture\ndef magic():\n    return 42\n"
     )
     # Add a test that uses the fixture and fails on base (because add returns a-b, not a+b)
     # add(42, 8) = 42 - 8 = 34, but we assert it should be 50 (42 + 8)
@@ -377,7 +377,7 @@ def test_new_skip_or_xfail_fails(tmp_path: Path):
 
     # Add pytest.mark.skip
     (repo / "tests" / "test_mod.py").write_text(
-        "import pytest\nfrom pkg.mod import add\n\n\n@pytest.mark.skip\ndef test_add():\n    assert add(1, 1) == 2\n"
+        "import pytest\nfrom pkg.mod import add\n\n\n" "@pytest.mark.skip\ndef test_add():\n    assert add(1, 1) == 2\n"
     )
 
     subprocess.run(["git", "add", "."], cwd=str(repo), capture_output=True, check=True)
