@@ -70,15 +70,19 @@ def dedup_documents(
     *,
     similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
     dry_run: bool = False,
+    protected_sources: Sequence[str] = DEFAULT_PROTECTED_SOURCES,
 ) -> dict[str, Any]:
-    """Remove duplicate or near-duplicate documents within the same persona_scope.
+    """Remove duplicate or near-duplicate documents within the same persona_scope and source.
+
+    Copies from different sources are kept (learn_store holds one document per provider, so
+    forgetting one provider must not remove the fact), and protected sources are never deleted.
 
     Newest document (highest ``created_at``, then ``id``) wins. Always runs exact
     normalized-text deduplication; when ``kb.vector_enabled`` is True, also
     merges pairs whose ``memory_vec`` cosine similarity >= ``similarity_threshold``.
     """
     rows = kb.conn.execute(
-        "SELECT d.id, d.doc_id, d.topic, d.persona_scope, d.created_at, f.content "
+        "SELECT d.id, d.doc_id, d.topic, d.source, d.persona_scope, d.created_at, f.content "
         "FROM memory_docs d LEFT JOIN memory_fts f ON f.rowid = d.id "
         "ORDER BY d.created_at DESC, d.id DESC"
     ).fetchall()
@@ -93,15 +97,19 @@ def dedup_documents(
         except sqlite3.Error:
             vectors = {}
 
-    kept_by_scope: dict[str, list[dict[str, Any]]] = {}
-    seen_text_by_scope: dict[str, set[str]] = {}
+    protected = {s.casefold() for s in protected_sources}
+    kept_by_scope: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    seen_text_by_scope: dict[tuple[str, str], set[str]] = {}
     remove_ids: list[int] = []
     removed_doc_ids: list[str] = []
 
     for row in rows:
         row_id = int(row["id"])
         doc_id = str(row["doc_id"])
-        scope = str(row["persona_scope"] or "nebula")
+        source = str(row["source"] or "").strip()
+        if source.casefold() in protected:
+            continue
+        scope = (str(row["persona_scope"] or "nebula"), source)
         norm = _norm_text(f"{row['topic'] or ''} {row['content'] or ''}")
 
         seen_texts = seen_text_by_scope.setdefault(scope, set())

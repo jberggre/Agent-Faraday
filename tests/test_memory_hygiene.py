@@ -80,3 +80,27 @@ def test_cosine_similarity_and_vector_unpacking() -> None:
     packed = struct.pack("<3f", 0.5, 0.25, -0.5)
     unpacked = memory_hygiene._unpack_vector(packed)
     assert len(unpacked) == 3 and round(unpacked[0], 4) == 0.5
+
+
+def test_dedup_keeps_the_same_fact_from_two_sources(tmp_path: Path) -> None:
+    # learn_store keeps one document per provider; forgetting one provider must not drop the fact.
+    with Knowledge(tmp_path / "knowledge.db", load_vector=False) as kb:
+        kb.add_document("learn-claude", "port", "llama-swap listens on 8080", source="learn:claude")
+        kb.add_document("learn-codex", "port", "llama-swap listens on 8080", source="learn:codex")
+
+        res = memory_hygiene.dedup_documents(kb)
+
+        assert res["deduped"] == 0
+        assert kb.get_document("learn-claude") is not None
+        assert kb.get_document("learn-codex") is not None
+
+
+def test_dedup_never_deletes_a_protected_document(tmp_path: Path) -> None:
+    with Knowledge(tmp_path / "knowledge.db", load_vector=False) as kb:
+        kb.add_document("owner-1", "rule", "never push on fridays", source="owner")
+        kb.add_document("owner-2", "rule", "never push on fridays", source="owner")
+
+        res = memory_hygiene.dedup_documents(kb)
+
+        assert res["deduped"] == 0
+        assert kb.get_document("owner-1") is not None
