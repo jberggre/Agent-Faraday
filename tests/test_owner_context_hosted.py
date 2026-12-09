@@ -138,3 +138,22 @@ def test_gateway_leaves_memory_out_when_hosted_is_reachable(monkeypatch, cfg):
     prompt = prompts[0]
     assert SECRET_MEMORY not in prompt
     assert SECRET_KB not in prompt
+
+
+def test_hosted_fallback_config_leaves_out_memory_even_when_called_local(monkeypatch):
+    _patch_secrets(monkeypatch)
+    cfg = {
+        "workbench": {
+            "runtime": {
+                "provider": "ollama",
+                "allow_hosted": True,
+                "fallbacks": [{"provider": "anthropic", "model": "x"}],
+            }
+        }
+    }
+    out = context_glue.build_owner_context(cfg, query="what do I like", hosted=False)
+    assert SECRET_MEMORY not in out
+    assert SECRET_KB not in out
+    out = runtime._user_profile_context(None, cfg, "q")
+    assert SECRET_MEMORY not in out
+    assert SECRET_KB not in out

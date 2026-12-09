@@ -181,6 +181,10 @@ def build_owner_context(
         "User Profile & Experience\n"
         f"Experience level: {level}. {EXPERIENCE_GUIDANCE[level]}",
     ]
+    try:
+        hosted = hosted or hosted_reachable(cfg)
+    except Exception:  # noqa: BLE001 - fail closed: treat as hosted if we cannot check
+        hosted = True
     if not hosted:
         for name in (memoryfiles.USER, memoryfiles.MEMORY):
             try:
