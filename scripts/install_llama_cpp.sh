@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install pinned prebuilt llama.cpp (Ubuntu CUDA 12.8 x64 + cudart) and
+# Install a prebuilt llama.cpp (Ubuntu CUDA 12.8 x64 + cudart) and
 # llama-swap side-by-side under ~/.local/opt without requiring nvcc.
+# Unpinned by default: with LLAMA_TAG and SWAP_TAG unset it installs the latest releases.
+# Set LLAMA_TAG=b13056 (the build measured in config/model_catalog.yaml) to reproduce it.
 
 LLAMA_TAG="${LLAMA_TAG:-}"
 CUDA_FLAVOR="${CUDA_FLAVOR:-12.8}"

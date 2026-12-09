@@ -14,6 +14,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +149,18 @@ def _safe_tag_stem(tag: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]+", "-", base).strip("-")
 
 
+def _replace_link(link_path: Path, target: Path) -> bool:
+    """Point link_path at target. A real file already there is left alone (it is not ours)."""
+    if link_path.exists() and not link_path.is_symlink():
+        print(f"skipped {link_path}: a regular file is there, not a link; move it to let the link be made",
+              file=sys.stderr)
+        return False
+    if link_path.is_symlink():
+        link_path.unlink()
+    link_path.symlink_to(target)
+    return True
+
+
 def sync_links(models: list[dict[str, Any]], link_dir: Path) -> list[dict[str, str]]:
     """Create stable GGUF/mmproj/draft symlinks pointing at resolved Ollama blobs."""
     link_dir.mkdir(parents=True, exist_ok=True)
@@ -165,16 +178,14 @@ def sync_links(models: list[dict[str, Any]], link_dir: Path) -> list[dict[str, s
             suffix = "-mmproj.gguf" if arch == "clip" else ".gguf"
             link_path = link_dir / f"{stem}{suffix}"
             target = Path(str(blob["path"]))
-            if link_path.is_symlink() or link_path.exists():
-                link_path.unlink()
-            link_path.symlink_to(target)
+            if not _replace_link(link_path, target):
+                continue
             created.append({"tag": tag, "link": str(link_path), "target": str(target), "role": "mmproj" if arch == "clip" else "model"})
         for blob in draft_blobs:
             link_path = link_dir / f"{stem}-draft.gguf"
             target = Path(str(blob["path"]))
-            if link_path.is_symlink() or link_path.exists():
-                link_path.unlink()
-            link_path.symlink_to(target)
+            if not _replace_link(link_path, target):
+                continue
             created.append({"tag": tag, "link": str(link_path), "target": str(target), "role": "draft"})
     return created
 

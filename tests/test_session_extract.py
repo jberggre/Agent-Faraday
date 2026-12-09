@@ -197,3 +197,103 @@ def test_default_workbench_db_path_uses_state_dir_and_embeddings_degrade_gracefu
     assert res2["processed"] == 1 and res2["written"] == 1
     with Knowledge(kb_path, load_vector=False) as kb:
         assert len(kb.search_documents("Ollama 116.9", persona="nebula", limit=5)) == 1
+
+
+def _seed_runs(wb_path: Path, count: int) -> list[str]:
+    store = WorkbenchStore(wb_path)
+    store.migrate()
+    ids = [f"run-{i:02d}" for i in range(1, count + 1)]
+    with sqlite3.connect(wb_path) as conn:
+        for i, run_id in enumerate(ids, start=1):
+            stamp = f"2026-12-08T00:{i:02d}:00Z"
+            conn.execute(
+                "INSERT INTO runs (id, session_id, workspace, agent, mode, perms, status, prompt, created_at, updated_at) "
+                "VALUES (?, ?, '/tmp/w', 'builder', 'build', 'smart', 'succeeded', ?, ?, ?)",
+                (run_id, f"sess-{i}", f"Switch builder {i} to llama_cpp with ncmoe 18 and keep embeddings on Ollama.",
+                 stamp, stamp),
+            )
+            conn.execute(
+                "INSERT INTO run_events (run_id, seq, kind, data, created_at) VALUES (?, 1, 'run.done', ?, ?)",
+                (run_id, json.dumps({"text": f"Updated config {i} so the builder runs on llama_cpp at 77.6 tok/s."}), stamp),
+            )
+        conn.commit()
+    return ids
+
+
+def _fact(n: int) -> str:
+    return json.dumps({"facts": [{"topic": f"fact-{n}", "content": f"Durable fact number {n} about the builder.",
+                                  "kind": "decision", "entity": f"entity-{n}"}]})
+
+
+def _extracted(kb_path: Path) -> dict[str, int]:
+    with Knowledge(kb_path, load_vector=False) as kb:
+        rows = kb.conn.execute("SELECT run_id, facts_written FROM extracted_sessions").fetchall()
+    return {str(r["run_id"]): int(r["facts_written"]) for r in rows}
+
+
+def test_an_unreadable_reply_is_tried_again_next_time(tmp_path: Path) -> None:
+    wb_path, kb_path = tmp_path / "workbench.db", tmp_path / "knowledge.db"
+    _seed_runs(wb_path, 1)
+    replies = iter(['{"facts": [{"topic": "cut off', _fact(1)])
+
+    first = session_extract.extract_completed_sessions(
+        {}, workbench_db=wb_path, knowledge_db=kb_path, client=lambda m, p: next(replies))
+    second = session_extract.extract_completed_sessions(
+        {}, workbench_db=wb_path, knowledge_db=kb_path, client=lambda m, p: next(replies))
+
+    assert first["written"] == 0
+    assert second["written"] == 1
+    assert _extracted(kb_path) == {"run-01": 1}
+
+
+def test_a_run_that_never_gives_a_readable_reply_is_given_up_after_three_tries(tmp_path: Path) -> None:
+    wb_path, kb_path = tmp_path / "workbench.db", tmp_path / "knowledge.db"
+    _seed_runs(wb_path, 1)
+    calls: list[str] = []
+
+    def garbled(model: str, prompt: str) -> str:
+        calls.append(model)
+        return "not json at all"
+
+    for _ in range(4):
+        session_extract.extract_completed_sessions({}, workbench_db=wb_path, knowledge_db=kb_path, client=garbled)
+
+    assert len(calls) == 3
+    assert _extracted(kb_path) == {"run-01": 0}
+
+
+def test_older_runs_are_reached_once_newer_ones_are_done(tmp_path: Path) -> None:
+    wb_path, kb_path = tmp_path / "workbench.db", tmp_path / "knowledge.db"
+    ids = _seed_runs(wb_path, 25)
+    counter = iter(range(1, 100))
+
+    for _ in range(5):
+        session_extract.extract_completed_sessions(
+            {}, workbench_db=wb_path, knowledge_db=kb_path, max_sessions=5,
+            client=lambda m, p: _fact(next(counter)))
+
+    assert sorted(_extracted(kb_path)) == ids
+
+
+def test_one_run_that_cannot_be_stored_does_not_stop_the_batch(tmp_path: Path, monkeypatch) -> None:
+    from faraday_ops.knowledge import KnowledgeError
+
+    wb_path, kb_path = tmp_path / "workbench.db", tmp_path / "knowledge.db"
+    _seed_runs(wb_path, 2)
+    real_persist = session_extract.persist_facts
+    seen: list[str] = []
+
+    def persist_once_broken(kb, facts, *, session_id, **kw):
+        seen.append(session_id)
+        if len(seen) == 1:
+            raise KnowledgeError("embedding has 384 dimensions, expected 768")
+        return real_persist(kb, facts, session_id=session_id, **kw)
+
+    monkeypatch.setattr(session_extract, "persist_facts", persist_once_broken)
+    counter = iter(range(1, 100))
+
+    result = session_extract.extract_completed_sessions(
+        {}, workbench_db=wb_path, knowledge_db=kb_path, client=lambda m, p: _fact(next(counter)))
+
+    assert result["written"] == 1
+    assert len(_extracted(kb_path)) == 1

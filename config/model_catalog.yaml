@@ -43,7 +43,7 @@ models:
     vision: true
     license: "Apache-2.0"
     measured_fit: {card_vram_mb: 16376, context: 65536, gpu_pct: 41}
-    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-08", source: "docs/MODEL-ROSTER.md", note: "41% weights on GPU at 64k context (-ncmoe 18 in llama-server b13056 = 77.6 tok/s, 14.5 GB VRAM); JSON 10/10, tools 5/5, 9/10 frozen, 8/9 agentic"}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-08", source: "docs/MODEL-ROSTER.md", note: "llama-server b13056 with -ncmoe 18 at 64k context: 77.6 tok/s, 14.5 GB VRAM (its GPU share not measured; 41% on GPU is the Ollama figure from 2026-12-06, config.example.yaml); JSON 10/10, tools 5/5, 9/10 frozen, 8/9 agentic"}
 
   - id: "qwen3.6:35b-a3b"
     roles: {worker: 90}
