@@ -308,11 +308,42 @@ def _extract_test_functions(source: str) -> dict[str, int]:
 
 
 _SKIP_MARKERS = re.compile(r"@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail)\s*\(|@unittest\.skip")
+_MARK_SKIPS = frozenset(("skip", "skipif", "xfail"))
+_UNITTEST_SKIPS = frozenset(("skip", "skipIf", "skipUnless", "expectedFailure"))
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Call):
+        return _dotted(node.func)
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head else node.attr
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _is_skip_mark(node: ast.AST) -> bool:
+    parts = _dotted(node).split(".")
+    if len(parts) >= 2 and parts[-2] == "mark" and parts[-1] in _MARK_SKIPS:
+        return True
+    return parts[-1] in _UNITTEST_SKIPS and (parts[0] == "unittest" or len(parts) == 1)
 
 
 def _skip_count(source: str) -> int:
-    """How many skip or xfail markers and calls the source holds."""
-    return len(_SKIP_MARKERS.findall(source))
+    """How many skip or xfail markers and calls the code holds (text inside strings does not count)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return len(_SKIP_MARKERS.findall(source))
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            count += sum(1 for d in node.decorator_list if _is_skip_mark(d))
+        elif isinstance(node, ast.Call) and _dotted(node.func) in ("pytest.skip", "pytest.xfail"):
+            count += 1
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets):
+            values = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else [node.value]
+            count += sum(1 for v in values if _is_skip_mark(v))
+    return count
 
 
 def _replaced(qualified: str, replaces: set[str]) -> bool:

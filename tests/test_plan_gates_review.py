@@ -231,3 +231,25 @@ def test_precheck_runs_a_quoted_shell_check(tmp_path: Path):
 
     assert plan_gates.default_precheck("bash -c 'test -f \"a b.txt\" && exit 0'", tmp_path) == 0
     assert plan_gates.default_precheck("bash -c 'exit 3'", tmp_path) != 0
+
+
+def test_skip_text_inside_a_string_is_not_a_skip_marker(tmp_path: Path):
+    repo, base = _repo(tmp_path, {"pkg/mod.py": ADD_OK, "tests/test_mod.py": TEST_ADD})
+    fixture_text = (
+        "SAMPLE = \"@pytest.mark.skip(reason='x')\\ndef test_y():\\n    pytest.skip('z')\\n\"\n\n\n"
+        "def test_sample_mentions_a_skip():\n    assert 'skip' in SAMPLE\n"
+    )
+    _step(repo, {"tests/test_samples.py": fixture_text})
+
+    result = check_test_integrity(repo, base, _changed(repo, base), set())
+
+    assert result.ok is True, result.detail
+
+
+def test_a_skip_mark_on_a_whole_module_is_counted(tmp_path: Path):
+    repo, base = _repo(tmp_path, {"pkg/mod.py": ADD_OK, "tests/test_mod.py": TEST_ADD})
+    _step(repo, {"tests/test_mod.py": "import pytest\n\npytestmark = pytest.mark.skip(reason='later')\n\n" + TEST_ADD})
+
+    result = check_test_integrity(repo, base, _changed(repo, base), set())
+
+    assert result.ok is False
