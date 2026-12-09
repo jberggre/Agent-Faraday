@@ -17,10 +17,11 @@ from .model import _is_hosted, effective_spec, resolve_api_key
 
 PROVIDERS = {
     "ollama": "This computer",
+    "llama_cpp": "llama.cpp (local)",
     "openai": "OpenAI-compatible",
     "anthropic": "Claude",
 }
-ORDER = ("ollama", "openai", "anthropic")
+ORDER = ("ollama", "llama_cpp", "openai", "anthropic")
 PROBE_TIMEOUT = 1.0
 
 
@@ -174,6 +175,14 @@ def _why(cfg: dict[str, Any], spec: dict[str, Any], local_up: bool) -> str:
         if host and host not in ("http://127.0.0.1:11434", "http://localhost:11434"):
             return "" # a remote Ollama server is not this machine to probe
         return "" if local_up else "Ollama is not answering on this computer"
+    if provider == "llama_cpp":
+        resolved = effective_spec(cfg, spec)
+        base = str(resolved.get("base_url") or "").strip()
+        if not base.startswith(("http://", "https://")):
+            return "No base URL is configured for llama_cpp"
+        if not _is_hosted(resolved, _runtime(cfg)):
+            return ""
+        return "" if resolve_api_key(cfg, str(spec.get("api_key_env") or "")) else "No API key is set for this provider"
     if not resolve_api_key(cfg, str(spec.get("api_key_env") or "")):
         return "No API key is set for this provider"
     return ""
@@ -229,7 +238,7 @@ def catalogue(cfg: dict[str, Any], *, probe: bool = True) -> dict[str, Any]:
         providers.append({
             "id": name,
             "label": PROVIDERS[name],
-            "hosted": name != "ollama",
+            "hosted": name not in ("ollama", "llama_cpp"),
             "available": any(item["available"] for item in models),
             "reason": "" if any(item["available"] for item in models)
             else (reasons[0] if reasons else "No model is configured"),

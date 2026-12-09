@@ -33,6 +33,7 @@ browser_fallback:
 # Opt-in projection of USER.md / MEMORY.md into other local harnesses'
 # instruction files (agents, claude, claude-home, codex-home). Empty = none.
 memory:
+  persona: "nebula"
   export_targets: []
 
 storage:

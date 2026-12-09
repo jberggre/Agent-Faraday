@@ -142,3 +142,31 @@ def test_local_tags_filters_embedding_only_models(monkeypatch) -> None:
     )
     cfg = {"models": {"local_ollama_host": "http://127.0.0.1:11434"}}
     assert catalogue.local_tags(cfg) == ["qwen3:8b", "dual-model:latest"]
+
+
+def test_llama_cpp_seat_is_listed_as_local_and_pinnable(monkeypatch) -> None:
+    monkeypatch.setattr(catalogue, "local_tags", lambda cfg, timeout=1.5: [])
+    cfg = {
+        "models": {"local_llama_host": "http://127.0.0.1:8080/v1"},
+        "seats": {
+            "chat_providers": {
+                "local-builder": {"provider": "llama_cpp", "model": "qwen4:35b-a3b"},
+            },
+            "seats": {"builder": {"chat": ["chat:local-builder"]}},
+        },
+    }
+    got = catalogue.catalogue(cfg, probe=False)
+    by_id = {item["id"]: item for item in got["providers"]}
+    llama = by_id["llama_cpp"]
+    assert llama["hosted"] is False
+    assert llama["available"] is True
+    assert len(llama["models"]) == 1
+    row = llama["models"][0]
+    assert row["model"] == "qwen4:35b-a3b"
+    assert row["hosted"] is False
+    assert row["available"] is True
+
+    spec = catalogue.pin(cfg, "llama_cpp:qwen4:35b-a3b")
+    assert spec is not None
+    assert spec["provider"] == "llama_cpp"
+    assert spec["base_url"] == "http://127.0.0.1:8080/v1"

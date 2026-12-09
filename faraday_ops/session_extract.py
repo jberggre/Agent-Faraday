@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
-from . import context_glue, gpu as gpu_mod, paths
-from .knowledge import Knowledge, database_path
+from . import context_glue, embed as embed_mod, gpu as gpu_mod, paths
+from .knowledge import Knowledge, KnowledgeError, database_path
 
 DEFAULT_MODEL = "gemma4:12b"
 MAX_FACTS_PER_SESSION = 5
@@ -149,7 +149,7 @@ def extract_facts(
 
 
 def _slug(text: str) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip().lower()).strip("-")
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", (text or "").strip().lower()).strip(".-_")
     return slug[:60] or "note"
 
 
@@ -180,7 +180,12 @@ def persist_facts(
             continue
         digest = hashlib.sha256(f"{session_id}:{idx}:{norm}".encode()).hexdigest()[:12]
         doc_id = f"session-{_slug(session_id)[:24]}-{digest}"
-        vec = embed_fn(f"{topic}: {content}") if embed_fn is not None else None
+        vec: Sequence[float] | None = None
+        if embed_fn is not None:
+            try:
+                vec = embed_fn(f"{topic}: {content}")
+            except Exception:  # noqa: BLE001 - degrade gracefully to FTS-only if embedder fails
+                vec = None
         kb.add_document(
             doc_id,
             topic,
@@ -193,8 +198,11 @@ def persist_facts(
         written.append(doc_id)
         if kind == "decision":
             eid = f"decision:{_slug(fact.get('entity') or topic)}"
-            kb.upsert_entity(eid, label=topic, metadata={"session_id": session_id, "doc_id": doc_id})
-            entities_upserted.append(eid)
+            try:
+                kb.upsert_entity(eid, label=topic, metadata={"session_id": session_id, "doc_id": doc_id})
+                entities_upserted.append(eid)
+            except KnowledgeError:
+                pass
 
     return {"written": written, "skipped": skipped, "entities": entities_upserted}
 
@@ -233,6 +241,26 @@ def _messages_for_run(conn: sqlite3.Connection, row: sqlite3.Row) -> list[dict[s
     return msgs
 
 
+def _default_embed_fn(cfg: dict[str, Any]) -> Callable[[str], list[float] | None]:
+    """Return a fail-safe Ollama embedding function for extracted memories."""
+    model = str(
+        config_mod.get(cfg, "storage", "embedding_model", default=embed_mod.DEFAULT_MODEL)
+        or embed_mod.DEFAULT_MODEL
+    )
+    host = str(
+        config_mod.get(cfg, "models", "local_ollama_host", default=embed_mod.DEFAULT_HOST)
+        or embed_mod.DEFAULT_HOST
+    )
+
+    def _embed(text: str) -> list[float] | None:
+        try:
+            return embed_mod.embed(text, model=model, host=host)
+        except embed_mod.EmbedError:
+            return None
+
+    return _embed
+
+
 def extract_completed_sessions(
     cfg: dict[str, Any],
     *,
@@ -240,11 +268,12 @@ def extract_completed_sessions(
     knowledge_db: str | Path | None = None,
     max_sessions: int = 5,
     client: Callable[[str, str], str] | None = None,
-    embed_fn: Callable[[str], Sequence[float]] | None = None,
+    embed_fn: Callable[[str], Sequence[float] | None] | None = None,
+    use_embeddings: bool | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Scan succeeded workbench runs not yet extracted and persist durable facts."""
-    wb_path = Path(workbench_db).expanduser() if workbench_db else paths.subdir("workbench") / "workbench.db"
+    wb_path = Path(workbench_db).expanduser() if workbench_db else paths.workbench_db()
     kb_path = Path(knowledge_db).expanduser() if knowledge_db else database_path()
     if not wb_path.is_file():
         return {"ok": True, "processed": 0, "written": 0, "reason": "no workbench.db"}
@@ -258,18 +287,22 @@ def extract_completed_sessions(
         ).fetchall()
         candidates = [(row, _messages_for_run(wb_conn, row)) for row in runs]
 
+    should_embed = (client is None) if use_embeddings is None else bool(use_embeddings)
+    effective_embed_fn = embed_fn if embed_fn is not None else (_default_embed_fn(cfg) if should_embed else None)
+
     processed = 0
     total_written = 0
     details: list[dict[str, Any]] = []
 
-    with Knowledge(kb_path, load_vector=embed_fn is not None) as kb:
+    with Knowledge(kb_path, load_vector=effective_embed_fn is not None) as kb:
         _ensure_extracted_table(kb)
         already = {
             str(r["run_id"])
             for r in kb.conn.execute("SELECT run_id FROM extracted_sessions").fetchall()
         }
+        extracted_batch: list[tuple[sqlite3.Row, list[dict[str, str]]]] = []
         for row, messages in candidates:
-            if processed >= max_sessions:
+            if len(extracted_batch) >= max_sessions:
                 break
             run_id = str(row["id"])
             if run_id in already:
@@ -278,17 +311,30 @@ def extract_completed_sessions(
             if dry_run:
                 details.append({"run_id": run_id, "facts": facts, "dry_run": True})
                 processed += 1
+                extracted_batch.append((row, facts))
                 continue
-            res = persist_facts(kb, facts, session_id=str(row["session_id"] or run_id), embed_fn=embed_fn)
-            kb.conn.execute(
-                "INSERT OR REPLACE INTO extracted_sessions (run_id, session_id, facts_written, extracted_at) "
-                "VALUES (?, ?, ?, ?)",
-                (run_id, str(row["session_id"] or ""), len(res["written"]), datetime.now(UTC).isoformat()),
-            )
-            kb.conn.commit()
-            processed += 1
-            total_written += len(res["written"])
-            details.append({"run_id": run_id, **res})
+            extracted_batch.append((row, facts))
+
+        if not dry_run:
+            # Persist and embed after all LLM extraction calls finish so Ollama
+            # does not oscillate between the chat model and the embedder.
+            for row, facts in extracted_batch:
+                run_id = str(row["id"])
+                res = persist_facts(
+                    kb,
+                    facts,
+                    session_id=str(row["session_id"] or run_id),
+                    embed_fn=effective_embed_fn if kb.vector_enabled else None,
+                )
+                kb.conn.execute(
+                    "INSERT OR REPLACE INTO extracted_sessions (run_id, session_id, facts_written, extracted_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (run_id, str(row["session_id"] or ""), len(res["written"]), datetime.now(UTC).isoformat()),
+                )
+                kb.conn.commit()
+                processed += 1
+                total_written += len(res["written"])
+                details.append({"run_id": run_id, **res})
 
     return {"ok": True, "processed": processed, "written": total_written, "details": details}
 

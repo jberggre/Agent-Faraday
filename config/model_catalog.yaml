@@ -8,7 +8,7 @@
 # Add your own models in ~/.faraday/model_catalog.yaml (same format; an id there
 # replaces the shipped entry).
 version: 1
-updated: "2026-11-26"
+updated: "2026-12-08"
 
 roles:
   worker: "agentic coding and tool use: the model that does the work"
@@ -43,7 +43,7 @@ models:
     vision: true
     license: "Apache-2.0"
     measured_fit: {card_vram_mb: 16376, context: 65536, gpu_pct: 41}
-    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-06", source: "config/config.yaml seats.chat_providers.local-builder", note: "41% on the GPU at 64k context; JSON 10/10, tools 5/5; beat qwen3.6 on three real build steps"}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-08", source: "docs/MODEL-ROSTER.md", note: "41% weights on GPU at 64k context (-ncmoe 18 in llama-server b13056 = 77.6 tok/s, 14.5 GB VRAM); JSON 10/10, tools 5/5, 9/10 frozen, 8/9 agentic"}
 
   - id: "qwen3.6:35b-a3b"
     roles: {worker: 90}
@@ -64,7 +64,7 @@ models:
     vision: true
     license: "see model card"
     measured_fit: {card_vram_mb: 16376, context: 32768, gpu_pct: 82}
-    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "docs/MODEL-ROSTER.md", note: "JSON 10/10, tools 5/5, 82% GPU / 18% CPU at 32k; cold load 24.6 s"}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-08", source: "docs/MODEL-ROSTER.md", note: "JSON 10/10, tools 5/5, 116.9 tok/s via Ollama draft (15.0 GB VRAM, 82% GPU / 18% CPU at 32k); cold load 24.6 s"}
 
   - id: "gpt-oss:20b"
     roles: {router: 80, worker: 40}
@@ -84,7 +84,7 @@ models:
     tools: true
     license: "see model card"
     measured_fit: {card_vram_mb: 16376, context: 32768, gpu_pct: 100}
-    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-11-25", source: "docs/MODEL-ROSTER.md", note: "10.9 GB at 32k; JSON 5/10 (picks the wrong owner), tools 5/5"}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-08", source: "docs/MODEL-ROSTER.md", note: "10.9 GB at 32k; 195.4 tok/s via Ollama draft at 64k; JSON 5/10 (picks the wrong owner), tools 5/5"}
 
   - id: "deepseek-r1:14b"
     roles: {reasoner: 60}
@@ -93,7 +93,8 @@ models:
     moe: false
     tools: false
     license: "MIT"
-    evidence: {status: claimed, source: "Ollama library", note: "used as the architect in this repo's roster; no tool calling, so it cannot be a worker"}
+    measured_fit: {card_vram_mb: 16376, context: 32768, gpu_pct: 100}
+    evidence: {status: measured, card: "RTX 4070 Ti SUPER 16 GB", date: "2026-12-08", source: "docs/MODEL-ROSTER.md", note: "100% GPU at 32k q8_0 KV in llama-server b13056 (64.0 tok/s, 12.4 GB VRAM); JSON 10/10, tools 0/5"}
 
   - id: "nomic-embed-text"
     roles: {embedder: 80}

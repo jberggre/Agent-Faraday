@@ -127,3 +127,13 @@ def test_persona_config_and_gateway_seen_kb_ids_dedup(tmp_path: Path, monkeypatc
     assert "llama-swap setup" in prompts[0]
     assert "Relevant knowledge:" not in prompts[1]
     assert gateway.load_session(cfg, 7)["seen_kb_ids"] == ["doc-nebula-1"]
+
+    # Non-owner sender fails closed to sparky even when memory.persona is nebula.
+    assert context_glue.default_persona({}) == "sparky"
+    upd_non_owner = {
+        "update_id": 3,
+        "message": {"message_id": 3, "from": {"id": 99, "is_bot": False}, "chat": {"id": 99, "type": "private"}, "text": "Tell me about llama-swap"},
+    }
+    gateway.handle_update(cfg, upd_non_owner, send=fake_send, ask=fake_ask)
+    assert len(prompts) == 3
+    assert "llama-swap setup" not in prompts[2]
