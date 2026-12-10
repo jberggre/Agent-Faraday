@@ -502,25 +502,17 @@ def regressions(
     """Gate G3: detect new test failures compared to base."""
     runner = run or _default_runner
     
-    # Build pytest command
-    pytest_args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE"]
+    # Build pytest command. --continue-on-collection-errors keeps the rest of the suite running
+    # when a file cannot be imported; the error then shows up as an "ERROR <file>" line, which
+    # _parse_failed_ids reads like any other failure id.
+    pytest_args = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE",
+                   "--continue-on-collection-errors"]
     if workers > 0:
         pytest_args.extend(["-n", str(workers)])
 
     # Run tests in workspace
     ws_exit_code, ws_output = runner(pytest_args, workspace)
     ws_failures = _parse_failed_ids(ws_output)
-
-    # Check for collection error in workspace
-    has_collection_error = ws_exit_code in (2, 3, 4) or "error collecting" in ws_output.lower()
-
-    if has_collection_error:
-        return GateResult(
-            name="regressions",
-            ok=False,
-            outcome="regressed",
-            detail=f"collection error: {ws_output[-500:] if len(ws_output) > 500 else ws_output}"
-        )
 
     if not _finished(ws_exit_code, ws_output):
         return GateResult(
@@ -548,7 +540,8 @@ def regressions(
         if cache_dir:
             _save_cached_failures(cache_dir, base, base_failures)
 
-    # Find new failures (failing now but not on base)
+    # Find new failures (failing now but not on base). A collection error is an id with no "::";
+    # it counts only when the base does not have it too.
     new_failures = ws_failures - base_failures
     
     if new_failures:
@@ -557,6 +550,8 @@ def regressions(
         detail = f"regressions {len(new_failures)}: " + ", ".join(failure_list)
         if len(new_failures) > 20:
             detail += f" (and {len(new_failures) - 20} more)"
+        if any("::" not in failure for failure in new_failures):
+            detail = "collection error: " + detail
         return GateResult(
             name="regressions",
             ok=False,
