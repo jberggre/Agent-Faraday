@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from . import plan_retry
-from .plan_parse import Task, parse_intro, parse_plan
+from .plan_parse import Task, commit_message, parse_intro, parse_plan
 
-__all__ = ["Task", "Result", "parse_plan", "parse_intro", "run_plan", "git_commit", "headless_runner"]
+__all__ = ["Task", "Result", "parse_plan", "parse_intro", "commit_message", "run_plan", "git_commit", "headless_runner"]
 
 
 @dataclass(frozen=True)
@@ -247,12 +247,13 @@ def run_plan(
             return results
 
         # (e) success - commit only this step's changes
+        message = commit_message(task)
         if worker is not None:
             if cfg is not None:
                 from .plan_workers import record_worker_run
                 record_worker_run(cfg, ident=ident)
             from .plan_workers import boss_merge_worker, scoped_git_commit
-            sha = scoped_git_commit(run_workspace, title)
+            sha = scoped_git_commit(run_workspace, message)
             merge_res = boss_merge_worker(workspace, worker, verify=verify, cfg=cfg)
             if not merge_res.merged:
                 status = "conflict" if merge_res.conflict else "failed"
@@ -264,9 +265,9 @@ def run_plan(
         else:
             commit_fn = commit or git_commit
             if baseline is not None and commit_fn is git_commit:
-                sha = git_commit(run_workspace, title, baseline_status=baseline)
+                sha = git_commit(run_workspace, message, baseline_status=baseline)
             else:
-                sha = commit_fn(run_workspace, title)
+                sha = commit_fn(run_workspace, message)
 
         n_str = "1 try" if attempt == 1 else f"{attempt} tries"
         # G10 — dismiss the worktree now that it is merged (with Trash guard).

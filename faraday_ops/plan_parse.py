@@ -152,3 +152,22 @@ def parse_plan(text: str) -> list[Task]:
 
     flush()
     return tasks
+
+
+def commit_message(task: Task) -> str:
+    """Return the commit message for a task: title, plus a body when the step has a Why line.
+
+    Reads the first line of task.body that, stripped, starts with ``Why:``.
+    The text after ``Why:`` is stripped and becomes the body. With a non-empty
+    body the message is ``f"{task.title}\\n\\n{body}"``; otherwise it is the
+    title alone.
+    """
+    body = ""
+    for line in task.body.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("Why:"):
+            body = stripped[len("Why:"):].strip()
+            break
+    if body:
+        return f"{task.title}\n\n{body}"
+    return task.title
