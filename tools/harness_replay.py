@@ -153,6 +153,7 @@ def replay(
 
     failed = [r.name for r in results if not r.ok]
     outcomes = {r.name: r.outcome for r in results}
+    details = {r.name: r.detail for r in results if not r.ok}
 
     if expect == "pass":
         verdict = "clean" if not failed else "false-alarm"
@@ -169,6 +170,7 @@ def replay(
         "expect": expect,
         "failed": failed,
         "outcomes": outcomes,
+        "details": details,
         "verdict": verdict,
     }
 
@@ -220,6 +222,24 @@ def main(argv: list[str] | None = None, *, gates=None) -> int:
         f"- Good cases clean: {clean}",
         f"- Good cases false-alarm: {false_alarm}",
     ])
+
+    report_lines.extend(["", "## Details", ""])
+    any_details = False
+    for r in results:
+        if r["verdict"] == "error":
+            report_lines.append(f"- {r['id']} / error: {r['message']}")
+            any_details = True
+        elif r["details"]:
+            for gate_name, detail in r["details"].items():
+                # Flatten to one line and truncate to 300 chars
+                flat_detail = " ".join(detail.split())
+                if len(flat_detail) > 300:
+                    flat_detail = flat_detail[:300] + "..."
+                report_lines.append(f"- {r['id']} / {gate_name}: {flat_detail}")
+                any_details = True
+    if not any_details:
+        report_lines.append("- none")
+
     out_path.write_text("\n".join(report_lines), encoding="utf-8")
     print(f"\nReport written to {out_path}")
 
