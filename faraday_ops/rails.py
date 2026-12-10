@@ -101,6 +101,12 @@ FROZEN_PREFIXES = (
     ".worktrees/",
     ".freebuff/",
     ".hermes/",
+    # Modules split out of frozen files. Code moved out of a frozen file stays frozen in
+    # the module it moved to, including splits made later.
+    "faraday_ops/offload_",
+    "faraday_ops/control/server_",
+    "faraday_ops/workbench/runtime_",
+    "faraday_ops/workbench/tools_",
 )
 FROZEN_GLOBS = ("requirements*.txt", "*.db", "*.db-wal", "*.db-shm", ".env", ".env.*")
 
