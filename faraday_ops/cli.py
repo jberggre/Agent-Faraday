@@ -80,8 +80,6 @@ from .cli_upkeep import (
     cmd_watch,
     _site_backup,  # noqa: F401 - tests use cli._site_backup
 )
-from . import active_agents as active_agents_mod  # noqa: F401 - tests patch cli.active_agents_mod
-from . import agents as agents_mod  # noqa: F401 - tests patch cli.agents_mod
 from . import authwatch as authwatch_mod
 from . import benchmark as benchmark_mod
 from . import budget as budget_mod
@@ -89,8 +87,6 @@ from . import color as color_mod
 from . import completion as completion_mod
 from . import config as config_mod
 from . import daemon as daemon_mod
-from . import desktop as desktop_mod  # noqa: F401 - tests patch cli.desktop_mod
-from . import desktop_probe as desktop_probe_mod  # noqa: F401 - tests patch cli.desktop_probe_mod
 from .eye import run as eye_run
 from . import goals as goals_mod
 from .improve import scan as improve_scan_mod
@@ -107,14 +103,12 @@ from .improve.store import (
 from . import init_wizard
 from . import knowledge as knowledge_mod  # noqa: F401 - tests patch cli.knowledge_mod
 from . import needs_owner as needs_owner_mod
-from . import offload as offload_mod  # noqa: F401 - tests patch cli.offload_mod
 from . import reflect as reflect_mod
 from . import refresh as refresh_mod
 from . import retention as retention_mod
 from . import sprint as sprint_mod
 from . import telemetry as telemetry_mod
 from . import verbosity as verbosity_mod
-from . import watchlog as watchlog_mod  # noqa: F401 - tests patch cli.watchlog_mod
 from . import watchman as watchman_mod
 from . import work_queue as work_queue_mod
 from . import worker as worker_mod
