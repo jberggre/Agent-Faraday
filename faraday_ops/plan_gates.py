@@ -193,6 +193,14 @@ def red_on_base(
 
     # Only docs or other non-code files changed
     if not test_files and not product_files:
+        # Check if any changed file is a Node test
+        from .plan_gates_node import is_node_test
+        has_node_test = any(is_node_test(f) for f in changed)
+        if has_node_test:
+            return GateResult(
+                name="red", ok=True, outcome="node-only",
+                detail="only Node tests changed; the node gate checks them"
+            )
         return GateResult(
             name="red", ok=True, outcome="not-applicable",
             detail="only docs or other non-code files changed",
@@ -596,11 +604,13 @@ def run_gates(
     replaces = replaces_from(task)
 
     try:
+        from .plan_gates_node import node_gate
         return [
             red_on_base(workspace, base, all_changed, python=python, run=run),
             check_test_integrity(workspace, base, all_changed, replaces),
             regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
             lint_and_size(workspace, base, all_changed, python=python, run=run),
+            node_gate(workspace, base, all_changed, run=run),
         ]
     except BaseUnavailable as exc:
         return [GateResult(name="gates", ok=False, outcome="no-base", detail=str(exc))]
