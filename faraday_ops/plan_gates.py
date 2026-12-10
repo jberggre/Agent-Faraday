@@ -255,6 +255,41 @@ def red_on_base(
             )
 
         # exit_code == 0: tests pass on base
+        # Check if conftest.py is the fix: if so, restore base version and re-run
+        changed_conftests = [f for f in test_files if PurePosixPath(f).name == "conftest.py"]
+        
+        if not changed_conftests:
+            file_list = ", ".join(runnable)
+            return GateResult(
+                name="red", ok=False, outcome="stale-or-hollow",
+                detail=f"these tests pass without your change: either the defect is already fixed or the test cannot fail: {file_list}",
+            )
+        
+        # Restore base version of each changed conftest.py
+        env = _git_env()
+        for conftest_path in changed_conftests:
+            full_path = base_tree / conftest_path
+            result = _git(workspace, ["show", f"{base}:{conftest_path}"], env=env)
+            if result.returncode == 0:
+                full_path.write_text(result.stdout, encoding="utf-8")
+            else:
+                # Base did not have this file; delete it
+                with contextlib.suppress(OSError):
+                    full_path.unlink()
+        
+        # Re-run pytest
+        exit_code2, output2 = runner(argv, base_tree)
+        
+        # Check if it now fails (exit 1) and the output does NOT contain fixture errors
+        if exit_code2 == 1 and not ("fixture '" in output2 and "' not found" in output2):
+            failed, total = _count_pytest_results(output2)
+            file_list = ", ".join(changed_conftests)
+            return GateResult(
+                name="red", ok=True, outcome="red-conftest",
+                detail=f"the tests pass with the step's conftest.py and fail without it, so the fix is in: {file_list}; {failed} failed out of {total} ran",
+            )
+        
+        # Otherwise, still stale-or-hollow
         file_list = ", ".join(runnable)
         return GateResult(
             name="red", ok=False, outcome="stale-or-hollow",
