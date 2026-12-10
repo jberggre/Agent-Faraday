@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from faraday_ops.workbench import driver
+from faraday_ops.workbench.errors import WorkbenchError
 
 
 class FakeRuntime:
@@ -74,3 +75,69 @@ def test_readonly_declines_every_approval() -> None:
 def test_an_unknown_mode_is_rejected() -> None:
     with pytest.raises(ValueError):
         driver.drive(FakeRuntime([]), "run-1", timeout_s=1, approve="all")
+
+
+class StaleApproveRuntime(FakeRuntime):
+    """approve always raises a stale/used/expired WorkbenchError."""
+
+    def __init__(self, events, approvals=None, statuses=None, error=None):
+        super().__init__(events, approvals=approvals, statuses=statuses)
+        self._error = error
+
+    def approve(self, run_id, approval_id, decision):
+        raise self._error
+
+
+def test_a_stale_approval_does_not_end_the_run() -> None:
+    """A stale approval (409 approval_stale) must not crash the driver; it should
+    keep polling until the run reaches a terminal status."""
+    pending = {"id": "ap-stale", "kind": "write", "status": "pending", "tool": "fs_write", "network": False}
+    runtime = StaleApproveRuntime(
+        [],
+        approvals=[pending],
+        statuses=["running", "succeeded"],
+        error=WorkbenchError(409, "approval_stale", "the run is no longer waiting for this approval"),
+    )
+    payload = driver.drive(runtime, "run-1", timeout_s=5, approve="sandboxed")
+    assert payload["run"]["status"] == "succeeded"
+
+
+def test_an_expired_approval_does_not_end_the_run() -> None:
+    """An expired approval (410 approval_expired) must not crash the driver."""
+    pending = {"id": "ap-expired", "kind": "write", "status": "pending", "tool": "fs_write", "network": False}
+    runtime = StaleApproveRuntime(
+        [],
+        approvals=[pending],
+        statuses=["running", "succeeded"],
+        error=WorkbenchError(410, "approval_expired", "the approval has expired"),
+    )
+    payload = driver.drive(runtime, "run-1", timeout_s=5, approve="sandboxed")
+    assert payload["run"]["status"] == "succeeded"
+
+
+def test_a_stale_network_approval_adds_no_refusal() -> None:
+    """When a stale network approval is answered, the driver must not add a refusal
+    line because the approval was never actually granted."""
+    pending = {"id": "ap-net-stale", "kind": "shell", "status": "pending", "tool": "shell_run", "network": True}
+    runtime = StaleApproveRuntime(
+        [],
+        approvals=[pending],
+        statuses=["running", "succeeded"],
+        error=WorkbenchError(409, "approval_stale", "the run is no longer waiting for this approval"),
+    )
+    refused: list[str] = []
+    driver.drive(runtime, "run-1", timeout_s=5, approve="sandboxed", refused=refused)
+    assert refused == []
+
+
+def test_other_workbench_errors_still_raise() -> None:
+    """A non-stale WorkbenchError (e.g. 500) must propagate out of drive."""
+    pending = {"id": "ap-500", "kind": "write", "status": "pending", "tool": "fs_write", "network": False}
+    runtime = StaleApproveRuntime(
+        [],
+        approvals=[pending],
+        statuses=["running", "succeeded"],
+        error=WorkbenchError(500, "boom", "x"),
+    )
+    with pytest.raises(WorkbenchError):
+        driver.drive(runtime, "run-1", timeout_s=5, approve="sandboxed")

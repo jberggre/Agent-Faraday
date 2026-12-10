@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import consent as consent_mod
+from .errors import WorkbenchError
 
 # Whether the task asked for a commit. Standing instructions already say "only when the
 # task asks", but the local model still committed unasked in 2 of 6 measured runs.
@@ -28,6 +29,19 @@ def asks_for_commit(task: str) -> bool:
 
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
+
+_STALE_CODES = frozenset({"approval_stale", "approval_used", "approval_expired"})
+
+
+def _answer(runtime: Any, run_id: str, approval_id: str, decision: Any) -> bool:
+    """Answer one approval; return True if granted, False if stale/used/expired."""
+    try:
+        runtime.approve(run_id, approval_id, decision)
+        return True
+    except WorkbenchError as exc:
+        if exc.code in _STALE_CODES:
+            return False
+        raise
 
 
 def drive(
@@ -68,14 +82,14 @@ def drive(
             if approval.get("kind") == "screen":
                 refused.append("screen: requires a one-time owner press")
             elif approval.get("kind") == "question":
-                refused.append(f"question: {approval.get('target') or ''}")
-                runtime.approve(run_id, approval["id"], "skip")
+                if _answer(runtime, run_id, approval["id"], "skip"):
+                    refused.append(f"question: {approval.get('target') or ''}")
             elif approve == "readonly":
-                refused.append(f"{tool}: read-only run")
-                runtime.approve(run_id, approval["id"], "skip")
+                if _answer(runtime, run_id, approval["id"], "skip"):
+                    refused.append(f"{tool}: read-only run")
             elif tool == "git_commit" and not asks_for_commit(str(payload["run"].get("prompt") or "")):
-                refused.append("git_commit: the task did not ask for a commit")
-                runtime.approve(run_id, approval["id"], "skip")
+                if _answer(runtime, run_id, approval["id"], "skip"):
+                    refused.append("git_commit: the task did not ask for a commit")
             elif approval.get("kind") == "delegate":
                 workbench = getattr(runtime, "cfg", {}).get("workbench") or {}
                 delegate_cfg = (
@@ -108,15 +122,15 @@ def drive(
                         provider,
                     )
                 if allowed:
-                    runtime.approve(run_id, approval["id"], True)
+                    _answer(runtime, run_id, approval["id"], True)
                 else:
                     detail = (
                         "write delegation requires owner approval"
                         if target.startswith("build:")
                         else f"{provider} needs your approval before the prompt leaves this machine"
                     )
-                    refused.append(f"delegate: {detail}")
-                    runtime.approve(run_id, approval["id"], "skip")
+                    if _answer(runtime, run_id, approval["id"], "skip"):
+                        refused.append(f"delegate: {detail}")
             # The approval's own record is authoritative. Its event is published a
             # moment after the row exists, and a poll in that gap used to see no
             # `network` flag and grant a shell_run that had asked for the network.
@@ -125,17 +139,17 @@ def drive(
                 and not approval.get("sites_new")
             ):
                 # Its only network is the sites the owner listed in config; the proxy holds it to them.
-                runtime.approve(run_id, approval["id"], True)
+                _answer(runtime, run_id, approval["id"], True)
             elif approval.get("network") or approval.get("kind") == "network":
-                refused.append(f"network: {tool}")
-                runtime.approve(run_id, approval["id"], "skip")
+                if _answer(runtime, run_id, approval["id"], "skip"):
+                    refused.append(f"network: {tool}")
             elif approve == "sandboxed" and approval.get("kind") == "gpu":
                 # GPU budget extensions must never be auto-granted: the owner
                 # must explicitly extend so they know the card is wearing.
-                refused.append(f"gpu: {tool}")
-                runtime.approve(run_id, approval["id"], "skip")
+                if _answer(runtime, run_id, approval["id"], "skip"):
+                    refused.append(f"gpu: {tool}")
             else:
-                runtime.approve(run_id, approval["id"], True)
+                _answer(runtime, run_id, approval["id"], True)
         waited = getattr(runtime, "paused_s", None)  # the owner's turn on the GPU is not this run's time
         if time.monotonic() > deadline + (waited(run_id) if callable(waited) else 0.0):
             runtime.cancel(run_id, reason=f"timed out after {timeout_s:g}s")
