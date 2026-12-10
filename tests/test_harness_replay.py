@@ -1,6 +1,7 @@
 """Tests for tools/harness_replay.py: the replay harness that measures gate catch rates."""
 from __future__ import annotations
 
+import functools
 import importlib.util
 import subprocess
 import sys
@@ -8,6 +9,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from faraday_ops.plan_gates import run_gates
+
+# CI's inner pytest has no xdist, so the real gates run the suite serially, as tests/test_plan_gates_review.py does.
+SERIAL_GATES = functools.partial(run_gates, workers=0)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "tools" / "harness_replay.py"
@@ -98,6 +104,7 @@ def test_a_commit_that_deletes_a_test_is_caught_by_integrity(tmp_path: Path):
         harness_replay.load_cases(cases_file)[0],
         work,
         python=sys.executable,
+        gates=SERIAL_GATES,
         cache_dir=work / "cache",
     )
 
@@ -121,6 +128,7 @@ def test_a_good_commit_is_clean(tmp_path: Path):
         harness_replay.load_cases(cases_file)[0],
         work,
         python=sys.executable,
+        gates=SERIAL_GATES,
         cache_dir=work / "cache",
     )
 
@@ -173,6 +181,7 @@ def test_a_case_that_cannot_be_prepared_is_an_error_not_a_crash(tmp_path: Path):
         harness_replay.load_cases(cases_file)[0],
         work,
         python=sys.executable,
+        gates=SERIAL_GATES,
         cache_dir=work / "cache",
     )
 
@@ -246,6 +255,7 @@ def test_the_source_repo_is_untouched(tmp_path: Path):
         harness_replay.load_cases(cases_file)[0],
         work,
         python=sys.executable,
+        gates=SERIAL_GATES,
         cache_dir=work / "cache",
     )
 
