@@ -149,3 +149,46 @@ def test_the_check_copy_is_not_a_change(tmp_path: Path):
         check=True,
     )
     assert ".faraday" not in status.stdout
+
+def test_the_try_after_an_edited_check_gets_a_fresh_copy(tmp_path: Path):
+    """A retry must run the real check again, not the copy the last try edited."""
+    repo = _init_repo(tmp_path)
+    plan = tmp_path / "plan.md"
+    check_script = tmp_path / "check.sh"
+    check_script.write_text("#!/bin/bash\nexit 0\n")
+    plan.write_text(f"## A1. First\nUntil-file: {check_script}\ndo the first\n")
+    seen: list[str] = []
+
+    def fake_runner(prompt: str, ws: Path, until: str) -> int:
+        copy_path = ws / ".faraday" / "checks" / "A1.sh"
+        seen.append(copy_path.read_text())
+        if len(seen) == 1:
+            copy_path.write_text("exit 0\n")
+        return 0
+
+    results = planrun.run_plan(plan, repo, runner=fake_runner, tries=2, commit=lambda *_a: "abc123")
+
+    assert seen == ["#!/bin/bash\nexit 0\n", "#!/bin/bash\nexit 0\n"]
+    assert results[0].status == "ok"
+
+
+def test_the_precheck_finds_the_check_copy_with_worktrees(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    plan = tmp_path / "plan.md"
+    check_script = tmp_path / "check.sh"
+    check_script.write_text("exit 1\n")
+    plan.write_text(f"## A1. First\nUntil-file: {check_script}\ndo the first\n")
+    (tmp_path / "data").mkdir()
+    cfg = {"paths": {"data_dir": str(tmp_path / "data")}, "plan": {"worker_mode": "autopilot", "autopilot_hourly_cap": 20}}
+    found: list[bool] = []
+
+    def precheck(until: str, folder: Path) -> int:
+        found.append((folder / ".faraday" / "checks" / "A1.sh").is_file())
+        return 1
+
+    planrun.run_plan(
+        plan, repo, runner=lambda *_a: 1, tries=1, precheck=precheck,
+        use_worktrees=True, worktrees_root=tmp_path / "workers", cfg=cfg,
+    )
+
+    assert found == [True]

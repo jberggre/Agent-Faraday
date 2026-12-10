@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 from faraday_ops import headless, planrun
 
 
@@ -126,3 +128,18 @@ def _fake_runner(codes: list[int]):
         return code
 
     return runner, calls
+
+def test_the_reason_survives_when_the_run_raises(monkeypatch, capsys):
+    """The line goes to the real stderr as it is written, so an exception does not lose it."""
+    from faraday_ops import headless
+
+    def fake_run_headless(*_a, **_k):
+        print("[faraday] the model is not available", file=sys.stderr)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(headless, "run_headless", fake_run_headless)
+    runner = planrun.headless_runner({})
+    with pytest.raises(RuntimeError):
+        runner("p", Path("."), "")
+    assert runner.last_reason == "the model is not available"
+    assert "[faraday] the model is not available" in capsys.readouterr().err

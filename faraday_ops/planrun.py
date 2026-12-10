@@ -142,6 +142,7 @@ def run_plan(
         # Handle until_file: resolve path, check existence, write copy, ensure gitignore
         check_file_path: Path | None = None
         check_file_copy: Path | None = None
+        check_text: str | None = None
         if task.until_file:
             # Resolve the path against the plan file's folder; absolute paths are used as-is.
             check_file_path = Path(task.until_file)
@@ -152,33 +153,10 @@ def run_plan(
                 _append(results_path, line)
                 results.append(Result(ident=ident, title=title, status="stopped", tries=0, commit="", note=line))
                 continue
-            # Write the file's text to <run workspace>/.faraday/checks/<id>.sh, creating folders.
-            check_file_copy = run_workspace / ".faraday" / "checks" / f"{ident}.sh"
-            check_file_copy.parent.mkdir(parents=True, exist_ok=True)
-            check_file_copy.write_text(check_file_path.read_text(encoding="utf-8"), encoding="utf-8")
-            # Ensure git in the workspace ignores .faraday/checks/<id>.sh.
-            if (run_workspace / ".git").exists():
-                ignore_check = subprocess.run(
-                    ["git", "-C", str(run_workspace), "check-ignore", "-q", str(check_file_copy)],
-                    capture_output=True,
-                    check=False,
-                )
-                if ignore_check.returncode != 0:
-                    # Add ".faraday/" to the file that git rev-parse --git-path info/exclude names.
-                    exclude_path_result = subprocess.run(
-                        ["git", "-C", str(run_workspace), "rev-parse", "--git-path", "info/exclude"],
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                    )
-                    exclude_path = Path(exclude_path_result.stdout.strip())
-                    if not exclude_path.is_absolute():
-                        exclude_path = run_workspace / exclude_path
-                    exclude_path.parent.mkdir(parents=True, exist_ok=True)
-                    if exclude_path.exists():
-                        exclude_path.write_text(exclude_path.read_text(encoding="utf-8") + "\n.faraday/\n", encoding="utf-8")
-                    else:
-                        exclude_path.write_text(".faraday/\n", encoding="utf-8")
+            check_text = check_file_path.read_text(encoding="utf-8")
+            check_file_copy = _place_check(run_workspace, ident, check_text)
+            if Path(workspace) != Path(run_workspace):
+                _place_check(Path(workspace), ident, check_text)  # the precheck runs in the main workspace
             # The step's check is then the command "bash .faraday/checks/<id>.sh".
             step_until = f"bash .faraday/checks/{ident}.sh"
 
@@ -206,13 +184,15 @@ def run_plan(
                 changed = plan_retry.changed_files(run_workspace)
                 prompt = base_prompt + plan_retry.retry_note(last_code, check_output, changed, gate_failures)
 
+            if check_text is not None:
+                _place_check(run_workspace, ident, check_text)  # every try runs the real check, not an edited copy
             code = runner(prompt, run_workspace, step_until)
             last_code = code
 
             if code == 0:
                 # After a try whose runner returned 0, and before the gates, compare the copy with the original file.
-                if check_file_copy is not None and check_file_path is not None:
-                    if check_file_copy.read_text(encoding="utf-8") != check_file_path.read_text(encoding="utf-8"):
+                if check_file_copy is not None and check_text is not None:
+                    if check_file_copy.read_text(encoding="utf-8") != check_text:
                         # The try fails exactly like a failed gate.
                         from .plan_gates import GateResult
                         gate_failures.append(GateResult(
@@ -359,6 +339,48 @@ def git_commit(
     return git("rev-parse", "--short", "HEAD").stdout.strip()
 
 
+def _place_check(folder: Path, ident: str, text: str) -> Path:
+    """Write a step's check to <folder>/.faraday/checks/<ident>.sh, kept out of git's changes."""
+    copy = folder / ".faraday" / "checks" / f"{ident}.sh"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_text(text, encoding="utf-8")
+    if (folder / ".git").exists():
+        ignored = subprocess.run(["git", "-C", str(folder), "check-ignore", "-q", str(copy)], capture_output=True, check=False)
+        if ignored.returncode != 0:
+            found = subprocess.run(
+                ["git", "-C", str(folder), "rev-parse", "--git-path", "info/exclude"],
+                capture_output=True, text=True, check=True,
+            )
+            exclude = Path(found.stdout.strip())
+            if not exclude.is_absolute():
+                exclude = folder / exclude
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            before = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+            exclude.write_text(before + ("\n" if before and not before.endswith("\n") else "") + ".faraday/\n", encoding="utf-8")
+    return copy
+
+
+class _Tee(io.TextIOBase):
+    """Pass stderr text straight on, and remember the last "[faraday] " line."""
+
+    def __init__(self, real) -> None:
+        self._real = real
+        self._partial = ""
+        self.last = ""
+
+    def write(self, text: str) -> int:
+        self._real.write(text)
+        self._partial += text
+        *lines, self._partial = self._partial.split("\n")
+        for line in lines:
+            if line.startswith("[faraday] "):
+                self.last = line[len("[faraday] "):]
+        return len(text)
+
+    def flush(self) -> None:
+        self._real.flush()
+
+
 class _HeadlessRunner:
     """Callable wrapper around headless.run_headless that remembers the last [faraday] reason."""
 
@@ -370,18 +392,14 @@ class _HeadlessRunner:
         from . import headless
 
         self.last_reason = ""
-        buf = io.StringIO()
-        with contextlib.redirect_stderr(buf):
-            code = headless.run_headless(
-                self._cfg, prompt, str(workspace), approve="sandboxed", fmt="text", until=until
-            )
-        # Pass everything through to the real stderr, and remember the last [faraday] line.
-        real_stderr = sys.stderr
-        for line in buf.getvalue().splitlines():
-            print(line, file=real_stderr)
-            if line.startswith("[faraday] "):
-                self.last_reason = line[len("[faraday] "):]
-        return code
+        tee = _Tee(sys.stderr)
+        try:
+            with contextlib.redirect_stderr(tee):
+                return headless.run_headless(
+                    self._cfg, prompt, str(workspace), approve="sandboxed", fmt="text", until=until
+                )
+        finally:
+            self.last_reason = tee.last
 
 
 def headless_runner(cfg: dict) -> _HeadlessRunner:
