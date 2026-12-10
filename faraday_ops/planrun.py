@@ -174,6 +174,7 @@ def run_plan(
         gate_failures: list = []
         check_output = ""
         model_committed = False
+        run_exit: int | None = None
         for attempt in range(1, tries + 1):
             if attempt > 1 and _stop_found(plan, workspace):
                 line = f"- {ident} {title}: stopped, STOP file found"
@@ -194,8 +195,31 @@ def run_plan(
             if plan_retry.undo_commits(run_workspace, base):
                 model_committed = True
 
+            if code == 2:
+                reason = getattr(runner, "last_reason", "").strip()
+                if reason:
+                    line = f"- {ident} {title}: stopped (exit 2): {reason}"
+                else:
+                    line = f"- {ident} {title}: stopped, approval it cannot give (exit 2)"
+                _append(results_path, line)
+                results.append(Result(ident=ident, title=title, status="stopped", tries=attempt, commit="", note=line))
+                return results
+
+            # After a failed try (code != 0 and != 2), run the check once and capture its output.
+            if check is not None and step_until:
+                check_code, check_output = check(step_until, run_workspace)
+                if check_code == 0:
+                    # The check passed even though the runner exited non-zero: rescue the try.
+                    run_exit = code
+                    code = 0
+                else:
+                    # Check failed: keep the output for the retry note and continue to the next try.
+                    continue
+            else:
+                check_output = ""
+
             if code == 0:
-                # After a try whose runner returned 0, and before the gates, compare the copy with the original file.
+                # After a try whose runner returned 0 (or was rescued by a passing check), and before the gates, compare the copy with the original file.
                 if check_file_copy is not None and check_text is not None:
                     if check_file_copy.read_text(encoding="utf-8") != check_text:
                         # The try fails exactly like a failed gate.
@@ -219,21 +243,6 @@ def run_plan(
                         check_output = ""  # gates failed, not the check
                         continue
                 break
-            if code == 2:
-                reason = getattr(runner, "last_reason", "").strip()
-                if reason:
-                    line = f"- {ident} {title}: stopped (exit 2): {reason}"
-                else:
-                    line = f"- {ident} {title}: stopped, approval it cannot give (exit 2)"
-                _append(results_path, line)
-                results.append(Result(ident=ident, title=title, status="stopped", tries=attempt, commit="", note=line))
-                return results
-            
-            # After a failed try (code != 0 and != 2), capture check output if check is available
-            if check is not None and step_until:
-                check_output = check(step_until, run_workspace)[1]
-            else:
-                check_output = ""
 
         # (d) all retries exhausted
         if code != 0:
@@ -295,6 +304,8 @@ def run_plan(
         if gates is not None:
             from . import plan_gates
             line += "; " + plan_gates.summarize(gate_results)
+        if run_exit is not None:
+            line += f"; the run ended with exit {run_exit} but the check and gates passed"
         if dismiss_failed:
             line += f"; {dismiss_failed}"
         _append(results_path, line)
