@@ -230,3 +230,129 @@ def test_blank_lines_inside_a_string_elsewhere_are_kept(tmp_path: Path):
     after = a.read_text(encoding="utf-8")
     assert 'BANNER = """top\n\n\n\nbottom"""' in after
     assert "\n\n\n\n" not in after.split('bottom"""', 1)[1]
+
+
+def test_a_multi_line_constant_moves_whole(tmp_path: Path) -> None:
+    """A multi-line dict constant with a comment above moves byte-for-byte."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    source = '''\
+# a comment above TABLE
+TABLE = {
+    "a": 1,
+}
+
+def keep():
+    return 1
+'''
+    a.write_text(source, encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    rc = py_move.main([str(a), str(b), "TABLE"])
+    assert rc == 0
+
+    after_a = a.read_text(encoding="utf-8")
+    after_b = b.read_text(encoding="utf-8")
+    # TABLE and its comment are gone from a
+    assert "TABLE" not in after_a
+    assert "# a comment above TABLE" not in after_a
+    # TABLE and its comment are in b, byte-for-byte
+    assert "# a comment above TABLE" in after_b
+    assert 'TABLE = {\n    "a": 1,\n}' in after_b
+    ast.parse(after_a)
+    ast.parse(after_b)
+
+
+def test_an_annotated_constant_moves(tmp_path: Path) -> None:
+    """An annotated assignment (LIMIT: int = 5) moves like any other constant."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    source = '''\
+LIMIT: int = 5
+
+def keep():
+    return 1
+'''
+    a.write_text(source, encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    rc = py_move.main([str(a), str(b), "LIMIT"])
+    assert rc == 0
+
+    after_a = a.read_text(encoding="utf-8")
+    after_b = b.read_text(encoding="utf-8")
+    assert "LIMIT" not in after_a
+    assert "LIMIT: int = 5" in after_b
+    ast.parse(after_a)
+    ast.parse(after_b)
+
+
+def test_a_tuple_target_is_refused(tmp_path: Path) -> None:
+    """A tuple target (A, B = 1, 2) is an error; nothing is written."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    source = '''\
+A, B = 1, 2
+
+def keep():
+    return 1
+'''
+    a.write_text(source, encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    before_a = a.read_bytes()
+    before_b = b.read_bytes()
+
+    rc = py_move.main([str(a), str(b), "A"])
+    assert rc == 2
+    assert a.read_bytes() == before_a
+    assert b.read_bytes() == before_b
+
+
+def test_a_constant_assigned_twice_is_refused(tmp_path: Path) -> None:
+    """A name assigned twice at top level is an error; nothing is written."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    source = '''\
+X = 1
+X = 2
+
+def keep():
+    return 1
+'''
+    a.write_text(source, encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    before_a = a.read_bytes()
+    before_b = b.read_bytes()
+
+    rc = py_move.main([str(a), str(b), "X"])
+    assert rc == 2
+    assert a.read_bytes() == before_a
+    assert b.read_bytes() == before_b
+
+
+def test_constants_and_functions_move_together(tmp_path: Path) -> None:
+    """A constant and a function that uses it can be moved in one call."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    source = '''\
+RATE = 3
+
+def f():
+    return RATE
+'''
+    a.write_text(source, encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    rc = py_move.main([str(a), str(b), "RATE", "f"])
+    assert rc == 0
+
+    after_a = a.read_text(encoding="utf-8")
+    after_b = b.read_text(encoding="utf-8")
+    # Both files parse
+    ast.parse(after_a)
+    ast.parse(after_b)
+    # TARGET contains both
+    assert "RATE = 3" in after_b
+    assert "def f():" in after_b

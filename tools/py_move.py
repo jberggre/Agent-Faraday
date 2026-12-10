@@ -23,9 +23,13 @@ import sys
 from pathlib import Path
 
 
-def _find_top_level(tree: ast.Module, name: str) -> ast.FunctionDef | ast.ClassDef | None:
+def _find_top_level(tree: ast.Module, name: str) -> ast.FunctionDef | ast.ClassDef | ast.Assign | ast.AnnAssign | None:
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+            return node
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name:
+            return node
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
             return node
     return None
 
@@ -67,7 +71,7 @@ def _collect_comment_lines(lines: list[str], start: int, indent: str) -> list[in
     return result
 
 
-def _definition_lines(lines: list[str], node: ast.FunctionDef | ast.ClassDef) -> tuple[int, int]:
+def _definition_lines(lines: list[str], node: ast.FunctionDef | ast.ClassDef | ast.Assign | ast.AnnAssign) -> tuple[int, int]:
     """Return (start, end) 0-based inclusive line indices for a definition including decorators."""
     start = node.lineno - 1
     if hasattr(node, "decorator_list") and node.decorator_list:
@@ -202,10 +206,18 @@ def main(argv: list[str]) -> int:
             count = sum(
                 1
                 for n in source_tree.body
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name
+                if (
+                    (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name)
+                    or (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == name)
+                    or (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == name)
+                )
             )
             if count > 1:
                 print(f"py_move: top-level name {name!r} found {count} times in {source_path}", file=sys.stderr)
+                return 2
+            # Check for tuple targets
+            if isinstance(node, ast.Assign) and len(node.targets) > 1:
+                print(f"py_move: assignment {name!r} has multiple targets", file=sys.stderr)
                 return 2
             # Check --into-class is not used
             if into_class is not None:
@@ -245,9 +257,15 @@ def main(argv: list[str]) -> int:
             insert_at += 2  # the blank line and the block, each one element of target_lines
         new_target_text = "".join(target_lines)
     else:
-        # Append at end of file, each block preceded by two blank lines
+        # Append at end of file, each block preceded by two blank lines for functions/classes, one for assignments
         for block in blocks:
-            target_lines.append("\n\n")
+            # Check if this is an assignment (no def/class keyword)
+            first_line = block.lstrip().split('\n', 1)[0]
+            is_assignment = not (first_line.lstrip().startswith('def ') or first_line.lstrip().startswith('class ') or first_line.lstrip().startswith('async def '))
+            if is_assignment:
+                target_lines.append("\n")
+            else:
+                target_lines.append("\n\n")
             target_lines.append(block)
         new_target_text = "".join(target_lines)
 
