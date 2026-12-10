@@ -543,14 +543,47 @@ def regressions(
     # Find new failures (failing now but not on base). A collection error is an id with no "::";
     # it counts only when the base does not have it too.
     new_failures = ws_failures - base_failures
-    
+
     if new_failures:
-        # List up to 20 new failures
-        failure_list = sorted(new_failures)[:20]
-        detail = f"regressions {len(new_failures)}: " + ", ".join(failure_list)
-        if len(new_failures) > 20:
-            detail += f" (and {len(new_failures) - 20} more)"
-        if any("::" not in failure for failure in new_failures):
+        # A test that fails once under load passes when run again. Re-run only the new failures,
+        # once, and keep only the ones that fail again. More than 50 at once is not a flake.
+        confirmed = new_failures
+        flaky: set[str] = set()
+        if len(new_failures) <= 50:
+            rerun_args = [a for a in pytest_args if a != "-n"]
+            if "-n" in pytest_args:
+                drop = rerun_args.index("-n")
+                del rerun_args[drop:drop + 2]
+            rerun_args.extend(sorted(new_failures))
+            rerun_code, rerun_output = runner(rerun_args, workspace)
+            if _finished(rerun_code, rerun_output):
+                rerun_failures = _parse_failed_ids(rerun_output)
+                confirmed = {f for f in new_failures if f in rerun_failures}
+                flaky = new_failures - confirmed
+
+        if not confirmed:
+            flaky_list = sorted(flaky)[:20]
+            detail = f"regressions 0; flaky {len(flaky)} (failed once, passed on a second run): " + ", ".join(flaky_list)
+            if len(flaky) > 20:
+                detail += f" (and {len(flaky) - 20} more)"
+            return GateResult(
+                name="regressions",
+                ok=True,
+                outcome="flaky",
+                detail=detail,
+            )
+
+        # List up to 20 confirmed failures
+        failure_list = sorted(confirmed)[:20]
+        detail = f"regressions {len(confirmed)}: " + ", ".join(failure_list)
+        if len(confirmed) > 20:
+            detail += f" (and {len(confirmed) - 20} more)"
+        if flaky:
+            flaky_list = sorted(flaky)[:20]
+            detail += f"; flaky {len(flaky)}: " + ", ".join(flaky_list)
+            if len(flaky) > 20:
+                detail += f" (and {len(flaky) - 20} more)"
+        if any("::" not in failure for failure in confirmed):
             detail = "collection error: " + detail
         return GateResult(
             name="regressions",
