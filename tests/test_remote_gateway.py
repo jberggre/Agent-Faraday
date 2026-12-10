@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import secrets
+import socket
 import threading
 import time
 import urllib.error
@@ -75,6 +76,24 @@ def _req(
             return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
     except urllib.error.HTTPError as err:
         return err.code, {k.lower(): v for k, v in err.headers.items()}, err.read()
+
+
+def _raw_status(host: str, port: int, request: str) -> int:
+    """Send a whole request in one write and return the response's status code.
+
+    urllib sends a chunked body in writes after the headers; the gateway refuses
+    Transfer-Encoding from the headers alone and closes, so a later write could fail
+    with a broken pipe (1 run in 8 measured on 2026-12-10).
+    """
+    with socket.create_connection((host, port), timeout=5) as sock:
+        sock.sendall(request.encode("ascii"))
+        response = b""
+        while b"\r\n" not in response:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+    return int(response.split(b" ", 2)[1])
 
 
 def _signed_post(
@@ -169,11 +188,15 @@ def test_gateway_route_allowlist_host_origin_query_framing_and_size_caps(tmp_pat
         assert code_scheme == 403
 
         # Transfer-Encoding refused with 400
-        code_te, _, _ = _req(
-            base + "/pair/start",
-            method="POST",
-            body=b"{}",
-            headers={"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+        code_te = _raw_status(
+            host,
+            port,
+            "POST /pair/start HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            f"Origin: http://{host}:{port}\r\n"
+            "Content-Type: application/json\r\n"
+            "Transfer-Encoding: chunked\r\n\r\n"
+            "2\r\n{}\r\n0\r\n\r\n",
         )
         assert code_te == 400
 
