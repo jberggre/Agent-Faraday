@@ -485,11 +485,28 @@ def prepare_provider_vram(
     if not llama_swap_root(cfg):
         return []
     provider = str(target_provider or "").strip().lower()
+    if provider not in ("llama_cpp", "llama-cpp", "openai", "ollama"):
+        return []
+
+    # A live lease held by another process means that process owns the card;
+    # evicting its models would preempt a run that is already in flight.
+    try:
+        lease = sprint_mod.read_lease(sprint_mod.lease_path(cfg))
+        if lease and _lease_is_live(lease) and lease.get("pid") != os.getpid():
+            import logging
+
+            logging.getLogger(__name__).info(
+                "gpu.prepare_provider_vram: lease held by %s (pid %s); not evicting",
+                lease.get("owner"),
+                lease.get("pid"),
+            )
+            return []
+    except (OSError, ValueError):
+        pass
+
     if provider in ("llama_cpp", "llama-cpp", "openai"):
         return unload_ollama_models(cfg, getter=getter, poster=poster)
-    if provider == "ollama":
-        return unload_llama_models(cfg, getter=getter, poster=poster)
-    return []
+    return unload_llama_models(cfg, getter=getter, poster=poster)
 
 
 # --------------------------------------------------------------------------
