@@ -253,3 +253,28 @@ def test_a_skip_mark_on_a_whole_module_is_counted(tmp_path: Path):
     result = check_test_integrity(repo, base, _changed(repo, base), set())
 
     assert result.ok is False
+
+
+def test_a_new_test_file_with_a_conditional_skip_is_not_weakened(tmp_path: Path):
+    repo, base = _repo(tmp_path, {"pkg/mod.py": ADD_OK, "tests/test_mod.py": TEST_ADD})
+    new = (
+        "import shutil\n\nimport pytest\n\n\n"
+        "@pytest.mark.skipif(shutil.which('node') is None, reason='needs node')\n"
+        "def test_node_runs():\n    assert shutil.which('node')\n"
+    )
+    _step(repo, {"tests/test_node_gate.py": new})
+
+    result = check_test_integrity(repo, base, _changed(repo, base), set())
+
+    assert result.ok is True, result.detail
+
+
+def test_a_js_change_with_only_node_tests_is_node_only(tmp_path: Path):
+    app = "export function add(a, b) {\n  return a + b;\n}\n"
+    repo, base = _repo(tmp_path, {"web/app.js": app, "web/test/app.test.mjs": "// tests\n"})
+    _step(repo, {"web/app.js": app.replace("a + b", "b + a"), "web/test/app.test.mjs": "// more tests\n"})
+
+    result = red_on_base(repo, base, _changed(repo, base), python=sys.executable, run=_run)
+
+    assert result.outcome == "node-only", result.detail
+    assert result.ok is True

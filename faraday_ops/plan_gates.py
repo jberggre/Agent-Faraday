@@ -191,16 +191,13 @@ def red_on_base(
 
     test_files, product_files, other_files = _classify_changed(changed)
 
+    # No Python test changed but a Node test did: the node gate checks the step, whatever else changed
+    from .plan_gates_node import is_node_test
+    if not test_files and any(is_node_test(f) for f in changed):
+        return GateResult(name="red", ok=True, outcome="node-only", detail="only Node tests changed; the node gate checks them")
+
     # Only docs or other non-code files changed
     if not test_files and not product_files:
-        # Check if any changed file is a Node test
-        from .plan_gates_node import is_node_test
-        has_node_test = any(is_node_test(f) for f in changed)
-        if has_node_test:
-            return GateResult(
-                name="red", ok=True, outcome="node-only",
-                detail="only Node tests changed; the node gate checks them"
-            )
         return GateResult(
             name="red", ok=True, outcome="not-applicable",
             detail="only docs or other non-code files changed",
@@ -384,7 +381,9 @@ def check_test_integrity(
         
         # Get the base version of this file from git
         base_result = _git(workspace, ["show", f"{base}:{test_file}"], env=env)
-        base_source = base_result.stdout if base_result.returncode == 0 else ""
+        if base_result.returncode != 0:
+            continue  # a new file has nothing to weaken; red_on_base catches one that cannot fail
+        base_source = base_result.stdout
         base_tests = _extract_test_functions(base_source)
 
         # A deleted file is fine only when the step's Replaces: line names every test it held
