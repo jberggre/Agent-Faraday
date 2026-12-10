@@ -55,6 +55,7 @@ def installed(tmp_path_factory) -> Path:
     result = subprocess.run(
         [str(pip), "install", "--disable-pip-version-check", str(source)],
         cwd=root,
+        env={**os.environ, "PIP_CACHE_DIR": str(root / "pip-cache")},
         capture_output=True,
         text=True,
         timeout=900,
