@@ -191,3 +191,42 @@ def keep_two():
     after_text = a.read_text(encoding="utf-8")
     assert not re.search(r"\n\n\n\n", after_text)
     ast.parse(after_text)
+
+
+def _class_methods(tree: ast.Module, cls: str) -> list[str]:
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == cls:
+            return [item.name for item in node.body if isinstance(item, ast.FunctionDef)]
+    return []
+
+
+def test_several_methods_land_inside_the_class_when_code_follows_it(tmp_path: Path):
+    """The target class is followed by a function; every moved method must stay inside the class."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    a.write_text(A_SOURCE, encoding="utf-8")
+    # One blank line after the class: a misplaced second block lands inside after() and still parses.
+    b.write_text('class Mix:\n    """Moved methods."""\n\ndef after():\n    return 1\n', encoding="utf-8")
+
+    code = py_move.main([str(a), str(b), "method_three", "method_one",
+                         "--from-class", "Big", "--into-class", "Mix"])
+
+    assert code == 0
+    tree = ast.parse(b.read_text(encoding="utf-8"))
+    assert _class_methods(tree, "Mix") == ["method_three", "method_one"]
+    assert [n.name for n in tree.body] == ["Mix", "after"]
+
+
+def test_blank_lines_inside_a_string_elsewhere_are_kept(tmp_path: Path):
+    """Only the seam left by a removed definition is collapsed, never text inside a string."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    text = 'BANNER = """top\n\n\n\nbottom"""\n\n\ndef move_me():\n    return 1\n\n\ndef stay():\n    return 2\n'
+    a.write_text(text, encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    assert py_move.main([str(a), str(b), "move_me"]) == 0
+
+    after = a.read_text(encoding="utf-8")
+    assert 'BANNER = """top\n\n\n\nbottom"""' in after
+    assert "\n\n\n\n" not in after.split('bottom"""', 1)[1]

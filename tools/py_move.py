@@ -77,10 +77,29 @@ def _definition_lines(lines: list[str], node: ast.FunctionDef | ast.ClassDef) ->
     return start, end
 
 
-def _collapse_blank_runs(text: str) -> str:
-    """Collapse any run of three or more blank lines to two."""
-    import re
-    return re.sub(r"\n\n\n+", "\n\n\n", text)
+def _remove_lines(lines: list[str], removed: set[int]) -> list[str]:
+    """Drop the removed lines; where a removal leaves three or more blank lines, keep two.
+
+    Only the seams left by a removal are collapsed, so blank lines inside a string elsewhere stay.
+    """
+    out: list[str] = []
+    seams: list[int] = []
+    for index, line in enumerate(lines):
+        if index in removed:
+            if not seams or seams[-1] != len(out):
+                seams.append(len(out))
+            continue
+        out.append(line)
+    for seam in reversed(seams):
+        low = seam
+        while low > 0 and not out[low - 1].strip():
+            low -= 1
+        high = seam
+        while high < len(out) and not out[high].strip():
+            high += 1
+        if high - low > 2:
+            del out[low + 2:high]
+    return out
 
 
 def main(argv: list[str]) -> int:
@@ -202,10 +221,8 @@ def main(argv: list[str]) -> int:
                 removed_indices.add(i)
             moved_names.append(name)
 
-    # Remove moved lines from source
-    new_source_lines = [line for i, line in enumerate(source_lines) if i not in removed_indices]
-    new_source_text = "".join(new_source_lines)
-    new_source_text = _collapse_blank_runs(new_source_text)
+    # Remove moved lines from source, then collapse blank runs only at the seams the removals left
+    new_source_text = "".join(_remove_lines(source_lines, removed_indices))
 
     # Append blocks to target
     if into_class is not None:
@@ -225,7 +242,7 @@ def main(argv: list[str]) -> int:
         for block in blocks:
             new_target_lines = target_lines[:insert_at] + ["\n"] + [block] + target_lines[insert_at:]
             target_lines = new_target_lines
-            insert_at += 1 + len(block.splitlines())
+            insert_at += 2  # the blank line and the block, each one element of target_lines
         new_target_text = "".join(target_lines)
     else:
         # Append at end of file, each block preceded by two blank lines
