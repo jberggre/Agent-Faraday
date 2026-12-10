@@ -356,3 +356,35 @@ def f():
     # TARGET contains both
     assert "RATE = 3" in after_b
     assert "def f():" in after_b
+
+
+def test_a_decorated_class_or_commented_function_gets_two_blank_lines(tmp_path: Path) -> None:
+    """Only an assignment gets one blank line; a decorator or comment line above a def does not make it one."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    a.write_text(
+        "from dataclasses import dataclass\n\nLIMIT = 5\n\n\n@dataclass\nclass Box:\n    size: int = LIMIT\n\n\n"
+        "# Doubles the size.\ndef grow(box):\n    return box.size * 2\n",
+        encoding="utf-8",
+    )
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    assert py_move.main([str(a), str(b), "LIMIT", "Box", "grow"]) == 0
+
+    assert a.read_text(encoding="utf-8") == "from dataclasses import dataclass\n"
+    assert b.read_text(encoding="utf-8") == (
+        '"""Target."""\n\nLIMIT = 5\n\n\n@dataclass\nclass Box:\n    size: int = LIMIT\n\n\n'
+        "# Doubles the size.\ndef grow(box):\n    return box.size * 2\n"
+    )
+
+
+def test_removing_neighbours_separated_only_by_blank_lines_keeps_two(tmp_path: Path) -> None:
+    """Two removals with only blank lines between them leave one run of two blank lines."""
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    a.write_text("import os\n\n\ndef f():\n    return 1\n\n\ndef g():\n    return 2\n\n\ndef h():\n    return os\n", encoding="utf-8")
+    b.write_text('"""Target."""\n', encoding="utf-8")
+
+    assert py_move.main([str(a), str(b), "f", "g"]) == 0
+
+    assert a.read_text(encoding="utf-8") == "import os\n\n\ndef h():\n    return os\n"

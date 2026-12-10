@@ -95,13 +95,17 @@ def _remove_lines(lines: list[str], removed: set[int]) -> list[str]:
             continue
         out.append(line)
     for seam in reversed(seams):
-        low = seam
+        # A later collapse can already have removed the lines this seam pointed past.
+        low = min(seam, len(out))
         while low > 0 and not out[low - 1].strip():
             low -= 1
-        high = seam
+        high = min(seam, len(out))
         while high < len(out) and not out[high].strip():
             high += 1
-        if high - low > 2:
+        if high == len(out):
+            # A removal that reached the end of the file leaves no blank lines after the last code.
+            del out[low:]
+        elif high - low > 2:
             del out[low + 2:high]
     return out
 
@@ -149,6 +153,7 @@ def main(argv: list[str]) -> int:
 
     # Collect blocks to move
     blocks: list[str] = []
+    assignments: set[int] = set()  # indices into blocks of moved assignments, which get one blank line
     removed_indices: set[int] = set()
     moved_names: list[str] = []
 
@@ -229,6 +234,8 @@ def main(argv: list[str]) -> int:
             block_end = end
             block_lines = source_lines[block_start : block_end + 1]
             blocks.append("".join(block_lines))
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                assignments.add(len(blocks) - 1)
             for i in range(block_start, block_end + 1):
                 removed_indices.add(i)
             moved_names.append(name)
@@ -258,14 +265,8 @@ def main(argv: list[str]) -> int:
         new_target_text = "".join(target_lines)
     else:
         # Append at end of file, each block preceded by two blank lines for functions/classes, one for assignments
-        for block in blocks:
-            # Check if this is an assignment (no def/class keyword)
-            first_line = block.lstrip().split('\n', 1)[0]
-            is_assignment = not (first_line.lstrip().startswith('def ') or first_line.lstrip().startswith('class ') or first_line.lstrip().startswith('async def '))
-            if is_assignment:
-                target_lines.append("\n")
-            else:
-                target_lines.append("\n\n")
+        for index, block in enumerate(blocks):
+            target_lines.append("\n" if index in assignments else "\n\n")
             target_lines.append(block)
         new_target_text = "".join(target_lines)
 
