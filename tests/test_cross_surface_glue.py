@@ -67,7 +67,7 @@ def test_one_fact_and_one_connector_reach_every_surface(tmp_path: Path, monkeypa
     assert fact in prompt_ctx
 
 
-def test_persona_config_and_gateway_seen_kb_ids_dedup(tmp_path: Path, monkeypatch) -> None:
+def test_persona_config_and_gateway_knowledge_on_every_turn(tmp_path: Path, monkeypatch) -> None:
     from faraday_ops import gateway
 
     data_dir = tmp_path / "data"
@@ -125,8 +125,8 @@ def test_persona_config_and_gateway_seen_kb_ids_dedup(tmp_path: Path, monkeypatc
     assert len(prompts) == 2
     assert "Relevant knowledge:" in prompts[0]
     assert "llama-swap setup" in prompts[0]
-    assert "Relevant knowledge:" not in prompts[1]
-    assert gateway.load_session(cfg, 7)["seen_kb_ids"] == ["doc-nebula-1"]
+    assert "Relevant knowledge:" in prompts[1]
+    assert "seen_kb_ids" not in gateway.load_session(cfg, 7)
 
     # Non-owner sender fails closed to sparky even when memory.persona is nebula.
     assert context_glue.default_persona({}) == "sparky"
