@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -25,6 +26,21 @@ def requires_sandbox(func):
         not _sandbox.available(),
         reason="neither bubblewrap nor systemd-run is usable",
     )(func)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _session_env_backstop(tmp_path_factory):
+    """Point machine-state variables at a session folder before any test runs.
+
+    A run thread that outlives its test would otherwise resolve paths.home() to
+    the owner's real ~/.faraday once the per-test monkeypatch is undone.
+    """
+    base = tmp_path_factory.mktemp("session-backstop")
+    os.environ["FARADAY_HOME"] = str(base / "faraday-home")
+    os.environ["FARADAY_DATA_DIR"] = str(base / "faraday-data")
+    os.environ["XDG_CONFIG_HOME"] = str(base / "xdg-config")
+    # Deliberately not restored at session end: a thread still running after the
+    # last test must not reach the real home either.
 
 
 @pytest.fixture(autouse=True)
