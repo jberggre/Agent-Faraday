@@ -550,8 +550,8 @@ def regressions(
         confirmed = new_failures
         flaky: set[str] = set()
         if len(new_failures) <= 50:
-            rerun_args = [a for a in pytest_args if a != "-n"]
-            if "-n" in pytest_args:
+            rerun_args = list(pytest_args)
+            if "-n" in rerun_args:  # drop the flag and its worker count
                 drop = rerun_args.index("-n")
                 del rerun_args[drop:drop + 2]
             rerun_args.extend(sorted(new_failures))

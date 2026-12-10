@@ -118,3 +118,28 @@ def test_a_rerun_that_does_not_finish_keeps_the_failure(tmp_path: Path):
     assert isinstance(result, GateResult)
     assert result.ok is False
     assert result.outcome == "regressed"
+
+
+def test_the_rerun_drops_the_worker_count_when_the_gate_uses_workers(tmp_path: Path):
+    """The real gate runs with -n 16: the rerun must drop both "-n" and its value, not crash."""
+    repo, base = _init_repo(tmp_path, {"tests/test_ok.py": PASSING_TEST})
+    _step(repo, {"tests/test_flaky.py": FLAKY_TEST})
+
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], cwd: Path) -> tuple[int, str]:
+        calls.append(list(argv))
+        plain = list(argv)  # the inner pytest may have no xdist, so run without it
+        if "-n" in plain:
+            at = plain.index("-n")
+            del plain[at:at + 2]
+        return _run(plain, cwd)
+
+    result = regressions(repo, base, python=sys.executable, run=run, workers=4)
+
+    assert result.ok is True, result.detail
+    assert result.outcome == "flaky"
+    assert calls[0][calls[0].index("-n") + 1] == "4"
+    rerun = calls[-1]
+    assert "-n" not in rerun and "4" not in rerun
+    assert any("tests/test_flaky.py::test_flaky" in arg for arg in rerun)
