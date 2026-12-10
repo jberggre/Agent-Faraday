@@ -136,6 +136,49 @@ def run_plan(
         if (workspace / ".git").exists():
             base = plan_retry.head_full(workspace)
 
+        # Handle until_file: resolve path, check existence, write copy, ensure gitignore
+        check_file_path: Path | None = None
+        check_file_copy: Path | None = None
+        if task.until_file:
+            # Resolve the path against the plan file's folder; absolute paths are used as-is.
+            check_file_path = Path(task.until_file)
+            if not check_file_path.is_absolute():
+                check_file_path = plan.parent / check_file_path
+            if not check_file_path.exists():
+                line = f"- {ident} {title}: stopped, check file not found: {check_file_path}"
+                _append(results_path, line)
+                results.append(Result(ident=ident, title=title, status="stopped", tries=0, commit="", note=line))
+                continue
+            # Write the file's text to <run workspace>/.faraday/checks/<id>.sh, creating folders.
+            check_file_copy = run_workspace / ".faraday" / "checks" / f"{ident}.sh"
+            check_file_copy.parent.mkdir(parents=True, exist_ok=True)
+            check_file_copy.write_text(check_file_path.read_text(encoding="utf-8"), encoding="utf-8")
+            # Ensure git in the workspace ignores .faraday/checks/<id>.sh.
+            if (run_workspace / ".git").exists():
+                ignore_check = subprocess.run(
+                    ["git", "-C", str(run_workspace), "check-ignore", "-q", str(check_file_copy)],
+                    capture_output=True,
+                    check=False,
+                )
+                if ignore_check.returncode != 0:
+                    # Add ".faraday/" to the file that git rev-parse --git-path info/exclude names.
+                    exclude_path_result = subprocess.run(
+                        ["git", "-C", str(run_workspace), "rev-parse", "--git-path", "info/exclude"],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    exclude_path = Path(exclude_path_result.stdout.strip())
+                    if not exclude_path.is_absolute():
+                        exclude_path = run_workspace / exclude_path
+                    exclude_path.parent.mkdir(parents=True, exist_ok=True)
+                    if exclude_path.exists():
+                        exclude_path.write_text(exclude_path.read_text(encoding="utf-8") + "\n.faraday/\n", encoding="utf-8")
+                    else:
+                        exclude_path.write_text(".faraday/\n", encoding="utf-8")
+            # The step's check is then the command "bash .faraday/checks/<id>.sh".
+            step_until = f"bash .faraday/checks/{ident}.sh"
+
         # Precheck: if the step's check already passes, skip the runner
         if precheck is not None:
             precheck_code = precheck(step_until, workspace)
@@ -164,6 +207,20 @@ def run_plan(
             last_code = code
 
             if code == 0:
+                # After a try whose runner returned 0, and before the gates, compare the copy with the original file.
+                if check_file_copy is not None and check_file_path is not None:
+                    if check_file_copy.read_text(encoding="utf-8") != check_file_path.read_text(encoding="utf-8"):
+                        # The try fails exactly like a failed gate.
+                        from .plan_gates import GateResult
+                        gate_failures.append(GateResult(
+                            name="check-file",
+                            ok=False,
+                            outcome="changed",
+                            detail=f"the check file .faraday/checks/{ident}.sh was changed during the run",
+                        ))
+                        code = 1  # treat as failed try
+                        check_output = ""  # gates failed, not the check
+                        continue
                 # Run gates after successful runner
                 if gates is not None:
                     gate_results = gates(run_workspace, base, task.body)

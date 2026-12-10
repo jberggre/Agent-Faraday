@@ -31,6 +31,7 @@ _TASK_HEADING = re.compile(
 _HEADING = re.compile(r"^(#{1,6})\s")
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
 _UNTIL = re.compile(r"^Until:\s*(.*)$")
+_UNTIL_FILE = re.compile(r"^Until-file:\s*(.*)$")
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Task:
     title: str
     body: str
     until: str = ""
+    until_file: str = ""
 
 
 def _is_step_heading(line: str) -> bool:
@@ -102,12 +104,17 @@ def parse_plan(text: str) -> list[Task]:
         if current is not None:
             body = "\n".join(body_lines).strip()
             until = ""
+            until_file = ""
             for line in body.split("\n"):
                 m = _UNTIL.match(line.strip())
                 if m:
                     until = m.group(1).strip()
-                    break
-            tasks.append(Task(ident=current.ident, title=current.title, body=body, until=until))
+                m = _UNTIL_FILE.match(line.strip())
+                if m:
+                    until_file = m.group(1).strip()
+            if until and until_file:
+                raise ValueError(f"step {current.ident} has both Until and Until-file")
+            tasks.append(Task(ident=current.ident, title=current.title, body=body, until=until, until_file=until_file))
             current = None
             body_lines = []
 
