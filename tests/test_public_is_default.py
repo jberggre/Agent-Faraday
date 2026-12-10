@@ -45,6 +45,7 @@ PRIVATE_KNOWN: dict[str, str] = {}
 # private plugin name). These are exempt from the import scan.
 IMPORT_EXEMPT_FILES: set[str] = {
     "faraday_ops/workbench/service.py",
+    "faraday_ops/workbench/service_projects.py",  # holds service.py's former catalogue import
     "faraday_ops/workbench/team_apply.py",
     "faraday_ops/workbench/automations.py",
     "faraday_ops/workbench/runtime.py",
