@@ -131,3 +131,52 @@ def test_check_runs_once_per_failed_try(tmp_path: Path):
 
     assert results[0].status == "failed"
     assert len(check_calls) == 3
+
+def test_a_clean_run_does_not_run_the_check_again_or_report_a_rescue(tmp_path: Path):
+    """The runner already ran the check when it exits 0: no second check, no rescue note."""
+    repo = _init_repo(tmp_path)
+    plan = _make_plan(tmp_path)
+    checks: list[str] = []
+
+    def fake_runner(prompt, workspace, until=""):
+        (repo / "new_file.txt").write_text("content\n")
+        return 0
+
+    def fake_check(until, workspace):
+        checks.append(until)
+        return (0, "ok")
+
+    def fake_gates(workspace, base, task_body):
+        return [plan_gates.GateResult(name="red", ok=True, outcome="red", detail="ok")]
+
+    results = planrun.run_plan(plan, repo, runner=fake_runner, check=fake_check, gates=fake_gates, tries=3, until="test")
+
+    assert results[0].status == "ok"
+    assert checks == []
+    assert "the run ended with exit" not in (plan.parent / "PLAN-RESULTS.md").read_text()
+
+
+def test_a_rescue_in_an_earlier_try_is_not_reported_for_a_later_clean_try(tmp_path: Path):
+    """Try 1 is rescued by its check but fails a gate; try 2 runs cleanly: its line has no rescue note."""
+    repo = _init_repo(tmp_path)
+    plan = _make_plan(tmp_path)
+    codes = iter([1, 0])
+    gate_calls: list[int] = []
+
+    def fake_runner(prompt, workspace, until=""):
+        (repo / "new_file.txt").write_text("content\n")
+        return next(codes)
+
+    def fake_check(until, workspace):
+        return (0, "ok")
+
+    def fake_gates(workspace, base, task_body):
+        gate_calls.append(1)
+        ok = len(gate_calls) > 1
+        return [plan_gates.GateResult(name="red", ok=ok, outcome="red" if ok else "stale-or-hollow", detail="d")]
+
+    results = planrun.run_plan(plan, repo, runner=fake_runner, check=fake_check, gates=fake_gates, tries=3, until="test")
+
+    assert results[0].status == "ok"
+    assert results[0].tries == 2
+    assert "the run ended with exit" not in (plan.parent / "PLAN-RESULTS.md").read_text()

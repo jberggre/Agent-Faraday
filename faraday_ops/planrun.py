@@ -190,6 +190,7 @@ def run_plan(
                 _place_check(run_workspace, ident, check_text)  # every try runs the real check, not an edited copy
             code = runner(prompt, run_workspace, step_until)
             last_code = code
+            run_exit = None  # set only when this try's failed run is rescued by its check
 
             # Undo any commit the model made itself so only checked work is committed.
             if plan_retry.undo_commits(run_workspace, base):
@@ -206,7 +207,8 @@ def run_plan(
                 return results
 
             # After a failed try (code != 0 and != 2), run the check once and capture its output.
-            if check is not None and step_until:
+            if code != 0 and check is not None and step_until:
+                # A run that exited 0 already passed the check; only a failed run is checked here.
                 check_code, check_output = check(step_until, run_workspace)
                 if check_code == 0:
                     # The check passed even though the runner exited non-zero: rescue the try.
@@ -215,7 +217,7 @@ def run_plan(
                 else:
                     # Check failed: keep the output for the retry note and continue to the next try.
                     continue
-            else:
+            elif code != 0:
                 check_output = ""
 
             if code == 0:
