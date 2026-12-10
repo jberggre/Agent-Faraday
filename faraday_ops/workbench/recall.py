@@ -85,3 +85,17 @@ def search(
         hits.append((matched, updated, {"session_id": path.stem, "updated_at": updated, "snippets": snippets}))
     hits.sort(key=lambda h: (h[0], h[1]), reverse=True)
     return [h[2] for h in hits[:MAX_HITS]]
+
+
+def session_search_gated(ctx, args):
+    """Refuse session_search when a hosted model can see the run's history."""
+    from ..context_glue import owner_memory_allowed
+    from .tools import _session_search
+    from .tools_base import ToolResult
+
+    if not owner_memory_allowed(ctx.cfg, private=ctx.private):
+        return ToolResult(
+            ok=False,
+            error="session history stays out of runs a hosted model can see (a hosted seat is enabled)",
+        )
+    return _session_search(ctx, args)

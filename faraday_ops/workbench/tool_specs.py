@@ -6,7 +6,7 @@ from .tools_base import _schema, ToolSpec
 
 
 def build_specs() -> dict[str, ToolSpec]:
-    from . import tools as t
+    from . import recall, tools as t
 
 
     specs = {
@@ -230,7 +230,7 @@ def build_specs() -> dict[str, ToolSpec]:
             "Use it when the owner refers to earlier work.",
             _schema({"query": {"type": "string"}}, ("query",)),
             "read",
-            t._session_search,
+            recall.session_search_gated,
         ),
         "memory_read": ToolSpec(
             "memory_read",
