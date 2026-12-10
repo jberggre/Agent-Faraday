@@ -1,7 +1,10 @@
 """Run a plan file task by task through the headless run."""
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -232,7 +235,11 @@ def run_plan(
                         continue
                 break
             if code == 2:
-                line = f"- {ident} {title}: stopped, approval it cannot give (exit 2)"
+                reason = getattr(runner, "last_reason", "").strip()
+                if reason:
+                    line = f"- {ident} {title}: stopped (exit 2): {reason}"
+                else:
+                    line = f"- {ident} {title}: stopped, approval it cannot give (exit 2)"
                 _append(results_path, line)
                 results.append(Result(ident=ident, title=title, status="stopped", tries=attempt, commit="", note=line))
                 return results
@@ -352,15 +359,32 @@ def git_commit(
     return git("rev-parse", "--short", "HEAD").stdout.strip()
 
 
-def headless_runner(cfg: dict) -> Callable[[str, Path, str], int]:
-    """Return a runner that calls headless.run_headless."""
+class _HeadlessRunner:
+    """Callable wrapper around headless.run_headless that remembers the last [faraday] reason."""
 
-    def run(prompt: str, workspace: Path, until: str) -> int:
+    def __init__(self, cfg: dict) -> None:
+        self._cfg = cfg
+        self.last_reason: str = ""
+
+    def __call__(self, prompt: str, workspace: Path, until: str) -> int:
         from . import headless
 
-        return headless.run_headless(
-            cfg, prompt, str(workspace), approve="sandboxed", fmt="text", until=until
-        )
+        self.last_reason = ""
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            code = headless.run_headless(
+                self._cfg, prompt, str(workspace), approve="sandboxed", fmt="text", until=until
+            )
+        # Pass everything through to the real stderr, and remember the last [faraday] line.
+        real_stderr = sys.stderr
+        for line in buf.getvalue().splitlines():
+            print(line, file=real_stderr)
+            if line.startswith("[faraday] "):
+                self.last_reason = line[len("[faraday] "):]
+        return code
 
-    return run
+
+def headless_runner(cfg: dict) -> _HeadlessRunner:
+    """Return a runner that calls headless.run_headless and remembers the last [faraday] reason."""
+    return _HeadlessRunner(cfg)
 
