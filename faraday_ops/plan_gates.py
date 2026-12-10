@@ -278,6 +278,20 @@ def replaces_from(task_body: str) -> set[str]:
     return set()
 
 
+def red_waiver(task: str) -> str:
+    """Read the 'Red: none' waiver line from a task body and return the reason, or '' if absent or empty."""
+    for line in task.splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith("red: none"):
+            # Extract everything after "Red: none"
+            after = stripped[len("red: none"):].strip()
+            # Strip leading spaces, dashes and colons
+            after = after.lstrip(" -:")
+            if after:
+                return after
+    return ""
+
+
 def _count_asserts(node: ast.AST) -> int:
     """Assert statements, assert* method calls (unittest, mocks) and pytest.raises/warns blocks."""
     count = 0
@@ -629,12 +643,18 @@ def run_gates(
     all_changed = list(dict.fromkeys(changed + untracked))
 
     replaces = replaces_from(task)
+    waiver = red_waiver(task)
 
     try:
         from .plan_gates_node import node_gate
         from .plan_gates_scope import scope_gate
+        red_result = (
+            GateResult(name="red", ok=True, outcome="waived", detail="red gate waived by the step: " + waiver)
+            if waiver
+            else red_on_base(workspace, base, all_changed, python=python, run=run)
+        )
         return [
-            red_on_base(workspace, base, all_changed, python=python, run=run),
+            red_result,
             check_test_integrity(workspace, base, all_changed, replaces),
             regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
             lint_and_size(workspace, base, all_changed, python=python, run=run),
