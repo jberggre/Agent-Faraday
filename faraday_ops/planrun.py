@@ -173,6 +173,7 @@ def run_plan(
         last_code = 0
         gate_failures: list = []
         check_output = ""
+        model_committed = False
         for attempt in range(1, tries + 1):
             if attempt > 1 and _stop_found(plan, workspace):
                 line = f"- {ident} {title}: stopped, STOP file found"
@@ -188,6 +189,10 @@ def run_plan(
                 _place_check(run_workspace, ident, check_text)  # every try runs the real check, not an edited copy
             code = runner(prompt, run_workspace, step_until)
             last_code = code
+
+            # Undo any commit the model made itself so only checked work is committed.
+            if plan_retry.undo_commits(run_workspace, base):
+                model_committed = True
 
             if code == 0:
                 # After a try whose runner returned 0, and before the gates, compare the copy with the original file.
@@ -276,7 +281,10 @@ def run_plan(
             else:
                 n_str = f"{n_str} + dismissed"
         if sha:
-            line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
+            if model_committed:
+                line = f"- {ident} {title}: ok after {n_str}, commit {sha} (committed during the run)"
+            else:
+                line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
         else:
             moved = plan_retry.head_moved(run_workspace, base)
             if moved:

@@ -36,6 +36,42 @@ def changed_files(workspace: Path) -> str:
         return ""
 
 
+def undo_commits(workspace: Path, base: str) -> str:
+    """Undo commits the model made during a step so only checked work is committed.
+
+    When base is set and HEAD is not base, runs ``git reset --soft <base>`` so the
+    model's commits become staged changes in the tree. Returns the short sha HEAD
+    had before the reset. Returns "" when base is unset, HEAD already equals base,
+    or git fails; it never raises.
+    """
+    if not base:
+        return ""
+    try:
+        head_res = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if head_res.returncode != 0:
+            return ""
+        head = head_res.stdout.strip()
+        if not head or head == base:
+            return ""
+        short_res = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        short = short_res.stdout.strip() if short_res.returncode == 0 else ""
+        reset_res = subprocess.run(
+            ["git", "-C", str(workspace), "reset", "--soft", base],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if reset_res.returncode != 0:
+            return ""
+        return short
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+
+
 def head_moved(workspace: Path, base: str) -> str:
     """Return the short sha of HEAD when base is set and HEAD is not base, else "".
 
