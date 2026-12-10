@@ -1860,26 +1860,16 @@ class WorkbenchService:
         }
 
     def _jobs_file(self) -> Path:
-        data_dir = Path(str((self.cfg.get("paths") or {}).get("data_dir") or Path.home() / ".faraday" / "data")).expanduser()
-        return data_dir / "jobs.json"
+        from faraday_ops.workbench import jobs_store
+        return jobs_store.jobs_file(self.cfg)
 
-    def _load_jobs_doc(self) -> dict[str, Any]:
-        jf = self._jobs_file()
-        if jf.is_file():
-            with contextlib.suppress(Exception):
-                doc = json.loads(jf.read_text(encoding="utf-8"))
-                if isinstance(doc, dict):
-                    return {
-                        "side_jobs": list(doc.get("side_jobs") or []),
-                        "day_jobs": list(doc.get("day_jobs") or []),
-                        "gpu_exempt": list(doc.get("gpu_exempt") or []),
-                    }
-        return {"side_jobs": [], "day_jobs": [], "gpu_exempt": []}
+    def _load_jobs_doc(self, *, strict: bool = False) -> dict[str, Any]:
+        from faraday_ops.workbench import jobs_store
+        return jobs_store.load(self.cfg, strict=strict)
 
     def _save_jobs_doc(self, doc: dict[str, Any]) -> None:
-        jf = self._jobs_file()
-        jf.parent.mkdir(parents=True, exist_ok=True)
-        jf.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        from faraday_ops.workbench import jobs_store
+        jobs_store.save(self.cfg, doc)
 
     def list_jobs(self) -> dict[str, Any]:
         doc = self._load_jobs_doc()
@@ -1909,7 +1899,7 @@ class WorkbenchService:
             "enabled": True,
             "created_at": datetime.now(UTC).isoformat(),
         }
-        doc = self._load_jobs_doc()
+        doc = self._load_jobs_doc(strict=True)
         target_list = "day_jobs" if job["kind"] == "day" else "side_jobs"
         doc[target_list].insert(0, job)
         self._save_jobs_doc(doc)
@@ -1961,7 +1951,7 @@ class WorkbenchService:
         if not job_id:
             raise WorkbenchError(400, "invalid_job_id", "job id is required")
         count_gpu = bool(body.get("count_gpu", True))
-        doc = self._load_jobs_doc()
+        doc = self._load_jobs_doc(strict=True)
         updated = False
         for key in ("side_jobs", "day_jobs"):
             for item in doc[key]:

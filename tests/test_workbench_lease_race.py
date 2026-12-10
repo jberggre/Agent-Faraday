@@ -71,9 +71,11 @@ def test_a_failed_start_frees_the_reservation(tmp_path, monkeypatch):
     def boom(*args, **kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(runtime_mod.sprint_mod, "acquire", boom)
-    with pytest.raises(WorkbenchError):
-        runtime.start({"prompt": "x", "workspace": str(workspace)})
+    # Patch only acquire: monkeypatch.undo() would also undo conftest's FARADAY_HOME,
+    # and the second start below would write its session into the real home.
+    with monkeypatch.context() as patched:
+        patched.setattr(runtime_mod.sprint_mod, "acquire", boom)
+        with pytest.raises(WorkbenchError):
+            runtime.start({"prompt": "x", "workspace": str(workspace)})
     assert not runtime._gpu_token
-    monkeypatch.undo()
     assert runtime.start({"prompt": "again", "workspace": str(workspace)})["ok"] is True
