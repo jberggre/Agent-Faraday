@@ -1,6 +1,8 @@
 """K1: the owner-facing controls live in runtime_controls, not runtime.py.
 
 K2: the approval and ask-the-owner methods live in runtime_approvals, not runtime.py.
+
+K3: the budget, retry, finish and lease methods live in runtime_budget, not runtime.py.
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from pathlib import Path
 
 from faraday_ops.workbench.runtime import AgentRuntime
 from faraday_ops.workbench.runtime_approvals import _ApprovalsMixin
+from faraday_ops.workbench.runtime_budget import _BudgetMixin
 from faraday_ops.workbench.runtime_controls import _ControlsMixin
 
 MOVED_METHODS = [
@@ -79,4 +82,40 @@ def test_the_approvals_methods_live_in_runtime_approvals():
         assert name not in AgentRuntime.__dict__, f"{name} is still defined on AgentRuntime"
         assert getattr(AgentRuntime, name) is getattr(_ApprovalsMixin, name), (
             f"{name} does not resolve to the _ApprovalsMixin method"
+        )
+
+
+MOVED_BUDGET_METHODS = [
+    "_mood",
+    "_delta",
+    "_stop_for_budget",
+    "_stop_for_gpu_budget",
+    "_gpu_minutes_used",
+    "_effective_cap",
+    "_request_gpu_extend",
+    "_wait_for_gpu_approval",
+    "_spent_s",
+    "_warn_budget",
+    "_budget_blocked",
+    "_settle_budget",
+    "_wrap_up",
+    "_model_retry_delays",
+    "_chat_with_retry",
+    "_finish",
+    "_take_lease_again",
+    "_release_lease",
+    "_expired",
+]
+
+
+def test_runtime_py_is_at_most_2530_lines_after_k3():
+    runtime_py = Path(__file__).resolve().parents[1] / "faraday_ops" / "workbench" / "runtime.py"
+    assert len(runtime_py.read_text().splitlines()) <= 2530
+
+
+def test_the_budget_methods_live_in_runtime_budget():
+    for name in MOVED_BUDGET_METHODS:
+        assert name not in AgentRuntime.__dict__, f"{name} is still defined on AgentRuntime"
+        assert getattr(AgentRuntime, name) is getattr(_BudgetMixin, name), (
+            f"{name} does not resolve to the _BudgetMixin method"
         )
