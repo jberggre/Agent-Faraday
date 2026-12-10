@@ -36,6 +36,49 @@ def changed_files(workspace: Path) -> str:
         return ""
 
 
+def head_moved(workspace: Path, base: str) -> str:
+    """Return the short sha of HEAD when base is set and HEAD is not base, else "".
+
+    Used to detect commits the model made itself during a step, which leave
+    nothing for run_plan's own commit call to commit.
+    """
+    if not base:
+        return ""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    if res.returncode != 0:
+        return ""
+    head = res.stdout.strip()
+    if head and not base.startswith(head):
+        return head
+    return ""
+
+
+def head_full(workspace: Path) -> str:
+    """Return the full sha of HEAD, or "" when git fails or there is no commit yet."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    if res.returncode != 0:
+        return ""
+    return res.stdout.strip()
+
+
 def retry_note(last_code: int, check_output: str, changed: str, gate_failures: list) -> str:
     """Build the text added to the prompt for a retry."""
     parts = [

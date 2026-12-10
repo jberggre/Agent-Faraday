@@ -166,15 +166,7 @@ def run_plan(
         # Record base sha before the first try
         base = ""
         if (workspace / ".git").exists():
-            try:
-                res = subprocess.run(
-                    ["git", "-C", str(workspace), "rev-parse", "HEAD"],
-                    capture_output=True, text=True, timeout=10, check=False
-                )
-                if res.returncode == 0:
-                    base = res.stdout.strip()
-            except (subprocess.TimeoutExpired, OSError):
-                pass
+            base = plan_retry.head_full(workspace)
 
         # Precheck: if the step's check already passes, skip the runner
         if precheck is not None:
@@ -274,7 +266,11 @@ def run_plan(
         if sha:
             line = f"- {ident} {title}: ok after {n_str}, commit {sha}"
         else:
-            line = f"- {ident} {title}: ok after {n_str}, no changes"
+            moved = plan_retry.head_moved(run_workspace, base)
+            if moved:
+                line = f"- {ident} {title}: ok after {n_str}, commit {moved} (committed during the run)"
+            else:
+                line = f"- {ident} {title}: ok after {n_str}, no changes"
         if gates is not None:
             from . import plan_gates
             line += "; " + plan_gates.summarize(gate_results)
