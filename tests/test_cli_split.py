@@ -1,10 +1,11 @@
-"""K5: cli.py split — parser builders moved to cli_parsers."""
+"""K5/K6: cli.py split — parser builders moved to cli_parsers, connection commands to cli_connections."""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
 import faraday_ops.cli
+import faraday_ops.cli_connections
 import faraday_ops.cli_parsers
 
 
@@ -52,3 +53,40 @@ def test_build_parser_still_knows_every_command():
     assert "plan" in subparsers_action.choices, "'plan' not in subparser choices"
     assert "node" in subparsers_action.choices, "'node' not in subparser choices"
     assert "accounts" in subparsers_action.choices, "'accounts' not in subparser choices"
+
+
+def test_cli_py_is_at_most_2760_lines_after_k6():
+    cli_path = Path(faraday_ops.cli.__file__)
+    line_count = len(cli_path.read_text(encoding="utf-8").splitlines())
+    assert line_count <= 2760, f"cli.py has {line_count} lines, expected at most 2760"
+
+
+def test_the_connection_commands_live_in_cli_connections():
+    moved_names = [
+        "_accounts_plain",
+        "_any_drift",
+        "_google_plain",
+        "_google_start",
+        "_node_client",
+        "_node_files",
+        "_node_target",
+        "_node_token_arg",
+        "_planned_state",
+        "_print_market",
+        "_print_rows",
+        "_split_targets",
+        "cmd_accounts",
+        "cmd_acp",
+        "cmd_connect",
+        "cmd_connectors",
+        "cmd_google",
+        "cmd_market",
+        "cmd_node",
+        "cmd_outbox",
+    ]
+    for name in moved_names:
+        func = getattr(faraday_ops.cli_connections, name)
+        assert func.__module__ == "faraday_ops.cli_connections", (
+            f"{name}.__module__ is {func.__module__!r}, expected 'faraday_ops.cli_connections'"
+        )
+    assert faraday_ops.cli._COMMANDS["node"] is faraday_ops.cli_connections.cmd_node
