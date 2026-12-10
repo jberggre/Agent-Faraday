@@ -2,5 +2,6 @@
 # - LICENSE copyright header carries the author's name (public MIT license).
 # - CLI --hub help examples and unit tests use RFC 1918 LAN IPs (SSRF/network tests).
 LICENSE:private-term
-faraday_ops/cli.py:lan-ip
+faraday_ops/cli_parsers.py:lan-ip
+faraday_ops/cli_connections.py:lan-ip
 tests/*:lan-ip
