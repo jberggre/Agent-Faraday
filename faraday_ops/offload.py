@@ -1050,6 +1050,8 @@ def compare_replies(outcomes: Sequence[dict[str, Any]]) -> dict[str, Any]:
 # Discovery
 # --------------------------------------------------------------------------
 def _probe(provider: Provider) -> str | None:
+    if os.environ.get("FARADAY_NO_HELPER_PROBE") == "1":
+        return None
     binary = shutil.which(provider.binary)
     if not binary or not provider.probe_args:
         return None

@@ -449,6 +449,8 @@ def test_an_unknown_capability_is_refused():
 
 
 def test_probe_reports_a_missing_provider_and_a_missing_binary(monkeypatch):
+    # This test probes `true` only; it needs the probe to run.
+    monkeypatch.delenv("FARADAY_NO_HELPER_PROBE", raising=False)
     from faraday_ops import offload as offload_mod
 
     alpha = offload_mod.providers(CFG)["alpha"]

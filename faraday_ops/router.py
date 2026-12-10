@@ -138,6 +138,9 @@ def probe(cfg: dict[str, Any], name: str, *, timeout_s: float = 8.0) -> dict[str
     if missing:
         report["reason"] = "missing environment: " + ", ".join(missing)
         return report
+    if os.environ.get("FARADAY_NO_HELPER_PROBE") == "1":
+        report["reason"] = "helper probes are off (FARADAY_NO_HELPER_PROBE=1)"
+        return report
     try:
         result = subprocess.run(
             [binary, *provider.probe_args],

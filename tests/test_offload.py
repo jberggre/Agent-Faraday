@@ -36,7 +36,7 @@ def make_cfg(tmp_path: Path, **overrides) -> dict:
             {
                 "name": "tui",
                 "mode": "interactive",
-                "command": ["freebuff"],
+                "command": ["faraday-test-tui-helper"],
                 "notes": "interactive only: no headless flag",
             },
         ],
