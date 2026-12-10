@@ -50,7 +50,7 @@ def test_a_working_bubblewrap_is_ok_and_a_hang_is_reported_plainly(monkeypatch):
 
 
 def test_the_refusal_a_person_sees_carries_the_real_reason(tmp_path, monkeypatch):
-    from faraday_ops.workbench import runtime as runtime_mod
+    from faraday_ops.workbench import runtime_controls as runtime_mod
     from faraday_ops.workbench.runtime import AgentRuntime
 
     monkeypatch.delenv("FARADAY_ALLOW_NO_SANDBOX", raising=False)

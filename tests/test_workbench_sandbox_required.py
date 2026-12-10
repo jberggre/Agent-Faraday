@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from faraday_ops import budget
-from faraday_ops.workbench import runtime as runtime_mod
+from faraday_ops.workbench import runtime_controls as runtime_mod
 from faraday_ops.workbench.errors import WorkbenchError
 from faraday_ops.workbench.events import EventBus
 from faraday_ops.workbench.model import FakeModel, ModelReply
