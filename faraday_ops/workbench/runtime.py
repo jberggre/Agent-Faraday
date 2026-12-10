@@ -508,6 +508,7 @@ class _Control:
     screen_state: Any = None
     screen_approval_paths: dict[str, str] = field(default_factory=dict)
     screen_disabled_reason: str = ""
+    sessions_dir: Path | None = None  # resolved once at start, so a late save lands where the run began
 
 
 def _passed_over_local(
@@ -1051,7 +1052,7 @@ class AgentRuntime:
                         self._workspaces.discard(key)
                         key = str(project)
                         self._workspaces.add(key)
-            record, session_id = self._session(request, project, new_id)
+            record, session_id = self._session(request, project, new_id, sessions_dir=(sessions_dir := paths.sessions_dir()))
             run_id = f"run-{uuid.uuid4().hex[:12]}"
             self.store.create_run(
                 run_id,
@@ -1096,7 +1097,7 @@ class AgentRuntime:
                 model_name=str(chat_spec.get("model") or getattr(model, "model", "") or ""),
                 front=own_tree,
                 lease_pending=lease_pending,
-                project=project if tree else None,
+                project=project if tree else None, sessions_dir=sessions_dir,
                 check=until_mod.Check(request.until, workspace) if request.until else None,
             )
             control.sandbox, control.sandbox_note = self.sandbox_state(request.mode)
@@ -1287,12 +1288,10 @@ class AgentRuntime:
         return response
 
     def _session(
-        self, request: RunRequest, workspace: Path, new_id: str = ""
+        self, request: RunRequest, workspace: Path, new_id: str = "", *, sessions_dir: Path | None = None
     ) -> tuple[dict[str, Any], str]:
         if request.session_id:
-            record = session_mod.load_session(
-                request.session_id, directory=paths.sessions_dir()
-            )
+            record = session_mod.load_session(request.session_id, directory=sessions_dir or paths.sessions_dir())
         else:
             record = {
                 "id": new_id or session_mod.new_session_id(),
@@ -1308,7 +1307,7 @@ class AgentRuntime:
         transcript = list(record.get("transcript") or [])
         transcript.append({"role": "user", "content": request.prompt})
         record["transcript"] = transcript
-        session_mod.save_session(record, directory=paths.sessions_dir())
+        session_mod.save_session(record, directory=sessions_dir or paths.sessions_dir())
         return record, str(record["id"])
 
     def inspect(self, run_id: str) -> dict[str, Any]:
@@ -1778,14 +1777,14 @@ class AgentRuntime:
             )
         with contextlib.suppress(OSError, session_mod.SessionError):
             record = session_mod.load_session(
-                control.session_id, directory=paths.sessions_dir()
+                control.session_id, directory=control.sessions_dir or paths.sessions_dir()
             )
             record["transcript"] = [
                 *(record.get("transcript") or []),
                 *({"role": "user", "content": text} for text in said),
             ]
             record["updated_at"] = _now()
-            session_mod.save_session(record, directory=paths.sessions_dir())
+            session_mod.save_session(record, directory=control.sessions_dir or paths.sessions_dir())
             control.record = record
         return True
 
@@ -3818,7 +3817,7 @@ class AgentRuntime:
             try:
                 try:
                     record = session_mod.load_session(
-                        control.session_id, directory=paths.sessions_dir()
+                        control.session_id, directory=control.sessions_dir or paths.sessions_dir()
                     )
                 except session_mod.SessionError:
                     record = dict(control.record)
@@ -3828,7 +3827,7 @@ class AgentRuntime:
                     transcript.append({"role": "assistant", "content": cleaned})
                 record["transcript"] = transcript
                 record["updated_at"] = _now()
-                session_mod.save_session(record, directory=paths.sessions_dir())
+                session_mod.save_session(record, directory=control.sessions_dir or paths.sessions_dir())
                 control.record = record
             except (OSError, session_mod.SessionError):
                 pass
