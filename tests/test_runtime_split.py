@@ -3,6 +3,8 @@
 K2: the approval and ask-the-owner methods live in runtime_approvals, not runtime.py.
 
 K3: the budget, retry, finish and lease methods live in runtime_budget, not runtime.py.
+
+K4: the tool-running and claim-check methods live in runtime_tooling, not runtime.py.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from faraday_ops.workbench.runtime import AgentRuntime
 from faraday_ops.workbench.runtime_approvals import _ApprovalsMixin
 from faraday_ops.workbench.runtime_budget import _BudgetMixin
 from faraday_ops.workbench.runtime_controls import _ControlsMixin
+from faraday_ops.workbench.runtime_tooling import _ToolingMixin
 
 MOVED_METHODS = [
     "inspect",
@@ -118,4 +121,36 @@ def test_the_budget_methods_live_in_runtime_budget():
         assert name not in AgentRuntime.__dict__, f"{name} is still defined on AgentRuntime"
         assert getattr(AgentRuntime, name) is getattr(_BudgetMixin, name), (
             f"{name} does not resolve to the _BudgetMixin method"
+        )
+
+
+MOVED_TOOLING_METHODS = [
+    "_skill_catalogue",
+    "_tool_hook",
+    "_subagent",
+    "_summariser",
+    "_execute_tool",
+    "_no_such_tool",
+    "_note_source",
+    "_claims_unchanged",
+    "_unlooked",
+    "_unused",
+    "_made_up",
+    "_where_it_is",
+    "_set_status",
+    "_set_approval",
+    "paused_s",
+]
+
+
+def test_runtime_py_is_at_most_1999_lines_after_k4():
+    runtime_py = Path(__file__).resolve().parents[1] / "faraday_ops" / "workbench" / "runtime.py"
+    assert len(runtime_py.read_text().splitlines()) <= 1999
+
+
+def test_the_tooling_methods_live_in_runtime_tooling():
+    for name in MOVED_TOOLING_METHODS:
+        assert name not in AgentRuntime.__dict__, f"{name} is still defined on AgentRuntime"
+        assert getattr(AgentRuntime, name) is getattr(_ToolingMixin, name), (
+            f"{name} does not resolve to the _ToolingMixin method"
         )

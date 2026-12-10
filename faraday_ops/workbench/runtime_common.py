@@ -8,7 +8,18 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .. import session as session_mod
+
 _ALERT_REASONS = ("budget", "gpu", "thermal", "policy_refused")
+HISTORY_SUMMARY_CHARS = 1_500
+HANDOFF_TOOLS = frozenset({"delegate", "agent_spawn"})
+_SERVICE_RULES = frozenset({"deny:systemctl", "deny:/etc/systemd/"})
+
+
+def _only_a_service(decision: Any, command: str) -> bool:
+    """Refused for naming a system service, and for nothing else on the line."""
+    parts = (session_mod.denied_reason(part) for part in session_mod._segments(command))
+    return decision.rule in _SERVICE_RULES and all(part is None or part.rule in _SERVICE_RULES for part in parts)
 
 
 def _bounded_json(value: Any, limit: int = 8000) -> Any:
