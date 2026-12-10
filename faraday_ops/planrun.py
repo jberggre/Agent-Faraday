@@ -1,7 +1,6 @@
 """Run a plan file task by task through the headless run."""
 from __future__ import annotations
 
-import re
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -9,13 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from . import plan_retry
+from .plan_parse import Task, parse_intro, parse_plan
 
-
-@dataclass(frozen=True)
-class Task:
-    ident: str
-    title: str
-    body: str
+__all__ = ["Task", "Result", "parse_plan", "parse_intro", "run_plan", "git_commit", "headless_runner"]
 
 
 @dataclass(frozen=True)
@@ -27,39 +22,6 @@ class Result:
     commit: str
     note: str
     dismiss_failed: str = ""
-
-
-_TASK = re.compile(r"^(?:##\s+(?P<ident>[A-Z]\d+)\. (?P<title>.+)|###\s+Task\s+(?P<num>\d+):\s+(?P<title2>.+))$")
-_HEADING = re.compile(r"^#{1,6}\s")
-
-
-def parse_plan(text: str) -> list[Task]:
-    tasks: list[Task] = []
-    current: Task | None = None
-    body_lines: list[str] = []
-
-    for line in text.splitlines():
-        if _TASK.match(line):
-            if current is not None:
-                tasks.append(Task(ident=current.ident, title=current.title, body="\n".join(body_lines).strip()))
-                body_lines.clear()
-            m = _TASK.match(line)
-            ident = m.group("ident") or m.group("num")
-            title = (m.group("title") or m.group("title2")).strip()
-            current = Task(ident=ident, title=title, body="")
-        elif _HEADING.match(line):
-            if current is not None:
-                tasks.append(Task(ident=current.ident, title=current.title, body="\n".join(body_lines).strip()))
-                body_lines.clear()
-                current = None
-        else:
-            if current is not None:
-                body_lines.append(line)
-
-    if current is not None:
-        tasks.append(Task(ident=current.ident, title=current.title, body="\n".join(body_lines).strip()))
-
-    return tasks
 
 
 def _done(results_path: Path) -> set[str]:
@@ -114,7 +76,9 @@ def run_plan(
     if not plan.is_file():
         raise FileNotFoundError(f"plan file not found: {plan}")
     results_path = plan.parent / "PLAN-RESULTS.md"
-    tasks = parse_plan(plan.read_text(encoding="utf-8"))
+    plan_text = plan.read_text(encoding="utf-8")
+    tasks = parse_plan(plan_text)
+    intro = parse_intro(plan_text)
     done = _done(results_path)
     results: list[Result] = []
 
@@ -144,12 +108,16 @@ def run_plan(
                 results.append(Result(ident=ident, title=title, status="stopped", tries=0, commit="", note=line))
                 return results
 
-        # Build prompt
+        # Build prompt: the plan's intro (rules before the first step) leads every step.
         body_lines = task.body.split("\n") if task.body else []
         prompt_lines = [title, ""] + body_lines + [""]
         prompt_lines.append(f"This is plan task {ident}. Make the change, run its checks, and say what you ran.")
         base_prompt = "\n".join(prompt_lines)
+        if intro:
+            base_prompt = intro + "\n\n" + base_prompt
         prompt = base_prompt
+        # A step with its own "Until:" line uses it; other steps use the global until.
+        step_until = task.until or until
 
         # Determine workspace to use (worktree or original)
         run_workspace = workspace
@@ -170,7 +138,7 @@ def run_plan(
 
         # Precheck: if the step's check already passes, skip the runner
         if precheck is not None:
-            precheck_code = precheck(until, workspace)
+            precheck_code = precheck(step_until, workspace)
             if precheck_code == 0:
                 line = f"- {ident} {title}: already passes, nothing to do"
                 _append(results_path, line)
@@ -192,7 +160,7 @@ def run_plan(
                 changed = plan_retry.changed_files(run_workspace)
                 prompt = base_prompt + plan_retry.retry_note(last_code, check_output, changed, gate_failures)
 
-            code = runner(prompt, run_workspace, until)
+            code = runner(prompt, run_workspace, step_until)
             last_code = code
 
             if code == 0:
@@ -213,8 +181,8 @@ def run_plan(
                 return results
             
             # After a failed try (code != 0 and != 2), capture check output if check is available
-            if check is not None and until:
-                check_output = check(until, run_workspace)[1]
+            if check is not None and step_until:
+                check_output = check(step_until, run_workspace)[1]
             else:
                 check_output = ""
 
