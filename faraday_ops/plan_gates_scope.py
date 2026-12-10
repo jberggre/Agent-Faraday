@@ -20,7 +20,7 @@ def files_from(task: str) -> list[str] | None:
             patterns: list[str] = []
             for token in tokens:
                 # Strip surrounding punctuation
-                token = token.strip("()[]{}.,;:")
+                token = token.strip("()[]{},;:").rstrip(".")  # keep a leading dot, as in .githooks/
                 if not token:
                     continue
                 # A pattern is a token that contains "/" or ends in a known extension
@@ -31,15 +31,10 @@ def files_from(task: str) -> list[str] | None:
 
 
 def scratch(path: str) -> bool:
-    """True for a file with no '/' in its path whose name starts with debug_, scratch_, or tmp_, or ends in .orig or .rej."""
-    if "/" in path:
-        return False
-    name = path
-    if name.startswith(("debug_", "scratch_", "tmp_")):
+    """True for a .orig or .rej file anywhere, or a file at the root named debug_*, scratch_* or tmp_*."""
+    if path.endswith((".orig", ".rej")):
         return True
-    if name.endswith((".orig", ".rej")):
-        return True
-    return False
+    return "/" not in path and path.startswith(("debug_", "scratch_", "tmp_"))
 
 
 def scope_gate(changed: list[str], task: str) -> GateResult:

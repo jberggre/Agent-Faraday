@@ -116,3 +116,16 @@ def test_run_gates_includes_the_scope_gate(tmp_path: Path):
     assert scope_results[0].ok is False
     assert scope_results[0].outcome == "scratch-files"
     assert "debug_x.py" in scope_results[0].detail
+
+def test_a_rej_or_orig_file_in_a_subfolder_is_scratch():
+    from faraday_ops.plan_gates_scope import scratch
+
+    assert scratch("pkg/mod.py.rej") is True
+    assert scratch("pkg/mod.py.orig") is True
+    assert scratch("pkg/debug_x.py") is False
+
+
+def test_a_dotted_path_in_the_files_list_keeps_its_dot():
+    from faraday_ops.plan_gates_scope import files_from
+
+    assert files_from("Files: .githooks/commit-msg, faraday_ops/a.py.") == [".githooks/commit-msg", "faraday_ops/a.py"]
