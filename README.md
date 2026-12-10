@@ -151,27 +151,46 @@ node --test web/workbench/test/*.test.mjs
 ### Plan runs check their own work
 
 `faraday plan run` builds a plan one step at a time. After the model says a step is done and the
-step's check passes, `faraday_ops/plan_gates.py` runs four gates before anything is committed. A
+step's check passes, `faraday_ops/plan_gates.py` runs six gates before anything is committed. A
 failed gate counts as a failed try, and its findings go into the next try's prompt.
 
 - **Red on base:** the step's new or changed tests must fail on the code from before the step.
   If they pass there, the defect was already fixed or the test cannot fail.
 - **Test integrity:** no test removed, no assertion dropped, no skip added, unless the step names
   the tests it replaces on a `Replaces:` line.
-- **Regressions:** the full suite runs before and after the step. Any test that newly fails or
-  errors blocks the step. The "before" result is cached per commit.
+- **Regressions:** the full suite runs before and after the step. A test that newly fails or
+  errors is run once more, without the rest of the suite, and blocks the step only if it fails
+  again. The "before"
+  result is cached per commit.
 - **Lint and size:** ruff on the changed files, and no growth in a Python file already over 2,000
   lines.
+- **Node:** when the step changes JavaScript, the Node tests run.
+- **Scope:** a step with a `Files:` line changes only those files, and no step leaves scratch
+  files.
 
-A step whose check already passes before the model starts is reported as "already passes".
+A step whose check already passes before the model starts is reported as "already passes". A
+commit the model makes during a step is undone, so only work that passed the check and the gates
+is committed, under the step's title.
 
 Measured on 2026-12-08:
 - The full suite takes about 140 s under the sandbox with 16 workers.
 - A gated step costs about one suite run once the base result is cached: 147 s measured, against
   308 s for the same step with no cache.
 
-Not measured yet: how many bad steps the gates catch, and how many good steps they reject. The
-replay of saved failures that will measure this has not run.
+Measured on 2026-12-10 with `tools/harness_replay.py`, which replays 17 past steps from this
+project's history through the gates:
+- 8 bad steps: all 8 were stopped by the gate expected to stop them (regressions 4, test
+  integrity 2, red on base 2).
+- 9 good steps: all 9 passed every gate, so there were no false alarms.
+- Two of the steps first labelled good turned out to be regressions a hand review had missed. One
+  broke a safety-refusal test; the other let a command write to a workspace `.venv` inside the
+  sandbox. They are counted with the 8 bad steps.
+- Before failed tests were re-run, 3 of the 9 good steps were rejected by tests that failed once
+  and passed when run again.
+- The replay took 85 minutes, while two other builds were running on the same machine.
+
+17 steps from one project is a small sample. The good and bad labels come from a hand review,
+which the replay itself corrected twice.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
