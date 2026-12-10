@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import plan_retry
+
 
 @dataclass(frozen=True)
 class Task:
@@ -105,6 +107,7 @@ def run_plan(
     worktrees_root: Path | None = None,
     gates: Callable[[Path, str, str], list] | None = None,
     precheck: Callable[[str, Path], int] | None = None,
+    check: Callable[[str, Path], tuple[int, str]] | None = None,
 ) -> list[Result]:
     plan = Path(plan)
     workspace = Path(workspace)
@@ -145,7 +148,8 @@ def run_plan(
         body_lines = task.body.split("\n") if task.body else []
         prompt_lines = [title, ""] + body_lines + [""]
         prompt_lines.append(f"This is plan task {ident}. Make the change, run its checks, and say what you ran.")
-        prompt = "\n".join(prompt_lines)
+        base_prompt = "\n".join(prompt_lines)
+        prompt = base_prompt
 
         # Determine workspace to use (worktree or original)
         run_workspace = workspace
@@ -184,6 +188,7 @@ def run_plan(
         # Loop attempts
         last_code = 0
         gate_failures: list = []
+        check_output = ""
         for attempt in range(1, tries + 1):
             if attempt > 1 and _stop_found(plan, workspace):
                 line = f"- {ident} {title}: stopped, STOP file found"
@@ -192,11 +197,8 @@ def run_plan(
                 return results
 
             if attempt > 1:
-                prompt += f"\nAn earlier try ended with exit code {last_code}; look at what is already done before changing anything."
-                if gate_failures:
-                    prompt += "\n\nGate failures from earlier tries:\n"
-                    for gf in gate_failures[-4:]:
-                        prompt += f"- {gf.name}: {gf.outcome} — {gf.detail[-4000:]}\n"
+                changed = plan_retry.changed_files(run_workspace)
+                prompt = base_prompt + plan_retry.retry_note(last_code, check_output, changed, gate_failures)
 
             code = runner(prompt, run_workspace, until)
             last_code = code
@@ -209,6 +211,7 @@ def run_plan(
                     if failed_gates:
                         gate_failures = failed_gates
                         code = 1  # treat as failed try
+                        check_output = ""  # gates failed, not the check
                         continue
                 break
             if code == 2:
@@ -216,6 +219,12 @@ def run_plan(
                 _append(results_path, line)
                 results.append(Result(ident=ident, title=title, status="stopped", tries=attempt, commit="", note=line))
                 return results
+            
+            # After a failed try (code != 0 and != 2), capture check output if check is available
+            if check is not None and until:
+                check_output = check(until, run_workspace)[1]
+            else:
+                check_output = ""
 
         # (d) all retries exhausted
         if code != 0:

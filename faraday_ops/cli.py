@@ -3974,7 +3974,7 @@ def cmd_plan(cfg: dict, args: argparse.Namespace) -> int:
             Path(args.plan), Path(args.workspace),
             until=args.until, tries=args.tries,
             runner=planrun.headless_runner(cfg), commit=planrun.git_commit,
-            gates=plan_gates.default_gates, precheck=plan_gates.default_precheck,
+            gates=plan_gates.default_gates, precheck=plan_gates.default_precheck, check=plan_gates.default_check,
         )
     except (OSError, RuntimeError) as exc:
         print(f"[faraday] {exc}", file=sys.stderr)

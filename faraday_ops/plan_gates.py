@@ -700,3 +700,10 @@ def default_precheck(until: str, workspace: Path) -> int:
         return 1
     code, _output = _default_runner(["bash", "-c", until], workspace, timeout=600)
     return code
+
+
+def default_check(until: str, workspace: Path) -> tuple[int, str]:
+    """Run the step's until command and return (exit_code, combined_output)."""
+    if not until:
+        return (1, "no check")
+    return _default_runner(["bash", "-c", until], workspace, timeout=600)
