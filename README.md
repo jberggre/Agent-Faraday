@@ -188,6 +188,8 @@ project's history through the gates:
 - Before failed tests were re-run, 3 of the 9 good steps were rejected by tests that failed once
   and passed when run again.
 - The replay took 85 minutes, while two other builds were running on the same machine.
+- Re-run the same day on the gates as of commit `b99c2dd`, after the red gate learned to count a
+  fix in `conftest.py` and to accept a written waiver: the same 17 verdicts.
 
 17 steps from one project is a small sample. The good and bad labels come from a hand review,
 which the replay itself corrected twice.
