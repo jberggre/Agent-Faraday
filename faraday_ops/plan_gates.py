@@ -604,12 +604,14 @@ def run_gates(
 
     try:
         from .plan_gates_node import node_gate
+        from .plan_gates_scope import scope_gate
         return [
             red_on_base(workspace, base, all_changed, python=python, run=run),
             check_test_integrity(workspace, base, all_changed, replaces),
             regressions(workspace, base, python=python, run=run, cache_dir=cache_dir, workers=workers),
             lint_and_size(workspace, base, all_changed, python=python, run=run),
             node_gate(workspace, base, all_changed, run=run),
+            scope_gate(all_changed, task),
         ]
     except BaseUnavailable as exc:
         return [GateResult(name="gates", ok=False, outcome="no-base", detail=str(exc))]
