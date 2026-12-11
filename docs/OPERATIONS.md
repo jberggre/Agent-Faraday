@@ -34,7 +34,7 @@ Status: unit-tested.
 
 ## `faraday notify-test`
 
-`faraday notify-test` sends a test Telegram message to prove the notification path is working. It uses the configured Telegram token and chat id from the environment (`FARADAY_TELEGRAM_TOKEN` and `FARADAY_CHAT_ID`). If the notifier does not deliver (no channel configured), it prints the message and reports that it was only printed, not delivered. `--json` prints the probe result as JSON.
+`faraday notify-test` sends a test Telegram message to prove the notification path is working. It uses the configured Telegram token and chat id from the environment (`FARADAY_TELEGRAM_TOKEN` and `FARADAY_TELEGRAM_CHAT_ID`). If the notifier does not deliver (no channel configured), it prints the message and reports that it was only printed, not delivered. `--json` prints the probe result as JSON.
 
 Status: unit-tested.
 
