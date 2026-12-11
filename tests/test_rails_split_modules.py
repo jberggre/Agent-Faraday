@@ -27,9 +27,6 @@ MOVED_OUT_OF_FROZEN = (
 KNOWN_UNFROZEN = frozenset(
     {
         "faraday_ops/desktop_probe.py",
-        "faraday_ops/outbox_google.py",
-        "faraday_ops/outbox_microsoft.py",
-        "faraday_ops/outbox_smtp.py",
         "faraday_ops/session_extract.py",
         "faraday_ops/workbench/page_look_js.py",
         "faraday_ops/workbench/page_look_report.py",
