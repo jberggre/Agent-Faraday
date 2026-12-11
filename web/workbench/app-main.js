@@ -21,6 +21,7 @@ import { bindThemeBuilder } from "./components/theme-builder-ui.js";
 import { appRouteHash, parseAppRoute, renderShell, shellProps } from "./app-shell.js";
 import { createDashboardWorkbenchController } from "./components/dashboard-workbench.js";
 import { applyChange, applyRequest, editHands, emptyDraft, editChat, useAdvice, withoutAdvice } from "./team-draft.js";
+import { saveBody, undoBody } from "./views/helpers-by-job.js";
 import {
   applyRunEvent,
   buildRunRequest,
@@ -314,6 +315,8 @@ const state = {
   rosterError: "",
   rosterNotice: "",
   teamTree: null,
+  // The Team section's "Helpers by job" tab: { tab, grid, error, busy, notice, undo }.
+  helperJobs: { tab: "positions", grid: null, error: "", busy: false, notice: "", undo: null },
   teamRoute: "",
   teamError: "",
   teamEdit: false,
@@ -1113,6 +1116,51 @@ async function openAppAutomationHistory(name) {
   render();
 }
 
+async function loadHelperJobs() {
+  try {
+    const grid = await api.get("/workbench/roster");
+    state.helperJobs = { ...state.helperJobs, grid, error: "" };
+  } catch (error) {
+    state.helperJobs = { ...state.helperJobs, grid: null, error: `Faraday could not read the helpers: ${requestError(error)}` };
+  }
+  render();
+}
+
+async function saveHelperJobs(body, notice, undo) {
+  state.helperJobs = { ...state.helperJobs, busy: true };
+  render();
+  try {
+    const payload = await api.post("/workbench/roster", body);
+    const warnings = Array.isArray(payload?.saved?.warnings) ? payload.saved.warnings : [];
+    state.helperJobs = { ...state.helperJobs, grid: payload, busy: false, error: "", notice: [notice, ...warnings].join(" "), undo };
+  } catch (error) {
+    state.helperJobs = { ...state.helperJobs, busy: false, notice: `Not saved: ${requestError(error)}`, undo: null };
+  }
+  render();
+}
+
+function helperJobsAction(target) {
+  const action = target.dataset.action;
+  const view = state.helperJobs;
+  if (action === "hj-tab") {
+    state.helperJobs = { ...view, tab: target.dataset.hjTab === "jobs" ? "jobs" : "positions" };
+    if (state.helperJobs.tab === "jobs" && !view.grid) void loadHelperJobs();
+    render();
+    return;
+  }
+  if (view.busy || !view.grid) return;
+  if (action === "hj-undo") {
+    if (view.undo) void saveHelperJobs(view.undo, "Put back.", null);
+    return;
+  }
+  const role = String(target.dataset.role || "");
+  const body = saveBody(view.grid, { action, role, helper: String(target.dataset.helper || ""), dir: Number(target.dataset.dir || 0) });
+  if (!body) return;
+  const label = (view.grid.roles || []).find((row) => row.role === role)?.label || role;
+  const notice = body.reset ? `${label}: back to Faraday's default.` : `${label}: ${body.helpers.join(", ") || "nobody"}.`;
+  void saveHelperJobs(body, notice, undoBody(view.grid, role));
+}
+
 async function loadTeam() {
   try {
     const payload = await api.get("/workbench/team");
@@ -1608,6 +1656,7 @@ function loadDashboardSection(section) {
     void loadDevices();
   } else if (section === "team") {
     void loadTeam();
+    if (state.helperJobs.tab === "jobs") void loadHelperJobs();
   } else if (section === "system") {
     void loadSnapshot();
     void loadSetup();
@@ -3372,7 +3421,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="usage-refresh"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -4040,6 +4089,10 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "tt-add-chat") {
     // Change event on the select; handled below in the change listener.
+    return;
+  }
+  if (String(target.dataset.action || "").startsWith("hj-")) {
+    helperJobsAction(target);
     return;
   }
   if (target.dataset.action === "tt-add-role") {

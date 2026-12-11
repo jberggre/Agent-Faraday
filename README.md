@@ -65,7 +65,10 @@ you run an `ollama pull` command yourself.
   installed through the `delegate` tool, with approval because the prompt leaves your machine.
   Exercised live once, against Gemini; the other providers are unit-tested against fakes and
   **not run** by us. `faraday rollback` undoes a run's file writes from the snapshots taken
-  before each approved write.
+  before each approved write. `faraday roster`, and *Helpers by job* in the Dashboard's Team
+  section, switch each helper on or off for each kind of job and set the order Faraday tries
+  them in; a position's own helper list in the Team view now limits who it can hand work to.
+  Unit-tested against fake helpers; **not run** against live helpers.
 - **The App.** A focused builder surface: projects you create or find on your computer, a chat
   that builds in the chosen project, the files it changed, an Add time button when the day's
   local-model minutes run out, and a three-step Get started guide that shows which helpers need

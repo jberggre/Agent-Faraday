@@ -434,6 +434,10 @@ class _GetHandlersMixin:
         self._workbench_call(self.server.workbench.team_advice)
         return
 
+    def _get_workbench_roster(self, path, query) -> None:
+        self._workbench_call(self.server.workbench.roster_grid)
+        return
+
     def _get_workbench_keys(self, path, query) -> None:
         self._workbench_call(self.server.workbench.api_keys)
         return

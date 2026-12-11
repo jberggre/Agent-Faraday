@@ -8,6 +8,7 @@ import { renderAppAutomations } from "./views/app-automations.js";
 import { renderDevicesPanel } from "./views/devices.js";
 import { renderRemoteControlPanel } from "./components/remote-panel.js";
 import { renderTeamTree } from "./views/team-tree.js";
+import { renderHelpersByJob, renderTeamTabs } from "./views/helpers-by-job.js";
 import {
   dashboardSection as dashboardSectionId,
   renderDashboardDeploy,
@@ -495,6 +496,7 @@ export function renderShell({
   sitesError = "",
   siteStudio = null,
   teamTree = null,
+  helperJobs = null,
   teamPick = "",
   teamRoute = "",
   teamError = "",
@@ -780,7 +782,9 @@ export function renderShell({
     }
     if (section === "deploy") return renderDashboardDeploy(renderDevicesPanel(devicesProps), renderRemoteControlPanel(remoteStatus || {}));
     if (section === "team") {
-      return renderDashboardTeam(renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
+      const teamTab = helperJobs?.tab === "jobs" ? "jobs" : "positions";
+      if (teamTab === "jobs") return renderDashboardTeam(renderTeamTabs(teamTab) + renderHelpersByJob(helperJobs || {}));
+      return renderDashboardTeam(renderTeamTabs(teamTab) + renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
     }
     if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup, checks: systemChecks, checksBusy: systemChecksBusy, checksError: systemChecksError, fixPlan: systemFixPlan, fixBusyId: systemFixBusyId });
     if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData, usageHub, usageHubBusy, usageHubError }));

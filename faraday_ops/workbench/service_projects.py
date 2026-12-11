@@ -199,6 +199,40 @@ class _ProjectsMixin:
         advice = _adv.advise(tree, providers, helpers, gpu_read)
         return {"ok": True, "at": _now(), "advice": advice}
 
+    def roster_grid(self) -> dict[str, Any]:
+        """Every job against every helper, for the Team section's "Helpers by job" tab."""
+        from .. import roster as roster_mod
+        from .. import router as router_mod
+
+        try:
+            grid = roster_mod.grid(self.cfg)
+        except (router_mod.RoutingError, offload.OffloadError) as exc:
+            raise WorkbenchError(409, "roster_unreadable", str(exc)) from exc
+        return {"ok": True, "at": _now(), **grid}
+
+    def roster_save(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Set one job's helpers in order, or put it back on Faraday's default."""
+        from .. import roster as roster_mod
+        from .. import router as router_mod
+
+        if not isinstance(body, dict):
+            raise WorkbenchError(400, "invalid_body", "send a JSON object")
+        role = body.get("role")
+        if not isinstance(role, str) or not role:
+            raise WorkbenchError(400, "invalid_body", "role must be a job name")
+        try:
+            if body.get("reset") is True:
+                result = roster_mod.reset_role(self.cfg, role)
+            else:
+                helpers = body.get("helpers")
+                if not isinstance(helpers, list) or not all(isinstance(item, str) for item in helpers):
+                    raise WorkbenchError(400, "invalid_body", "helpers must be a list of helper names")
+                result = roster_mod.set_role(self.cfg, role, helpers)
+            grid = roster_mod.grid(self.cfg)
+        except (router_mod.RoutingError, offload.OffloadError) as exc:
+            raise WorkbenchError(400, "invalid_roster", str(exc)) from exc
+        return {"ok": True, "at": _now(), "saved": result, **grid}
+
     def team_preview(self, body: dict[str, Any]) -> dict[str, Any]:
         """Preview a team edit draft without applying it."""
         if not isinstance(body, dict):

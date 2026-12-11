@@ -111,6 +111,7 @@ READ_ROUTES = {
     "/v1/workbench/customization/revisions",
     "/v1/workbench/team",
     "/v1/workbench/team/advice",
+    "/v1/workbench/roster",
     "/v1/workbench/keys",
     "/v1/outbox",
     "/v1/improve/cards",
@@ -216,6 +217,7 @@ WRITE_ROUTES = {
     "/v1/workbench/customization/revert",
     "/v1/workbench/team/preview",
     "/v1/workbench/team/apply",
+    "/v1/workbench/roster",
     "/v1/actions/preview",
     "/v1/actions/execute",
     "/v1/outbox/edit",
@@ -540,6 +542,7 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
         "/v1/workbench/customization/revisions": "_get_workbench_customization_revisions",
         "/v1/workbench/team": "_get_workbench_team",
         "/v1/workbench/team/advice": "_get_workbench_team_advice",
+        "/v1/workbench/roster": "_get_workbench_roster",
         "/v1/workbench/keys": "_get_workbench_keys",
         "/v1/workbench/preferences": "_get_workbench_preferences",
         "/v1/workbench/events": "_get_workbench_events",
@@ -1137,6 +1140,8 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
                 payload = self.server.workbench.team_preview(body)
             elif path == "/v1/workbench/team/apply":
                 payload = self.server.workbench.team_apply(body)
+            elif path == "/v1/workbench/roster":
+                payload = self.server.workbench.roster_save(body)
             elif path.startswith("/v1/workbench/mcp/") and path.endswith("/call"):
                 rest = path[len("/v1/workbench/mcp/") : -len("/call")].strip("/")
                 if not rest or "/" in rest:
