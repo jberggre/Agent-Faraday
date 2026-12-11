@@ -62,3 +62,21 @@ jobs:
           python -m venv /tmp/test-install
           /tmp/test-install/bin/pip install --no-deps .
           /tmp/test-install/bin/python -I -c "import faraday_ops, mcp_servers.verifier_gate, mcp_servers.sqlite_memory, mcp_servers.system_health; from faraday_ops import resources; assert resources.default_config_file().is_file(); assert resources.asset_dir('skills').is_dir()"
+
+  fresh-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install as the README says
+        shell: bash
+        run: ./bootstrap.sh
+
+      - name: First commands work
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          faraday --help
+          faraday doctor
+          faraday models suggest
