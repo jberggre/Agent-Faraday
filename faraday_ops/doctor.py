@@ -48,6 +48,8 @@ def check_sandbox(cfg: dict[str, Any]) -> tuple[bool, str]:
     if ok:
         return True, "bubblewrap sandbox usable"
     _usable, why = sandbox.diagnose()
+    if sys.platform.startswith("linux"):
+        return False, f"no usable sandbox: {why}. Build runs refuse to start until it works; on Ubuntu 24.04 or later run: bash tools/fix_sandbox.sh"
     return False, f"no usable sandbox: {why}"
 
 
