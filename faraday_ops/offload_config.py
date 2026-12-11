@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,10 @@ DEFAULT_COOLDOWN_S = 300.0
 
 CANCEL_MODES = ("never", "read_only")
 
+# How a review state is enforced: `flags` trusts the CLI's own flags to refuse
+# edits and shell; `copy` runs against a throwaway copy of the workspace.
+GUARDS = ("flags", "copy")
+
 
 class OffloadError(RuntimeError):
     """The provider is unknown, interactive, misconfigured, or the cwd is out of bounds."""
@@ -49,6 +53,15 @@ def _compiles(pattern: Any) -> bool:
     except re.error as exc:
         raise OffloadError(f"give_up_on pattern {pattern!r} is not valid: {exc}") from exc
     return bool(str(pattern))
+
+
+@dataclass(frozen=True)
+class ReviewState:
+    """How one call is run when the task asks for a review, not an edit."""
+
+    command: tuple[str, ...]
+    guard: str
+    timeout_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +132,9 @@ class Provider:
     json_stdout: str = ""
     usage_file_flag: str = ""
     zero_retention: bool = False
+    # The argv used for a call in the review state. None when the provider has
+    # no review block, so every shipped provider parses exactly as before.
+    review: ReviewState | None = field(default=None)
 
     @property
     def binary(self) -> str:
@@ -199,6 +215,7 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
                 f"provider {name}: a batch command must contain {PROMPT_TOKEN}, "
                 f"{BRIEF_TOKEN} or {INSTRUCTION_TOKEN}, otherwise the prompt is never sent"
             )
+        review = _parse_review(name, spec.get("review"))
         env_from_spec = spec.get("env_from") or {}
         if not isinstance(env_from_spec, dict):
             raise OffloadError(
@@ -256,10 +273,43 @@ def providers(cfg: dict[str, Any]) -> dict[str, Provider]:
             json_stdout=str(spec.get("json_stdout") or "").strip().lower(),
             usage_file_flag=str(spec.get("usage_file_flag") or "").strip(),
             zero_retention=bool(spec.get("zero_retention", False)),
+            review=review,
         )
     if not parsed:
         raise OffloadError("no offload providers are configured")
     return parsed
+
+
+def _parse_review(name: str, raw: Any) -> ReviewState | None:
+    """Parse an optional `review:` mapping on a provider."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise OffloadError(f"provider {name}: review must be a mapping")
+    command = tuple(str(part) for part in (raw.get("command") or ()))
+    if not command:
+        raise OffloadError(f"provider {name}: review command is empty")
+    if not any(
+        token in part
+        for part in command
+        for token in (PROMPT_TOKEN, BRIEF_TOKEN, INSTRUCTION_TOKEN)
+    ):
+        raise OffloadError(
+            f"provider {name}: a review command must contain {PROMPT_TOKEN}, "
+            f"{BRIEF_TOKEN} or {INSTRUCTION_TOKEN}"
+        )
+    guard = str(raw.get("guard") or "").strip().lower()
+    if guard not in GUARDS:
+        raise OffloadError(f"provider {name}: review guard must be one of {', '.join(GUARDS)}")
+    timeout_s: float | None = None
+    if raw.get("timeout_s") is not None:
+        try:
+            timeout_s = float(raw["timeout_s"])
+        except (TypeError, ValueError) as exc:
+            raise OffloadError(f"provider {name}: review timeout_s must be a positive number") from exc
+        if timeout_s <= 0:
+            raise OffloadError(f"provider {name}: review timeout_s must be a positive number")
+    return ReviewState(command=command, guard=guard, timeout_s=timeout_s)
 
 
 def _policy_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
