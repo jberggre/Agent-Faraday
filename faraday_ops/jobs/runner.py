@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import tempfile
 from datetime import UTC, datetime, timedelta
@@ -34,6 +35,48 @@ def _parse_last_run(last_run_at: str | None) -> datetime | None:
         return None
 
 
+def schedule_problem(schedule: str) -> str | None:
+    """Return None when *schedule* is a form the scheduler can read, else a message naming it.
+
+    A missing or empty schedule counts as ``on_demand``.
+    """
+    sched = str(schedule or "").strip().lower()
+    if not sched:
+        sched = "on_demand"
+    if sched in ("on_demand", "hourly", "weekly", "daily"):
+        return None
+    if sched.startswith("daily "):
+        time_str = sched[6:].strip()
+        try:
+            datetime.strptime(time_str, "%H:%M")
+        except ValueError:
+            return _schedule_problem_message(schedule)
+        return None
+    if sched.startswith("every "):
+        part = sched[6:].strip()
+        if part.endswith("h") or part.endswith("m"):
+            try:
+                n = int(part[:-1])
+            except ValueError:
+                return _schedule_problem_message(schedule)
+            if n >= 1:
+                return None
+        return _schedule_problem_message(schedule)
+    return _schedule_problem_message(schedule)
+
+
+def _schedule_problem_message(schedule: str) -> str:
+    return (
+        f"cannot read schedule {schedule!r}: use hourly, daily, daily HH:MM "
+        "(24-hour, local time), weekly, every Nh, every Nm or on_demand"
+    )
+
+
+def _now() -> datetime:
+    """Local time with its offset."""
+    return datetime.now().astimezone()
+
+
 def is_job_due(
     job: dict[str, Any],
     *,
@@ -52,12 +95,16 @@ def is_job_due(
     if not job.get("enabled", True):
         return False
 
+    problem = schedule_problem(str(job.get("schedule") or ""))
+    if problem is not None:
+        return False
+
     sched = str(job.get("schedule") or "on_demand").strip().lower()
 
     if sched == "on_demand":
         return False
 
-    now = now or datetime.now(UTC)
+    now = now or _now()
     last_dt = _parse_last_run(last_run_at)
 
     # --- interval schedules ---
@@ -96,7 +143,7 @@ def is_job_due(
 
         if last_dt is None:
             return True
-        return last_dt.date() < now.date()
+        return last_dt.astimezone(now.tzinfo).date() < now.date()
 
     # --- weekly ---
     if sched == "weekly":
@@ -392,7 +439,7 @@ def tick_scheduled_jobs(
     gpu_gate=None,
 ) -> list[dict[str, Any]]:
     """Tick all scheduled jobs and run those that are due. Returns list of run records."""
-    now = now or datetime.now(UTC)
+    now = now or _now()
 
     try:
         doc = _load_jobs_doc(cfg, strict=True)
@@ -411,6 +458,11 @@ def tick_scheduled_jobs(
     for job in all_jobs:
         if not isinstance(job, dict):
             continue
+        problem = schedule_problem(str(job.get("schedule") or ""))
+        if problem is not None:
+            logging.getLogger(__name__).warning(
+                "job %s skipped: %s", job.get("id", "?"), problem
+            )
         if is_job_due(job, now=now, last_run_at=job.get("last_run_at")):
             record = run_job(job, cfg, executor=executor, gpu_gate=gpu_gate, now=now)
             results.append(record)
