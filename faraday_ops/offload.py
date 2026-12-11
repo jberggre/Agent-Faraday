@@ -60,7 +60,6 @@ import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass  # noqa: F401
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -70,7 +69,6 @@ from . import active_agents
 from . import config as config_mod  # noqa: F401
 from . import helper_state
 from . import quota_pools
-from . import helper_overrides as helper_overrides_mod  # noqa: F401
 from . import usage_widget as usage_widget_mod
 from . import watchlog
 from .offload_report import (  # noqa: F401

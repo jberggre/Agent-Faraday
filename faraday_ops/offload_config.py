@@ -9,6 +9,7 @@ from typing import Any
 
 from . import config as config_mod
 from . import helper_overrides as helper_overrides_mod
+
 MODES = ("batch", "tty", "interactive")
 
 HANDOFFS = ("brief", "paste")
