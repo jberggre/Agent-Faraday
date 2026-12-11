@@ -12,7 +12,7 @@ import pytest
 
 from faraday_ops.jobs import runner
 
-PHX = ZoneInfo("America/Phoenix")
+ZONE = ZoneInfo("Etc/GMT+5")  # UTC-5 all year (POSIX names flip the sign)
 
 
 def _cfg(tmp_path: Path) -> dict:
@@ -51,10 +51,10 @@ def test_bad_schedules_have_a_problem(schedule):
 
 
 def test_now_is_local_time(monkeypatch):
-    monkeypatch.setenv("TZ", "America/Phoenix")
+    monkeypatch.setenv("TZ", "Etc/GMT+5")
     time.tzset()
     try:
-        assert runner._now().utcoffset() == timedelta(hours=-7)
+        assert runner._now().utcoffset() == timedelta(hours=-5)
     finally:
         # Restore the zone after monkeypatch has restored TZ.
         monkeypatch.undo()
@@ -63,16 +63,16 @@ def test_now_is_local_time(monkeypatch):
 
 def test_daily_time_is_read_in_the_zone_of_now():
     job = {"schedule": "daily 09:00", "enabled": True}
-    assert runner.is_job_due(job, now=datetime(2026, 12, 11, 8, 30, tzinfo=PHX), last_run_at=None) is False
-    assert runner.is_job_due(job, now=datetime(2026, 12, 11, 9, 30, tzinfo=PHX), last_run_at=None) is True
+    assert runner.is_job_due(job, now=datetime(2026, 12, 11, 8, 30, tzinfo=ZONE), last_run_at=None) is False
+    assert runner.is_job_due(job, now=datetime(2026, 12, 11, 9, 30, tzinfo=ZONE), last_run_at=None) is True
 
 
 def test_ran_today_uses_the_local_date():
     job = {"schedule": "daily 09:00", "enabled": True}
-    # 2026-12-12T02:00:00+00:00 is 2026-12-11 19:00 in Phoenix, i.e. yesterday locally.
+    # 2026-12-12T02:00:00+00:00 is 2026-12-11 21:00 at UTC-5, i.e. yesterday locally.
     assert runner.is_job_due(
         job,
-        now=datetime(2026, 12, 12, 9, 30, tzinfo=PHX),
+        now=datetime(2026, 12, 12, 9, 30, tzinfo=ZONE),
         last_run_at="2026-12-12T02:00:00+00:00",
     ) is True
 
