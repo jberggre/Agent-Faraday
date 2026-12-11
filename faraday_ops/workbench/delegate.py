@@ -22,8 +22,14 @@ def choose(
     *,
     private: bool = False,
     importance: str | None = "normal",
+    allowed: Sequence[str] | None = None,
 ) -> list[str]:
-    """Return eligible providers in routed order, or refuse with skip reasons."""
+    """Return eligible providers in routed order, or refuse with skip reasons.
+
+    `allowed` is the position's own helper list (the Team view). Empty or None
+    means no limit, which is every shipped position.
+    """
+    position = {str(name) for name in allowed or ()}
     workbench = cfg.get("workbench") or {}
     runtime = workbench.get("runtime") if isinstance(workbench, dict) else {}
     if private or (isinstance(runtime, dict) and runtime.get("private")):
@@ -42,6 +48,8 @@ def choose(
     if "only_read_only" in params:
         plan_kwargs["only_read_only"] = not writing
     routed = router_mod.plan(cfg, **plan_kwargs)
+    if routed.get("role_empty"):
+        raise ToolError(str(routed.get("reason") or "no helper is on for this job in the roster"))
     routed_order = list(routed.get("order") or [])
     routed_skips = {
         entry["name"]: entry["reason"]
@@ -57,6 +65,8 @@ def choose(
             return f"blocked: {candidate.blocked_reason}"
         if candidate.mode != "batch":
             return f"{candidate.mode} providers cannot run unattended"
+        if position and name not in position:
+            return "not a helper of this position (Team)"
         if writing and candidate.read_only:
             return "read-only provider cannot satisfy write"
         if not writing and not candidate.read_only:
@@ -103,6 +113,67 @@ def choose(
         f"{name}: {ineligible(name) or 'not selected'}" for name in configured
     )
     raise ToolError(f"no eligible delegation provider; skipped: {skipped}")
+
+
+def why(
+    cfg: dict[str, Any],
+    need: Sequence[str],
+    task: str | None,
+    names: Sequence[str],
+    *,
+    allowed: Sequence[str] | None = None,
+    importance: str | None = None,
+) -> str:
+    """One line on who takes this hand-off and why the others did not, or "" when unknown."""
+    if not names:
+        return ""
+    from .. import roster as roster_mod
+
+    try:
+        routed = router_mod.plan(
+            cfg,
+            need=need,
+            task=task,
+            importance=importance,
+            only_read_only="write" not in need,
+        )
+    except Exception:  # noqa: BLE001 - the line is a courtesy; the hand-off itself was already decided
+        return ""
+    first = names[0]
+    order = list(routed.get("order") or [])
+    if first not in order:
+        source = "named in the request"
+    elif routed.get("roles_used"):
+        rank = order.index(first) + 1
+        source = f"{rank}{_suffix(rank)} on your list"
+    else:
+        rank = order.index(first) + 1
+        source = f"Faraday's {rank}{_suffix(rank)} pick"
+    head = f"{roster_mod.label(task)}: " if task else ""
+    position = {str(name) for name in allowed or ()}
+    skips = [
+        (entry["name"], entry["reason"])
+        for entry in routed.get("skipped") or []
+        if entry.get("name") and entry["name"] not in names
+    ]
+    if position:
+        skips = [(name, reason) for name, reason in skips if name in position] + [
+            (name, "not a helper of this position (Team)")
+            for name in order
+            if name not in position and name not in names
+        ]
+    shown = ", ".join(f"{name} ({reason})" for name, reason in skips[:3])
+    more = f", and {len(skips) - 3} more" if len(skips) > 3 else ""
+    line = f"{head}{first} ({source})."
+    if shown:
+        line += f" Skipped: {shown}{more}."
+    return line
+
+
+def _suffix(number: int) -> str:
+    if 10 <= number % 100 <= 20:
+        return "th"
+    return {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
 
 
 def writers(cfg: dict[str, Any], *, private: bool = False) -> list[str] | None:

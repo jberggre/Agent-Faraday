@@ -67,6 +67,7 @@ from .cli_parsers import (
     add_system_parser,
     add_worker_parser,
 )
+from .cli_roster import add_roster_parser, cmd_roster
 from .cli_upkeep import (
     cmd_agents,
     cmd_backup,
@@ -604,6 +605,7 @@ _COMMAND_ORDER = [
     "memory",
     "connect",
     "offload",
+    "roster",
     "needs-owner",
     "telegram",
     "queue",
@@ -690,6 +692,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_setup_parser(sub)
     add_system_parser(sub)
     add_plan_parser(sub)
+    add_roster_parser(sub)
 
     # One wiring pass, not a per-command copy: every registered command accepts
     # the verbosity flags and its colour flags after its own name as well as
@@ -1727,6 +1730,7 @@ _COMMANDS = {
     "rollback": cmd_rollback,
     "learn": cmd_learn,
     "offload": cmd_offload,
+    "roster": cmd_roster,
     "needs-owner": cmd_needs_owner,
     "telegram": cmd_telegram,
     "queue": cmd_queue,

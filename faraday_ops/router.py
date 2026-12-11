@@ -34,9 +34,10 @@ from . import helper_state
 from . import offload as offload_mod
 from . import paths
 from . import quota_pools
+from . import roster as roster_mod
 
 ROUTING_NAME = "routing.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 KNOWN_CAPABILITIES = ("text", "vision", "code", "write", "tools", "local", "interactive")
 
 
@@ -48,12 +49,34 @@ def routing_path(path: str | os.PathLike[str] | None = None) -> Path:
     return Path(path) if path else paths.routing_file()
 
 
+def _names(value: Any, label: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise RoutingError(f"{label} must be a list of provider names")
+    return list(value)
+
+
+def _roles(value: Any) -> dict[str, list[str]]:
+    """The roster: job -> the helpers switched on for it, in order.
+
+    A job that is absent routes as before; an empty list means nobody does it.
+    Unknown job or helper names are kept so a helper briefly missing from config
+    keeps its place; `plan` ignores them.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise RoutingError("routing.roles must be an object of job -> provider names")
+    return {str(role): _names(names, f"routing.roles.{role}") for role, names in value.items()}
+
+
 def load_routing(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     target = routing_path(path)
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"schema_version": SCHEMA_VERSION, "order": [], "disabled": []}
+        return {"schema_version": SCHEMA_VERSION, "order": [], "disabled": [], "roles": {}}
     except (OSError, json.JSONDecodeError) as exc:
         raise RoutingError(f"cannot read {target}: {exc}") from exc
     if not isinstance(payload, dict):
@@ -68,6 +91,7 @@ def load_routing(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
         "schema_version": int(payload.get("schema_version", SCHEMA_VERSION)),
         "order": order,
         "disabled": disabled,
+        "roles": _roles(payload.get("roles")),
     }
 
 
@@ -77,6 +101,10 @@ def save_routing(payload: dict[str, Any], path: str | os.PathLike[str] | None = 
         "schema_version": SCHEMA_VERSION,
         "order": [str(name) for name in payload.get("order") or []],
         "disabled": [str(name) for name in payload.get("disabled") or []],
+        "roles": {
+            str(role): [str(name) for name in names or []]
+            for role, names in (payload.get("roles") or {}).items()
+        },
     }
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".tmp")
@@ -213,6 +241,11 @@ def plan(
     caps = _capability_map(cfg)
     routing = routing if routing is not None else load_routing()
     disabled = set(routing.get("disabled") or [])
+    roles = routing.get("roles") or {}
+    role_list: list[str] | None = None
+    if task is not None and isinstance(roles, dict) and task in roles:
+        role_list = [name for name in roles.get(task) or [] if isinstance(name, str)]
+    role_label = roster_mod.label(task) if task else ""
     health = offload_mod.provider_health(cfg, now=moment)
 
     configured_chain = offload_mod.resolve_chain(cfg)
@@ -239,6 +272,9 @@ def plan(
             continue
         if provider.blocked_reason:
             skipped.append({"name": name, "reason": f"blocked: {provider.blocked_reason}"})
+            continue
+        if role_list is not None and name not in role_list:
+            skipped.append({"name": name, "reason": f"off for {role_label} in the roster"})
             continue
         if only_read_only is True and not provider.read_only:
             skipped.append({"name": name, "reason": "write-capable provider skipped for read-only delegation"})
@@ -283,7 +319,10 @@ def plan(
         chosen.append(name)
 
     pools = quota_pools.pool_status(cfg, now=moment)
-    if task is not None or importance is not None or any(row.get("burn_active") for row in pools):
+    if role_list is not None:
+        # The owner put this job's helpers in order; that order replaces strengths and quota policy.
+        chosen.sort(key=role_list.index)
+    elif task is not None or importance is not None or any(row.get("burn_active") for row in pools):
         chosen.sort(
             key=lambda name: quota_pools.priority_key(
                 cfg,
@@ -306,7 +345,15 @@ def plan(
         "family_cap": family_cap,
         "burn_pools": [row["id"] for row in pools if row.get("burn_active")],
         "capabilities": {name: sorted(value) for name, value in caps.items()},
-        "reason": "" if chosen else "no configured provider satisfies the need",
+        "roles_used": role_list is not None,
+        "role_empty": role_list is not None and not any(name in configured for name in role_list),
+        "reason": (
+            ""
+            if chosen
+            else f"no helper is on for {role_label} in the roster"
+            if role_list is not None and not any(name in configured for name in role_list)
+            else "no configured provider satisfies the need"
+        ),
     }
 
 

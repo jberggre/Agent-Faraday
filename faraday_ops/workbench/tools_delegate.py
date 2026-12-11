@@ -156,11 +156,14 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
         raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
     importance = _delegate_importance(args)
+    allowed = tuple(getattr(ctx, "seat_helpers", ()) or ())
     names = delegate.choose(
         cfg=ctx.cfg, need=need, provider=provider, task=task,
         private=getattr(ctx, "private", False), importance=importance,
+        **({"allowed": allowed} if allowed else {}),
     )
     first = names[0]
+    why = delegate.why(ctx.cfg, need, task, names, allowed=allowed, importance=importance)
     skill_text = delegate.skill_guidance(
         ctx.cfg,
         prompt,
@@ -179,7 +182,9 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     return ToolPreview(
         action="delegate",
         target=target,
-        diff=(f"{prompt}\n\n{skill_text}" if skill_text else prompt) + f"\n{warning}",
+        diff=(f"{prompt}\n\n{skill_text}" if skill_text else prompt)
+        + f"\n{warning}"
+        + (f"\n{why}" if why else ""),
         command=(first,),
         reason=(
             f"the prompt leaves this machine for {first}; if it fails it may also go to "
@@ -273,10 +278,13 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if ctx.delegate_count >= maximum:
         raise ToolError(f"delegate reached the per-run limit of {maximum}")
 
+    allowed = tuple(getattr(ctx, "seat_helpers", ()) or ())
     names = delegate.choose(
         cfg=ctx.cfg, need=need, provider=provider, task=task,
         private=getattr(ctx, "private", False), importance=importance,
+        **({"allowed": allowed} if allowed else {}),
     )[:3]
+    why = delegate.why(ctx.cfg, need, task, names, allowed=allowed, importance=importance)
     approved = ctx.previewed.pop('delegate', '')
     if approved and names and approved != f"{'build' if 'write' in need else 'ask'}:{names[0]}":
         return ToolResult(False, error='the helper changed; ask again')
@@ -321,6 +329,8 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
                 "attempts": attempts,
                 "duration_ms": duration_ms,
             }
+            if why:
+                data["why"] = why
             verdict = ""
             if task == "review":
                 verdict, data["citations"] = _citation_verdict(full_stdout, ctx.workspace)

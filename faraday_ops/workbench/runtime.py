@@ -1214,6 +1214,7 @@ class AgentRuntime(_ApprovalsMixin, _BudgetMixin, _ControlsMixin, _ToolingMixin)
             # A run another run started has no owner at the page to approve a copy.
             attended=not request.parent_run_id,
             readonly_paths=request.readonly_paths,
+            seat_helpers=tuple(getattr(control.resolution, "delegate_providers", None) or ()),
         )
         registry = self.registry_factory()
         from . import screen_tools

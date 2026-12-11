@@ -75,6 +75,8 @@ class ToolContext:
     private: bool = False
     subagent: bool = False
     attended: bool = True
+    # The helpers this position lists in the Team view (seat `delegate:`); empty means no limit.
+    seat_helpers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         root = Path(self.workspace).expanduser()

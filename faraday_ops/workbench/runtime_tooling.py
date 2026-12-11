@@ -119,6 +119,7 @@ class _ToolingMixin:
             private=parent.private,
             subagent=True,
             readonly_paths=control.request.readonly_paths,
+            seat_helpers=parent.seat_helpers,
         )
         messages: list[dict[str, Any]] = [
             {
