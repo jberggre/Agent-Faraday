@@ -23,6 +23,13 @@ from .tools_base import (
 
 WRITING_TASKS = frozenset({"implement", "mechanical"})
 
+REVIEW_FORMAT = (
+    "Write each finding as a heading `### F<n> — <title> · <path>:<line> · S|M|L · read|measured`, "
+    "with the path relative to this folder; follow it with a line `Quote:` and a fenced code block "
+    "holding the exact cited line; a measured finding adds `Command:` and `Output:` blocks the same way; "
+    "a finding without a real quote is reported as unverified."
+)
+
 
 def _delegate_args(args: dict[str, Any]) -> tuple[str, list[str], str | None, str | None]:
     prompt = args.get("prompt")
@@ -123,7 +130,7 @@ def _private_refusal(ctx: ToolContext, name: str, args: dict[str, Any]) -> str:
     return ""
 
 
-def _delegate_task_text(ctx: ToolContext, prompt: str) -> str:
+def _delegate_task_text(ctx: ToolContext, prompt: str, task: str | None = None) -> str:
     """Apply the owner-experience-level prefix to a delegate prompt."""
     preferences = getattr(ctx, "preferences", None)
     if callable(preferences):
@@ -133,8 +140,12 @@ def _delegate_task_text(ctx: ToolContext, prompt: str) -> str:
         preferences = store.preferences() if callable(getattr(store, "preferences", None)) else {}
     experience_level = preferences.get("experience_level")
     if experience_level:
-        return f"Owner experience level: {experience_level}.\n\n{prompt}"
-    return prompt
+        text = f"Owner experience level: {experience_level}.\n\n{prompt}"
+    else:
+        text = prompt
+    if task == "review":
+        text = text + "\n\n" + REVIEW_FORMAT
+    return text
 
 
 def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
@@ -163,7 +174,7 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
         if "write" in need
         else "answers only; cannot change files"
     )
-    prompt = _delegate_task_text(ctx, prompt)
+    prompt = _delegate_task_text(ctx, prompt, task=task)
     ctx.previewed['delegate'] = target
     return ToolPreview(
         action="delegate",
@@ -231,7 +242,7 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     if refused:
         raise ToolError(refused)
     prompt, need, provider, task = _delegate_args(args)
-    prompt = _delegate_task_text(ctx, prompt)
+    prompt = _delegate_task_text(ctx, prompt, task=task)
     importance = _delegate_importance(args)
     section = _delegate_config(ctx)
     try:
@@ -280,22 +291,46 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             left = list(dict.fromkeys([*left, *(str(item) for item in now_left)]))
             stopped.append(f"{name} stopped part way and {helper_state.left_words([str(i) for i in now_left], lead='')}")
         if ok:
-            output, truncated = _bounded(str(report.get("stdout") or ""), MAX_OUTPUT)
+            full_stdout = str(report.get("stdout") or "")
+            output, truncated = _bounded(full_stdout, MAX_OUTPUT)
             before = "".join(f"[{line}; check those too]\n" for line in stopped)
             output = f"{before}[answered by {name}]\n{output}"
             duration_ms = int((time.perf_counter() - started) * 1000)
+            data: dict[str, Any] = {
+                "provider": name,
+                "importance": importance,
+                "usage": report.get("usage"),
+                "attempts": attempts,
+                "duration_ms": duration_ms,
+            }
+            if task == "review":
+                from .. import citations
+                verified, unverified, problems = citations.check(full_stdout, ctx.workspace)
+                if not verified and not unverified:
+                    citation_line = "[citation check: no findings in the checkable format, so treat every claim as unverified]"
+                else:
+                    v_count = len(verified)
+                    n_count = len(verified) + len(unverified)
+                    unverified_nums = [f"F{f.n}" for f in unverified]
+                    if unverified_nums:
+                        citation_line = f"[citation check: {v_count} of {n_count} findings quote real code; unverified: {', '.join(unverified_nums)}]"
+                    else:
+                        citation_line = f"[citation check: {v_count} of {n_count} findings quote real code]"
+                output = output + "\n" + citation_line
+                if problems:
+                    for prob in problems[:10]:
+                        output += f"\n- {prob}"
+                data["citations"] = {
+                    "verified": [f"F{f.n}" for f in verified],
+                    "unverified": [f"F{f.n}" for f in unverified],
+                    "problems": problems,
+                }
             return ToolResult(
                 True,
                 output=output,
                 duration_ms=duration_ms,
                 truncated=truncated,
-                data={
-                    "provider": name,
-                    "importance": importance,
-                    "usage": report.get("usage"),
-                    "attempts": attempts,
-                    "duration_ms": duration_ms,
-                },
+                data=data,
             )
 
     duration_ms = int((time.perf_counter() - started) * 1000)
