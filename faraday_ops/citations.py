@@ -57,6 +57,8 @@ def problems(finding: Finding, root: Path) -> list[str]:
     """Return a list of problem strings for one finding."""
     bad: list[str] = []
     src = root / finding.path
+    if Path(finding.path).is_absolute() or not src.resolve().is_relative_to(root.resolve()):
+        return [f"F{finding.n}: {finding.path} is outside the folder"]
     if not src.is_file():
         bad.append(f"F{finding.n}: {finding.path} does not exist")
         return bad
