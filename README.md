@@ -68,7 +68,7 @@ you run an `ollama pull` command yourself.
   before each approved write.
 - **The App.** A focused builder surface: projects you create or find on your computer, a chat
   that builds in the chosen project, the files it changed, an Add time button when the day's
-  local-model minutes run out, and a Get started checklist with a card for any helper that needs
+  local-model minutes run out, and a three-step Get started guide that shows which helpers need
   you to sign in. Run `faraday app` (opens your browser, or a standalone app window when Chrome or Chromium is available). Opened and exercised in a browser on one Linux machine, with
   browser-side unit tests; **not run** on macOS or Windows.
 - **Ask before data leaves.** An unattended run delegates only to helpers you have allowed in that
@@ -109,6 +109,7 @@ you run an `ollama pull` command yourself.
   `improve.enabled` a cycle plans and writes a change, tries it in a sandbox with a measure before and
   after, and offers it as a card you can apply and undo. It never pushes. Tried once with a local model
   on a toy project; a night or a week on real projects is **not run**.
+- **Sites and operations.** Scaffold a site, sweep it for health and security, back up and drill a restore, supervise processes and get alerts. Publishing is still a manual step. Each command and what has been run is in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - **Plugins.** `faraday plugins` lists what loaded and what failed; a plugin that fails
   to import or set up is reported and never takes the console, daemon or workbench down.
 - **Two front ends and a headless one.** A Textual console, a browser workbench with
