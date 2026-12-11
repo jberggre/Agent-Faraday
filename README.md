@@ -191,6 +191,12 @@ project's history through the gates:
 - Re-run the same day on the gates as of commit `b99c2dd`, after the red gate learned to count a
   fix in `conftest.py` and to accept a written waiver: the same 17 verdicts.
 
+Measured on 2026-12-10 with `tools/plan_report.py` over every PLAN-RESULTS.md file of this
+project's own plan runs, counting each step's final result: 47 steps ran under the gates. 37
+passed on the first try, 7 after one or two retries, and 3 failed. A later hand audit still
+changed 3 of the 11 gated steps run that evening, so passing the gates is not the same as being
+right.
+
 17 steps from one project is a small sample. The good and bad labels come from a hand review,
 which the replay itself corrected twice.
 
