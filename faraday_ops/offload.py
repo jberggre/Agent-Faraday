@@ -152,8 +152,11 @@ from .offload_brief import (  # noqa: F401
     _brief_cfg,
     _brief_enabled,
     _brief_keep,
+    _paste_rules,
     _validate_prompt,
     brief_text,
+    paste_text,
+    rules_text,
     _brief_subdir,
     write_brief,
     _discard_brief,
@@ -1319,13 +1322,21 @@ def _run_one(
             return result
         result["brief_kept"] = _brief_keep(cfg)
         result["brief"] = str(brief_path) if _brief_keep(cfg) else None
+    sent = text
+    if provider.mode == "batch" and not wants_brief and _paste_rules(cfg):
+        candidate = paste_text(text)
+        if len(candidate) <= provider.max_prompt_chars:
+            sent = candidate
+            brief_body = sent
+        else:
+            result["paste_rules"] = "left out: with the rules the task is over the helper's prompt cap"
     try:
-        argv = plan(cfg, name, text, cwd=str(workdir), brief=brief_path)
+        argv = plan(cfg, name, sent, cwd=str(workdir), brief=brief_path)
     except OffloadError as exc:
         result["reason"] = str(exc)
         _discard_brief(cfg, brief_path)
         return result
-    result["argv"] = [part.replace(text, PROMPT_TOKEN) for part in argv]
+    result["argv"] = [part.replace(sent, PROMPT_TOKEN) for part in argv]
     usage_file: Path | None = None
     run_argv = list(argv)
     if provider.mode == "batch" and provider.usage_file_flag and not dry_run:

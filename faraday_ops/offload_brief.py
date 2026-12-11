@@ -46,6 +46,21 @@ def _validate_prompt(provider: Provider, prompt: str) -> str:
     return text
 
 
+def rules_text(where: str) -> str:
+    """The five bullets of the `## Rules` section, with `where` naming the folder."""
+    return (
+        "- **Do not ask questions and do not wait for input.** Nothing will answer. A\n"
+        "  question is a failed run, not a conversation.\n"
+        "- **Do not request approval you cannot get.** If an action needs a confirmation\n"
+        "  and none is coming, stop instead of waiting for it.\n"
+        f"- Stay inside {where}. Do not touch `.git` remotes, deploy anything, or read\n"
+        "  secrets, payment keys or `faraday.db`.\n"
+        "- Do not commit, push or open a pull request. Propose the change; Faraday's\n"
+        "  verification gate decides what lands.\n"
+        "- Make the smallest change that finishes the task. No new dependencies."
+    )
+
+
 def brief_text(prompt: str, *, workdir: Path, marker: str = "") -> str:
     """The whole task as a file: rules, context, and the no-questions contract."""
     finish = (
@@ -64,15 +79,7 @@ inside `{workdir}`. This file is the entire request; there is nobody to talk to.
 
 ## Rules
 
-- **Do not ask questions and do not wait for input.** Nothing will answer. A
-  question is a failed run, not a conversation.
-- **Do not request approval you cannot get.** If an action needs a confirmation
-  and none is coming, stop instead of waiting for it.
-- Stay inside `{workdir}`. Do not touch `.git` remotes, deploy anything, or read
-  secrets, payment keys or `faraday.db`.
-- Do not commit, push or open a pull request. Propose the change; Faraday's
-  verification gate decides what lands.
-- Make the smallest change that finishes the task. No new dependencies.
+{rules_text(f"`{workdir}`")}
 
 ## Finishing
 
@@ -82,6 +89,25 @@ If you cannot finish, stop and make your last line exactly:
 
 BLOCKED: <one sentence saying what you would need>
 """
+
+
+def paste_text(prompt: str) -> str:
+    """The task plus the rules, for a helper that takes the task on its command line.
+
+    No absolute path: cloud helpers do not need local folder names.
+    """
+    return "\n\n".join([
+        prompt.strip(),
+        "## Rules",
+        rules_text("the folder you were started in"),
+        "If you cannot finish, stop and make your last line exactly:",
+        "BLOCKED: <one sentence saying what you would need>",
+    ])
+
+
+def _paste_rules(cfg: dict[str, Any]) -> bool:
+    """True unless the owner turned the pasted rules off with `offload.brief.paste_rules: false`."""
+    return _brief_cfg(cfg).get("paste_rules") is not False
 
 
 def _brief_subdir(cfg: dict[str, Any]) -> str:
