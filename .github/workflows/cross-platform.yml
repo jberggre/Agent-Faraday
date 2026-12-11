@@ -1,0 +1,82 @@
+name: cross-platform measure
+
+# Manual only, and it never blocks main. It measures what installs, imports
+# and passes on macOS (Intel) and Windows, so porting work is planned from
+# real failures. Start it with: gh workflow run cross-platform.yml
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        continue-on-error: true
+        run: |
+          pip install -r requirements-dev.txt
+          pip install pytest-xdist pytest-timeout
+
+      - name: Import the package
+        continue-on-error: true
+        run: python -c "import faraday_ops, faraday_ops.cli"
+
+      - name: Doctor
+        continue-on-error: true
+        run: python -m faraday_ops doctor
+
+      - name: Web workbench tests
+        continue-on-error: true
+        shell: bash
+        run: node --test web/workbench/test/*.test.mjs
+
+      - name: Test
+        continue-on-error: true
+        shell: bash
+        run: python -m pytest tests -q -p no:cacheprovider -n 4 --timeout=300 --junitxml=junit.xml -o junit_family=xunit2
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, os, xml.etree.ElementTree as ET
+          if not os.path.exists("junit.xml"):
+              print("no junit.xml: pytest did not run")
+              raise SystemExit
+          counts = collections.Counter()
+          modules = collections.Counter()
+          for case in ET.parse("junit.xml").getroot().iter("testcase"):
+              tags = {child.tag for child in case}
+              kind = "failed" if "failure" in tags else "error" if "error" in tags else "skipped" if "skipped" in tags else "passed"
+              counts[kind] += 1
+              if kind in ("failed", "error"):
+                  where = case.get("classname") or case.get("name") or "?"
+                  modules[".".join(where.split(".")[:2])] += 1
+          print("## " + os.environ.get("RUNNER_OS", "?"))
+          print(", ".join(f"{k} {counts[k]}" for k in ("passed", "failed", "error", "skipped")))
+          print(f"modules with failures: {len(modules)}")
+          for name, n in modules.most_common(60):
+              print(f"- {name}: {n}")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.os }}
+          path: junit.xml
+          if-no-files-found: ignore
