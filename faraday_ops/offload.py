@@ -567,7 +567,7 @@ def scoreboard(
             "p90_ms": durations[min(len(durations) - 1, round(0.9 * (len(durations) - 1)))]
             if durations
             else None,
-            "last_reason": str(records[0].get("reason") or "") if records else "",
+            "last_reason": str(records[-1].get("reason") or "") if records else "",
         }
 
     providers = {name: summarise(records) for name, records in per_provider.items()}
