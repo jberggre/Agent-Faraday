@@ -225,6 +225,25 @@ def _delegate_run_cfg(ctx: ToolContext) -> dict[str, Any]:
     return {**ctx.cfg, "offload": offload_section}
 
 
+def _citation_verdict(text: str, root: Path) -> tuple[str, dict[str, list[str]]]:
+    """The citation check's verdict on a review, as lines to show and as data."""
+    from .. import citations
+
+    verified, unverified, problems = citations.check(text, root)
+    if not verified and not unverified:
+        line = "[citation check: no findings in the checkable format, so treat every claim as unverified]"
+    else:
+        line = f"[citation check: {len(verified)} of {len(verified) + len(unverified)} findings quote real code"
+        line += f"; unverified: {', '.join(f'F{f.n}' for f in unverified)}]" if unverified else "]"
+    lines = [line, *(f"- {problem}" for problem in problems[:10])]
+    data = {
+        "verified": [f"F{f.n}" for f in verified],
+        "unverified": [f"F{f.n}" for f in unverified],
+        "problems": problems,
+    }
+    return "".join(f"{entry}\n" for entry in lines), data
+
+
 def _leftover_note(left: list[str]) -> str:
     from .. import helper_state
 
@@ -294,7 +313,6 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             full_stdout = str(report.get("stdout") or "")
             output, truncated = _bounded(full_stdout, MAX_OUTPUT)
             before = "".join(f"[{line}; check those too]\n" for line in stopped)
-            output = f"{before}[answered by {name}]\n{output}"
             duration_ms = int((time.perf_counter() - started) * 1000)
             data: dict[str, Any] = {
                 "provider": name,
@@ -303,28 +321,11 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
                 "attempts": attempts,
                 "duration_ms": duration_ms,
             }
+            verdict = ""
             if task == "review":
-                from .. import citations
-                verified, unverified, problems = citations.check(full_stdout, ctx.workspace)
-                if not verified and not unverified:
-                    citation_line = "[citation check: no findings in the checkable format, so treat every claim as unverified]"
-                else:
-                    v_count = len(verified)
-                    n_count = len(verified) + len(unverified)
-                    unverified_nums = [f"F{f.n}" for f in unverified]
-                    if unverified_nums:
-                        citation_line = f"[citation check: {v_count} of {n_count} findings quote real code; unverified: {', '.join(unverified_nums)}]"
-                    else:
-                        citation_line = f"[citation check: {v_count} of {n_count} findings quote real code]"
-                output = output + "\n" + citation_line
-                if problems:
-                    for prob in problems[:10]:
-                        output += f"\n- {prob}"
-                data["citations"] = {
-                    "verified": [f"F{f.n}" for f in verified],
-                    "unverified": [f"F{f.n}" for f in unverified],
-                    "problems": problems,
-                }
+                verdict, data["citations"] = _citation_verdict(full_stdout, ctx.workspace)
+            # The verdict goes before the helper's text, so a verdict the helper printed itself comes second.
+            output = f"{before}[answered by {name}]\n{verdict}{output}"
             return ToolResult(
                 True,
                 output=output,
