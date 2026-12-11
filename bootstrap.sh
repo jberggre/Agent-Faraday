@@ -62,6 +62,7 @@ fi
 
 echo
 echo "Done. Optional next steps, none of which this script ran:"
+echo "  - First-run setup (engine, optional key and spend cap, sandbox check): faraday init"
 echo "  - Local models need Ollama: https://ollama.com/download"
 echo "    then pull what 'faraday models suggest' recommended, for example: ollama pull <model>"
 echo "  - Build runs on Linux need bubblewrap (Faraday refuses to start one without it); install it"

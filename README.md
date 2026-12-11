@@ -16,9 +16,10 @@ been run on real machines. Anything marked `[planned]` is a design target, not c
 ```bash
 git clone <this repository> faraday && cd faraday
 ./bootstrap.sh                  # creates .venv, installs pinned dependencies, links `faraday`
+faraday init                     # first-run setup: engine, optional key and spend cap, sandbox check
 faraday doctor                   # what this machine has and lacks, and why
 faraday models suggest           # which local models fit this machine (downloads nothing)
-faraday                          # the terminal console
+faraday                          # the App in your browser (ui.default in config/config.yaml; set it to console for the terminal)
 faraday dashboard                # the browser workbench, bound to loopback
 faraday run "fix the failing test" --workspace .   # one agent run, no UI
 ```

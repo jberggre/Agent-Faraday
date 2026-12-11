@@ -5,17 +5,14 @@
 From a source checkout on Linux:
 
 ```bash
-./install.sh --dry-run   # preview what will be installed
-./install.sh             # install dependencies and Faraday
+./bootstrap.sh                   # creates .venv, installs pinned dependencies, links `faraday` into ~/.local/bin; no sudo
+./install.sh --dry-run           # preview what it would do (the default)
+./install.sh --yes               # uses sudo to install uv, Python 3.12, bubblewrap and nodejs, then runs bootstrap.sh --dev
 ```
 
-Or install into a Python 3.12+ virtual environment:
+`./bootstrap.sh` is the main path: it creates `.venv`, installs the pinned Python dependencies into it, and links `faraday` into `~/.local/bin`. It does not use sudo or install system packages.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+`./install.sh` is a contributor tool. By default (or with `--dry-run`) it only prints what it would do and changes nothing. With `--yes` it uses sudo to install uv, Python 3.12, bubblewrap and nodejs, then runs `bootstrap.sh --dev`, which also installs developer tools and sets git hooks. It is meant for contributors, not for a first-time user who just wants to run Faraday.
 
 ## First-Run Setup
 
