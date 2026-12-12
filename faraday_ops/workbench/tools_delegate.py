@@ -173,7 +173,10 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
     )
     is_review_state = False
     if "write" not in need:
-        provider_obj = offload_mod.providers(ctx.cfg).get(first)
+        try:
+            provider_obj = offload_mod.providers(ctx.cfg).get(first)
+        except offload_mod.OffloadError:
+            provider_obj = None
         if provider_obj is not None and not provider_obj.read_only:
             is_review_state = True
     base_target = f"build:{first}" if "write" in need else f"ask:{first}"
@@ -321,7 +324,10 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         outgoing = f"{task_text}\n\n{skill_text}" if skill_text else task_text
         run_kwargs: dict[str, Any] = {"cwd": str(ctx.workspace), "cancel": ctx.cancel}
         if "write" not in need:
-            prov = offload_mod.providers(run_cfg).get(name)
+            try:
+                prov = offload_mod.providers(run_cfg).get(name)
+            except offload_mod.OffloadError:
+                prov = None
             if prov is not None and not prov.read_only:
                 run_kwargs["state"] = "review"
         report = offload_mod.run(run_cfg, name, outgoing, **run_kwargs)
