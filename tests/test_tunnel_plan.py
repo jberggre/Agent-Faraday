@@ -132,3 +132,41 @@ def test_cli_tunnel_plan_without_yes_changes_nothing(tmp_path: Path, monkeypatch
     assert code == 0
     assert "nothing was changed" in captured.out
     assert p.read_text() == original
+
+
+def test_existing_hostname_is_refused_case_insensitively() -> None:
+    cfg = _config_text().replace("shop.example.com", "Shop.Example.COM")
+    with pytest.raises(tunnel_plan.TunnelPlanError, match="already routed"):
+        tunnel_plan.plan_ingress(cfg, "shop.example.com", 8201, allowed={8201})
+
+
+def test_apply_refuses_denied_port_even_when_approved(tmp_path: Path) -> None:
+    p = tmp_path / "config.yaml"
+    original = _config_text()
+    p.write_text(original)
+    bad = (
+        "tunnel: 11111111-2222-3333-4444-555555555555\n"
+        "ingress:\n"
+        "  - hostname: bad.example.com\n"
+        "    service: http://127.0.0.1:8130\n"
+        "  - service: http_status:404\n"
+    )
+    with pytest.raises(tunnel_plan.TunnelPlanError, match="never published"):
+        tunnel_plan.apply(p, bad, approved=True)
+    assert p.read_text() == original
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["config.yaml"]
+
+
+def test_apply_cleans_candidate_when_cloudflared_is_missing(tmp_path: Path) -> None:
+    p = tmp_path / "config.yaml"
+    original = _config_text()
+    p.write_text(original)
+
+    def missing(argv, **kwargs):
+        raise FileNotFoundError("no cloudflared")
+
+    with pytest.raises(tunnel_plan.TunnelPlanError, match="validation failed"):
+        tunnel_plan.apply(p, "new", approved=True, runner=missing)
+    assert p.read_text() == original
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["config.yaml"]
+

@@ -82,6 +82,7 @@ def stage(app: str, source: Path, release_id: str, *, home: str | Path | None = 
     Refuses a source with a symbolic link and an existing destination.
     Copies into a temporary directory first, then renames it.
     """
+    releases_mod.check_id(release_id)
     source = Path(source)
     if not source.is_dir():
         raise PublishError(f"source folder does not exist: {source}")
@@ -89,6 +90,7 @@ def stage(app: str, source: Path, release_id: str, *, home: str | Path | None = 
     _check_no_symlinks(source)
 
     artifacts = _artifacts_dir(app, home)
+    artifacts.mkdir(parents=True, exist_ok=True)
     dest = artifacts / release_id
     if dest.exists():
         raise PublishError(f"release {release_id} already exists")
@@ -207,6 +209,10 @@ def publish(
             # Roll back the link.
             if previous:
                 activate(app, previous, home=home)
+            else:
+                link = _current_link(app, home)
+                if link.is_symlink():
+                    link.unlink()
             releases_mod.set_status(app, release_id, "failed", note=result.stderr, home=home)
             if previous:
                 releases_mod.set_status(app, previous, "live", home=home)

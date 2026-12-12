@@ -69,7 +69,7 @@ def plan_ingress(config_text: str, hostname: str, port: int, *, allowed: set[int
         raise TunnelPlanError("the tunnel config has no final catch-all rule")
 
     last = ingress[-1]
-    if not isinstance(last, dict) or "hostname" in last:
+    if not isinstance(last, dict) or "hostname" in last or "path" in last or "service" not in last:
         raise TunnelPlanError("the tunnel config has no final catch-all rule")
 
     hostname = hostname.lower()
@@ -77,8 +77,11 @@ def plan_ingress(config_text: str, hostname: str, port: int, *, allowed: set[int
         raise TunnelPlanError(f"{hostname!r} is not a valid DNS name")
 
     for rule in ingress:
-        if isinstance(rule, dict) and rule.get("hostname") == hostname:
+        if isinstance(rule, dict) and str(rule.get("hostname") or "").lower() == hostname:
             raise TunnelPlanError(f"{hostname} is already routed")
+
+    if isinstance(port, bool) or not isinstance(port, int) or port <= 0 or port > 65535:
+        raise TunnelPlanError(f"port {port!r} is not a valid TCP port")
 
     if port in DENIED_PORTS:
         raise TunnelPlanError(f"port {port} is one of Faraday's own services and is never published")
@@ -92,10 +95,35 @@ def plan_ingress(config_text: str, hostname: str, port: int, *, allowed: set[int
     return yaml.safe_dump(data, sort_keys=False)
 
 
+def _check_no_denied_ports_in_yaml(text: str) -> None:
+    """Defense in depth: refuse any tunnel ingress rule pointing at a denied port."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return
+    if not isinstance(data, dict):
+        return
+    ingress = data.get("ingress")
+    if not isinstance(ingress, list):
+        return
+    for rule in ingress:
+        if not isinstance(rule, dict):
+            continue
+        service = str(rule.get("service") or "")
+        match = re.search(r":(\d+)(?:/|$)", service)
+        if match and int(match.group(1)) in DENIED_PORTS:
+            raise TunnelPlanError(
+                f"port {match.group(1)} is one of Faraday's own services and is never published"
+            )
+
+
 def validate(config_path: Path, *, runner=subprocess.run, cloudflared: str = "cloudflared") -> tuple[bool, str]:
     """Run cloudflared's ingress validate; return (ok, text)."""
     argv = [cloudflared, "tunnel", "--config", str(config_path), "ingress", "validate"]
-    result = runner(argv, capture_output=True, text=True)
+    try:
+        result = runner(argv, capture_output=True, text=True)
+    except OSError as exc:
+        return False, str(exc)
     ok = result.returncode == 0
     text = (result.stdout or "") + (result.stderr or "")
     return ok, text
@@ -122,19 +150,27 @@ def apply(
     if not approved:
         raise TunnelPlanError("adding a public hostname needs the owner's yes")
 
+    _check_no_denied_ports_in_yaml(new_text)
+
     config_path = Path(config_path)
+    mode = config_path.stat().st_mode & 0o777 if config_path.exists() else 0o600
     candidate = config_path.with_suffix(".candidate")
-    candidate.write_text(new_text, encoding="utf-8")
+    try:
+        candidate.write_text(new_text, encoding="utf-8")
+        os.chmod(candidate, mode)
 
-    ok, text = validate(candidate, runner=runner, cloudflared=cloudflared)
-    if not ok:
+        ok, text = validate(candidate, runner=runner, cloudflared=cloudflared)
+        if not ok:
+            raise TunnelPlanError(f"cloudflared validation failed: {text}")
+
+        if now is None:
+            now = datetime.now(timezone.utc)
+        stamp = now.strftime("%Y%m%dT%H%M%SZ")
+        backup = config_path.with_name(f"{config_path.name}.bak-{stamp}")
+        backup.write_bytes(config_path.read_bytes())
+        os.chmod(backup, mode)
+        os.replace(candidate, config_path)
+        return backup
+    except BaseException:
         candidate.unlink(missing_ok=True)
-        raise TunnelPlanError(f"cloudflared validation failed: {text}")
-
-    if now is None:
-        now = datetime.now(timezone.utc)
-    stamp = now.strftime("%Y%m%dT%H%M%SZ")
-    backup = config_path.with_name(f"{config_path.name}.bak-{stamp}")
-    backup.write_bytes(config_path.read_bytes())
-    os.replace(candidate, config_path)
-    return backup
+        raise

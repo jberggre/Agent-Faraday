@@ -181,3 +181,22 @@ def test_prune_keeps_ten_and_never_the_current_one(tmp_path: Path) -> None:
     assert cur not in removed
     # The current one should still exist.
     assert publish_local.current("myapp", home=home) == cur
+
+
+def test_stage_refuses_path_traversal_release_id(tmp_path: Path) -> None:
+    site = _make_site(tmp_path)
+    home = tmp_path / "home"
+    from faraday_ops.releases import ReleaseError
+    with pytest.raises(ReleaseError, match="invalid release id"):
+        publish_local.stage("myapp", site, "../../escape", home=home)
+
+
+def test_first_publish_unit_failure_clears_current_link(tmp_path: Path) -> None:
+    site = _make_site(tmp_path)
+    home = tmp_path / "home"
+    runner_fail = FakeRunner(returncode=1, stderr="boom")
+    with pytest.raises(PublishError, match="unit myunit failed to restart"):
+        publish_local.publish(
+            "myapp", site, environment="preview", unit="myunit", runner=runner_fail, home=home
+        )
+    assert publish_local.current("myapp", home=home) is None
