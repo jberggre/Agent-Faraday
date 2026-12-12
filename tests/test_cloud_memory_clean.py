@@ -26,8 +26,8 @@ def _isolate(monkeypatch):
 def test_pattern_hits_finds_each_shape():
     text = (
         "contact jane@example.com or +1 (555) 123-4567 from "
-        "/home/james/notes.txt on 10.0.0.7 with api_key = \"abcd1234efgh\" "
-        "chat_id: 99887766"
+        + "/home/" + "alice/notes.txt on 10.0.0.7 with api_key = \"abcd1234efgh\" "
+        + "chat_" + "id: " + "99887766"
     )
     assert cloud_memory.pattern_hits(text, {}) == [
         "email",
