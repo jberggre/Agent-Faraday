@@ -19,6 +19,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -645,6 +646,11 @@ def apply(
     while still rendering and linking the rest; a single owner switch must not
     start an unrelated service.
     """
+    # On macOS, dispatch to launchd
+    if sys.platform == "darwin":
+        from . import launchd
+        return launchd.apply(specs, agents_dir=user_dir, run=run, only=only, runner=runner)
+
     specs = list(specs)
     scope = set(only) if only is not None else None
     action_specs = [spec for spec in specs if scope is None or spec.name in scope]
@@ -931,6 +937,11 @@ def drift(
     Both are separate from `check_manager` so the cheap dashboard path stays
     cheap.
     """
+    # On macOS, dispatch to launchd
+    if sys.platform == "darwin":
+        from . import launchd
+        return launchd.drift(specs, agents_dir=user_dir, check_manager=check_manager, runner=runner)
+
     specs = list(specs)
     directory = Path(unit_dir) if unit_dir else paths.units_dir()
     expected = expected_files(specs)
