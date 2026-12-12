@@ -7,7 +7,7 @@ Faraday discovers plugins via Python entry points (`faraday.plugins`), local plu
 A plugin registers:
 - **Tools**: Read, write, or network tools exposed to the workbench with explicit approval previews.
 - **Hooks**: Lifecycle hooks validated by `faraday plugins` and `faraday doctor`.
-- **MCP Servers**: Local or external MCP servers managed through the **Add-ons** tab or `faraday mcp`.
+- **MCP Servers**: Local or external MCP servers managed through the **Add-ons** tab or `faraday connectors`.
 
 ## Checking Plugins
 
