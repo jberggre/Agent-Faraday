@@ -7,10 +7,15 @@ The lowest trust across every seat a machine (or one run) could reach decides.
 
 from __future__ import annotations
 
+import hashlib
+import re
+import urllib.parse
 from collections.abc import Iterable
 from typing import Any
 
 from . import config as config_mod
+from . import memoryfiles, offload, session_extract
+from .knowledge import Knowledge
 from .workbench import model as workbench_model
 
 TRUST_LEVELS = ("none", "cleaned", "full")
@@ -121,3 +126,228 @@ def run_trust(
         return lowest(levels)
     except Exception:  # noqa: BLE001 - trust must fail closed
         return "none"
+
+
+# -- cleaned copies ---------------------------------------------------------
+
+CLEAN_PROMPT = (
+    "Rewrite the text below so it keeps only durable, non-personal knowledge. "
+    "Remove names of people; contact details (email, phone, street address) and "
+    "exact locations; account, order and money details; file paths, machine "
+    "names, IP addresses and chat ids; keys, tokens and passwords; and health, "
+    "family and other personal-life details. Keep preferences, how the owner "
+    "works, tool choices, and project and coding lessons. Answer with only the "
+    "rewritten text.\n\n"
+)
+
+_PATTERN_ORDER = (
+    "email",
+    "phone",
+    "home-path",
+    "ip",
+    "secret",
+    "chat-id",
+    "sensitive-value",
+)
+
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]"
+    r"\d{3,4}(?:[\s.-]\d{2,4})?(?!\d)"
+)
+_HOME_PATH_RE = re.compile(r"(?:/home/\S+|~/\S+)")
+_IP_RE = re.compile(
+    r"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}"
+    r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\d)"
+)
+_SECRET_RE = re.compile(
+    r"(?:api[_-]?key|secret|token|password|passwd|pwd)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{8,}"
+    r"|ghp_[A-Za-z0-9]{36}"
+    r"|sk-[A-Za-z0-9]{20,}",
+    re.IGNORECASE,
+)
+_CHAT_ID_RE = re.compile(r"chat[_-]?id\s*[:=]?\s*\d+", re.IGNORECASE)
+
+
+def pattern_hits(text: str, cfg: dict[str, Any]) -> list[str]:
+    """Names of privacy patterns found in *text*, in a fixed order, once each."""
+    text = text or ""
+    hits: list[str] = []
+    if _EMAIL_RE.search(text):
+        hits.append("email")
+    if _PHONE_RE.search(text):
+        hits.append("phone")
+    if _HOME_PATH_RE.search(text):
+        hits.append("home-path")
+    if _IP_RE.search(text):
+        hits.append("ip")
+    if _SECRET_RE.search(text):
+        hits.append("secret")
+    if _CHAT_ID_RE.search(text):
+        hits.append("chat-id")
+    try:
+        values = offload.sensitive_values(cfg)
+    except Exception:  # noqa: BLE001 - the value check is best-effort
+        values = []
+    if any(value and value in text for value in values):
+        hits.append("sensitive-value")
+    return [name for name in _PATTERN_ORDER if name in hits]
+
+
+def source_hash(topic: str, content: str) -> str:
+    """Stable digest of the source a cleaned copy was made from."""
+    return hashlib.sha256(f"{topic}\n{content}".encode("utf-8")).hexdigest()
+
+
+def _resolve_model(cfg: dict[str, Any], model: str | None = None) -> str:
+    return str(
+        model
+        or config_mod.get(
+            cfg, "models", "roster", "dispatcher", "model", default=session_extract.DEFAULT_MODEL
+        )
+        or session_extract.DEFAULT_MODEL
+    )
+
+
+def _local_host(cfg: dict[str, Any]) -> str:
+    host = str(
+        config_mod.get(
+            cfg, "models", "local_ollama_host", default="http://127.0.0.1:11434"
+        )
+    )
+    parsed = urllib.parse.urlparse(host if "://" in host else "http://" + host)
+    return parsed.hostname or ""
+
+
+def clean_text(
+    cfg: dict[str, Any],
+    text: str,
+    *,
+    client: Any = None,
+    model: str | None = None,
+) -> tuple[str | None, str]:
+    """Rewrite *text* so it can leave the machine, or say why it cannot.
+
+    Returns ``(cleaned, "")`` on success and ``(None, reason)`` otherwise. A model
+    exception is not caught: the caller decides whether to stop.
+    """
+    chosen = _resolve_model(cfg, model)
+    prompt = CLEAN_PROMPT + text
+    if client is not None:
+        raw = client(chosen, prompt)
+    else:
+        if _local_host(cfg) not in ("localhost", "127.0.0.1", "::1"):
+            return None, "cleaning model is not local"
+        raw = session_extract._ollama_generate(cfg, chosen, prompt)
+    result = str(raw or "").strip()
+    if not result:
+        return None, "empty"
+    hits = pattern_hits(result, cfg)
+    if hits:
+        return None, "pattern: " + ",".join(hits)
+    return result, ""
+
+
+def _file_items() -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for name in memoryfiles.NAMES:
+        content = memoryfiles.read(name)
+        if content and content.strip():
+            items.append(
+                {
+                    "item_id": f"file:{name}",
+                    "kind": "file",
+                    "persona_scope": "both",
+                    "topic": name,
+                    "content": content,
+                }
+            )
+    return items
+
+
+def refresh(
+    cfg: dict[str, Any],
+    db_path: Any,
+    *,
+    client: Any = None,
+    limit: int | None = 40,
+) -> dict[str, Any]:
+    """Bring cleaned copies up to date with documents, rules and memory files."""
+    report: dict[str, Any] = {
+        "cleaned": 0,
+        "dropped": 0,
+        "current": 0,
+        "remaining": 0,
+        "error": "",
+    }
+    model_name = _resolve_model(cfg)
+    with Knowledge(db_path) as knowledge:
+        items = [*knowledge.clean_sources(), *_file_items()]
+        processed = 0
+        for item in items:
+            item_id = str(item["item_id"])
+            kind = str(item["kind"])
+            topic = str(item["topic"])
+            content = str(item["content"] or "")
+            digest = source_hash(topic, content)
+            stored = knowledge.clean_item(item_id)
+            if stored is not None and stored.get("source_hash") == digest:
+                report["current"] += 1
+                continue
+            if limit is not None and processed >= limit:
+                report["remaining"] += 1
+                continue
+            processed += 1
+            try:
+                cleaned_content, content_reason = clean_text(
+                    cfg, content, client=client, model=model_name
+                )
+                cleaned_topic: str | None = topic
+                topic_reason = ""
+                if cleaned_content is not None and kind == "doc":
+                    cleaned_topic, topic_reason = clean_text(
+                        cfg, topic, client=client, model=model_name
+                    )
+                if cleaned_content is None:
+                    knowledge.put_clean(
+                        item_id,
+                        kind=kind,
+                        persona_scope=str(item["persona_scope"]),
+                        source_hash=digest,
+                        topic=topic,
+                        content=content,
+                        status="dropped",
+                        reason=content_reason,
+                        model=model_name,
+                    )
+                    report["dropped"] += 1
+                elif cleaned_topic is None:
+                    knowledge.put_clean(
+                        item_id,
+                        kind=kind,
+                        persona_scope=str(item["persona_scope"]),
+                        source_hash=digest,
+                        topic=topic,
+                        content=cleaned_content,
+                        status="dropped",
+                        reason=topic_reason,
+                        model=model_name,
+                    )
+                    report["dropped"] += 1
+                else:
+                    knowledge.put_clean(
+                        item_id,
+                        kind=kind,
+                        persona_scope=str(item["persona_scope"]),
+                        source_hash=digest,
+                        topic=cleaned_topic,
+                        content=cleaned_content,
+                        status="ok",
+                        reason="",
+                        model=model_name,
+                    )
+                    report["cleaned"] += 1
+            except Exception as exc:  # noqa: BLE001 - a model outage stops the run
+                report["error"] = str(exc)
+                break
+    return report
