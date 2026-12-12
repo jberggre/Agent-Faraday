@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
+  cantGroups,
+  jobSummary,
   movedOrder,
+  pickedRole,
   renderHelpersByJob,
   renderTeamTabs,
   saveBody,
@@ -38,19 +41,43 @@ const grid = {
   warnings: ["Reviews code: <gone> not configured, kept in routing.json and ignored"],
 };
 
-test("cells draw on with a place, off, and can't with the server's reason", () => {
-  const html = renderHelpersByJob({ grid });
-  assert.match(html, /aria-pressed="true"[^>]*>1st</);
-  assert.match(html, />2nd</);
-  assert.match(html, /on, but can&#39;t: can&#39;t review yet: it can edit files|on, but can't: can't review yet: it can edit files/);
-  assert.match(html, /class="fa-hj-cell is-cant"/);
-  assert.match(html, /never run here/);
-  assert.match(html, /last worked 2026-12-09/);
+test("the picked job shows its helpers in order, the ones to add, and the ones that can't", () => {
+  const html = renderHelpersByJob({ grid, job: "review" });
+  assert.match(html, /data-action="hj-job" data-role="review" aria-current="true"/);
+  assert.match(html, /data-action="hj-job" data-role="implement" aria-current="false"/);
+  const order = html.slice(html.indexOf('<ol class="fa-hj-order">'), html.indexOf("</ol>"));
+  assert.ok(order.indexOf(">qwen<") < order.indexOf(">claude<"), "qwen is tried first");
+  assert.match(order, /On, but can&#39;t: can&#39;t review yet: it can edit files|On, but can't: can't review yet: it can edit files/);
+  assert.match(order, /last worked 2026-12-09/);
+  assert.match(renderHelpersByJob({ grid, job: "implement" }), /anthropic · never run here/);
+  assert.match(html, /class="fa-hj-chip" data-action="hj-toggle" data-role="review" data-helper="&lt;b&gt;x&lt;\/b&gt;"/);
   assert.match(html, /Use Faraday's default|Use Faraday&#39;s default/);
 });
 
+test("a job nobody can take folds its helpers away, with each reason said once", () => {
+  const html = renderHelpersByJob({ grid, job: "implement" });
+  assert.match(html, /2 helpers can&#39;t do this job|2 helpers can't do this job/);
+  assert.equal(html.match(/Can&#39;t edit files|Can't edit files/g).length, 1);
+  assert.doesNotMatch(html, /fa-hj-chip/);
+  assert.match(html, /<span class="fa-hj-source">Faraday&#39;s default<\/span>|<span class="fa-hj-source">Faraday's default<\/span>/);
+});
+
+test("the first job is shown until one is picked, and each job says who goes first", () => {
+  assert.equal(pickedRole(grid, "").role, "review");
+  assert.equal(pickedRole(grid, "nope").role, "review");
+  assert.equal(pickedRole(grid, "implement").role, "implement");
+  assert.equal(jobSummary(grid.roles[0]), "2 on, qwen first · your order");
+  assert.equal(jobSummary({ order: [], custom: false }), "Nobody on");
+  assert.deepEqual([...cantGroups(grid.roles[1], grid.helpers)], [["Can't edit files", ["qwen", "<b>x</b>"]]]);
+});
+
+test("a job switched off for everyone says Faraday won't hand it out", () => {
+  const empty = { ...grid, roles: [{ ...grid.roles[0], order: [], cells: { qwen: { state: "off" }, claude: { state: "off" }, "<b>x</b>": { state: "off" } } }] };
+  assert.match(renderHelpersByJob({ grid: empty }), /won&#39;t hand it out|won't hand it out/);
+});
+
 test("names, reasons and warnings are escaped", () => {
-  const html = renderHelpersByJob({ grid });
+  const html = renderHelpersByJob({ grid }) + renderHelpersByJob({ grid, job: "implement" });
   assert.doesNotMatch(html, /<b>x<\/b>/);
   assert.doesNotMatch(html, /<gone>/);
   assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);

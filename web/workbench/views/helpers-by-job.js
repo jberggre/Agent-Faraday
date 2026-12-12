@@ -1,8 +1,9 @@
 /** Helpers by job: which helper Faraday hands each kind of job to, and in what order.
  *
- * One row per job, one column per helper. A cell is a switch: on (with its place in the
- * order), off, or "can't" with the reason the server gave. Every press saves at once to
- * routing.json through POST /v1/workbench/roster; the last change can be undone.
+ * A list of jobs on the left; the picked job's helpers on the right as a numbered list, then
+ * the helpers that could be added, then the ones that can't (each reason said once). Every
+ * press saves at once to routing.json through POST /v1/workbench/roster; the last change can
+ * be undone.
  * Nothing here decides who can do what: the server's grid says so, and this page shows it.
  */
 
@@ -61,53 +62,121 @@ function ordinal(place) {
   return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
 }
 
-function helperHeader(helper) {
-  const state = helper.off_everywhere ? "off everywhere" : helper.reason || helper.state || "";
+const STATUS = Object.freeze({
+  ready: ["Ready", "ok"],
+  resting: ["Resting", "warn"],
+  needs_sign_in: ["Needs sign-in", "warn"],
+  not_installed: ["Not installed", "warn"],
+  blocked: ["Blocked", "bad"],
+});
+
+const capital = (text) => (text ? text[0].toUpperCase() + text.slice(1) : "");
+
+function helperStatus(helper) {
+  if (helper.off_everywhere) return '<span class="fa-status">Off everywhere</span>';
+  const [word, tone] = STATUS[helper.state] || [capital(String(helper.state || "unknown")), ""];
+  return `<span class="fa-status${tone ? ` fa-status--${tone}` : ""}" title="${escapeAttr(helper.reason || word)}">${escapeHtml(word)}</span>`;
+}
+
+function helperLine(helper, why) {
+  if (why) return capital(why);
   const worked = helper.last_ok ? `last worked ${helper.last_ok_words}` : "never run here";
-  return `<th scope="col" class="fa-hj-helper" title="${escapeAttr(`${helper.family}: ${state}`)}">
-    <span class="fa-hj-name">${escapeHtml(helper.name)}</span>
-    <span class="fa-hj-meta">${escapeHtml(helper.family)}</span>
-    <span class="fa-hj-meta">${escapeHtml(state)}</span>
-    <span class="fa-hj-meta">${escapeHtml(worked)}</span>
-  </th>`;
+  return [helper.family, worked].filter(Boolean).join(" · ");
 }
 
-function cell(row, name, value, busy) {
+/** The job the page shows: the one picked, else the first. */
+export function pickedRole(grid, job = "") {
+  const roles = rows(grid?.roles);
+  return roles.find((row) => row.role === job) || roles[0] || null;
+}
+
+/** "3 on, qwen first", or "Nobody on". */
+export function jobSummary(row) {
+  const order = rows(row?.order);
+  const words = order.length ? `${order.length} on, ${order[0]} first` : "Nobody on";
+  return row?.custom ? `${words} · your order` : words;
+}
+
+function jobList(grid, current) {
+  const items = rows(grid.roles).map((row) => {
+    const picked = row === current;
+    return `<button type="button" class="fa-hj-jobbtn" data-action="hj-job" data-role="${escapeAttr(row.role)}" aria-current="${picked}"><strong>${escapeHtml(row.label)}</strong><span>${escapeHtml(jobSummary(row))}</span></button>`;
+  }).join("");
+  return `<nav class="fa-hj-joblist" aria-label="Jobs">${items}</nav>`;
+}
+
+function orderRow(row, helper, index, busy) {
+  const name = helper.name;
+  const order = rows(row.order);
   const data = `data-role="${escapeAttr(row.role)}" data-helper="${escapeAttr(name)}"`;
-  const disabled = busy ? " disabled" : "";
-  const on = value?.state === "on";
-  const label = on ? `${ordinal(value.place)}` : value?.state === "cant" ? "can't" : "off";
-  const toggle = `<button type="button" class="fa-hj-switch${on ? " is-on" : ""}" data-action="hj-toggle" ${data} aria-pressed="${on}" aria-label="${escapeAttr(`${name} for ${row.label}: ${on ? "on" : "off"}`)}"${disabled}>${escapeHtml(label)}</button>`;
-  const moves = on && row.order.length > 1
-    ? `<button type="button" class="fa-hj-move" data-action="hj-move" data-dir="-1" ${data} aria-label="${escapeAttr(`Try ${name} earlier for ${row.label}`)}"${disabled}>↑</button><button type="button" class="fa-hj-move" data-action="hj-move" data-dir="1" ${data} aria-label="${escapeAttr(`Try ${name} later for ${row.label}`)}"${disabled}>↓</button>`
-    : "";
-  const reason = value?.reason ? `<span class="fa-hj-reason">${escapeHtml(value.reason)}</span>` : "";
-  return `<td class="fa-hj-cell is-${escapeAttr(value?.state || "off")}">${toggle}${moves}${reason}</td>`;
+  const why = row.cells?.[name]?.reason || "";
+  const move = (dir, glyph, edge) =>
+    `<button type="button" class="fa-btn fa-btn--quiet fa-btn--icon" data-action="hj-move" data-dir="${dir}" ${data} aria-label="${escapeAttr(`Try ${name} ${dir < 0 ? "earlier" : "later"} for ${row.label}`)}"${busy || edge ? " disabled" : ""}>${glyph}</button>`;
+  const moves = order.length > 1 ? move(-1, "↑", index === 0) + move(1, "↓", index === order.length - 1) : "";
+  return `<li class="fa-hj-row">
+    <span class="fa-hj-place" aria-label="${escapeAttr(ordinal(index + 1))}">${index + 1}</span>
+    <span class="fa-hj-who"><strong>${escapeHtml(name)}</strong><span class="fa-hj-sub${why ? " is-warn" : ""}">${escapeHtml(helperLine(helper, why))}</span></span>
+    ${helperStatus(helper)}
+    <span class="fa-hj-row-actions">${moves}<button type="button" class="fa-btn fa-btn--quiet fa-btn--icon" data-action="hj-toggle" ${data} aria-pressed="true" aria-label="${escapeAttr(`Switch ${name} off for ${row.label}`)}"${busy ? " disabled" : ""}>✕</button></span>
+  </li>`;
 }
 
-/** The whole tab: the grid, its notes, and the undo note after a save. */
-export function renderHelpersByJob({ grid = null, error = "", busy = false, notice = "", undo = null } = {}) {
+/** Helpers that can't do *row*, grouped by the server's reason, so each reason is said once. */
+export function cantGroups(row, helpers) {
+  const groups = new Map();
+  for (const helper of rows(helpers)) {
+    const value = row?.cells?.[helper.name];
+    if (value?.state !== "cant") continue;
+    const why = capital(String(value.reason || "can't do this job"));
+    groups.set(why, [...(groups.get(why) || []), helper.name]);
+  }
+  return groups;
+}
+
+function jobPanel(row, helpers, busy) {
+  const byName = new Map(helpers.map((helper) => [helper.name, helper]));
+  const order = rows(row.order).map(String);
+  const source = row.custom
+    ? `<button type="button" class="fa-btn fa-btn--quiet" data-action="hj-reset" data-role="${escapeAttr(row.role)}"${busy ? " disabled" : ""}>Use Faraday's default</button>`
+    : '<span class="fa-hj-source">Faraday\'s default</span>';
+  const list = order.length
+    ? `<ol class="fa-hj-order">${order.map((name, index) => orderRow(row, byName.get(name) || { name, family: "", state: "" }, index, busy)).join("")}</ol>`
+    : '<p class="fa-hj-empty">Nobody is on for this job, so Faraday won\'t hand it out.</p>';
+  const addable = helpers.filter((helper) => !order.includes(helper.name) && row.cells?.[helper.name]?.state !== "cant");
+  const add = addable.length
+    ? `<div class="fa-hj-add"><span class="fa-hj-add-label">Add</span>${addable.map((helper) => `<button type="button" class="fa-hj-chip" data-action="hj-toggle" data-role="${escapeAttr(row.role)}" data-helper="${escapeAttr(helper.name)}" aria-pressed="false" aria-label="${escapeAttr(`Switch ${helper.name} on for ${row.label}`)}"${busy ? " disabled" : ""}>+ ${escapeHtml(helper.name)}</button>`).join("")}</div>`
+    : "";
+  const groups = cantGroups(row, helpers);
+  const count = [...groups.values()].reduce((total, names) => total + names.length, 0);
+  const cant = count
+    ? `<details class="fa-hj-cant"><summary>${count === 1 ? "1 helper can't" : `${count} helpers can't`} do this job</summary><ul>${[...groups].map(([why, names]) => `<li><span class="fa-hj-cant-who">${escapeHtml(names.join(", "))}</span><span class="fa-hj-cant-why">${escapeHtml(why)}</span></li>`).join("")}</ul></details>`
+    : "";
+  return `<section class="fa-hj-job" aria-label="${escapeAttr(row.label)}">
+    <header class="fa-hj-job-head"><h3>${escapeHtml(row.label)}</h3>${source}</header>
+    <p class="fa-hj-hint">Faraday tries these from the top.</p>
+    ${list}${add}${cant}
+  </section>`;
+}
+
+/** The whole tab: a list of jobs, the picked job's helpers in order, and the undo note after a save. */
+export function renderHelpersByJob({ grid = null, error = "", busy = false, notice = "", undo = null, job = "" } = {}) {
   if (error) return `<section class="fa-dash-card"><p class="fa-dash-quiet" role="alert">${escapeHtml(error)}</p></section>`;
   if (!grid) return '<section class="fa-dash-card"><p class="fa-dash-quiet">Reading the helpers…</p></section>';
   const helpers = rows(grid.helpers);
   if (!helpers.length) return '<section class="fa-dash-card"><p class="fa-dash-quiet">No helpers are configured.</p></section>';
-  const body = rows(grid.roles).map((row) => {
-    const source = row.custom
-      ? `<button type="button" class="fa-hj-reset" data-action="hj-reset" data-role="${escapeAttr(row.role)}"${busy ? " disabled" : ""}>Use Faraday's default</button>`
-      : '<span class="fa-hj-meta">Faraday\'s default</span>';
-    const cells = helpers.map((helper) => cell(row, helper.name, row.cells?.[helper.name], busy)).join("");
-    return `<tr><th scope="row" class="fa-hj-job"><span class="fa-hj-name">${escapeHtml(row.label)}</span>${source}</th>${cells}</tr>`;
-  }).join("");
+  const current = pickedRole(grid, job);
   const warnings = rows(grid.warnings).map((line) => `<li>${escapeHtml(line)}</li>`).join("");
   const saved = notice
-    ? `<p class="fa-hj-notice" role="status">${escapeHtml(notice)}${undo ? ' <button type="button" data-action="hj-undo">Undo</button>' : ""}</p>`
+    ? `<p class="fa-hj-notice" role="status"><span>${escapeHtml(notice)}</span>${undo ? '<button type="button" class="fa-btn" data-action="hj-undo">Undo</button>' : ""}</p>`
     : "";
-  return `<section class="fa-dash-card fa-hj">
-    <h2>Helpers by job</h2>
-    <p class="fa-dash-quiet">Switch a helper on or off for each kind of job. Faraday tries the ones that are on in this order. A job you never change follows Faraday's default.</p>
+  return `<section class="fa-hj">
+    <div class="fa-hj-head">
+      <h2>Helpers by job</h2>
+      <p>Pick a job to see which helpers Faraday hands it to, in order. Add, remove or reorder them; a job you never change keeps Faraday's default.</p>
+    </div>
     ${saved}
-    <div class="fa-hj-scroll"><table class="fa-dash-table fa-hj-table"><thead><tr><th scope="col">Job</th>${helpers.map(helperHeader).join("")}</tr></thead><tbody>${body}</tbody></table></div>
     ${warnings ? `<ul class="fa-hj-warnings">${warnings}</ul>` : ""}
-    <p class="fa-dash-quiet">Turning a helper on doesn't skip asking: a hand-off still needs your approval, or a permission you already gave in that project.</p>
+    <div class="fa-hj-split">${jobList(grid, current)}${current ? jobPanel(current, helpers, busy) : ""}</div>
+    <p class="fa-hj-foot">Switching a helper on doesn't skip asking: a hand-off still needs your approval, or a permission you already gave in that project.</p>
   </section>`;
 }

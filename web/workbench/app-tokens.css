@@ -37,6 +37,22 @@
   src: url("/faraday/assets/media/fonts/jetbrains-mono-latin.woff2") format("woff2");
 }
 
+/* Type scale and spacing: shared by every theme. */
+:root {
+  --fa-text-xs: 12px;
+  --fa-text-sm: 13px;
+  --fa-text-md: 14px;
+  --fa-text-lg: 16px;
+  --fa-text-xl: 20px;
+  --fa-text-2xl: 24px;
+  --fa-space-1: 4px;
+  --fa-space-2: 8px;
+  --fa-space-3: 12px;
+  --fa-space-4: 16px;
+  --fa-space-5: 24px;
+  --fa-space-6: 32px;
+}
+
 :root,
 [data-theme="nebula-dark"] {
   color-scheme: dark;

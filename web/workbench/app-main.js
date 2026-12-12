@@ -1148,6 +1148,11 @@ function helperJobsAction(target) {
     render();
     return;
   }
+  if (action === "hj-job") {
+    state.helperJobs = { ...view, job: String(target.dataset.role || "") };
+    render();
+    return;
+  }
   if (view.busy || !view.grid) return;
   if (action === "hj-undo") {
     if (view.undo) void saveHelperJobs(view.undo, "Put back.", null);
