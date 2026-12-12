@@ -19,6 +19,12 @@ def _fake_run(returncode=0, stderr="", raises=None):
     return run
 
 
+@pytest.fixture(autouse=True)
+def _linux_side(monkeypatch):
+    """These are about bubblewrap; the macOS sandbox has its own tests."""
+    monkeypatch.setattr(sb, "_on_darwin", lambda: False)
+
+
 def test_a_missing_bubblewrap_says_to_install_it(monkeypatch):
     monkeypatch.setattr(sb.shutil, "which", lambda name: None)
     ok, why = sb.diagnose()

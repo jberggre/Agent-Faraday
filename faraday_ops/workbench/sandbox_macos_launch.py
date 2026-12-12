@@ -159,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sandbox_macos_launch")
     parser.add_argument("--proxy", required=True, help="Path to egress proxy unix socket")
     parser.add_argument("--tmpdir", default=None, help="TMPDIR for the child")
+    parser.add_argument("--chdir", default=None, help="Folder the child starts in")
     parser.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to run after --")
     ns = parser.parse_args(argv)
 
@@ -177,9 +178,11 @@ def main(argv: list[str] | None = None) -> int:
         proxy_url = f"http://faraday:{real_token}@127.0.0.1:{port}"
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
             env[name] = proxy_url
+        env["NODE_USE_ENV_PROXY"] = "1"
+        env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
         if ns.tmpdir:
             env["TMPDIR"] = ns.tmpdir
-        proc = subprocess.Popen(cmd, env=env)
+        proc = subprocess.Popen(cmd, env=env, cwd=ns.chdir)
         try:
             return proc.wait()
         except KeyboardInterrupt:

@@ -31,9 +31,14 @@ _SYSTEM_READ = (
     "/opt/homebrew",
     "/usr/local",
     "/private/etc",
+    "/private/var/select",  # which shell /bin/sh is
+    "/private/var/db/timezone",
 )
 
-_DEV_FILES = ("/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty")
+_DEV_FILES = ("/dev/null", "/dev/zero", "/dev/random", "/dev/urandom")
+
+# Runs before the sandbox starts: a command's relative paths are relative to the workspace, as with --chdir on Linux.
+_CHDIR = 'cd -- "$1" || exit 126; shift; exec "$@"'
 
 
 def _escape(value: str) -> str:
@@ -88,6 +93,8 @@ def _metadata_roots(workspace: Path, tmpdir: Path) -> list[Path]:
 
     # ancestors of every allowed read root
     allowed_roots: list[Path] = [workspace.resolve(), tmpdir.resolve()]
+    allowed_roots += [path.resolve() for path, _env in _plugin_roots(workspace)]
+    allowed_roots += _worktree_roots(workspace)
     for raw in _SYSTEM_READ:
         p = Path(raw)
         if p.exists():
@@ -103,6 +110,19 @@ def _metadata_roots(workspace: Path, tmpdir: Path) -> list[Path]:
     for raw in ("/private/var", "/private/var/db", "/var", "/tmp", "/etc"):
         add(Path(raw))
     return roots
+
+
+def _plugin_roots(workspace: Path) -> list[tuple[Path, dict[str, str]]]:
+    return [
+        (path, env)
+        for path, env in _sandbox._plugin_binds()
+        if not _sandbox._is_dangerous_root(path, workspace)
+    ]
+
+
+def _worktree_roots(workspace: Path) -> list[Path]:
+    """A linked worktree's git folders, readable only; `--ro-bind DIR DIR` triples on Linux."""
+    return [Path(path) for path in _sandbox._worktree_metadata_binds(workspace)[1::3]]
 
 
 def profile(
@@ -122,13 +142,21 @@ def profile(
         )
     tmpdir = _private_tmp(workspace)
     lines: list[str] = ["(version 1)", "(deny default)"]
+    # A path it may not read looks missing, as on Linux, so guessing names tells a command nothing.
+    lines.append("(deny file-read* (with errno 2))")
+    # sysctl name filters do not cover KERN_PROCARGS2 (measured on 12.7.6): this is what hides the
+    # arguments and environment of the owner's other processes.
+    # Apple's own tools crash unless a process may ask about itself.
+    lines.append("(deny process-info*)")
+    lines.append("(allow process-info* (target self))")
 
     # process / mach / ipc
     lines.append("(allow process-exec)")
     lines.append("(allow process-fork)")
-    lines.append("(allow signal (target self))")
-    lines.append("(allow mach-lookup)")
-    lines.append("(allow ipc-posix-shm)")
+    lines.append("(allow signal (target same-sandbox))")
+    # User names only. A bare mach-lookup reaches LaunchServices, which starts programs outside the sandbox.
+    lines.append('(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))')
+    lines.append("(allow ipc-posix-sem)")
 
     # sysctl-read by name only (no kern.proc, no procargs)
     lines.append(
@@ -161,6 +189,11 @@ def profile(
     for dev in _DEV_FILES:
         if Path(dev).exists():
             lines.append(f"  {_lit_rule(dev)}")
+    for path, _env in _plugin_roots(workspace):
+        lines.append(f"  {_sub(path.resolve())}")
+    for path in _worktree_roots(workspace):
+        lines.append(f"  {_sub(path)}")
+    lines.append(f"  {_lit_rule('/private/var/db/xcode_select_link')}")
     for root in _sandbox._interpreter_roots():
         p = Path(root)
         if p.is_dir():
@@ -175,15 +208,25 @@ def profile(
         lines.append(f"(allow file-write* {_sub(workspace)})")
     lines.append(f"(allow file-write* {_sub(tmpdir.resolve())})")
     # /dev/null (and other dev files) need write for common tools
-    for dev in _DEV_FILES:
-        if Path(dev).exists():
-            lines.append(f"(allow file-write* {_lit_rule(dev)})")
+    lines.append(f"(allow file-write-data {_lit_rule('/dev/null')})")
+    # the command's own open files by name: /dev/stdin, and bash's <(...)
+    lines.append(
+        '(allow file-read* file-write-data (subpath "/dev/fd")'
+        ' (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr"))'
+    )
+    # a terminal of its own, never one that is already open
+    lines.append("(allow pseudo-tty)")
+    lines.append('(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))')
+    lines.append(
+        '(allow file-read* file-write* file-ioctl (require-all (regex #"^/dev/ttys[0-9]+$")'
+        ' (extension "com.apple.sandbox.pty")))'
+    )
 
     # protected paths: deny writes after allows; also deny unlink of ancestors up to workspace
     protected = _sandbox._protected_dirs(workspace)
     ws_resolved = workspace
-    for prot in protected:
-        prot = prot.resolve()
+    # both names when .git is a link: the link itself must not be replaced either
+    for prot in dict.fromkeys(q for p in protected for q in (p, p.resolve())):
         lines.append(f"(deny file-write* {_sub(prot)})")
         # deny unlink for the protected path itself and its ancestors up to and including workspace
         cur = prot
@@ -262,7 +305,14 @@ def wrap(
     if proxy is not None and not network:
         # no proxy without network (matches linux behavior spirit; ignore-like not needed)
         proxy = None
+    if proxy is not None:
+        if not Path(proxy).is_socket():
+            raise ValueError("the proxy's socket is not there, so this command gets no network")
+        if Path(proxy).resolve().is_relative_to(workspace):
+            raise ValueError("the proxy's socket must be outside the workspace, where a command could replace it")
 
+    settings = [f"{key}={value}" for _path, env in _plugin_roots(workspace) for key, value in env.items()]
+    argv = ["/usr/bin/env", *settings, *argv] if settings else list(argv)
     tmpdir = _private_tmp(workspace)
     text = profile(workspace, mode, network=network, proxy=proxy)
 
@@ -277,6 +327,8 @@ def wrap(
             str(proxy),
             "--tmpdir",
             str(tmpdir),
+            "--chdir",
+            str(workspace),
             "--",
             SANDBOX_EXEC,
             "-p",
@@ -287,6 +339,11 @@ def wrap(
     return [
         "/usr/bin/env",
         f"TMPDIR={tmpdir}",
+        "/bin/sh",
+        "-c",
+        _CHDIR,
+        "faraday-sandbox",
+        str(workspace),
         SANDBOX_EXEC,
         "-p",
         text,

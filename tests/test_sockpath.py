@@ -41,7 +41,7 @@ def test_long_path_moves_to_the_socket_dir(
     fitted = sockpath.fit(long_path)
 
     assert fitted != long_path
-    assert fitted.parent == socket_dir
+    assert fitted.parent == socket_dir.resolve()
     assert len(os.fsencode(str(fitted))) <= sockpath.MAX_BYTES
     assert fitted.name.endswith("a.sock")
 

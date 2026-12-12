@@ -179,8 +179,11 @@ def test_wrap_darwin_with_network_uses_launcher(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(sandbox_macos, "SANDBOX_EXEC", str(fake))
     proxy = tmp_path / "proxy.sock"
-    proxy.touch()  # just a path placeholder for argv shape; real connect tested separately
-    argv = sandbox.wrap(["echo", "hi"], ws, "workspace-write", network=True, proxy=proxy)
+    with pytest.raises(ValueError, match="not there"):
+        sandbox.wrap(["echo", "hi"], ws, "workspace-write", network=True, proxy=proxy)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(proxy))
+        argv = sandbox.wrap(["echo", "hi"], ws, "workspace-write", network=True, proxy=proxy)
     assert argv[0] == sys.executable
     assert "-I" in argv
     assert "-S" in argv
@@ -562,3 +565,62 @@ def test_launcher_forwarder_auth_and_strips_header_extra(tmp_path: Path) -> None
             listener.close()
     finally:
         srv.close()
+
+
+# -- found by running the real sandbox on macOS 12.7.6 ---------------------
+
+
+def test_profile_names_the_services_it_may_reach(tmp_path: Path) -> None:
+    text = _profile(_ws(tmp_path))
+    assert "(allow mach-lookup)" not in text
+    assert text.count("mach-lookup") == 1
+    assert '(global-name "com.apple.system.opendirectoryd.libinfo")' in text
+
+
+def test_profile_hides_other_processes(tmp_path: Path) -> None:
+    text = _profile(_ws(tmp_path))
+    assert text.index("(deny process-info*)") < text.index("(allow process-info* (target self))")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_command_starts_in_the_workspace(tmp_path: Path, monkeypatch) -> None:
+    ws = _ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    r = subprocess.run(sandbox.wrap(["/bin/pwd"], ws, "read-only"), capture_output=True, text=True)
+    assert (r.stdout.strip(), r.stderr) == (str(ws.resolve()), "")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_other_process_environment_is_hidden(tmp_path: Path) -> None:
+    code = (
+        "import ctypes,sys\n"
+        "l=ctypes.CDLL(None); m=(ctypes.c_int*3)(1,49,int(sys.argv[1]))\n"
+        "z=ctypes.c_size_t(262144); b=ctypes.create_string_buffer(262144)\n"
+        "l.sysctl(m,3,b,ctypes.byref(z),None,0); print(b'canary-env' in b.raw)"
+    )
+    # The interpreter itself, not a venv or framework stub that starts another program.
+    python = str(Path(sys.executable).resolve())
+    other = subprocess.Popen(
+        [python, "-c", "print('up', flush=True); input()"],
+        env={"FARADAY_CANARY": "canary-env"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        other.stdout.readline()
+        ask = [python, "-I", "-c", code, str(other.pid)]
+        outside = subprocess.run(ask, capture_output=True, text=True)
+        inside = subprocess.run(sandbox.wrap(ask, _ws(tmp_path), "read-only"), capture_output=True, text=True)
+    finally:
+        other.communicate("\n", timeout=10)
+    assert outside.stdout.strip() == "True"  # otherwise this test proves nothing
+    assert inside.stdout.strip() == "False", inside.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_linked_git_cannot_be_replaced(tmp_path: Path) -> None:
+    ws = _ws(tmp_path)
+    (ws / "real").mkdir()
+    (ws / "sub").mkdir()
+    (ws / "sub" / ".git").symlink_to("../real")
+    r = subprocess.run(sandbox.wrap(["/bin/rm", "sub/.git"], ws, "workspace-write"), capture_output=True)
+    assert r.returncode != 0
+    assert (ws / "sub" / ".git").is_symlink()

@@ -40,7 +40,7 @@ def socket_dir() -> Path:
         raise SocketPathError(f"{folder} is not owned by this user")
     if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise SocketPathError(f"{folder} is group or world writable")
-    return folder
+    return folder.resolve()  # /tmp is a link on macOS
 
 
 def fit(path: str | os.PathLike[str]) -> Path:
