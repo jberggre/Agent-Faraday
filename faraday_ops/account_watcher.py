@@ -9,16 +9,13 @@ refused outright.
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
-import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from . import commitments as commitments_mod
-from . import config as config_mod
+from .atomic_io import data_dir_from as _data_dir, write_text_atomic as _atomic_write
 from .proactive_pings import send_proactive_ping
 
 # --------------------------------------------------------------------------- indicators
@@ -36,33 +33,6 @@ def _parse_ts(value: str) -> datetime:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed
 
-
-def _data_dir(cfg: dict[str, Any]) -> Path:
-    paths_cfg = cfg.get("paths") or {}
-    raw = paths_cfg.get("data_dir") or cfg.get("data_dir")
-    if raw:
-        return Path(raw)
-    return config_mod.data_dir(cfg)
-
-
-def _atomic_write(path: Path, content: str) -> None:
-    """Write *content* atomically via a temp file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    closed = False
-    try:
-        os.write(fd, content.encode("utf-8"))
-        os.fsync(fd)
-        os.close(fd)
-        closed = True
-        os.replace(tmp, str(path))
-    except BaseException:
-        if not closed:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
 
 
 # ------------------------------------------------------------------- public API

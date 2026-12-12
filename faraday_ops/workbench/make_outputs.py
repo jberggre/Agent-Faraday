@@ -10,18 +10,11 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from .. import config as config_mod
+from ..atomic_io import data_dir_from as _data_dir
 
 
 OUTPUT_KINDS = ("brief", "draft", "document", "dashboard")
 
-
-def _data_dir(cfg: dict[str, Any]) -> Path:
-    paths_cfg = (cfg.get("paths") or {})
-    raw = paths_cfg.get("data_dir") or cfg.get("data_dir")
-    if raw:
-        return Path(raw)
-    return config_mod.data_dir(cfg)
 
 
 def _safe_id(output_id: str) -> str:
