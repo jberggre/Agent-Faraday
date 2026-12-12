@@ -40,14 +40,15 @@ import os
 import re
 import shutil
 import subprocess
-import time
+import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import desktop_backend
 from . import journal as journal_mod
 
 GRANTS_NAME = "desktop_grants.json"
@@ -395,8 +396,28 @@ def active_grant(
     return None
 
 
+def _backend() -> Any:
+    return desktop_backend.current()
+
+
 def _journal(cfg: dict[str, Any], record: dict[str, Any]) -> None:
+    if record.get("event") in ("desktop_action", "desktop_refused"):
+        try:
+            record.setdefault("backend", _backend().name)
+        except DesktopUnavailable:
+            record.setdefault("backend", "")
     journal_mod.append(cfg, record)
+
+
+def _run(backend: Any, call: Any, *args: Any, **kwargs: Any) -> tuple[Any, str]:
+    """Do one backend action. (result, "") or (None, why); always lets go after."""
+    try:
+        return call(*args, **kwargs), ""
+    except (DesktopUnavailable, OSError, ValueError) as exc:
+        return None, str(exc)
+    finally:
+        with suppress(Exception):
+            backend.release_all()
 
 
 def _rate(cfg: dict[str, Any]) -> int:
@@ -429,6 +450,10 @@ def _authorize(
         return None, (
             f"this grant is scoped to {', '.join(allowed)}; {action} needs {scope}"
         )
+    try:
+        _backend()
+    except DesktopUnavailable as exc:
+        return None, str(exc)
     if input_action:
         locked = lock_state(cfg)
         if locked is True:
@@ -617,6 +642,12 @@ def idle_ms() -> tuple[int | None, str]:
 
 def lock_state(cfg: dict[str, Any]) -> bool | None:
     """True locked, False unlocked, None unknown. Never guesses."""
+    del cfg
+    return _backend().lock_state()
+
+
+def _loginctl_lock_state() -> bool | None:
+    """The X11 answer: systemd's `LockedHint` for this session."""
     binary = shutil.which("loginctl")
     if not binary:
         return None
@@ -771,6 +802,10 @@ def _window_info(display: Any, window: Any) -> dict[str, Any] | None:
 
 def windows(cfg: dict[str, Any], *, limit: int = 60) -> dict[str, Any]:
     """The mapped windows, front-ish first, with the focused one marked."""
+    backend = _backend()
+    if backend.name != "x11":
+        found = [dict(item, **{"class": item["app"]}) for item in backend.windows(limit)]
+        return {"ok": True, "windows": found, "focused": next((w["id"] for w in found if w["focused"]), None)}
     from Xlib import X
 
     try:
@@ -808,6 +843,8 @@ def windows(cfg: dict[str, Any], *, limit: int = 60) -> dict[str, Any]:
 def windows_above(cfg: dict[str, Any], window_id: int) -> list[tuple[int, int, int, int]] | None:
     """Return viewable window rectangles stacked above a client, or None if uncertain."""
     del cfg
+    if (backend := _backend()).name != "x11":
+        return backend.above(int(window_id))
     from Xlib import X
 
     try:
@@ -954,6 +991,11 @@ def _focused_window(cfg: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
     prompt may not be in `_NET_CLIENT_LIST`, and the earlier code treated that
     as "no password prompt" and typed anyway.
     """
+    if (backend := _backend()).name != "x11":
+        info = backend.focused()
+        if info is None:
+            return None, "cannot tell which window has input focus; refusing to type blind"
+        return {"id": info["id"], "title": info["title"], "class": info["app"]}, ""
     try:
         with _display() as display:
             focus = display.get_input_focus().focus
@@ -1075,6 +1117,8 @@ def _pointer_target(
     """
     if not _window_rules(record):
         return None, ""
+    if _backend().name != "x11":
+        return None, "window allowlists cannot resolve the window under a point on this platform yet"
     window, why = _window_at(cfg, x, y)
     if why:
         return None, why
@@ -1093,6 +1137,8 @@ def _typing_target(
     — what is about to receive these characters — so they are decided together,
     before a single key is sent.
     """
+    if _backend().secure_input() is True:
+        return None, "a password field has focus (the OS reports secure input); refusing to type"
     window, why = _focused_window(cfg)
     if why:
         return None, why
@@ -1132,27 +1178,9 @@ def screenshot(
     folder = capture_dir(cfg)
     folder.mkdir(parents=True, exist_ok=True)
     target = Path(path) if path else folder / f"screen-{moment.strftime('%Y%m%dT%H%M%S')}.png"
-    binary = shutil.which("scrot")
-    reason = ""
-    if binary:
-        command = [binary, "-o"]
-        if region:
-            command += ["-a", ",".join(str(int(value)) for value in region)]
-        command.append(str(target))
-        try:
-            result = subprocess.run(
-                command, capture_output=True, text=True, timeout=20, check=False
-            )
-            reason = (result.stderr or "").strip()[:200]
-            if result.returncode != 0:
-                return _refuse(cfg, "screenshot", f"scrot failed: {reason}", now=now)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return _refuse(cfg, "screenshot", f"scrot failed: {exc}", now=now)
-    else:
-        try:
-            _capture_xlib(target, region)
-        except DesktopUnavailable as exc:
-            return _refuse(cfg, "screenshot", str(exc), now=now)
+    _, why = _run(_backend(), _backend().capture, target, region)
+    if why:
+        return _refuse(cfg, "screenshot", why, now=now)
     try:
         payload = target.read_bytes()
     except OSError as exc:
@@ -1274,7 +1302,9 @@ def type_text(
             f"({ceiling}); split it into shorter pieces",
             now=now,
         )
-    caps = _caps_lock_state()
+    backend = _backend()
+    # Only X11 types by keycode, where Caps Lock changes the case; the others send Unicode.
+    caps = _caps_lock_state() if backend.name == "x11" else False
     if caps is None:
         return _refuse(cfg, "type", "cannot read the Caps Lock state; refusing input", now=now)
     if caps:
@@ -1284,27 +1314,14 @@ def type_text(
             "Caps Lock is on; every letter would arrive in the wrong case — turn it off",
             now=now,
         )
-    typed = 0
-    skipped: list[str] = []
-    stopped = False
     stop_file = config_mod.data_dir(cfg) / "STOP"
-    try:
-        with _display() as display:
-            for character in body:
-                # The kill switch is per character here: a long run must not be
-                # uninterruptible just because it is one API call.
-                if stop_file.exists():
-                    stopped = True
-                    break
-                name = CHARS.get(character, character)
-                keysym = _keysym(display, name)
-                if not keysym or not _tap(display, keysym, shift=character.isupper()):
-                    skipped.append(character)
-                    continue
-                typed += 1
-                time.sleep(SETTLE_S)
-    except DesktopUnavailable as exc:
-        return _refuse(cfg, "type", str(exc), now=now)
+    outcome, why = _run(backend, backend.type_text, body, should_stop=stop_file.exists)
+    if why:
+        return _refuse(cfg, "type", why, now=now)
+    outcome = outcome or {}
+    typed = int(outcome.get("typed", len(body)))
+    skipped = list(str(outcome.get("skipped") or ""))
+    stopped = bool(outcome.get("stopped"))
     if stopped:
         moment = now or datetime.now(UTC)
         reason = f"the STOP file appeared after {typed} character(s); the rest was not sent"
@@ -1348,33 +1365,14 @@ def key(
     window, refused = _typing_target(cfg, record)
     if refused:
         return _refuse(cfg, "key", refused, now=now)
-    parts = [part.strip() for part in str(combo or "").replace(" ", "").split("+")]
-    parts = [part for part in parts if part]
-    if not parts:
-        return _refuse(cfg, "key", "a key chord is required, e.g. ctrl+l", now=now)
-    names = [MODIFIERS.get(part.lower()) for part in parts[:-1]]
-    if any(name is None for name in names):
-        return _refuse(cfg, "key", f"unknown modifier in {combo!r}", now=now)
-    last = parts[-1]
-    target_name = KEYS.get(last.lower(), last)
-    from Xlib import X
-
+    backend = _backend()
     try:
-        with _display() as display:
-            xtest = _xtest(display)
-            codes = [int(display.keysym_to_keycode(_keysym(display, str(name))) or 0) for name in names]
-            target = int(display.keysym_to_keycode(_keysym(display, target_name)) or 0)
-            if not target or any(code == 0 for code in codes):
-                return _refuse(cfg, "key", f"cannot map {combo!r} on this keyboard", now=now)
-            for code in codes:
-                xtest.fake_input(display, X.KeyPress, code)
-            xtest.fake_input(display, X.KeyPress, target)
-            xtest.fake_input(display, X.KeyRelease, target)
-            for code in reversed(codes):
-                xtest.fake_input(display, X.KeyRelease, code)
-            display.sync()
-    except DesktopUnavailable as exc:
+        desktop_backend.normalize_combo(combo, sys.platform)
+    except ValueError as exc:
         return _refuse(cfg, "key", str(exc), now=now)
+    _, why = _run(backend, backend.key, str(combo))
+    if why:
+        return _refuse(cfg, "key", why, now=now)
     moment = now or datetime.now(UTC)
     result = _allow(
         cfg,
@@ -1402,14 +1400,10 @@ def move(
     window, why = _pointer_target(cfg, record, int(x), int(y))
     if why:
         return _refuse(cfg, "move", why, now=now)
-    from Xlib import X
-
-    try:
-        with _display() as display:
-            _xtest(display).fake_input(display, X.MotionNotify, x=int(x), y=int(y))
-            display.sync()
-    except DesktopUnavailable as exc:
-        return _refuse(cfg, "move", str(exc), now=now)
+    backend = _backend()
+    _, why = _run(backend, backend.move, int(x), int(y))
+    if why:
+        return _refuse(cfg, "move", why, now=now)
     moment = now or datetime.now(UTC)
     result = _allow(
         cfg,
@@ -1443,21 +1437,11 @@ def click(
     if why:
         return _refuse(cfg, "click", why, now=now)
     presses = max(1, min(int(count), 3))
-    from Xlib import X
-
-    try:
-        with _display() as display:
-            xtest = _xtest(display)
-            xtest.fake_input(display, X.MotionNotify, x=int(x), y=int(y))
-            display.sync()
-            time.sleep(SETTLE_S)
-            for _ in range(presses):
-                xtest.fake_input(display, X.ButtonPress, int(button))
-                xtest.fake_input(display, X.ButtonRelease, int(button))
-                display.sync()
-                time.sleep(SETTLE_S)
-    except DesktopUnavailable as exc:
-        return _refuse(cfg, "click", str(exc), now=now)
+    backend = _backend()
+    name = {1: "left", 2: "middle", 3: "right"}[int(button)]
+    _, why = _run(backend, backend.click, int(x), int(y), name, presses)
+    if why:
+        return _refuse(cfg, "click", why, now=now)
     moment = now or datetime.now(UTC)
     result = _allow(
         cfg,
@@ -1497,20 +1481,11 @@ def scroll(
     if why:
         return _refuse(cfg, "scroll", why, now=now)
     sent = min(abs(amount), 30)
-    button = 4 if amount > 0 else 5
     delivered = sent if amount > 0 else -sent
-    from Xlib import X
-
-    try:
-        with _display() as display:
-            xtest = _xtest(display)
-            xtest.fake_input(display, X.MotionNotify, x=int(x), y=int(y))
-            for _ in range(sent):
-                xtest.fake_input(display, X.ButtonPress, button)
-                xtest.fake_input(display, X.ButtonRelease, button)
-            display.sync()
-    except DesktopUnavailable as exc:
-        return _refuse(cfg, "scroll", str(exc), now=now)
+    backend = _backend()
+    _, why = _run(backend, backend.scroll, int(x), int(y), 0, delivered)
+    if why:
+        return _refuse(cfg, "scroll", why, now=now)
     moment = now or datetime.now(UTC)
     result = _allow(
         cfg,
@@ -1558,28 +1533,11 @@ def drag(
     if why:
         return _refuse(cfg, "drag", why, now=now)
     count = max(2, min(int(steps), 40))
-    from Xlib import X
-
-    try:
-        with _display() as display:
-            xtest = _xtest(display)
-            xtest.fake_input(display, X.MotionNotify, x=x1, y=y1)
-            display.sync()
-            xtest.fake_input(display, X.ButtonPress, int(button))
-            display.sync()
-            for index in range(1, count + 1):
-                xtest.fake_input(
-                    display,
-                    X.MotionNotify,
-                    x=x1 + (x2 - x1) * index // count,
-                    y=y1 + (y2 - y1) * index // count,
-                )
-                display.sync()
-                time.sleep(SETTLE_S / 2)
-            xtest.fake_input(display, X.ButtonRelease, int(button))
-            display.sync()
-    except DesktopUnavailable as exc:
-        return _refuse(cfg, "drag", str(exc), now=now)
+    backend = _backend()
+    name = {1: "left", 2: "middle", 3: "right"}.get(int(button), "left")
+    _, why = _run(backend, backend.drag, x1, y1, x2, y2, name, steps=count)
+    if why:
+        return _refuse(cfg, "drag", why, now=now)
     moment = now or datetime.now(UTC)
     result = _allow(
         cfg,
@@ -1624,19 +1582,10 @@ def focus(
         return _refuse(cfg, "focus_window", f"no mapped window {window_id}", now=now)
     if not chosen:
         return _refuse(cfg, "focus_window", "there is no focused window to raise", now=now)
-    from Xlib import X
-
-    try:
-        with _display() as display:
-            window = display.create_resource_object("window", chosen)
-            try:
-                window.configure(stack_mode=X.Above)
-            except Exception:  # noqa: BLE001, S110 - some windows refuse restacking
-                pass
-            window.set_input_focus(X.RevertToParent, X.CurrentTime)
-            display.sync()
-    except DesktopUnavailable as exc:
-        return _refuse(cfg, "focus_window", str(exc), now=now)
+    backend = _backend()
+    _, why = _run(backend, backend.focus, chosen)
+    if why:
+        return _refuse(cfg, "focus_window", why, now=now)
     moment = now or datetime.now(UTC)
     result = _allow(
         cfg, "focus_window", record, now=moment, path=grants_override, detail={"window": chosen}
