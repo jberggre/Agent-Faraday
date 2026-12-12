@@ -16,17 +16,34 @@ from . import config as config_mod
 from . import memoryfiles
 from . import cloud_memory
 
-run_trust = cloud_memory.run_trust
-cleaned_hits = cloud_memory.cleaned_hits
-memory_files_for = cloud_memory.memory_files_for
+def run_trust(*args: Any, **kwargs: Any) -> str:
+    return cloud_memory.run_trust(*args, **kwargs)
+
+
+def cleaned_hits(*args: Any, **kwargs: Any) -> tuple[str, str]:
+    return cloud_memory.cleaned_hits(*args, **kwargs)
+
+
+def memory_files_for(*args: Any, **kwargs: Any) -> str | None:
+    return cloud_memory.memory_files_for(*args, **kwargs)
 
 
 def machine_trust(cfg: dict[str, Any]) -> str:
     """The lowest trust across every seat this machine could send memory to."""
     try:
+        if hosted_reachable(cfg):
+            return "none"
         return cloud_memory.machine_trust(cfg)
     except Exception:  # noqa: BLE001 - fail closed
         return "none"
+
+
+def hosted_reachable(cfg: dict[str, Any]) -> bool:
+    """True when any seat could send memory to a hosted model."""
+    try:
+        return cloud_memory.machine_trust(cfg) != "full"
+    except Exception:  # noqa: BLE001 - fail closed
+        return True
 
 
 DEFAULT_EXPERIENCE = "know_a_little"
@@ -203,9 +220,6 @@ def build_owner_context(
             trust_level = trust
         else:
             trust_level = cloud_memory.machine_trust(cfg)
-        # Preserve legacy hosted override behavior: any reachable hosted seat => none.
-        if trust_level == "full" and hosted_reachable(cfg):
-            trust_level = "none"
     except Exception:  # noqa: BLE001 - fail closed
         trust_level = "none"
     if trust_level == "full":
@@ -272,9 +286,3 @@ def owner_memory_allowed(cfg: dict[str, Any], *, private: bool) -> bool:
         return not hosted_reachable(cfg)
     except Exception:  # noqa: BLE001 - fail closed: treat as hosted if we cannot check
         return False
-
-
-def hosted_reachable(cfg: dict[str, Any]) -> bool:
-    from . import cloud_memory
-
-    return cloud_memory.machine_trust(cfg) != "full"

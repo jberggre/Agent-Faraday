@@ -434,7 +434,7 @@ def refresh(
                         persona_scope=str(item["persona_scope"]),
                         source_hash=digest,
                         topic=topic,
-                        content=content,
+                        content="",
                         status="dropped",
                         reason=content_reason,
                         model=model_name,

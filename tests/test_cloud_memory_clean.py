@@ -162,6 +162,26 @@ def test_refresh_stores_drops(tmp_path: Path):
         assert kb.clean_counts().get("dropped", 0) == 3
 
 
+def test_dropped_items_keep_no_text(tmp_path: Path):
+    db_path = tmp_path / "knowledge.db"
+    with Knowledge(db_path) as kb:
+        kb.add_document("doc-1", "infra", "Contact jane@example.com")
+        kb.add_document("doc-2", "style", "Email bob@example.com")
+        kb.add_rule("python_style", "Email jane@example.com in notes")
+
+    def client(model, prompt):
+        return "Contact jane@example.com"
+
+    result = cloud_memory.refresh({}, db_path, client=client)
+    assert result["cleaned"] == 0
+    assert result["dropped"] == 3
+    with Knowledge(db_path) as kb:
+        rows = kb.conn.execute("SELECT content FROM memory_clean WHERE status = 'dropped'").fetchall()
+        assert len(rows) == 3
+        for row in rows:
+            assert row[0] == ""
+
+
 def test_refresh_stops_when_model_unavailable(tmp_path: Path):
     db_path = tmp_path / "knowledge.db"
     with Knowledge(db_path) as kb:

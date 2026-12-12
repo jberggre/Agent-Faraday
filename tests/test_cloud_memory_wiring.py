@@ -192,6 +192,27 @@ def test_build_owner_context_default_uses_machine_trust(tmp_path: Path, monkeypa
     assert "owner likes tea" not in out
 
 
+def test_private_full_run_keeps_memory_when_a_seat_is_cleaned(tmp_path: Path) -> None:
+    cfg, _ = _setup_kb(tmp_path)
+    cfg["seats"] = {"chat_providers": {"x": {"allow_hosted": True, "memory_trust": "cleaned"}}}
+    out = context_glue.build_owner_context(cfg, query="shop", trust="full")
+    assert "owner likes tea" in out
+
+
+def test_cloud_memory_and_refresh_import_first() -> None:
+    import subprocess
+    import sys
+    repo_root = Path(__file__).resolve().parents[1]
+    for name in ("faraday_ops.cloud_memory", "faraday_ops.refresh"):
+        result = subprocess.run(
+            [sys.executable, "-c", f"import {name}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, f"import {name} failed:\n{result.stderr}"
+
+
 def test_runtime_user_profile_context_passes_trust(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = {}
 
