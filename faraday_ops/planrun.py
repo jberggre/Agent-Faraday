@@ -253,6 +253,12 @@ def run_plan(
                 line = f"- {ident} {title}: failed after {tries} tries (gates: {gate_names})"
             else:
                 line = f"- {ident} {title}: failed after {tries} tries (last exit {code})"
+            # Set aside the failed step's edits so they don't contaminate the next step.
+            if baseline is not None:
+                from .plan_workers import set_aside
+                stash_msg = set_aside(workspace, ident, baseline)
+                if stash_msg:
+                    line += f'; leftovers set aside in git stash "{stash_msg}"'
             _append(results_path, line)
             results.append(Result(ident=ident, title=title, status="failed", tries=tries, commit="", note=line))
             return results
@@ -355,7 +361,10 @@ def git_commit(
         raise RuntimeError("git add failed: " + (added.stderr or added.stdout).strip())
     if git("diff", "--cached", "--quiet").returncode == 0:
         return ""
-    done = git("commit", "-q", "-m", title)
+    if staged:
+        done = git("commit", "-q", "-m", title, "--", *staged)
+    else:
+        done = git("commit", "-q", "-m", title)
     if done.returncode != 0:
         raise RuntimeError("git commit failed: " + (done.stderr or done.stdout).strip())
     return git("rev-parse", "--short", "HEAD").stdout.strip()

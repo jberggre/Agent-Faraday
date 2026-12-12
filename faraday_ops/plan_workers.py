@@ -150,6 +150,27 @@ def snapshot_dirty_paths(workspace: Path) -> set[str] | None:
     return paths
 
 
+def set_aside(workspace: Path, ident: str, baseline: set[str]) -> str:
+    """Stash the paths that are dirty now but were not dirty in *baseline*.
+
+    Returns the stash message (e.g. ``"plan A1 leftovers 14:30"``) when a stash
+    was created, or ``""`` when there was nothing to stash or the stash failed.
+    """
+    current = snapshot_dirty_paths(workspace)
+    if current is None:
+        return ""
+    new_paths = sorted(current - baseline)
+    if not new_paths:
+        return ""
+    from datetime import datetime
+    stamp = datetime.now().strftime("%H:%M")
+    message = f"plan {ident} leftovers {stamp}"
+    res = _git(workspace, "stash", "push", "--include-untracked", "-m", message, "--", *new_paths)
+    if res.returncode != 0:
+        return ""
+    return message
+
+
 def scoped_git_commit(
     workspace: Path,
     title: str,

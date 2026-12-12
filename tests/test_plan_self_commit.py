@@ -65,9 +65,10 @@ def test_a_failed_step_leaves_no_model_commit(tmp_path: Path):
     assert len(results) == 1
     assert results[0].status == "failed"
     assert _git(repo, "rev-parse", "HEAD") == base
-    assert (repo / "pkg" / "new.py").is_file()
-    status = _git(repo, "status", "--porcelain")
-    assert "pkg/new.py" in status
+    # The failed step's edits are set aside in a stash, not left in the workspace.
+    assert not (repo / "pkg" / "new.py").is_file()
+    stash_list = _git(repo, "stash", "list")
+    assert "A1" in stash_list
 
 
 def test_a_passing_step_commits_under_the_step_title(tmp_path: Path):
