@@ -209,8 +209,11 @@ def plan(
     *,
     cwd: str | None = None,
     brief: str | os.PathLike[str] | None = None,
+    state: str | None = None,
 ) -> list[str]:
     """The exact argv that will run. Raises rather than building something unrunnable."""
+    if state not in (None, "review"):
+        raise OffloadError(f"unknown state {state!r}")
     known = providers(cfg)
     provider = known.get(name)
     if provider is None:
@@ -223,6 +226,10 @@ def plan(
             f"'{name}' is configured as interactive and is refused: {detail}. "
             "Use mode: tty for a TUI, or mode: batch for a headless client."
         )
+    if state == "review" and not provider.read_only:
+        from . import offload_review
+
+        provider = offload_review.review_provider(provider)
     text = _validate_prompt(provider, prompt)
     wants_file = any(
         token in part for part in provider.command for token in (BRIEF_TOKEN, INSTRUCTION_TOKEN)
@@ -1103,6 +1110,7 @@ def run(
     now: datetime | None = None,
     cancel: threading.Event | None = None,
     on_delta: Callable[[str], None] | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     """Run one offload. Never raises for a failed provider; returns a report.
 
@@ -1110,6 +1118,11 @@ def run(
     lease: it is refused while an interactive session or another job holds it,
     and its wall time is recorded against the GPU budget.
     """
+    if state not in (None, "review"):
+        refused = _empty_result(name)
+        refused["reason"] = f"unknown state {state!r}"
+        refused["error"] = refused["reason"]
+        return refused
     kwargs: dict[str, Any] = {
         "cwd": cwd,
         "timeout_s": timeout_s,
@@ -1119,6 +1132,7 @@ def run(
         "now": now,
         "cancel": cancel,
         "on_delta": on_delta,
+        "state": state,
     }
     barred = providers(cfg).get(name)
     if barred is not None and barred.blocked_reason:
@@ -1133,7 +1147,7 @@ def run(
     limit = max(1.0, float(timeout_s or local.timeout_s))
     try:
         with gpu_mod.local_model_lease(cfg, f"offload:{name}", ttl_s=limit + 120.0):
-            return _run_one(cfg, name, prompt, **kwargs)
+            return _run_watching_files(cfg, name, prompt, kwargs, barred)
     except gpu_mod.GpuRefused as exc:
         refused = _empty_result(name)
         refused["reason"] = f"gpu lease: {exc}"
@@ -1141,10 +1155,61 @@ def run(
         return refused
 
 
+def _apply_review_verdict(result: dict[str, Any], changed: list[str] | None, guard: str) -> dict[str, Any]:
+    result["state"] = "review"
+    result["guard"] = guard
+    if changed is None:
+        msg = "could not check that the reviewer left the folder unchanged (not a git work tree)"
+        result["ok"] = False
+        result["error"] = msg
+        result["reason"] = msg
+        result["stdout"] = ""
+    elif changed:
+        msg = "the reviewer changed files: " + ", ".join(changed[:10])
+        result["ok"] = False
+        result["error"] = msg
+        result["reason"] = msg
+        result["stdout"] = ""
+        result["review_changed"] = list(changed)
+    return result
+
+
 def _run_watching_files(
     cfg: dict[str, Any], name: str, prompt: str, kwargs: dict[str, Any], provider: Any
 ) -> dict[str, Any]:
     """A run that, when a helper that may write fails, names the files it left changed."""
+    state = kwargs.get("state")
+    if (
+        state == "review"
+        and provider is not None
+        and not provider.read_only
+        and not kwargs.get("dry_run")
+        and enabled(cfg)
+    ):
+        if provider.review is None:
+            return _run_one_retrying(cfg, name, prompt, **kwargs)
+        from . import offload_review
+
+        guard = provider.review.guard
+        try:
+            real_folder = resolve_cwd(cfg, kwargs.get("cwd"))
+        except OffloadError as exc:
+            refused = _empty_result(name)
+            refused["reason"] = str(exc)
+            refused["error"] = str(exc)
+            return refused
+        if guard == "copy":
+            with offload_review.copied_workspace(real_folder) as copy_path:
+                before_tree = helper_state.Tree(copy_path)
+                copy_kwargs = {**kwargs, "cwd": str(copy_path), "_trusted_cwd": copy_path}
+                result = _run_one_retrying(cfg, name, prompt, **copy_kwargs)
+                changed = before_tree.changed()
+        else:
+            before_tree = helper_state.Tree(real_folder)
+            result = _run_one_retrying(cfg, name, prompt, **kwargs)
+            changed = before_tree.changed()
+        return _apply_review_verdict(result, changed, guard)
+
     before = None
     if provider is not None and not provider.read_only and not kwargs.get("dry_run") and enabled(cfg):
         with contextlib.suppress(OffloadError):
@@ -1224,6 +1289,8 @@ def _run_one(
     now: datetime | None = None,
     cancel: threading.Event | None = None,
     on_delta: Callable[[str], None] | None = None,
+    state: str | None = None,
+    _trusted_cwd: Path | None = None,
     _watcher: watchlog.WatchLog | None = None,
     _watch_holder: list[watchlog.WatchLog] | None = None,
     _final: bool = True,
@@ -1266,7 +1333,13 @@ def _run_one(
 
     try:
         provider = providers(cfg)[name]
-        workdir = resolve_cwd(cfg, cwd)
+        if state not in (None, "review"):
+            raise OffloadError(f"unknown state {state!r}")
+        if state == "review" and not provider.read_only:
+            from . import offload_review
+
+            provider = offload_review.review_provider(provider)
+        workdir = _trusted_cwd if _trusted_cwd is not None else resolve_cwd(cfg, cwd)
         text = _validate_prompt(provider, prompt)
     except (OffloadError, KeyError) as exc:
         result["reason"] = str(exc)
@@ -1282,7 +1355,7 @@ def _run_one(
 
     if dry_run:
         try:
-            result["argv"] = plan(cfg, name, text, cwd=str(workdir))
+            result["argv"] = plan(cfg, name, text, cwd=str(workdir), state=state)
         except OffloadError as exc:
             result["reason"] = str(exc)
             return result
@@ -1347,7 +1420,7 @@ def _run_one(
         else:
             result["paste_rules"] = "left out: with the rules the task is over the helper's prompt cap"
     try:
-        argv = plan(cfg, name, sent, cwd=str(workdir), brief=brief_path)
+        argv = plan(cfg, name, sent, cwd=str(workdir), brief=brief_path, state=state)
     except OffloadError as exc:
         result["reason"] = str(exc)
         _discard_brief(cfg, brief_path)
