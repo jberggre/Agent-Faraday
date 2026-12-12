@@ -3,7 +3,10 @@
 # unpinned install would silently produce a different system each time.
 # Tested on Python 3.12 (Linux); the hub targets 3.12+.
 
-cryptography==50.0.2    # Remote Control ECDSA P-256 / WebAuthn verification
+# cryptography has no Intel Mac builds after 48.0.1. That one has known flaws in X.509 verification
+# and PKCS#7, which Faraday does not call, and gets no fixes: a stopgap for that one platform.
+cryptography==48.0.1 ; sys_platform == "darwin" and platform_machine == "x86_64"
+cryptography==50.0.2 ; sys_platform != "darwin" or platform_machine != "x86_64"    # Remote Control ECDSA P-256 / WebAuthn verification
 mcp==2.3.0
 Pillow==13.0.0
 PyYAML==6.0.3

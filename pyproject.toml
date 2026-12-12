@@ -13,7 +13,8 @@ requires-python = ">=3.12"
 # bootstrap.sh installs into the checkout.
 dynamic = ["version"]
 dependencies = [
-    "cryptography==50.0.2",
+    "cryptography==48.0.1 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography==50.0.2 ; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "mcp==2.3.0",
     "numpy==2.5.5",
     "Pillow==13.0.0",
