@@ -12,48 +12,8 @@ import json
 import shutil
 import subprocess
 import sys
-import urllib.parse
-from ipaddress import ip_address
+from .browser_safety import is_forbidden_host as _is_forbidden_host, is_safe_url as _is_safe_url  # noqa: F401
 from pathlib import Path
-
-
-def _is_forbidden_host(host: str) -> bool:
-    """Return True when *host* resolves to a forbidden (loopback/private/etc.) address."""
-    # Imported here: importing the workbench package at load time makes an import cycle.
-    from faraday_ops.workbench.egress_rules import _is_public_ip
-
-    try:
-        addr = ip_address(host)
-    except ValueError:
-        # Not an IP address — assume it's a hostname; let DNS resolve it.
-        return False
-    return not _is_public_ip(addr)
-
-
-def _is_safe_url(url: str) -> bool:
-    """Validate that *url* does not target loopback, private, link-local or CGNAT."""
-    if not url.startswith(("http://", "https://")):
-        return False
-    parsed = urllib.parse.urlparse(url)
-    hostname = parsed.hostname
-    if hostname is None:
-        return False
-    # If it's already an IP address, check it directly.
-    if _is_forbidden_host(hostname):
-        return False
-    # For hostnames, resolve and check the result.
-    try:
-        import socket
-
-        infos = socket.getaddrinfo(hostname, None, socket.AF_INET, socket.SOCK_STREAM)
-        for info in infos:
-            resolved_ip = info[4][0]
-            if _is_forbidden_host(resolved_ip):
-                return False
-    except (socket.gaierror, OSError):
-        # If resolution fails, let the browser try — it will fail anyway.
-        pass
-    return True
 
 
 def main() -> int:
