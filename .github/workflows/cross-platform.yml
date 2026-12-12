@@ -49,6 +49,12 @@ jobs:
         shell: bash
         run: python -m pytest tests -q -p no:cacheprovider -n 4 --timeout=300 --junitxml=junit.xml -o junit_family=xunit2
 
+      - name: Tk desktop probe (Windows)
+        if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        shell: bash
+        run: python -m faraday_ops.desktop_probe_tk --ci
+
       - name: Summary
         if: always()
         shell: bash
