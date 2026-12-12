@@ -62,6 +62,9 @@ UI_STATE_ROUTE = APP_PREFIX + "/ui-state"
 MAX_BODY = 1 << 20
 # The control service sends a keepalive on an idle run stream every 10 s.
 STREAM_IDLE_TIMEOUT = 35.0
+# A refused request's unread body is read and dropped (at most this much, this long) before the close.
+DRAIN_LIMIT = 1 << 16
+DRAIN_TIMEOUT = 0.5
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -213,6 +216,33 @@ class _Handler(BaseHTTPRequestHandler):
     # Never print the request line: the launch URL carries a capability.
     def log_message(self, fmt: str, *args) -> None:
         return
+
+    def finish(self) -> None:
+        """Send the reply, then drop what the client is still sending before the socket closes.
+
+        Closing with unread data sends a reset, and macOS then discards the reply the client
+        has not read yet, so a refused POST showed "connection reset" instead of the 403.
+        The bytes are read and dropped, never parsed as a request.
+        """
+        try:
+            super().finish()
+        finally:
+            if self.close_connection:
+                self._drain_before_close()
+
+    def _drain_before_close(self) -> None:
+        sock = self.connection
+        try:
+            sock.shutdown(socket.SHUT_WR)
+            sock.settimeout(DRAIN_TIMEOUT)
+            left = DRAIN_LIMIT
+            while left > 0:
+                chunk = sock.recv(min(8192, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            pass
 
     # -- responses ------------------------------------------------------
     def _send(self, status: int, body: bytes = b"", ctype: str = "application/json", headers=()) -> None:

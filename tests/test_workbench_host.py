@@ -444,6 +444,24 @@ def test_a_refused_body_is_not_read_as_the_next_request(served) -> None:
         conn.close()
 
 
+def test_a_refused_body_is_drained_so_the_close_is_clean(served) -> None:
+    """Closing with unread data sends a reset, and macOS then drops the 403 the client has not read yet."""
+    instance, _upstream = served
+    body = b"x" * 32768
+    with socket.create_connection(("127.0.0.1", instance.port), timeout=5) as sock:
+        sock.sendall(
+            b"POST /admin/api/faraday/workbench/projects HTTP/1.1\r\n"
+            + f"Host: 127.0.0.1:{instance.port}\r\n".encode()
+            + b"Content-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        received = b""
+        while chunk := sock.recv(65536):
+            received += chunk
+    assert b" 403 " in received.split(b"\r\n", 1)[0]
+
+
 def test_unauthorized_browser_page_requests_return_owner_only_html(served, app_root) -> None:
     (app_root / "app.html").write_text(
         '<!doctype html><html><body><main id="faraday-app"></main></body></html>',
