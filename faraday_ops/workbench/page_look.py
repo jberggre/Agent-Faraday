@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import fcntl
 import io
 import json
 import mimetypes
@@ -140,6 +139,7 @@ class _Chrome:
 
     @staticmethod
     def _high(fd: int) -> int:
+        import fcntl
         moved = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 10)
         os.close(fd)
         return moved

@@ -5,7 +5,6 @@ and bounded here, shown as "Not checked by Faraday", and is data wherever it is 
 """
 from __future__ import annotations
 
-import fcntl
 import http.client
 import json
 import os
@@ -252,6 +251,7 @@ def _save(data: dict[str, Any]) -> None:
 
 def refresh(get: Fetch = fetch) -> dict[str, Any]:
     """Ask the directories now. One that cannot be read keeps its old copy and says why."""
+    import fcntl
     target = copy_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     with _LOCK, open(target.with_suffix(".lock"), "a", encoding="utf-8") as held:

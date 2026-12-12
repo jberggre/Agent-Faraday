@@ -1,7 +1,6 @@
 """Share add-ons with other tools, and take them back cleanly."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -138,6 +137,7 @@ def _write_journal(data: dict[str, dict[str, dict[str, Any]]]) -> None:
 
 
 def _journal_lock():
+    import fcntl
     path = _lock_path()
     handle = path.open("a+", encoding="utf-8")
     try:

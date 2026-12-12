@@ -7,12 +7,10 @@ nothing on and starts nothing.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
 import re
-import resource
 import shutil
 import subprocess
 import tempfile
@@ -60,6 +58,7 @@ def _environment(home: Path) -> dict[str, str]:
 
 
 def _limits() -> None:
+    import resource
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PACK, MAX_PACK))
 
 
@@ -182,6 +181,7 @@ def _blob(store: Path, sha: str, env: dict[str, str]) -> bytes:
 
 @contextlib.contextmanager
 def _alone() -> Iterator[None]:
+    import fcntl
     folder = paths.home() / "fetched"
     folder.mkdir(parents=True, exist_ok=True)
     os.chmod(folder, 0o700)

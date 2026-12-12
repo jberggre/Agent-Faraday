@@ -47,7 +47,6 @@ import contextvars
 import hashlib
 import json
 import os
-import pty
 import re
 import select
 import shutil
@@ -626,6 +625,7 @@ def _run_tty(
             "tty mode needs a POSIX pty. Run this provider on the hub, or drive the "
             "Windows console client inside WSL/tmux."
         )
+    import pty
     started = time.perf_counter()
     master, slave = pty.openpty()
     _set_winsize(slave)

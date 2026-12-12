@@ -17,17 +17,14 @@ the measured mean/peak luminance; `--json` prints only the numbers.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import os
-import pty
 import re
 import select
 import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -375,6 +372,9 @@ def capture(
         script = _CHILD.format(
             root=str(REPO_ROOT), character=character, state=state, meta_path=meta_path
         )
+        import fcntl
+        import pty
+        import termios
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         # A private home: the console must not read the owner's data, and must not inherit a HOME or
