@@ -23,6 +23,12 @@ from faraday_ops import (
 )
 from faraday_ops.dashboard import ipc
 
+
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
+
+
 CFG = {
     "offload": {
         "providers": [

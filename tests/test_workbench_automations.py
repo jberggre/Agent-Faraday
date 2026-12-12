@@ -10,6 +10,12 @@ from faraday_ops import units
 from faraday_ops.workbench.automations import CONFIRM_APPLY, AutomationService
 from faraday_ops.workbench.errors import WorkbenchError
 
+
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
+
+
 SECRET = "do-not-print-this-value"
 
 

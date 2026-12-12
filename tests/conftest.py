@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.leak_guard import faraday_agents, new_agents
+
 # Make the repo root importable so tests run against mcp_servers/ without packaging.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -46,7 +48,7 @@ def _session_env_backstop(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _isolated_faraday_env(monkeypatch, tmp_path, request):
+def _isolated_faraday_env(monkeypatch, tmp_path, tmp_path_factory, request):
     """Keep a developer shell or hub unit out of the suite.
 
     Several modules prefer the environment over the cfg they are handed, so an
@@ -93,6 +95,22 @@ def _isolated_faraday_env(monkeypatch, tmp_path, request):
     # The real systemd user directory is machine state; a test that writes
     # there can enable or reload an live units.
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    # On macOS, faraday_ops/launchd.py writes to Path.home() / "Library/LaunchAgents"
+    # when no folder is given. Point HOME at a tmp folder so tests never leak plists
+    # into the real LaunchAgents folder.
+    # The home sits beside tmp_path, not inside it: the sandbox refuses a workspace that
+    # contains the home folder, and many tests use tmp_path as their workspace.
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    # Tests that commit need a git identity; write a minimal .gitconfig in the tmp home.
+    (home / ".gitconfig").write_text(
+        "[user]\n\tname = Faraday Test\n\temail = test@example.invalid\n"
+    )
+    # XDG_RUNTIME_DIR is where faraday_ops/state.py creates faraday/ on Linux.
+    # Point it at a private tmp folder so tests never write to the real runtime dir.
+    run = tmp_path_factory.mktemp("run")
+    run.chmod(0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
     # A queue tick must never reach the network from the suite. Tests that want
     # research turn it back on explicitly and inject a provider.
     monkeypatch.setenv("FARADAY_RESEARCH", "off")
@@ -222,3 +240,29 @@ def pytest_unconfigure(config):
         return
     shutil.rmtree(_created_basetemp, ignore_errors=True)
     _created_basetemp = None
+
+
+def pytest_sessionstart(session):
+    """Record the real LaunchAgents folder contents before tests run."""
+    if sys.platform != "darwin" or os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    import pwd  # Unix only; the guard watches macOS's LaunchAgents
+
+    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    session._faraday_launch_agents_before = faraday_agents(
+        real_home / "Library" / "LaunchAgents"
+    )
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Fail the run if tests leaked plists into the real LaunchAgents folder."""
+    if sys.platform != "darwin" or os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    import pwd
+
+    before = getattr(session, "_faraday_launch_agents_before", set())
+    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    leaked = new_agents(before, real_home / "Library" / "LaunchAgents")
+    if leaked:
+        session.exitstatus = 1
+        print(f"tests left launch agents in the real LaunchAgents folder: {leaked}")

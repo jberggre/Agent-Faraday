@@ -9,6 +9,11 @@ import pytest
 from faraday_ops import units
 
 
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
+
+
 def _spec(cadence: dict) -> units.DaemonSpec:
     return units.parse_daemon(
         {

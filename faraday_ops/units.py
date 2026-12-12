@@ -58,6 +58,21 @@ DEFAULT_TIMEOUT_S = 900
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
 
+def _use_launchd() -> bool:
+    """Return True when the launchd backend should be used.
+
+    The env var FARADAY_UNIT_BACKEND overrides the platform: "systemd" forces
+    the systemd path, "launchd" forces the launchd path. When unset, the
+    platform decides (darwin -> launchd, everything else -> systemd).
+    """
+    backend = os.environ.get("FARADAY_UNIT_BACKEND", "")
+    if backend == "systemd":
+        return False
+    if backend == "launchd":
+        return True
+    return sys.platform == "darwin"
+
+
 class UnitError(ValueError):
     """A daemon spec, or the request to write it, is not usable."""
 
@@ -647,7 +662,7 @@ def apply(
     start an unrelated service.
     """
     # On macOS, dispatch to launchd
-    if sys.platform == "darwin":
+    if _use_launchd():
         from . import launchd
         return launchd.apply(specs, agents_dir=user_dir, run=run, only=only, runner=runner)
 
@@ -938,7 +953,7 @@ def drift(
     cheap.
     """
     # On macOS, dispatch to launchd
-    if sys.platform == "darwin":
+    if _use_launchd():
         from . import launchd
         return launchd.drift(specs, agents_dir=user_dir, check_manager=check_manager, runner=runner)
 

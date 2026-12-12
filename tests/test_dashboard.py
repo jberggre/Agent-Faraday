@@ -9,6 +9,11 @@ from faraday_ops import paths, units
 from faraday_ops.dashboard import control
 
 
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
+
+
 def _daemon(**overrides):
     payload = {
         "name": "daemon",

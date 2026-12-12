@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 import pytest
+
 from faraday_ops import units
+
+
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
 
 
 @pytest.mark.parametrize("bad", [chr(10), chr(13), chr(0), chr(127), chr(27)])

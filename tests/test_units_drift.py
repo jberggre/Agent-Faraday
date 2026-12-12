@@ -17,6 +17,11 @@ import pytest
 from faraday_ops import config, units
 
 
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
+
+
 def test_seeded_units_name_this_checkout_not_a_hard_coded_home(tmp_path):
     target = tmp_path / "daemons.json"
     units.seed(target)

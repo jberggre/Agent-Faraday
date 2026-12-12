@@ -7,12 +7,19 @@ import subprocess
 import threading
 from pathlib import Path
 
+import pytest
+
 from faraday_ops import units
 from faraday_ops.control import server as control_server
 from faraday_ops.workbench.automations import CONFIRM_APPLY, AutomationService
 from faraday_ops.workbench.conversations import ConversationIndex
 from faraday_ops.workbench.service import WorkbenchService
 from faraday_ops.workbench.store import WorkbenchStore
+
+
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
