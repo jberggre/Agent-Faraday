@@ -314,20 +314,21 @@ def apply(
         existed_before = plist_path.exists()
         if existed_before:
             existing_bytes = plist_path.read_bytes()
-            # Refuse to replace a plist that does not carry our FARADAY_UNIT marker
+            # Refuse to replace a plist that does not carry our FARADAY_UNIT marker.
+            # UnitError is a ValueError, so it is raised outside the parse's try.
             try:
                 existing_plist = plistlib.loads(existing_bytes)
-                env_vars = existing_plist.get("EnvironmentVariables", {})
-                if "FARADAY_UNIT" not in env_vars:
-                    raise units.UnitError(
-                        f"refusing to replace {plist_path.name}: "
-                        "existing plist does not carry FARADAY_UNIT marker"
-                    )
             except (plistlib.InvalidFileException, OSError, ValueError) as exc:
                 raise units.UnitError(
                     f"refusing to replace {plist_path.name}: "
                     f"existing plist is not valid: {exc}"
                 ) from exc
+            env_vars = existing_plist.get("EnvironmentVariables", {}) if isinstance(existing_plist, dict) else {}
+            if not isinstance(env_vars, dict) or "FARADAY_UNIT" not in env_vars:
+                raise units.UnitError(
+                    f"refusing to replace {plist_path.name}: "
+                    "existing plist does not carry FARADAY_UNIT marker"
+                )
             if existing_bytes == plist_bytes:
                 unchanged.append(plist_path.name)
                 continue
@@ -348,8 +349,10 @@ def apply(
             if "FARADAY_UNIT" not in env_vars:
                 continue
             unit_name = env_vars["FARADAY_UNIT"]
-        except (plistlib.InvalidFileException, OSError, ValueError):
+        except (plistlib.InvalidFileException, OSError, ValueError, AttributeError):
             continue
+        if scope is not None and unit_name not in scope:
+            continue  # `only` limits what this apply acts on
 
         # If this spec is no longer declared or is disabled, remove it
         spec_for_this_plist = next((s for s in specs if s.name == unit_name), None)
@@ -366,10 +369,8 @@ def apply(
             if run:
                 call = runner or _default_runner
                 uid = os.getuid()
-                bootout_result = call(
-                    ["launchctl", "bootout", f"gui/{uid}/{candidate.stem}"]
-                )
-                # We don't check the return code here; bootout may fail if not loaded
+                # A bootout of an agent that is not loaded fails; the plist goes either way.
+                call(["launchctl", "bootout", f"gui/{uid}/{candidate.stem}"])
 
             # Delete the plist file
             candidate.unlink()
@@ -378,8 +379,6 @@ def apply(
             else:
                 # Disabled spec
                 disabled.append(candidate.name)
-
-    # Run launchctl commands if requested
 
     # Run launchctl commands if requested
     if run:

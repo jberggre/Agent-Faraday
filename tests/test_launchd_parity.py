@@ -114,7 +114,7 @@ def test_apply_removes_an_agent_the_declaration_no_longer_owns(tmp_path):
 
     # Second apply: only a
     calls.clear()
-    report2 = launchd.apply([spec_a], agents_dir=agents_dir, run=True, runner=runner, only=["agent-a"])
+    report2 = launchd.apply([spec_a], agents_dir=agents_dir, run=True, runner=runner)
 
     # b should be in removed
     assert "dev.faraday.agent-b.plist" in report2.removed
@@ -180,3 +180,40 @@ def test_an_agent_faraday_did_not_write_is_left_alone(tmp_path):
 
     # No removals
     assert report.removed == ()
+
+def test_apply_with_only_leaves_agents_outside_it_alone(tmp_path):
+    """`only` limits what apply acts on; an agent outside it is neither booted out nor deleted."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    spec_a, spec_b = _spec(name="agent-a"), _spec(name="agent-b")
+    launchd.apply([spec_a, spec_b], agents_dir=agents_dir, run=True, runner=runner)
+    calls.clear()
+    report = launchd.apply([spec_a], agents_dir=agents_dir, run=True, runner=runner, only=["agent-a"])
+
+    assert report.removed == ()
+    assert (agents_dir / "dev.faraday.agent-b.plist").exists()
+    assert not [c for c in calls if "bootout" in c and c[-1].endswith("dev.faraday.agent-b")]
+
+
+def test_refusing_a_hand_written_agent_names_the_missing_marker(tmp_path):
+    """The refusal says the marker is missing; it must not be reworded as an invalid plist."""
+    import plistlib
+
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir()
+    spec = _spec(name="agent-a")
+    (agents_dir / "dev.faraday.agent-a.plist").write_bytes(plistlib.dumps({"Label": "dev.faraday.agent-a"}))
+
+    with pytest.raises(units.UnitError) as caught:
+        launchd.apply([spec], agents_dir=agents_dir, run=False)
+    assert "does not carry FARADAY_UNIT" in str(caught.value)
+    assert "not valid" not in str(caught.value)
