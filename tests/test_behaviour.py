@@ -112,6 +112,7 @@ def test_bash_is_executed_too(db):
     assert bad["verified"] is False
 
 
+@pytest.mark.skipif(vg.find_tool("shellcheck") is None, reason="the missing-shebang finding comes from shellcheck")
 @requires_sandbox
 def test_a_shebang_less_bash_script_is_rejected(db):
     result = vg.verify_artifact("echo hi\n", "bash", db_path=db, behavioural=True)

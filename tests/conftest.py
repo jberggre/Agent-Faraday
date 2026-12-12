@@ -4,6 +4,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+if sys.platform == "darwin":  # macOS starts every process with 256 open files; Linux with 1024 or more
+    import resource
+
+    _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    _want = 4096 if _hard == resource.RLIM_INFINITY else min(4096, _hard)
+    if _soft < _want:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (_want, _hard))
+
 import pytest
 
 from tests.leak_guard import faraday_agents, new_agents

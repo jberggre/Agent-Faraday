@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import io
 import json
+import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,7 +66,7 @@ def test_the_models_word_is_not_enough_and_it_stops_when_nothing_changes(tmp_pat
 
 
 def test_it_is_bounded_even_when_the_output_keeps_changing(tmp_path, monkeypatch):
-    run, checks, _t, _f = go(tmp_path, monkeypatch, [ModelReply(text="ok")] * 20, command="date +%N; exit 1")
+    run, checks, _t, _f = go(tmp_path, monkeypatch, [ModelReply(text="ok")] * 20, command="od -An -N4 -tu4 /dev/urandom; exit 1")  # BSD date has no %N
     assert run["status"] == "failed" and len(checks) == until.ROUNDS
 
 
@@ -77,6 +80,7 @@ def test_changed_tests_are_named_and_new_ones_are_not(tmp_path, monkeypatch):
     assert "`tests/test_a.py`" in text and "test_new" not in text
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="reads /proc/net/dev; the macOS test below probes a socket")
 def test_the_check_has_no_network_and_cannot_write_outside(tmp_path, monkeypatch):
     run, checks, _t, _f = go(
         tmp_path, monkeypatch, [ModelReply(text="x")] * 5,
@@ -85,6 +89,26 @@ def test_the_check_has_no_network_and_cannot_write_outside(tmp_path, monkeypatch
     assert run["status"] == "failed" and checks[0]["tail"].split()[0] == "lo" and "eth" not in checks[0]["tail"]
     assert not (Path.home() / "faraday-until-probe").exists()
 
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Linux test above reads the network namespace")
+def test_the_mac_check_cannot_reach_a_local_socket_or_write_outside(tmp_path, monkeypatch):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    probe = f"nc -z -G 2 127.0.0.1 {port} && echo NET-OPEN || echo NET-CLOSED"
+    try:
+        outside = subprocess.run(["/bin/sh", "-c", probe], capture_output=True, text=True, timeout=10)
+        assert "NET-OPEN" in outside.stdout  # the probe can tell, so the sandboxed answer means something
+        run, checks, _t, _f = go(
+            tmp_path, monkeypatch, [ModelReply(text="x")] * 5,
+            command=f"(echo x > {Path.home()}/faraday-until-probe) 2>/dev/null; {probe}; exit 1",
+        )
+    finally:
+        listener.close()
+    assert run["status"] == "failed" and "NET-CLOSED" in checks[0]["tail"] and "NET-OPEN" not in checks[0]["tail"]
+    assert not (Path.home() / "faraday-until-probe").exists()
 
 @pytest.mark.parametrize(("extra", "code"), [({"mode": "plan"}, "until_refused"), ({"until": "x" * 501}, "until_refused")])
 def test_what_cannot_work_is_refused_at_the_start(tmp_path, monkeypatch, extra, code):

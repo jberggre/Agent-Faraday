@@ -58,13 +58,19 @@ def _run(
     if env_extra:
         env.update(env_extra)
 
+    repo = tmp_path / "repo"  # a copy: a .venv in the real checkout would skip the venv step
+    if not repo.exists():
+        repo.mkdir()
+        for name in ("bootstrap.sh", "requirements.txt", "requirements-dev.txt"):
+            if (REPO / name).exists():
+                shutil.copy2(REPO / name, repo / name)
     result = subprocess.run(
-        ["/bin/bash", str(REPO / "bootstrap.sh"), "--dry-run", *args],
+        ["/bin/bash", str(repo / "bootstrap.sh"), "--dry-run", *args],
         capture_output=True,
         text=True,
         env=env,
     )
-    return result, home, REPO
+    return result, home, repo
 
 
 def _out(result: subprocess.CompletedProcess) -> str:

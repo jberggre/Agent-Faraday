@@ -36,6 +36,7 @@ def test_output_is_capped_and_stdin_is_closed():
     assert "''" in result.stderr
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses RLIMIT_AS, so run_limited sets no memory cap there")
 def test_memory_cap_stops_a_runaway_allocation():
     code = "x = bytearray(2 * 1024**3)"
     result = proc.run_limited([sys.executable, "-c", code], timeout=30, mem_bytes=512 * 1024**2)

@@ -110,6 +110,7 @@ def test_run_init_survives_a_hardware_probe_failure(wizard_env, monkeypatch, tmp
 
 
 def test_run_init_reports_the_sandbox_fix(wizard_env, monkeypatch, tmp_path):
+    monkeypatch.setattr(init_wizard.sys, "platform", "linux")  # the macOS message is a separate branch
     monkeypatch.setattr(sandbox, "available", lambda: False)
     monkeypatch.setattr(
         sandbox, "diagnose", lambda: (False, "bubblewrap is not installed.")
