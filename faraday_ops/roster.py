@@ -43,19 +43,27 @@ def label(task: str | None) -> str:
     return role.label if role else str(task or "")
 
 
-def can_review(provider: offload_mod.Provider) -> tuple[bool, str]:
+def can_review(provider: offload_mod.Provider, cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
     """Whether this helper may be handed a review today.
 
     A review is a read-only delegation, so only a helper that provably cannot
-    edit qualifies. Review-as-state (a guarded, proven review mode for helpers
-    that can edit) will change this one function.
+    edit qualifies.  With *cfg* and a provider that has a ``review:`` block,
+    ask ``offload_review.review_capable``: yes gives ``(True, "")``, no gives
+    ``(False, <its reason>)``.  Without *cfg*, or for a provider with no
+    ``review:`` block, keep today's ``(False, "can't review yet: it can edit
+    files")``, so existing callers and tests are unchanged.
     """
     if provider.read_only:
         return True, ""
+    if cfg is not None and provider.review is not None:
+        from . import offload_review
+
+        capable, why = offload_review.review_capable(cfg, provider)
+        return capable, "" if capable else why
     return False, "can't review yet: it can edit files"
 
 
-def can_fill(provider: offload_mod.Provider, role: str) -> tuple[bool, str]:
+def can_fill(provider: offload_mod.Provider, role: str, cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
     """(can it, why not) for one helper and one job, from config alone."""
     job = BY_NAME.get(role)
     if job is None:
@@ -67,7 +75,7 @@ def can_fill(provider: offload_mod.Provider, role: str) -> tuple[bool, str]:
     if job.writes and provider.read_only:
         return False, "can't edit files"
     if job.name == "review":
-        return can_review(provider)
+        return can_review(provider, cfg=cfg)
     if not job.writes and not provider.read_only:
         return False, "it can edit files, so it only takes building jobs"
     return True, ""
@@ -145,7 +153,7 @@ def grid(cfg: dict[str, Any], routing: dict[str, Any] | None = None) -> dict[str
             order = [
                 name
                 for name in planned.get("order") or []
-                if name in configured and can_fill(configured[name], role.name)[0]
+                if name in configured and can_fill(configured[name], role.name, cfg=cfg)[0]
             ]
             skips = {
                 entry["name"]: entry["reason"]
@@ -154,7 +162,7 @@ def grid(cfg: dict[str, Any], routing: dict[str, Any] | None = None) -> dict[str
             }
         cells = {}
         for name, provider in configured.items():
-            able, why = can_fill(provider, role.name)
+            able, why = can_fill(provider, role.name, cfg=cfg)
             if name in order:
                 cell = {"state": "on", "place": order.index(name) + 1, "reason": ""}
                 if not able:
@@ -212,7 +220,7 @@ def set_role(
         )
     warnings = []
     for name in clean:
-        able, why = can_fill(configured[name], job.name)
+        able, why = can_fill(configured[name], job.name, cfg=cfg)
         if not able:
             warnings.append(f"{name} is on for {job.label}, but can't do it: {why}")
     routing = router_mod.load_routing(path)
