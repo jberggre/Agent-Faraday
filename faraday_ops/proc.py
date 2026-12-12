@@ -9,6 +9,7 @@ gives every such subprocess the same limits:
   so the `Xvfb` under an `xvfb-run` wrapper dies with it;
 * an address-space cap (`RLIMIT_AS`, default 4 GiB, `FARADAY_SUBPROCESS_MEM_MB`
   to change, 0 to disable) and a file-size cap (`RLIMIT_FSIZE`, 2 GiB);
+  macOS does not allow an address-space cap, so there it is not set; the file-size cap and the timeout still apply.
 * captured output is truncated to its last `max_output` bytes.
 
 Raises `subprocess.TimeoutExpired` on timeout and `OSError` when the binary
@@ -20,6 +21,7 @@ import contextlib
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 from collections.abc import Sequence
 from typing import Any
@@ -40,10 +42,12 @@ def memory_limit_bytes() -> int | None:
 
 
 def _limiter(mem_bytes: int | None):
+    darwin = sys.platform == "darwin"
+
     def apply() -> None:
         import resource
 
-        if mem_bytes:
+        if mem_bytes and not darwin:
             resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
         resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT_BYTES, FILE_LIMIT_BYTES))
 

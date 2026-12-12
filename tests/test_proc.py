@@ -43,3 +43,32 @@ def test_memory_cap_stops_a_runaway_allocation():
     assert "MemoryError" in result.stderr
 
 
+class _FakeResource:
+    RLIMIT_AS = 9
+    RLIMIT_FSIZE = 1
+
+    def __init__(self):
+        self.calls: list[tuple[int, tuple[int, int]]] = []
+
+    def setrlimit(self, kind: int, pair: tuple[int, int]) -> None:
+        self.calls.append((kind, pair))
+
+
+def test_darwin_skips_the_address_space_cap(monkeypatch):
+    fake = _FakeResource()
+    monkeypatch.setitem(sys.modules, "resource", fake)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    proc._limiter(4 << 30)()
+    assert all(kind != 9 for kind, _ in fake.calls)
+    assert sum(1 for kind, _ in fake.calls if kind == 1) == 1
+
+
+def test_linux_keeps_the_address_space_cap(monkeypatch):
+    fake = _FakeResource()
+    monkeypatch.setitem(sys.modules, "resource", fake)
+    monkeypatch.setattr(sys, "platform", "linux")
+    proc._limiter(4 << 30)()
+    assert (9, (4 << 30, 4 << 30)) in fake.calls
+    assert sum(1 for kind, _ in fake.calls if kind == 1) == 1
+
+
