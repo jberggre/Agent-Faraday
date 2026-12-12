@@ -108,6 +108,7 @@ class _Broken(BaseHTTPRequestHandler):
         del args
 
     def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))  # unread bytes make macOS reset and drop the reply
         self.send_response(500)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

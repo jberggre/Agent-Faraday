@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from faraday_ops import host_os
 from faraday_ops import session as session_mod
 from faraday_ops.workbench import procs as procs_mod
 from faraday_ops.workbench import sandbox as sandbox_mod
@@ -176,6 +177,9 @@ def test_stop_kills_descendants_even_after_the_parent_shell_has_exited(tmp_path:
 
     def alive() -> bool:
         """Is any process still in the group the table started (the leader has exited)?"""
+        if not Path("/proc/self").exists():  # macOS has no /proc; ps gives the same columns
+            rows = host_os.process_table() or []
+            return any(row["pgid"] == leader and not str(row["stat"]).startswith("Z") for row in rows)
         for stat in Path("/proc").glob("[0-9]*/stat"):
             try:
                 fields = stat.read_text().rsplit(")", 1)[1].split()
@@ -195,8 +199,14 @@ def test_stop_kills_descendants_even_after_the_parent_shell_has_exited(tmp_path:
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    if not Path("/proc/self").exists():  # macOS has no /proc; ask ps
+        rows = host_os.process_table() or []
+        return any(row["pid"] == pid and not str(row["stat"]).startswith("Z") for row in rows)
+    try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-    except (ProcessLookupError, FileNotFoundError):
+    except FileNotFoundError:
         return False
     return not stat.rsplit(")", 1)[1].lstrip().startswith("Z")
 

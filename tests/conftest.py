@@ -4,14 +4,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-if sys.platform == "darwin":  # macOS starts every process with 256 open files; Linux with 1024 or more
-    import resource
-
-    _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    _want = 4096 if _hard == resource.RLIM_INFINITY else min(4096, _hard)
-    if _soft < _want:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (_want, _hard))
-
 import pytest
 
 from tests.leak_guard import faraday_agents, new_agents
@@ -22,6 +14,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # Shared marker: skip when no sandbox (bubblewrap / systemd-run) is usable.
 from faraday_ops.workbench import sandbox as _sandbox
 from faraday_ops import plugin_api as _plugin_api
+
+
+def _raise_the_open_file_limit() -> None:
+    """macOS starts every process with 256 open files; Linux with 1024 or more."""
+    try:
+        import resource
+    except ImportError:  # Windows, or a test that blocks Unix-only modules
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    if soft < want:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+
+
+if sys.platform == "darwin":
+    _raise_the_open_file_limit()
 
 
 @pytest.fixture(autouse=True)
