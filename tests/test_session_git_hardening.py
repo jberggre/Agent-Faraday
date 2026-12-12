@@ -9,7 +9,10 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from faraday_ops import session as session_mod
+from tests.fs_names import SKIP_REASON, accepts_non_utf8_names
 
 
 def _git(root: Path, *args: str) -> None:
@@ -57,6 +60,8 @@ def test_a_repos_post_checkout_hook_is_not_run_but_the_file_is_restored(tmp_path
 
 def test_a_non_utf8_filename_comes_back_without_an_error(tmp_path: Path) -> None:
     root = _repo(tmp_path)
+    if not accepts_non_utf8_names(root):
+        pytest.skip(SKIP_REASON)
     odd = os.fsdecode(b"caf\xe9.txt")
     (root / odd).write_text("x\n", encoding="utf-8")
     names = session_mod._names(session_mod._git(root, "ls-files", "-z", "--others", "--exclude-standard"))

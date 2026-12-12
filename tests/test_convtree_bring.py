@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from faraday_ops.workbench import convtree
+from tests.fs_names import SKIP_REASON, accepts_non_utf8_names
 from test_convtree import ID, git, repo  # noqa: F401 - the fixture
 
 
@@ -184,6 +185,8 @@ def test_odd_names_come_back(repo, name):  # noqa: F811
 
 def test_a_name_that_is_not_text_comes_back(repo):  # noqa: F811
     tree = convtree.open(repo, ID)
+    if not accepts_non_utf8_names(tree.path):
+        pytest.skip(SKIP_REASON)
     raw = os.fsencode(tree.path) + b"/caf\xe9.txt"
     with open(raw, "wb") as handle:
         handle.write(b"x\n")
