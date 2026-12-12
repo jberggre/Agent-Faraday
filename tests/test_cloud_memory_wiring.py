@@ -199,6 +199,14 @@ def test_private_full_run_keeps_memory_when_a_seat_is_cleaned(tmp_path: Path) ->
     assert "owner likes tea" in out
 
 
+def test_context_glue_machine_trust_preserves_cleaned_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = {"seats": {"chat_providers": {"x": {"allow_hosted": True, "memory_trust": "cleaned"}}}}
+    assert context_glue.machine_trust(cfg) == "cleaned"
+    # A monkeypatched hosted_reachable still forces full down to none (fail closed).
+    monkeypatch.setattr(context_glue, "hosted_reachable", lambda _cfg: True)
+    assert context_glue.machine_trust({"workbench": {"runtime": {"provider": "ollama"}}}) == "none"
+
+
 def test_cloud_memory_and_refresh_import_first() -> None:
     import subprocess
     import sys

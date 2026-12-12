@@ -31,9 +31,10 @@ def memory_files_for(*args: Any, **kwargs: Any) -> str | None:
 def machine_trust(cfg: dict[str, Any]) -> str:
     """The lowest trust across every seat this machine could send memory to."""
     try:
-        if hosted_reachable(cfg):
+        level = cloud_memory.machine_trust(cfg)
+        if level == "full" and hosted_reachable(cfg):
             return "none"
-        return cloud_memory.machine_trust(cfg)
+        return level
     except Exception:  # noqa: BLE001 - fail closed
         return "none"
 
