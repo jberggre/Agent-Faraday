@@ -20,3 +20,13 @@ def accepts_non_utf8_names(folder: Path) -> bool:
     os.close(fd)
     os.unlink(probe)
     return True
+
+
+def ignores_case(folder: Path) -> bool:
+    """True when `Projects` and `projects` name one folder here (APFS and NTFS by default)."""
+    probe = Path(folder) / "fs-Case-Probe"
+    probe.mkdir()
+    try:
+        return (Path(folder) / "fs-case-probe").exists()
+    finally:
+        probe.rmdir()

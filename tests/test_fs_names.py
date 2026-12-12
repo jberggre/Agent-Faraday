@@ -4,7 +4,7 @@ from __future__ import annotations
 import errno
 import os
 
-from tests.fs_names import accepts_non_utf8_names
+from tests.fs_names import accepts_non_utf8_names, ignores_case
 
 
 def test_the_probe_leaves_nothing_behind(tmp_path):
@@ -27,3 +27,8 @@ def test_a_filesystem_that_refuses_the_name_is_reported(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "open", refuse)
     assert accepts_non_utf8_names(tmp_path) is False
+
+
+def test_the_case_probe_answers_and_leaves_nothing_behind(tmp_path):
+    assert ignores_case(tmp_path) in (True, False)
+    assert os.listdir(tmp_path) == []

@@ -72,8 +72,16 @@ SYSTEM_ROOT_NAMES = frozenset(
 def common_folders(home: Path) -> list[Path]:
     """The ordinary project folders directly under a person's home."""
     base = Path(home).expanduser().resolve()
+    # Match against the real listing: on a filesystem that ignores case (macOS, Windows),
+    # `projects` would otherwise find `Projects` a second time.
+    try:
+        present = {entry.name for entry in os.scandir(base)}
+    except OSError:
+        return []
     found: list[Path] = []
     for name in COMMON_FOLDER_NAMES:
+        if name not in present:
+            continue
         candidate = base / name
         try:
             info = candidate.lstat()

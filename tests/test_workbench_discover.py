@@ -19,6 +19,7 @@ from faraday_ops.workbench import discover as discover_mod
 from faraday_ops.workbench.conversations import ConversationIndex
 from faraday_ops.workbench.service import WorkbenchError, WorkbenchService
 from faraday_ops.workbench.workspaces import WorkspaceError, WorkspaceService
+from tests.fs_names import ignores_case
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -697,6 +698,9 @@ def test_common_folders_finds_only_the_named_real_directories(tmp_path: Path) ->
         "GitHub",
         "github",
     )
+    if ignores_case(tmp_path):
+        # One folder answers to both spellings here; it must still be listed once, under its real name.
+        names = tuple(name for name in names if name not in {"projects", "Code", "github"})
     for name in names:
         (home / name).mkdir()
     (home / "Downloads").mkdir()
