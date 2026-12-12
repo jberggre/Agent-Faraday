@@ -1320,6 +1320,10 @@ def stop(
     deliberately does not stop a unit already running. Turning the night shift
     off is an explicit stop, so this is a separate operation with its own report.
     """
+    if _use_launchd():
+        from . import launchd
+        return launchd.stop(spec, runner=runner)
+
     call = runner or _default_runner
     command = tuple(systemctl) if systemctl else systemctl_command()
     results: list[dict[str, Any]] = []
@@ -1397,6 +1401,10 @@ def runtime(
     say "timer waiting" without hiding the fact that the last run failed.
     """
     specs = list(specs)
+    if _use_launchd():
+        from . import launchd
+        return launchd.runtime(specs, runner=runner)
+
     command = tuple(systemctl) if systemctl else systemctl_command()
     key = "\0".join([*command, *(spec.unit for spec in specs)])
     now = time.monotonic()

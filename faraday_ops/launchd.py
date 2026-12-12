@@ -226,6 +226,10 @@ def plist_for(spec: units.DaemonSpec) -> dict[str, Any] | None:
         # On-demand: no automatic scheduling
         plist["RunAtLoad"] = False
 
+    # Raise the open-file limit: macOS defaults to 256, which is too low for
+    # jobs that open many sockets and files. Linux units get 1024+ by default.
+    plist["SoftResourceLimits"] = {"NumberOfFiles": 4096}
+
     return plist
 
 
@@ -600,3 +604,97 @@ def drift(
         )
 
     return result
+
+
+def stop(spec: units.DaemonSpec, *, runner: Runner | None = None) -> dict[str, Any]:
+    """Stop a launchd agent; same report shape as units.stop."""
+    call = runner or _default_runner
+    uid = os.getuid()
+    spec_label = label(spec)
+    try:
+        result = call(["launchctl", "bootout", f"gui/{uid}/{spec_label}"])
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "units": [{"unit": spec_label, "ok": False, "reason": str(exc)}]}
+    if result.returncode == _BOOTOUT_NOT_LOADED:
+        return {"ok": True, "units": [{"unit": spec_label, "ok": True, "reason": "not installed; nothing to stop"}]}
+    if result.returncode != 0:
+        reason = (result.stderr or "").strip()
+        return {"ok": False, "units": [{"unit": spec_label, "ok": False, "reason": reason}]}
+    return {"ok": True, "units": [{"unit": spec_label, "ok": True, "reason": ""}]}
+
+
+def runtime(specs: Iterable[units.DaemonSpec], *, runner: Runner | None = None) -> list[dict[str, Any]]:
+    """Return one row per spec with the same keys as units.runtime rows."""
+    specs = list(specs)
+    call = runner or _default_runner
+    uid = os.getuid()
+    rows: list[dict[str, Any]] = []
+    for spec in specs:
+        spec_label = label(spec)
+        row: dict[str, Any] = {
+            "name": spec.name,
+            "unit": spec.unit,
+            "managed_unit": spec_label,
+            "active": "unknown",
+            "sub": "",
+            "pid": None,
+            "since": None,
+            "file_state": "",
+            "installed": False,
+            "next_run": None,
+            "service_active": "unknown",
+            "service_result": "",
+            "detail": "",
+        }
+        try:
+            result = call(["launchctl", "print", f"gui/{uid}/{spec_label}"])
+        except (OSError, subprocess.SubprocessError) as exc:
+            row["active"] = "unknown"
+            row["detail"] = str(exc)
+            rows.append(row)
+            continue
+        if result.returncode == 113:
+            # Agent is not loaded. Check if plist exists.
+            agents_dir = Path.home() / "Library" / "LaunchAgents"
+            plist_path = agents_dir / f"{spec_label}.plist"
+            row["active"] = "inactive"
+            row["sub"] = "not loaded"
+            row["pid"] = None
+            row["installed"] = plist_path.exists()
+            row["file_state"] = "enabled" if plist_path.exists() else ""
+            rows.append(row)
+            continue
+        if result.returncode != 0:
+            row["active"] = "unknown"
+            row["detail"] = (result.stderr or "").strip()
+            rows.append(row)
+            continue
+        # Exit 0: parse the output.
+        row["installed"] = True
+        row["file_state"] = "enabled"
+        state_text = ""
+        pid_val: int | None = None
+        last_exit_code = ""
+        for line in (result.stdout or "").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("state = "):
+                state_text = stripped[len("state = "):]
+            elif stripped.startswith("pid = "):
+                try:
+                    pid_val = int(stripped[len("pid = "):])
+                    if pid_val == 0:
+                        pid_val = None
+                except ValueError:
+                    pid_val = None
+            elif stripped.startswith("last exit code = "):
+                last_exit_code = stripped[len("last exit code = "):]
+        row["active"] = "active" if state_text == "running" else "inactive"
+        row["sub"] = state_text
+        row["pid"] = pid_val
+        if last_exit_code == "0" or last_exit_code == "(never exited)":
+            row["service_result"] = "success"
+        else:
+            row["service_result"] = "exit-code"
+        row["service_active"] = row["active"]
+        rows.append(row)
+    return rows
