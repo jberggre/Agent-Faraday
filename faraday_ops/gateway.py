@@ -821,7 +821,7 @@ def handle_update(
             query=text,
             persona=persona,
             seen_ids=seen_ids,
-            hosted=context_glue.hosted_reachable(cfg),
+            trust=context_glue.machine_trust(cfg),
         )
         if owner:
             prompt = f"{owner}\n\n{prompt}"

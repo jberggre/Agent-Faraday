@@ -264,6 +264,124 @@ def _file_items() -> list[dict[str, Any]]:
             )
     return items
 
+def cleaned_hits(
+    cfg: dict[str, Any],
+    query: str,
+    limit: int,
+    *,
+    persona: str = "sparky",
+    seen_ids: set[str] | None = None,
+    max_bm25: float | None = None,
+    include_rules: bool = True,
+) -> tuple[str, str]:
+    """Relevant cleaned knowledge/rules, same shape as context_glue._knowledge_hits."""
+    if not (query or "").strip() or limit <= 0:
+        return "", ""
+    try:
+        path = config_mod.data_dir(cfg) / "knowledge.db"
+        if not path.is_file():
+            return "", ""
+        with Knowledge(path, load_vector=False) as kb:
+            doc_rows = kb.search_clean(query, persona=persona, kinds=("doc",), limit=limit)
+            rule_rows = (
+                kb.search_clean(query, persona=persona, kinds=("rule",), limit=min(3, max(1, limit)))
+                if include_rules
+                else []
+            )
+            doc_lines: list[str] = []
+            used = 0
+            for row in doc_rows[: max(0, limit)]:
+                score = row.get("score")
+                if max_bm25 is not None and isinstance(score, (int, float)) and score > max_bm25:
+                    continue
+                doc_id = str(row.get("item_id") or "").strip()
+                if seen_ids is not None and doc_id and doc_id in seen_ids:
+                    continue
+                source = kb.get_document(doc_id)
+                if source is None:
+                    continue
+                if source_hash(str(source.get("topic") or ""), str(source.get("content") or "")) != row.get("source_hash"):
+                    continue
+                topic = str(row.get("topic") or "").strip()
+                snippet = " ".join(str(row.get("content") or "").split())
+                line = f"- {topic}: {snippet}" if topic else f"- {snippet}"
+                if not snippet or used + len(line) > 800:
+                    break
+                doc_lines.append(line)
+                used += len(line)
+                if seen_ids is not None and doc_id:
+                    seen_ids.add(doc_id)
+
+            rule_lines: list[str] = []
+            rule_used = 0
+            for row in rule_rows:
+                score = row.get("score")
+                if max_bm25 is not None and isinstance(score, (int, float)) and score > max_bm25:
+                    continue
+                item_id = str(row.get("item_id") or "").strip()
+                rule_key = item_id
+                if seen_ids is not None and rule_key and rule_key in seen_ids:
+                    continue
+                rid = item_id.removeprefix("rule:")
+                try:
+                    rid_n = int(rid)
+                except ValueError:
+                    continue
+                src = kb.conn.execute(
+                    "SELECT category, rule_text FROM system_rules WHERE rule_id = ?", (rid_n,)
+                ).fetchone()
+                if src is None:
+                    continue
+                if source_hash(str(src["category"]), str(src["rule_text"])) != row.get("source_hash"):
+                    continue
+                cat = str(row.get("topic") or "").strip()
+                text = " ".join(str(row.get("content") or "").split())
+                line = f"- [{cat}] {text}" if cat else f"- {text}"
+                if not text or rule_used + len(line) > 400:
+                    break
+                rule_lines.append(line)
+                rule_used += len(line)
+                if seen_ids is not None and rule_key:
+                    seen_ids.add(rule_key)
+    except Exception:  # noqa: BLE001 - missing/locked DB means no hits
+        return "", ""
+    docs_block = "Relevant knowledge:\n" + "\n".join(doc_lines) if doc_lines else ""
+    rules_block = "Relevant system rules:\n" + "\n".join(rule_lines) if rule_lines else ""
+    return docs_block, rules_block
+
+
+def memory_files_for(cfg: dict[str, Any], *, private: bool, trust: str | None = None) -> str | None:
+    """Owner memory files for prompt injection, respecting machine trust."""
+    level = trust or machine_trust(cfg)
+    if private or level == "full":
+        return "\n\n".join(f"# {n}\n{memoryfiles.read(n) or '(empty)'}" for n in memoryfiles.NAMES)
+    if level == "none":
+        return None
+    try:
+        path = config_mod.data_dir(cfg) / "knowledge.db"
+        if not path.is_file():
+            return "\n\n".join(f"# {n}\n(not cleaned yet)" for n in memoryfiles.NAMES)
+        sections: list[str] = []
+        with Knowledge(path, load_vector=False) as kb:
+            for name in memoryfiles.NAMES:
+                content = memoryfiles.read(name)
+                if not (content and content.strip()):
+                    sections.append(f"# {name}\n(empty)")
+                    continue
+                row = kb.clean_item(f"file:{name}")
+                if (
+                    row is not None
+                    and row.get("status") == "ok"
+                    and row.get("source_hash") == source_hash(name, content)
+                ):
+                    sections.append(f"# {name}\n{row.get('content') or ''}")
+                else:
+                    sections.append(f"# {name}\n(not cleaned yet)")
+        return "\n\n".join(sections)
+    except Exception:  # noqa: BLE001 - fail closed to no memory content
+        return None
+
+
 
 def refresh(
     cfg: dict[str, Any],

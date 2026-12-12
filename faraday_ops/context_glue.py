@@ -14,6 +14,20 @@ from typing import Any
 
 from . import config as config_mod
 from . import memoryfiles
+from . import cloud_memory
+
+run_trust = cloud_memory.run_trust
+cleaned_hits = cloud_memory.cleaned_hits
+memory_files_for = cloud_memory.memory_files_for
+
+
+def machine_trust(cfg: dict[str, Any]) -> str:
+    """The lowest trust across every seat this machine could send memory to."""
+    try:
+        return cloud_memory.machine_trust(cfg)
+    except Exception:  # noqa: BLE001 - fail closed
+        return "none"
+
 
 DEFAULT_EXPERIENCE = "know_a_little"
 EXPERIENCE_GUIDANCE = {
@@ -173,6 +187,7 @@ def build_owner_context(
     max_bm25: float | None = None,
     include_rules: bool = True,
     hosted: bool = False,
+    trust: str | None = None,
 ) -> str:
     effective_persona = default_persona(cfg) if persona is None else persona
     level = _experience_level(store)
@@ -182,10 +197,18 @@ def build_owner_context(
         f"Experience level: {level}. {EXPERIENCE_GUIDANCE[level]}",
     ]
     try:
-        hosted = hosted or hosted_reachable(cfg)
-    except Exception:  # noqa: BLE001 - fail closed: treat as hosted if we cannot check
-        hosted = True
-    if not hosted:
+        if hosted:
+            trust_level = "none"
+        elif trust is not None:
+            trust_level = trust
+        else:
+            trust_level = cloud_memory.machine_trust(cfg)
+        # Preserve legacy hosted override behavior: any reachable hosted seat => none.
+        if trust_level == "full" and hosted_reachable(cfg):
+            trust_level = "none"
+    except Exception:  # noqa: BLE001 - fail closed
+        trust_level = "none"
+    if trust_level == "full":
         for name in (memoryfiles.USER, memoryfiles.MEMORY):
             try:
                 content = memoryfiles.read(name, max_chars=max_memory_chars)
@@ -207,6 +230,33 @@ def build_owner_context(
                 sections.append(docs_block)
             if rules_block:
                 sections.append(rules_block)
+    elif trust_level == "cleaned":
+        files = cloud_memory.memory_files_for(cfg, private=False, trust="cleaned")
+        if files:
+            for name in (memoryfiles.USER, memoryfiles.MEMORY):
+                marker = f"# {name}\n"
+                if marker in files:
+                    part = files.split(marker, 1)[1]
+                    next_marker = "\n\n# "
+                    val = part.split(next_marker, 1)[0] if next_marker in part else part
+                    val = val[:max_memory_chars]
+                    if val.strip():
+                        sections.append(f"{name}:\n{val}")
+        if query.strip():
+            docs_block, rules_block = cloud_memory.cleaned_hits(
+                cfg,
+                query,
+                max_kb_hits,
+                persona=effective_persona,
+                seen_ids=seen_ids,
+                max_bm25=max_bm25,
+                include_rules=include_rules,
+            )
+            if docs_block:
+                sections.append(docs_block)
+            if rules_block:
+                sections.append(rules_block)
+    # none: directive only
     return "\n\n".join(sections)
 
 
