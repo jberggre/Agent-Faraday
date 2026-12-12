@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
 import subprocess
+import tokenize
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -18,29 +20,31 @@ def _git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False)
 
 
-def _added_lines(workspace: Path, base: str, file: str) -> list[str]:
-    """Return the added lines for a file: '+' lines from git diff for tracked files, all lines for untracked."""
-    # Check if the file is tracked at base
-    show = _git(workspace, ["show", f"{base}:{file}"])
-    if show.returncode == 0:
-        # Tracked file: get the diff
-        diff = _git(workspace, ["diff", base, "--", file])
-        if diff.returncode != 0:
-            return []
-        lines: list[str] = []
-        for line in diff.stdout.splitlines():
-            if line.startswith("+") and not line.startswith("+++"):
-                lines.append(line[1:])
-        return lines
-    else:
-        # Untracked or new file: read all lines
-        path = workspace / file
-        if not path.is_file():
-            return []
-        try:
-            return path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            return []
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def _added_line_numbers(workspace: Path, base: str, file: str) -> set[int] | None:
+    """Line numbers (in the current file) added since base; all lines for a file not at base; None if unreadable."""
+    path = workspace / file
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if _git(workspace, ["show", f"{base}:{file}"]).returncode != 0:
+        return set(range(1, len(text.splitlines()) + 1))
+    diff = _git(workspace, ["diff", "-U0", base, "--", file])
+    if diff.returncode != 0:
+        return None
+    added: set[int] = set()
+    for line in diff.stdout.splitlines():
+        match = _HUNK_RE.match(line)
+        if match:
+            start = int(match.group(1))
+            count = int(match.group(2)) if match.group(2) is not None else 1
+            added.update(range(start, start + count))
+    return added
 
 
 def _is_test_file(path: str) -> bool:
@@ -55,11 +59,14 @@ def _is_product_file(path: str) -> bool:
     return p.suffix == ".py" and not (len(p.parts) >= 1 and p.parts[0] == "tests")
 
 
-def _has_placeholder(lines: list[str]) -> bool:
-    """True if any line matches the placeholder pattern."""
-    for line in lines:
-        if _PLACEHOLDER_RE.search(line):
-            return True
+def _has_placeholder(source: str, added: set[int]) -> bool:
+    """True if a comment on an added line matches the placeholder pattern. Strings and code are never judged."""
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type == tokenize.COMMENT and token.start[0] in added and _PLACEHOLDER_RE.search(token.string):
+                return True
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return False
     return False
 
 
@@ -103,13 +110,19 @@ def _is_exempt_function(node: ast.FunctionDef | ast.AsyncFunctionDef, parent_cla
     return False
 
 
-def _find_pass_only_functions(source: str) -> list[str]:
-    """Return a list of qualified names for functions/methods whose body is only pass or ..."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return []
+def _touched(node: ast.AST, added: set[int]) -> bool:
+    """True if any line of the node was added."""
+    end = getattr(node, "end_lineno", None) or node.lineno  # type: ignore[attr-defined]
+    return any(n in added for n in range(node.lineno, end + 1))  # type: ignore[attr-defined]
 
+
+def _is_plain_class(node: ast.ClassDef) -> bool:
+    """True for a class with no bases or only object; any other base makes its methods overrides."""
+    return all(isinstance(b, ast.Name) and b.id == "object" for b in node.bases)
+
+
+def _find_pass_only_functions(tree: ast.Module, added: set[int]) -> list[str]:
+    """Qualified names of added module-level functions and plain-class methods whose body is only pass or ..."""
     results: list[str] = []
 
     def visit(body: list[ast.stmt], prefix: str, parent_class: ast.ClassDef | None) -> None:
@@ -117,10 +130,9 @@ def _find_pass_only_functions(source: str) -> list[str]:
             if isinstance(node, ast.ClassDef):
                 visit(node.body, f"{prefix}{node.name}.", node)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if _is_pass_only_body(node.body) and not _is_exempt_function(node, parent_class):
+                judged = parent_class is None or _is_plain_class(parent_class)
+                if judged and _touched(node, added) and _is_pass_only_body(node.body) and not _is_exempt_function(node, parent_class):
                     results.append(f"{prefix}{node.name}")
-                # Recurse into nested functions (rare, but possible)
-                visit(node.body, f"{prefix}{node.name}.", parent_class)
 
     visit(tree.body, "", None)
     return results
@@ -175,28 +187,47 @@ def _is_vacuous_assert(node: ast.Assert) -> bool:
     return False
 
 
-def _has_real_assert(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True if the function has at least one non-vacuous assert or a pytest.raises block."""
-    has_raises = False
+def _call_name(call: ast.Call) -> str:
+    func = call.func
+    return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+
+
+def _raises_assertion_error(node: ast.Raise) -> bool:
+    exc = node.exc
+    if isinstance(exc, ast.Call):
+        exc = exc.func
+    return isinstance(exc, ast.Name) and exc.id == "AssertionError" or isinstance(exc, ast.Attribute) and exc.attr == "AssertionError"
+
+
+def _asserts_something(node: ast.AST) -> bool:
+    """True if the node holds a non-vacuous assert or a raise AssertionError."""
     for child in ast.walk(node):
-        if isinstance(child, ast.Assert):
-            if not _is_vacuous_assert(child):
+        if isinstance(child, ast.Assert) and not _is_vacuous_assert(child):
+            return True
+        if isinstance(child, ast.Raise) and _raises_assertion_error(child):
+            return True
+    return False
+
+
+def _has_real_assert(node: ast.FunctionDef | ast.AsyncFunctionDef, checkers: set[str]) -> bool:
+    """True if the test can fail: a real assert, raises/fail, an assert* call, raise AssertionError, or a same-file checker."""
+    if _asserts_something(node):
+        return True
+    for child in ast.walk(node):
+        if isinstance(child, ast.Call):
+            name = _call_name(child)
+            if name in ("raises", "fail") or name.startswith("assert") or name in checkers:
                 return True
-        elif isinstance(child, ast.Call):
-            func = child.func
-            name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
-            if name == "raises":
-                has_raises = True
-    return has_raises
+    return False
 
 
-def _find_vacuous_tests(source: str) -> list[str]:
-    """Return a list of qualified names for test functions whose asserts are all vacuous or that have no assert."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return []
-
+def _find_vacuous_tests(tree: ast.Module, added: set[int]) -> list[str]:
+    """Qualified names of added test functions that cannot fail."""
+    checkers = {
+        n.name
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _asserts_something(n)
+    }
     results: list[str] = []
 
     def visit(body: list[ast.stmt], prefix: str) -> None:
@@ -204,7 +235,7 @@ def _find_vacuous_tests(source: str) -> list[str]:
             if isinstance(node, ast.ClassDef):
                 visit(node.body, f"{prefix}{node.name}.")
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                if not _has_real_assert(node):
+                if _touched(node, added) and not _has_real_assert(node, checkers):
                     results.append(f"{prefix}{node.name}")
 
     visit(tree.body, "")
@@ -222,24 +253,27 @@ def hollow_gate(workspace: Path, base: str, changed: list[str]) -> "GateResult":
     problems: list[str] = []
 
     for file in py_files:
-        lines = _added_lines(workspace, base, file)
-        if not lines:
+        added = _added_line_numbers(workspace, base, file)
+        if not added:
+            continue
+        product, test = _is_product_file(file), _is_test_file(file)
+        if not (product or test):
+            continue
+        source = (workspace / file).read_text(encoding="utf-8", errors="replace")
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError):
+            problems.append(f"{file}: does not parse")
             continue
 
-        if _is_product_file(file):
-            # Check for placeholder text
-            if _has_placeholder(lines):
+        if product:
+            if _has_placeholder(source, added):
                 problems.append(f"{file}: placeholder text in added lines")
-            # Check for pass-only functions
-            source = "\n".join(lines)
-            pass_only = _find_pass_only_functions(source)
+            pass_only = _find_pass_only_functions(tree, added)
             if pass_only:
                 problems.append(f"{file}: pass-only function(s): {', '.join(pass_only[:5])}")
-
-        elif _is_test_file(file):
-            # Check for vacuous tests
-            source = "\n".join(lines)
-            vacuous = _find_vacuous_tests(source)
+        else:
+            vacuous = _find_vacuous_tests(tree, added)
             if vacuous:
                 problems.append(f"{file}: vacuous test(s): {', '.join(vacuous[:5])}")
 
