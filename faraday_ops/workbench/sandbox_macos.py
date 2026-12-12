@@ -38,7 +38,8 @@ _SYSTEM_READ = (
 _DEV_FILES = ("/dev/null", "/dev/zero", "/dev/random", "/dev/urandom")
 
 # Runs before the sandbox starts: a command's relative paths are relative to the workspace, as with --chdir on Linux.
-_CHDIR = 'cd -- "$1" || exit 126; shift; exec "$@"'
+# There is no private /tmp on macOS, so a caller that names /tmp as home gets the run's own temporary folder.
+_CHDIR = 'cd -- "$1" || exit 126; shift; [ "$HOME" = /tmp ] && export HOME="$TMPDIR"; exec "$@"'
 
 
 def _escape(value: str) -> str:
@@ -333,6 +334,7 @@ def wrap(
             SANDBOX_EXEC,
             "-p",
             text,
+            "--",  # so a command that starts with a dash is never read as sandbox-exec's own option
             *list(argv),
         ]
 
@@ -347,6 +349,7 @@ def wrap(
         SANDBOX_EXEC,
         "-p",
         text,
+        "--",
         *list(argv),
     ]
 

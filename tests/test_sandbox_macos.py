@@ -624,3 +624,43 @@ def test_macos_linked_git_cannot_be_replaced(tmp_path: Path) -> None:
     r = subprocess.run(sandbox.wrap(["/bin/rm", "sub/.git"], ws, "workspace-write"), capture_output=True)
     assert r.returncode != 0
     assert (ws / "sub" / ".git").is_symlink()
+
+
+def _run(argv, ws: Path, env: dict[str, str] | None = None, mode: str = "workspace-write"):
+    return subprocess.run(sandbox.wrap(argv, ws, mode), capture_output=True, text=True, env=env)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_plugin_folder_is_readable_not_writable_and_its_setting_is_there(tmp_path: Path, monkeypatch) -> None:
+    ws, lib = _ws(tmp_path), tmp_path / "lib"
+    lib.mkdir()
+    (lib / "f").write_text("plugin")
+    assert _run(["/bin/cat", str(lib / "f")], ws).returncode != 0
+    monkeypatch.setattr(sandbox, "_plugin_binds", lambda: [(lib, {"DEMOPATH": str(lib)})])
+    r = _run(["/bin/sh", "-c", 'cat "$DEMOPATH/f"; echo x > "$DEMOPATH/new"'], ws)
+    assert r.stdout == "plugin" and not (lib / "new").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_git_works_in_a_linked_worktree_and_cannot_change_the_repository(tmp_path: Path) -> None:
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    main.mkdir()
+    git = ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"], ["worktree", "add", "-q", str(tree)]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    seen = _run(["git", "log", "--format=%s"], tree)
+    assert seen.stdout == "base\n", seen.stderr
+    assert _run(["/bin/sh", "-c", f"echo x >> {main}/.git/config"], tree).returncode != 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_tmp_as_home_is_the_private_folder(tmp_path: Path) -> None:
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "TMPDIR": "/tmp"}
+    r = _run(["/bin/sh", "-c", 'echo ok > "$HOME/f" && cat "$TMPDIR/f" && rm "$HOME/f"'], _ws(tmp_path), env)
+    assert r.stdout == "ok\n", r.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs sandbox-exec")
+def test_macos_a_command_is_never_read_as_a_sandbox_option(tmp_path: Path) -> None:
+    r = _run(["-p", "(version 1)(allow default)", "/usr/bin/touch", str(tmp_path / "out")], _ws(tmp_path))
+    assert r.returncode != 0 and not (tmp_path / "out").exists()

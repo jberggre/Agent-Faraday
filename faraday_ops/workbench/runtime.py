@@ -1595,7 +1595,7 @@ class AgentRuntime(_ApprovalsMixin, _BudgetMixin, _ControlsMixin, _ToolingMixin)
                             streak = 0
                         elif result.exit_code is not None and not (
                             result.output or ""
-                        ).lstrip().startswith("bwrap:"):
+                        ).lstrip().startswith(("bwrap:", "sandbox-exec:")):
                             # Ran to a non-zero exit: leave streak unchanged. The
                             # sandbox launcher exits 1 itself when the program
                             # cannot start ("bwrap: execvp cd: ..."); that is a

@@ -122,7 +122,8 @@ def test_refresh_keeps_previews_of_plugin_kinds(tmp_path, demo_registry):
     assert aux_preview in removed
 
 
-def test_sandbox_mounts_plugin_binds(tmp_path, demo_registry):
+def test_sandbox_mounts_plugin_binds(tmp_path, demo_registry, monkeypatch):
+    monkeypatch.setattr(sandbox, "_on_darwin", lambda: False)  # bubblewrap's options; macOS: test_sandbox_macos
     # Use a path outside the workspace so the sandbox mounts it
     lib = tmp_path.parent / "plugin-libs"
     lib.mkdir(exist_ok=True)

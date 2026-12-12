@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -20,10 +21,14 @@ from test_egress_proxy import _fake_resolve, _local_connect_factory, _LocalTCPSe
 pytestmark = pytest.mark.skipif(not sandbox.available(), reason="no usable bwrap")
 
 CONNECT = """
-import os, socket, sys
-host, port = os.environ['HTTPS_PROXY'].split('//')[1].split(':')
-s = socket.create_connection((host, int(port)), 5)
-s.sendall(('CONNECT %s HTTP/1.1\\r\\n\\r\\n' % sys.argv[1]).encode())
+import base64, os, socket, sys, urllib.parse
+address = urllib.parse.urlsplit(os.environ['HTTPS_PROXY'])
+login = ''
+if address.username:  # macOS: the port is on the shared loopback, so it asks for a token
+    pair = ('%s:%s' % (address.username, address.password)).encode()
+    login = 'Proxy-Authorization: Basic %s\\r\\n' % base64.b64encode(pair).decode()
+s = socket.create_connection((address.hostname, address.port), 5)
+s.sendall(('CONNECT %s HTTP/1.1\\r\\n%s\\r\\n' % (sys.argv[1], login)).encode())
 head = s.recv(4096).decode().split('\\r\\n')[0]
 print(head)
 if ' 200 ' in head:
@@ -94,6 +99,7 @@ def test_there_is_no_other_way_out(work, proxied, target):
     assert done.returncode != 0 and ("Error" in done.stderr or "gaierror" in done.stderr)
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS has no abstract sockets")
 def test_abstract_sockets_of_the_host_are_out_of_reach(work, proxied):
     name = f"\0faraday-test-{os.getpid()}"
     with socket.socket(socket.AF_UNIX) as listener:
@@ -110,12 +116,15 @@ def test_every_proxy_variable_points_at_the_forwarder_and_the_command_keeps_its_
     )
     done = run(work, py(code), proxied[0])
     assert done.returncode == 7
-    assert done.stdout.count("http://127.0.0.1:") == 5 and done.stdout.count("localhost,127.0.0.1") == 2
+    shown = re.sub(r"//faraday:[\w-]+@", "//", done.stdout)  # macOS adds a token
+    assert shown.count("http://127.0.0.1:") == 5 and done.stdout.count("localhost,127.0.0.1") == 2
 
 
 def test_many_connections_at_once_work_and_the_forwarder_ends_with_the_command(work, proxied):
-    many = "import os,socket,threading\nh,p=os.environ['HTTPS_PROXY'].split('//')[1].split(':')\nout=[]\ndef one():\n"
-    many += "  s=socket.create_connection((h,int(p)),5); s.sendall(b'CONNECT a.com:8443 HTTP/1.1\\r\\n\\r\\n')\n"
+    many = "import base64,os,socket,threading,urllib.parse\na=urllib.parse.urlsplit(os.environ['HTTPS_PROXY'])\nout=[]\n"
+    many += "k=base64.b64encode(('%s:%s'%(a.username,a.password)).encode())\n"
+    many += "auth=b'Proxy-Authorization: Basic '+k+b'\\r\\n' if a.username else b''\ndef one():\n"
+    many += "  s=socket.create_connection((a.hostname,a.port),5); s.sendall(b'CONNECT a.com:8443 HTTP/1.1\\r\\n'+auth+b'\\r\\n')\n"
     many += "  s.recv(200); s.sendall(b'x'); s.shutdown(1); out.append(s.recv(50))\n"
     many += "ts=[threading.Thread(target=one) for _ in range(10)]\n[t.start() for t in ts]; [t.join() for t in ts]; print(out.count(b'got x'))"
     started = time.monotonic()
@@ -127,7 +136,7 @@ def test_many_connections_at_once_work_and_the_forwarder_ends_with_the_command(w
     while True:
         listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
         # Only this test's forwarder counts: its command line carries this test's own script.
-        mine = [line for line in listed.splitlines() if "faraday-egress-forward" in line and "got x" in line]
+        mine = [line for line in listed.splitlines() if ("faraday-egress-forward" in line or "sandbox_macos_launch" in line) and "got x" in line]
         if not mine or time.monotonic() > deadline:
             break
         time.sleep(0.1)
@@ -164,7 +173,7 @@ def test_a_proxy_that_stops_while_the_command_runs_is_not_replaced(work, short):
 
 def test_a_command_that_cannot_start_says_so(work, proxied):
     done = run(work, ["no-such-program-here"], proxied[0])
-    assert done.returncode == 127 and "no-such-program-here" in done.stderr
+    assert done.returncode == (71 if sys.platform == "darwin" else 127) and "no-such-program-here" in done.stderr
 
 
 def test_a_proxy_without_network_is_not_given(work, proxied):
@@ -172,6 +181,13 @@ def test_a_proxy_without_network_is_not_given(work, proxied):
     assert str(proxied[0]) not in command
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux shares the host's network instead")
+def test_macos_gives_no_network_without_a_proxy(work):
+    with pytest.raises(ValueError, match="egress proxy"):
+        sandbox.wrap(["true"], work, "workspace-write", network=True)
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="bubblewrap options; macOS is the test above")
 def test_the_sandbox_without_a_proxy_is_as_before(work):
     assert "--share-net" in sandbox.wrap(["true"], work, "workspace-write", network=True)
     assert "--share-net" not in sandbox.wrap(["true"], work, "workspace-write")
@@ -191,6 +207,10 @@ def test_a_socket_the_command_could_replace_is_refused(work):
 
 
 def test_the_forwarder_is_not_the_commands_child_and_survives_its_signals(work, proxied):
+    if sys.platform == "darwin":
+        # macOS has no process namespace: if signals got out, kill(-1) below would end the owner's whole session.
+        probe = run(work, py("import os, sys; os.kill(int(sys.argv[1]), 0)", str(os.getpid())), proxied[0])
+        assert "PermissionError" in probe.stderr, "the sandbox does not hold signals; not sending any"
     code = (
         "import os, signal, time\n"
         "try:\n    os.waitpid(-1, os.WNOHANG); print('child')\nexcept ChildProcessError:\n    print('none')\n"

@@ -136,6 +136,7 @@ def test_network_sandbox_cannot_connect_to_an_abstract_socket(tmp_path: Path) ->
 
 
 @pytest.mark.skipif(not sandbox.available(), reason="bubblewrap is not usable here")
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses a network without a proxy: test_sandbox_egress")
 def test_network_sandbox_still_reaches_the_internet_side_of_the_stack(tmp_path: Path) -> None:
     """The scope only blocks abstract sockets; ordinary commands still run."""
     root = _ws(tmp_path)
@@ -148,6 +149,7 @@ def test_network_sandbox_still_reaches_the_internet_side_of_the_stack(tmp_path: 
 def test_network_approval_labels_loopback_reachability(monkeypatch) -> None:
     text = sandbox.describe("workspace-write", True)
     assert "loopback" in text
+    monkeypatch.setattr(sandbox, "_on_darwin", lambda: False)  # the rest is Linux's wording
     monkeypatch.setattr(sandbox, "landlock_abi", lambda: 0)
     text = sandbox.describe("workspace-write", True)
     assert "local services and the X display are reachable" in text

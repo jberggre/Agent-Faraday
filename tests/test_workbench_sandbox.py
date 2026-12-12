@@ -136,6 +136,7 @@ def test_a_virtualenv_in_the_workspace_is_read_only(root: Path) -> None:
     assert not (venv / "lib" / "x.pth").exists()
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses a network without a proxy: test_sandbox_egress")
 def test_dns_resolves_when_network_is_on(root: Path) -> None:
     import os
 

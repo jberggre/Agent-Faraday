@@ -18,10 +18,25 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from faraday_ops.browser_fallback import _is_safe_url, run_browser_fallback
+
+
+@pytest.fixture(autouse=True)
+def _linux(monkeypatch):
+    """The sandboxed browser is bubblewrap only; macOS has the one test that says so."""
+    monkeypatch.setattr(sys, "platform", "linux")
+
+
+def test_macos_says_the_browser_is_not_there_yet(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    res = run_browser_fallback({"browser_fallback": {"enabled": True}}, url="https://example.com/")
+    assert (res["ok"], res["wall"]) == (False, "sandbox_unavailable") and "macOS" in res["reason"]
 
 
 # ---------------------------------------------------------------------------

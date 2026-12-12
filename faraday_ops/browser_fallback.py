@@ -239,6 +239,13 @@ def run_browser_fallback(
                 "reason": f"{type(exc).__name__}: {exc}",
             }
     else:
+        if sys.platform == "darwin":
+            return {
+                "ok": False,
+                "blocked": True,
+                "wall": "sandbox_unavailable",
+                "reason": "The sandboxed browser does not run on macOS yet.",
+            }
         # Attempt Playwright headless Chromium inside bubblewrap sandbox.
         if shutil.which("bwrap") is None:
             return {

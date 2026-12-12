@@ -182,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
         env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
         if ns.tmpdir:
             env["TMPDIR"] = ns.tmpdir
+            if env.get("HOME") == "/tmp":  # no private /tmp on macOS
+                env["HOME"] = ns.tmpdir
         proc = subprocess.Popen(cmd, env=env, cwd=ns.chdir)
         try:
             return proc.wait()

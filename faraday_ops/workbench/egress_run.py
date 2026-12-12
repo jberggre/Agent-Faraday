@@ -124,6 +124,7 @@ class Open:
 
     def close(self) -> None:
         if self._closed:
+            self.proxy.stop()  # another thread may still be closing it: wait for that
             return
         self._closed = True
         self.proxy.stop()
