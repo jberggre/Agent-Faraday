@@ -1787,6 +1787,9 @@
 .fa-app-dash-check input[type="checkbox"] { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--fa-accent); }
 .fa-app-dash-notice { color: var(--fa-ok); font-weight: 500; font-size: 0.84rem; }
 .fa-app-dash-error { color: var(--fa-bad); font-weight: 500; font-size: 0.84rem; }
+.fa-usage-monitor { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--fa-border); border-radius: 8px; font-size: 0.84rem; }
+.fa-usage-monitor p { margin: 0 0 6px; }
+.fa-usage-monitor ul { margin: 4px 0 0; padding-left: 18px; }
 .fa-app-dash-runs { display: grid; gap: 8px; }
 .fa-app-dash-run { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; }
 .fa-app-dash-run-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -35,6 +35,7 @@ from . import offload as offload_mod
 from . import paths
 from . import quota_pools
 from . import roster as roster_mod
+from .usage_monitor import monitor as usage_monitor
 
 ROUTING_NAME = "routing.json"
 SCHEMA_VERSION = 2
@@ -334,6 +335,12 @@ def plan(
                 now=moment,
             )
         )
+    paced = _pace(cfg, chosen, moment)
+    if paced:
+        # "Use all paid usage": a paid helper behind its pace goes first, one ahead of it waits. A stable
+        # sort, so the order above (the owner's for a job) holds among helpers with the same verdict.
+        rank = {"push": 0, "hold": 2, "spent": 2}
+        chosen.sort(key=lambda name: rank.get(paced[name]["verdict"], 1) if name in paced else 1)
     return {
         "ok": bool(chosen),
         "task": task,
@@ -344,6 +351,7 @@ def plan(
         "moved": moved,
         "family_cap": family_cap,
         "burn_pools": [row["id"] for row in pools if row.get("burn_active")],
+        "pace": paced,
         "capabilities": {name: sorted(value) for name, value in caps.items()},
         "roles_used": role_list is not None,
         "role_empty": role_list is not None and not any(name in configured for name in role_list),
@@ -355,6 +363,14 @@ def plan(
             else "no configured provider satisfies the need"
         ),
     }
+
+
+def _pace(cfg: dict[str, Any], names: Sequence[str], now: datetime) -> dict[str, dict[str, str]]:
+    try:
+        decided = usage_monitor.pace(cfg, names, now=now)
+    except Exception:  # noqa: BLE001 - a bad reading never decides whether anything can be asked
+        return {}
+    return {name: {"verdict": d.verdict, "reason": d.reason} for name, d in decided.items()}
 
 
 def route(cfg: dict[str, Any], *, need: Iterable[str] = (), now: datetime | None = None) -> str:

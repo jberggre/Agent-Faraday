@@ -1614,6 +1614,12 @@ class WorkbenchService(_ProjectsMixin):
 
         return usage_hub.snapshot(self.cfg)
 
+    def usage_check(self) -> dict[str, Any]:
+        """Dashboard -> Usage -> Check now: every connected provider's usage page, once. No tokens spent."""
+        from . import usage_hub
+
+        return usage_hub.check_now(self.cfg)
+
     def usage_refresh(self, body: dict[str, Any]) -> dict[str, Any]:
         """The one paid check the owner clicked."""
         from . import usage_hub

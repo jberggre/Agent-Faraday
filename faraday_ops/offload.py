@@ -344,11 +344,27 @@ def apply_policy(
             reasons[name] = said
         else:
             healthy.append(name)
+    healthy = _paced(cfg, healthy, reasons, now)
     if not healthy and not spent:
         non_login = [name for name in ordered if name not in needs_login]
         login_reasons = {name: reasons[name] for name in needs_login}
         return non_login + needs_login, login_reasons
     return healthy + demoted + cooled + spent + needs_login, reasons
+
+
+def _paced(cfg: dict[str, Any], names: list[str], reasons: dict[str, str], now: datetime | None) -> list[str]:
+    """With "use all paid usage" on, paid helpers behind their pace first and those ahead of it last."""
+    from .usage_monitor import monitor as usage_monitor
+
+    try:
+        decided = usage_monitor.pace(cfg, names, now=now or datetime.now(UTC))
+    except Exception:  # noqa: BLE001 - a bad reading never decides whether anything can be asked
+        return names
+    rank = {"push": 0, "hold": 2}
+    for name, decision in decided.items():
+        if decision.verdict in rank:
+            reasons.setdefault(name, f"pace: {decision.reason}")
+    return sorted(names, key=lambda name: rank.get(decided[name].verdict, 1) if name in decided else 1)
 
 
 def _helper_state(provider: Any, binary: str | None, health: dict[str, Any]) -> tuple[str, str]:

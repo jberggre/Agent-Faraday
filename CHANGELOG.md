@@ -7,6 +7,14 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- A built-in usage monitor (`faraday_ops/usage_monitor/`) replaces the separate CodeMode widget. It starts with
+  Faraday, reads each connected provider's usage page from that provider's own CLI sign-in (a read spends no tokens),
+  checks once on startup, and while helpers run checks again only if one looks stalled or low, at most once an hour
+  by default. Timer checks stay off by default. A new *Use all paid usage* setting (off by default) paces paid cloud
+  helpers so their 5-hour and weekly allowances get used before they reset: behind the weekly pace, or near a
+  5-hour reset with allowance left, they move up the order; ahead of the pace they move down. Settings are under
+  *Usage monitor*, and the App's Usage view shows the last check, the pacing verdicts and a Check now button.
+  Unit-tested with fake readers; not run against live providers.
 - A roster of helpers by job: `faraday roster` and *Helpers by job* in the Dashboard's Team section switch each
   helper on or off for each kind of job and put them in order, saved in `routing.json` (schema 2). A job you never
   change routes as before. Every delegation preview says which helper takes it and why the others were skipped,

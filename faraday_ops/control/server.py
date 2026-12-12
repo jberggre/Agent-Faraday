@@ -170,6 +170,7 @@ WRITE_ROUTES = {
     "/v1/workbench/jobs/run",
     "/v1/workbench/jobs/done",
     "/v1/workbench/usage/refresh",
+    "/v1/workbench/usage/check",
     "/v1/workbench/system/refresh",
     "/v1/workbench/system/fix-plan",
     "/v1/workbench/system/fix",
@@ -315,6 +316,7 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         # first subscriber triggers an immediate publish.
         self._subscribers = 0
         self._started = time.monotonic()
+        self.usage_monitor: Any = None
         super().__init__(address, handler)
         self.timeout = 0.5
         if start_publisher:
@@ -346,6 +348,8 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
 
     def server_close(self) -> None:
         self.stop_event.set()
+        if self.usage_monitor is not None:
+            self.usage_monitor.stop()
         self.wake()
         super().server_close()
         try:
@@ -390,6 +394,12 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
             target=self._publish_loop, name="faraday-control-sse", daemon=True
         )
         thread.start()
+        # The usage monitor (formerly the separate CodeMode widget) runs for as long as Faraday does,
+        # whether this is the `faraday control` service or the one the App starts for itself.
+        from ..usage_monitor import monitor as usage_monitor
+
+        self.usage_monitor = usage_monitor.Monitor(self.cfg)
+        self.usage_monitor.start()
 
     def _publish_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -1008,6 +1018,8 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
                 payload = self.server.workbench.mark_job_done(body)
             elif path == "/v1/workbench/usage/refresh":
                 payload = self.server.workbench.usage_refresh(body)
+            elif path == "/v1/workbench/usage/check":
+                payload = self.server.workbench.usage_check()
             elif path == "/v1/workbench/system/refresh":
                 payload = self.server.workbench.system_refresh()
             elif path == "/v1/workbench/system/fix-plan":

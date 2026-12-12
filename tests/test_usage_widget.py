@@ -57,7 +57,10 @@ def cfg(url, **more):
 def test_off_unless_asked_for(widget):
     url, seen, _reply, _extra = widget
     for setting in ({}, {"usage_widget": {"url": url}}, {"usage_widget": {"enabled": "yes", "url": url}}):
-        assert usage_widget.read(setting) == {"ok": False, "reason": "off", "rows": []}
+        # The widget's page is never asked; the built-in monitor answers instead.
+        assert usage_widget.read(setting) == {"ok": False, "reason": "not checked yet", "rows": [], "source": "built-in"}
+        off = {**setting, "usage_monitor": {"enabled": False}}
+        assert usage_widget.read(off) == {"ok": False, "reason": "off", "rows": []}
     assert seen == []
 
 

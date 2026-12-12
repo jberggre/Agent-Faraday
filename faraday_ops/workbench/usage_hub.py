@@ -3,7 +3,9 @@
 One rule decides how a number is kept fresh: what the check costs.
 
 * A free source is read again whenever the page asks: the local GPU counters, the measured pools, and the
-  owner's CodeMode widget (a read of its loopback page; the widget alone decides when it asks the providers).
+  last readings of the built-in usage monitor (`faraday_ops.usage_monitor`, which decides by itself, and
+  sparingly, when to ask the providers; Check now asks them once). The separate CodeMode widget's
+  loopback page is read only when the built-in monitor is off or has nothing yet.
 * A paid check asks the provider a real question and so spends a little of the owner's tokens or quota.
   It never runs by itself. The page shows the value from the last click with the time it was taken, and a
   Refresh button. `snapshot` has no way to call a paid check: it only reads what `refresh` kept.
@@ -21,6 +23,7 @@ from typing import Any
 from .. import budget as budget_mod
 from .. import offload, paths, quota_pools
 from .. import usage_widget as usage_widget_mod
+from ..usage_monitor import monitor as monitor_mod
 
 FILE = "usage_checks.json"
 WIDGET_HOW_TO = (
@@ -90,14 +93,17 @@ def _gpu_row(cfg: dict[str, Any]) -> dict[str, Any] | None:
 
 def _widget_rows(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     answer = usage_widget_mod.read(cfg)
-    status = {"ok": bool(answer.get("ok")), "reason": str(answer.get("reason") or ""), "how_to": ""}
-    if not status["ok"] and status["reason"] != "off":
+    built_in = answer.get("source") == "built-in"
+    status = {"ok": bool(answer.get("ok")), "reason": str(answer.get("reason") or ""), "how_to": "",
+              "source": "built-in" if built_in else "widget"}
+    if not status["ok"] and status["reason"] != "off" and not built_in:
         status["how_to"] = WIDGET_HOW_TO
     rows: list[dict[str, Any]] = []
     for item in answer.get("rows") or []:
         used = item.get("used_percent")
         rows.append({
-            "id": f"codemode:{item['id']}", "label": item.get("name") or item["id"], "source": "CodeMode widget",
+            "id": f"codemode:{item['id']}", "label": item.get("name") or item["id"],
+            "source": "Usage monitor" if built_in else "CodeMode widget",
             "check_cost": "free", "auto": True, "can_refresh": False,
             "state": "problem" if item.get("problem") else ("older" if item.get("old") else "ready"),
             "used_percent": used, "remaining_percent": round(100.0 - used, 1) if isinstance(used, int | float) else None,
@@ -153,7 +159,20 @@ def snapshot(cfg: dict[str, Any], *, check: PaidCheck = _default_check) -> dict[
     rows.extend(widget_rows)
     rows.extend(_pool_rows(cfg))
     rows.extend(_helper_row(p, kept) for p in _paid_helpers(cfg))
-    return {"ok": True, "at": _now(), "rows": rows, "codemode": widget}
+    return {"ok": True, "at": _now(), "rows": rows, "codemode": widget, "monitor": monitor_mod.status(cfg)}
+
+
+def check_now(cfg: dict[str, Any], *, fetch: monitor_mod.Fetch | None = None) -> dict[str, Any]:
+    """The owner pressed Check now: ask every connected provider's usage page once, then show the page.
+
+    A usage page answers how much is used; it is not a model request, so this spends no tokens.
+    """
+    if not monitor_mod.settings(cfg)["enabled"]:
+        return {"ok": False, "reason": "The usage monitor is off. Turn it on in Settings, Usage monitor."}
+    readers = sorted(monitor_mod.sources(cfg))
+    monitor_mod.check(cfg, readers, reason="asked", **({"fetch": fetch} if fetch else {}))
+    usage_widget_mod.reset()
+    return snapshot(cfg)
 
 
 def refresh(cfg: dict[str, Any], provider: str, *, check: PaidCheck = _default_check) -> dict[str, Any]:

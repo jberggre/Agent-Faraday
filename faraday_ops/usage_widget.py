@@ -1,4 +1,9 @@
-"""The owner's CodeMode widget: how much of each AI allowance is used. Asked on this computer only."""
+"""How much of each AI allowance is used, for the usage page and the router.
+
+Faraday's built-in usage monitor (`faraday_ops.usage_monitor`) answers first. The separate CodeMode
+desktop widget's loopback page is still read when the owner turns `usage_widget` on and the built-in
+monitor has nothing yet or is turned off. Either way the numbers stay on this computer.
+"""
 from __future__ import annotations
 
 import http.client
@@ -116,8 +121,17 @@ def _read(url: str) -> dict[str, Any]:
 
 
 def read(cfg: dict[str, Any]) -> dict[str, Any]:
-    """What each provider has used, or why that is not known. Off unless the owner turned it on."""
-    if config_mod.get(cfg, "usage_widget", "enabled", default=False) is not True:
+    """What each provider has used, or why that is not known: the built-in monitor first, then the widget."""
+    from .usage_monitor import monitor
+
+    widget_on = config_mod.get(cfg, "usage_widget", "enabled", default=False) is True
+    if monitor.settings(cfg)["enabled"]:
+        found = monitor.rows(monitor.load_state())
+        if found:
+            return {"ok": True, "reason": "", "rows": found[:20], "source": "built-in"}
+        if not widget_on:
+            return {"ok": False, "reason": "not checked yet", "rows": [], "source": "built-in"}
+    if not widget_on:
         return {"ok": False, "reason": "off", "rows": []}
     url = config_mod.get(cfg, "usage_widget", "url", default=DEFAULT_URL)
     if not _here(url):

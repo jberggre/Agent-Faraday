@@ -99,7 +99,7 @@ def _allowance(cfg: dict[str, Any]) -> list[str]:
     except Exception:  # noqa: BLE001 - the owner's widget never decides whether anything can be asked
         return []
     if not said["ok"]:
-        return [] if said["reason"] == "off" else [f"usage widget: {said['reason']}"]
+        return [] if said["reason"] in ("off", "not checked yet") else [f"usage widget: {said['reason']}"]
     lines = []
     for row in said["rows"]:
         used = row["problem"] or ("no limit" if row["unlimited"] else "not known")

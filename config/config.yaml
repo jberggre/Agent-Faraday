@@ -152,7 +152,21 @@ models:
       - "claude"
       - "antigravity"
 
-# The owner's CodeMode widget on this computer: how much of each AI allowance is used.
+# Built-in usage monitor (formerly the separate CodeMode widget). It starts with Faraday and reads each
+# connected provider's usage page from that provider's own CLI sign-in. A check spends no tokens.
+usage_monitor:
+  enabled: true
+  ping_on_startup: true            # one check of every connected provider when Faraday starts
+  check_when_stalled_or_low: true  # while a helper runs, check again if one looks stalled or low
+  min_minutes_between_checks: 60   # ...but at most this often
+  stall_after_min: 20              # a helper run this long counts as stalled
+  low_at_percent: 80               # this much of a window used counts as running low
+  auto_ping: false                 # timer checks, whatever is running; off by default
+  auto_ping_every_min: 15
+  use_all_paid_usage: false        # pace paid cloud helpers to use their 5-hour and weekly allowance before reset
+  # match: {my-claude: "claude"}   # only for a helper whose name does not start with its provider's
+
+# The separate CodeMode widget's loopback page. Read only when the built-in monitor is off or has nothing yet.
 usage_widget:
   enabled: false
 
