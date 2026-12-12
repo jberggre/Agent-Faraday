@@ -451,6 +451,9 @@ def test_dry_run_reports_cells_when_the_found_backend_is_not_built(tmp_path, cap
     from faraday_ops.eye import x11
 
     monkeypatch.setenv("DISPLAY", ":0")
+    # An X11 desktop whatever this test runs on: the Mac's own check asks for PyObjC instead.
+    monkeypatch.setattr(eye_run.sys, "platform", "linux")
+    monkeypatch.setattr(eye_run, "RealProbes", _Probes)
     monkeypatch.setattr(x11, "find_terminal", lambda parent_pid=None: (66, ""))
     monkeypatch.setattr(eye_run, "factory_for", lambda name: CellsBackend if name == "cells" else None)
     code = cli.main(["--config", _write_config(tmp_path), "eye", "--dry-run", "--json"])

@@ -31,6 +31,7 @@ import ctypes
 import ctypes.util
 import functools
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -53,12 +54,19 @@ _PAGER = 2  # source indication: a pager-like client, which window managers obey
 
 
 def parent_pid(pid: int) -> int | None:
-    """The parent of `pid` from /proc, or None when it cannot be read."""
+    """The parent of `pid` from /proc, or from `ps` where there is no /proc (XQuartz on a Mac)."""
     if pid <= 0:
         return None
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
             stat = fh.read()
+    except FileNotFoundError:
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True,
+                                 text=True, timeout=2, check=False).stdout
+            return int(out.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
     except OSError:
         return None
     try:

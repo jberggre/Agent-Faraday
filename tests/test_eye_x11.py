@@ -64,6 +64,17 @@ def test_parent_pid_reads_proc_for_this_process():
     assert x11.parent_pid(-5) is None
 
 
+def test_parent_pid_asks_ps_where_there_is_no_proc(monkeypatch):
+    """macOS has no /proc; XQuartz still sets DISPLAY, so the X11 eye walks parents with ps there."""
+    import os
+
+    def no_proc(*args, **kwargs):
+        raise FileNotFoundError("/proc")
+
+    monkeypatch.setattr(x11, "open", no_proc, raising=False)
+    assert x11.parent_pid(os.getpid()) == os.getppid()
+
+
 def _configure(x, y, w, h, *, synthetic=True):
     return SimpleNamespace(type=X.ConfigureNotify, x=x, y=y, width=w, height=h,
                            send_event=synthetic)
