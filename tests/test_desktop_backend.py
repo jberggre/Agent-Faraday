@@ -253,3 +253,10 @@ def test_screen_tools_wording_is_platform_neutral():
     assert not available
     assert "X11" not in reason
     assert "Desktop control is unavailable" in reason or "unavailable" in reason.lower()
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_the_suite_never_reaches_a_real_mac_or_windows_screen(monkeypatch, platform):
+    """A test run on a Mac or a Windows machine must not click, type or capture for real."""
+    monkeypatch.setattr(sys, "platform", platform)
+    assert type(desktop_backend.current()).__name__ == "X11Backend"

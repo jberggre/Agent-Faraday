@@ -64,6 +64,29 @@ def _session_env_backstop(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_mac_or_windows_screen(monkeypatch):
+    """Tests never click, type or capture on a real Mac or Windows screen.
+
+    On those platforms the backend picker would hand back the real backend, which posts
+    events to the logged-in desktop. The suite gets the X11 backend there instead: its
+    display access goes through the fakes the desktop tests install, and without them it
+    finds no X server and refuses. Linux keeps its own picker.
+    """
+    from faraday_ops import desktop_backend
+
+    real = desktop_backend.current
+
+    def guarded():
+        if sys.platform in ("darwin", "win32"):
+            from faraday_ops.desktop_x11 import X11Backend
+
+            return X11Backend()
+        return real()
+
+    monkeypatch.setattr(desktop_backend, "current", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_faraday_env(monkeypatch, tmp_path, tmp_path_factory, request):
     """Keep a developer shell or hub unit out of the suite.
 
