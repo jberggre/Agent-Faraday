@@ -6,11 +6,20 @@ state dicts into a tree-shaped position map.
 
 ``trace(tree, route)`` walks one named route through that tree and returns the
 ordered steps with each position's measured helper states.
+
+The front desk (the position that runs ``route_request``) is drawn first,
+directly under the owner, because every request reaches it first and it decides
+where the request goes. Drawing it there does not change who it escalates to:
+``reports_to`` stays the agent's ``escalation`` line, while ``shown_under`` says
+where the Team page draws it.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+# The task that makes a position the front desk: it routes every request.
+ROUTING_TASK = "route_request"
 
 
 def build(
@@ -71,6 +80,7 @@ def build(
             "hands_to": hands_to,
             "tasks": [t["id"] for t in agent.get("tasks", [])],
             "vision": aid == "vision",
+            "front_desk": False,
         }
         if agent.get("kind") == "sentinel":
             # A deterministic watcher the background workers run; it has no model to choose.
@@ -88,6 +98,17 @@ def build(
                 if other["id"] == esc:
                     other["reports"].append(pos["id"])
 
+    # The front desk is drawn first, straight under the owner. Its reports_to
+    # (who gets the requests it cannot place) is left as it is.
+    front_desk = next((p for p in positions if ROUTING_TASK in p["tasks"]), None)
+    for pos in positions:
+        pos["shown_under"] = pos["reports_to"]
+    if front_desk is not None:
+        front_desk["front_desk"] = True
+        front_desk["shown_under"] = "owner"
+        positions.remove(front_desk)
+        positions.insert(0, front_desk)
+
     # Routes come from the presets section of the config.
     routes: dict[str, list[str]] = {k: list(v) for k, v in seats_cfg.get("presets", {}).items()}
 
@@ -101,6 +122,8 @@ def build(
             "model": "",
             "mandate": "",
             "reports_to": "dispatcher",
+            "shown_under": "dispatcher",
+            "front_desk": False,
             "reports": [],
             "chat": [],
             "hands_to": list(order),

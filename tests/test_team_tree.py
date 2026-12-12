@@ -380,3 +380,67 @@ class TestWorkerManagedPositions:
         assert by_id["cluster_sentinel"]["managed_by"] == "workers"
         assert by_id["images"]["managed_by"] == "workers"
         assert not by_id["dispatcher"].get("managed_by")
+
+
+class TestFrontDeskShownFirstUnderOwner:
+    """The front desk is drawn first under the owner; who it escalates to is unchanged."""
+
+    def _tree(self):
+        from faraday_ops.workbench.team_tree import build
+
+        return build(
+            TestTeamTreeBuild._agents_dict(),
+            TestTeamTreeBuild._seats_cfg(),
+            TestTeamTreeBuild._helpers(),
+        )
+
+    def test_the_front_desk_is_shown_under_the_owner(self):
+        by_id = {p["id"]: p for p in self._tree()["positions"]}
+        assert by_id["dispatcher"]["shown_under"] == "owner"
+        assert by_id["dispatcher"]["front_desk"] is True
+
+    def test_its_stuck_requests_still_go_to_the_lead_architect(self):
+        by_id = {p["id"]: p for p in self._tree()["positions"]}
+        assert by_id["dispatcher"]["reports_to"] == "architect"
+        assert "dispatcher" in by_id["architect"]["reports"]
+
+    def test_every_other_position_is_shown_under_who_it_reports_to(self):
+        for pos in self._tree()["positions"]:
+            if pos["id"] != "dispatcher":
+                assert pos["shown_under"] == pos["reports_to"], pos["id"]
+                assert pos["front_desk"] is False
+
+    def test_the_front_desk_comes_first_even_when_listed_later(self):
+        from faraday_ops.workbench.team_tree import build
+
+        agents = TestTeamTreeBuild._agents_dict()
+        # Move the front desk to the end of the file order.
+        agents = {k: v for k, v in agents.items() if k != "dispatcher"} | {"dispatcher": agents["dispatcher"]}
+        tree = build(agents, TestTeamTreeBuild._seats_cfg(), TestTeamTreeBuild._helpers())
+        under_owner = [p["id"] for p in tree["positions"] if p["shown_under"] == "owner"]
+        assert under_owner == ["dispatcher", "architect"]
+
+    def test_the_front_desk_is_found_by_its_routing_task_not_its_name(self):
+        from faraday_ops.workbench.team_tree import build
+
+        agents = TestTeamTreeBuild._agents_dict()
+        agents["reception"] = agents.pop("dispatcher")
+        tree = build(agents, {"seats": {}, "presets": {}}, [])
+        by_id = {p["id"]: p for p in tree["positions"]}
+        assert by_id["reception"]["shown_under"] == "owner"
+        assert by_id["reception"]["reports_to"] == "architect"
+
+    def test_the_real_roster_puts_the_front_desk_first_under_the_owner(self):
+        from pathlib import Path
+
+        import yaml
+
+        from faraday_ops.workbench.team_tree import build
+
+        root = Path(__file__).resolve().parents[1]
+        agents = yaml.safe_load((root / "config" / "agents.yaml").read_text())["agents"]
+        tree = build(agents, {"seats": {}, "presets": {}}, [])
+        under_owner = [p["id"] for p in tree["positions"] if p["shown_under"] == "owner"]
+        assert under_owner[0] == "dispatcher"
+        by_id = {p["id"]: p for p in tree["positions"]}
+        assert by_id["dispatcher"]["reports_to"] == "architect"

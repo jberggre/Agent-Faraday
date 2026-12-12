@@ -1,5 +1,5 @@
 import { escapeHtml, escapeAttr } from "../ui.js";
-import { draftedTree, draftSize, reportsToOptions, helperOptions, modelLabel, chatOptions as chatOpts } from "../team-draft.js";
+import { draftedTree, draftSize, reportsToOptions, helperOptions, modelLabel, chatOptions as chatOpts, shownChildren } from "../team-draft.js";
 
 /**
  * Trace a named route through the tree.
@@ -45,6 +45,7 @@ export function traceRoute(tree, route) {
 
 /** Why some nodes have no settings of their own. */
 export const MANAGED_TIP = "Managed by the Front Desk and the background workers. Nothing here needs setting by hand.";
+export const FRONT_DESK_TIP = "Your front desk: it sends each request to the right seat";
 export const MANAGED_NOTICE = "A worker manages this node. The Front Desk and the background workers run it, so it has no model or reporting line for you to set.";
 
 /** Determine the status dot class for a position. */
@@ -106,7 +107,9 @@ function renderCompactCard(pos, routeSet, routeIds, helpers, catalogue = [], sel
     ? `<span class="fa-team-managed" role="img" title="${escapeAttr(MANAGED_TIP)}" aria-label="${escapeAttr(MANAGED_TIP)}">i</span>`
     : "";
 
-  return `<button type="button" class="${cardClass}" data-action="tt-open" data-position="${escapeAttr(pos.id)}" aria-label="Open settings for ${escapeHtml(pos.name)}">
+  const deskTitle = pos.front_desk ? ` title="${escapeAttr(FRONT_DESK_TIP)}"` : "";
+
+  return `<button type="button" class="${cardClass}" data-action="tt-open" data-position="${escapeAttr(pos.id)}"${deskTitle} aria-label="Open settings for ${escapeHtml(pos.name)}">
   ${managed}<span class="fa-team-avatar is-${dotCls}" aria-hidden="true">${initials}</span>
   <h3>${escapeHtml(pos.name)}</h3>
   ${badgeMarkup}
@@ -121,7 +124,7 @@ function renderCompactCard(pos, routeSet, routeIds, helpers, catalogue = [], sel
 
 /** Recursively render a subtree of compact cards. */
 function renderCompactSubtree(tree, parentId, routeSet, routeIds, helpers, catalogue = [], selectedId = "") {
-  const kids = (tree.positions || []).filter((p) => p.reports_to === parentId);
+  const kids = shownChildren(tree, parentId);
   if (kids.length === 0) return "";
   const items = kids.map((pos) => {
     const card = renderCompactCard(pos, routeSet, routeIds, helpers, catalogue, selectedId);
@@ -537,7 +540,7 @@ function renderTeamTreeInner({ tree = null, selected = "", error = "", route = "
     <label>Model<br>${modelDropdown}</label>
   </div>` : ""}
   ${!isImages ? `<div class="fa-team-panel-section">
-    <label>Reports to<br>${reportsTo}</label>
+    <label>${epos.front_desk ? "Requests it can't place go to" : "Reports to"}<br>${reportsTo}</label>
   </div>` : ""}
   ${fallbacksHtml}
   ${roleSuggestionsHtml}
@@ -632,7 +635,7 @@ export function renderTeamTree(opts = {}) {
 
 function renderMiniNode(tree, pos, selected, helpers) {
   const dot = dotClass({ ...pos, _helpers: helpers });
-  const kids = (tree.positions || []).filter((p) => p.reports_to === pos.id);
+  const kids = shownChildren(tree, pos.id);
   const sub = kids.length
     ? `<ul class="fa-mini-children">${kids.map((kid) => renderMiniNode(tree, kid, selected, helpers)).join("")}</ul>`
     : "";
@@ -654,7 +657,7 @@ export function renderMiniTeamTree({ tree = null, selected = "" } = {}) {
   }
   const root = tree.root || "owner";
   const helpers = tree.helpers || [];
-  const kids = tree.positions.filter((p) => p.reports_to === root);
+  const kids = shownChildren(tree, root);
   const rootNode = `<li class="fa-mini-node"><span class="fa-mini-card fa-mini-owner"><span class="fa-mini-avatar is-ready" aria-hidden="true">${escapeHtml(roleInitials(root, root))}</span><span class="fa-mini-role">${escapeHtml(root)}</span></span>${
     kids.length ? `<ul class="fa-mini-children">${kids.map((kid) => renderMiniNode(tree, kid, selected, helpers)).join("")}</ul>` : ""
   }</li>`;

@@ -51,8 +51,10 @@ export function draftedTree(tree, draft) {
         p.reports = p.reports.filter((r) => r !== c.position);
       }
 
-      // Set reports_to on the target.
+      // Set reports_to on the target. The front desk stays drawn under the
+      // owner; any other seat is drawn where it reports.
       target.reports_to = c.to;
+      if (!target.front_desk) target.shown_under = c.to;
 
       // Append to new parent's reports list.
       const parent = out.positions.find((p) => p.id === c.to);
@@ -68,6 +70,8 @@ export function draftedTree(tree, draft) {
         name: c.name,
         model: c.model ?? null,
         reports_to: c.reports_to ?? null,
+        shown_under: c.reports_to ?? null,
+        front_desk: false,
         reports: [],
         chat: [],
         hands_to: [],
@@ -86,6 +90,17 @@ export function draftedTree(tree, draft) {
   }
 
   return out;
+}
+
+/** The seats the Team page draws under *parentId*, the front desk first.
+
+A position is drawn under its `shown_under` seat. The front desk is drawn under
+the owner while its `reports_to` (who gets the requests it cannot place) stays
+where it is. A tree without `shown_under` is drawn by `reports_to`, as before.
+*/
+export function shownChildren(tree, parentId) {
+  const kids = (tree.positions || []).filter((p) => (p.shown_under ?? p.reports_to) === parentId);
+  return [...kids.filter((p) => p.front_desk), ...kids.filter((p) => !p.front_desk)];
 }
 
 /** Return *id* plus every id under it in the tree. */
