@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import offload as offload_mod
+from .. import offload_review
 from .. import quota_pools
 from .. import router as router_mod
 from .tools import ToolError
@@ -70,8 +71,10 @@ def choose(
             return "not a helper of this position (Team)"
         if writing and candidate.read_only:
             return "read-only provider cannot satisfy write"
-        if not writing and not candidate.read_only:
-            return "write-capable provider is not eligible for read-only delegation"
+        if not writing:
+            capable, reason = offload_review.review_capable(cfg, candidate)
+            if not capable:
+                return f"{reason} (not eligible for read-only delegation)"
         if name not in routed_order:
             return routed_skips.get(name, "not eligible in router plan")
         # Unattended runs with auto_approve != "all" may only hand edits to listed writers.
@@ -132,8 +135,13 @@ def position_limit(cfg: dict[str, Any], allowed: Sequence[str] | None, *, writin
         candidate = configured.get(name)
         if candidate is None or candidate.blocked_reason or candidate.mode != "batch":
             continue
-        if candidate.read_only != writing:
-            return position
+        if writing:
+            if not candidate.read_only:
+                return position
+        else:
+            capable, _ = offload_review.review_capable(cfg, candidate)
+            if capable:
+                return position
     return set()
 
 

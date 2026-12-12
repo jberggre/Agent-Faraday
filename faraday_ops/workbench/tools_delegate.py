@@ -171,14 +171,24 @@ def _delegate_preview(ctx: ToolContext, args: dict[str, Any]) -> ToolPreview:
         allowed_providers=[first],
         private=getattr(ctx, "private", False),
     )
-    target = f"build:{first}" if "write" in need else f"ask:{first}"
+    is_review_state = False
+    if "write" not in need:
+        provider_obj = offload_mod.providers(ctx.cfg).get(first)
+        if provider_obj is not None and not provider_obj.read_only:
+            is_review_state = True
+    base_target = f"build:{first}" if "write" in need else f"ask:{first}"
+    target = f"{base_target} (review state: no edits, no shell)" if is_review_state else base_target
     warning = (
         f"WRITE-CAPABLE: may edit files in {ctx.workspace}"
         if "write" in need
-        else "answers only; cannot change files"
+        else (
+            "review state: no edits, no shell"
+            if is_review_state
+            else "answers only; cannot change files"
+        )
     )
     prompt = _delegate_task_text(ctx, prompt, task=task)
-    ctx.previewed['delegate'] = target
+    ctx.previewed['delegate'] = base_target
     return ToolPreview(
         action="delegate",
         target=target,
@@ -309,7 +319,12 @@ def _delegate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         )
         task_text = f"{prompt}\n\n{_leftover_note(left)}" if left else prompt
         outgoing = f"{task_text}\n\n{skill_text}" if skill_text else task_text
-        report = offload_mod.run(run_cfg, name, outgoing, cwd=str(ctx.workspace), cancel=ctx.cancel)
+        run_kwargs: dict[str, Any] = {"cwd": str(ctx.workspace), "cancel": ctx.cancel}
+        if "write" not in need:
+            prov = offload_mod.providers(run_cfg).get(name)
+            if prov is not None and not prov.read_only:
+                run_kwargs["state"] = "review"
+        report = offload_mod.run(run_cfg, name, outgoing, **run_kwargs)
         ok = bool(report.get("ok"))
         reason = str(report.get("reason") or "").replace("\r", " ").replace("\n", " ")[:500]
         attempts.append({"provider": name, "ok": ok, "reason": reason})

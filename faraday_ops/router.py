@@ -32,6 +32,7 @@ from typing import Any
 from . import config as config_mod
 from . import helper_state
 from . import offload as offload_mod
+from . import offload_review
 from . import paths
 from . import quota_pools
 from . import roster as roster_mod
@@ -216,6 +217,7 @@ def plan(
     task: str | None = None,
     importance: str | None = None,
     only_read_only: bool | None = None,
+    review_only: bool | None = None,
     now: datetime | None = None,
     routing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -225,6 +227,8 @@ def plan(
     order eligible providers by declared strength, resetting-quota burn windows, and
     free-cloud -> subscription -> local GPU conservation policy.
     """
+    if review_only is None and only_read_only is not None:
+        review_only = only_read_only
     moment = now or datetime.now(UTC)
     wanted = {str(item).strip().lower() for item in need if str(item).strip()}
     unknown = sorted(wanted - set(KNOWN_CAPABILITIES))
@@ -277,10 +281,12 @@ def plan(
         if role_list is not None and name not in role_list:
             skipped.append({"name": name, "reason": f"off for {role_label} in the roster"})
             continue
-        if only_read_only is True and not provider.read_only:
-            skipped.append({"name": name, "reason": "write-capable provider skipped for read-only delegation"})
-            continue
-        if only_read_only is False and provider.read_only:
+        if review_only is True:
+            capable, reason = offload_review.review_capable(cfg, provider)
+            if not capable:
+                skipped.append({"name": name, "reason": reason})
+                continue
+        if review_only is False and provider.read_only:
             skipped.append({"name": name, "reason": "read-only provider skipped for write delegation"})
             continue
         if not provider.produces_code and "no-code" in wanted:

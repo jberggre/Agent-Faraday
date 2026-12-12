@@ -1596,6 +1596,7 @@ def run_parallel(
     log_dir: str | os.PathLike[str] | None = None,
     env: dict[str, str] | None = None,
     now: datetime | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     """Put one brief to several free agents at once, and report who answered.
 
@@ -1751,6 +1752,7 @@ def run_parallel(
                 env=env,
                 now=now,
                 cancel=events[name],
+                state=state,
             ): name
             for name in queued
         }
@@ -1764,10 +1766,10 @@ def run_parallel(
                     and chosen == "race"
                     and settings["cancel_losers"] == "read_only"
                 ):
-                    # Only a peer that cannot write may be stopped: its process is
-                    # read-only by construction, so no half-applied edit is lost.
+                    # Only a peer that cannot write (read-only, or running in review state)
+                    # may be stopped, so no half-applied edit is lost.
                     for peer in queued:
-                        if peer != name and known[peer].read_only:
+                        if peer != name and (known[peer].read_only or state == "review"):
                             events[peer].set()
             except (OffloadError, OSError, subprocess.SubprocessError, ValueError) as exc:
                 # A provider that breaks its own run must not lose the others, but
