@@ -50,6 +50,7 @@ from typing import Any
 from . import config as config_mod
 from . import desktop_backend
 from . import journal as journal_mod
+from .stamps import parse_stamp as _stamp
 
 GRANTS_NAME = "desktop_grants.json"
 CAPTURE_DIR = "desktop"
@@ -210,14 +211,6 @@ def max_minutes(cfg: dict[str, Any]) -> float:
 
 def enabled(cfg: dict[str, Any]) -> bool:
     return bool(config_mod.get(cfg, "desktop", "enabled", default=True))
-
-
-def _stamp(value: Any) -> datetime | None:
-    try:
-        when = datetime.fromisoformat(str(value or ""))
-    except ValueError:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def _normalize_scopes(value: Any) -> tuple[list[str], str]:

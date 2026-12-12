@@ -30,6 +30,7 @@ from . import budget as budget_mod
 from . import config as config_mod
 from . import goals as goals_mod
 from . import plugin_api
+from .stamps import parse_stamp as _stamp
 
 DEFAULT_CADENCE_S = 1800.0
 DEFAULT_BACKOFF_S = (1800.0, 3600.0, 7200.0)
@@ -121,14 +122,6 @@ def save(
         if os.path.exists(temporary):
             os.unlink(temporary)
     return target
-
-
-def _stamp(value: Any) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def pace(backoff: Iterable[float], streak: int) -> float:

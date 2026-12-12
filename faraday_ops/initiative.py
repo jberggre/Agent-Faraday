@@ -33,6 +33,7 @@ from . import config as config_mod
 from . import goals as goals_mod
 from . import needs_owner as needs_owner_mod
 from . import plugin_api
+from .stamps import parse_stamp as _stamp
 
 # Resolved lazily so importing this module does not load plugins. Tests may
 # monkeypatch `initiative.research_mod` directly.
@@ -102,14 +103,6 @@ def all_actions(cfg: dict[str, Any], *, path: str | os.PathLike[str] | None = No
 
 def open_actions(cfg: dict[str, Any], *, path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]:
     return [item for item in all_actions(cfg, path=path) if item.get("status") == OPEN]
-
-
-def _stamp(value: Any) -> datetime | None:
-    try:
-        when = datetime.fromisoformat(str(value or ""))
-    except ValueError:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def _recent(item: dict[str, Any], moment: datetime) -> bool:

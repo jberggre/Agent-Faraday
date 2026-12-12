@@ -28,6 +28,7 @@ from . import config as config_mod
 from . import goals as goals_mod
 from . import worker as worker_mod
 from .notify import Notifier, NotifyError
+from .stamps import parse_stamp
 
 RUN_NAME = "current_run.json"
 PULSE_STATES = ("working", "verifying", "starting")
@@ -68,16 +69,6 @@ def run_is_live(run: dict[str, Any], *, now: datetime | None = None, ttl_s: floa
 # --------------------------------------------------------------------------
 # Cadence
 # --------------------------------------------------------------------------
-def parse_stamp(value: Any) -> datetime | None:
-    if value in (None, ""):
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
-
 def cadence(
     cfg: dict[str, Any],
     *,

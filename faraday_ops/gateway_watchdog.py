@@ -23,6 +23,7 @@ from . import config as config_mod
 from . import gateway as gateway_mod
 from .notify import TelegramNotifier
 from .watchdog_latch import WatchdogLatch
+from .stamps import parse_stamp as _stamp
 
 UNIT = "faraday-telegram-control.service"
 # A planned restart reports `activating` for a moment. That is not an outage;
@@ -97,14 +98,6 @@ def evaluate(
         "last_poll_at": current.get("last_poll_at"),
         "age_s": age,
     }
-
-
-def _stamp(value: Any) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _notifier(cfg: dict[str, Any]) -> TelegramNotifier:
