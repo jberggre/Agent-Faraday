@@ -38,6 +38,7 @@ TOKEN_NAME = "node.token"
 NODE_TOKENS_NAME = "node_tokens.json"
 REGISTRY_NAME = "nodes.json"
 NODE_CONFIG_NAME = "node.json"
+HUB_URL_NAME = "node.hub"
 DEFAULT_PORT = 8788
 MAX_NAME = 64
 
@@ -48,6 +49,34 @@ def now() -> str:
 
 def token_path() -> Path:
     return paths.subdir("state") / TOKEN_NAME
+
+
+def hub_url_path() -> Path:
+    return paths.subdir("state") / HUB_URL_NAME
+
+
+def save_hub_url(url: str) -> Path:
+    """Record the address the local hub is listening on (mode 0600)."""
+    target = hub_url_path()
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temporary = tempfile.mkstemp(prefix=".node-hub-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(url.strip() + "\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return target
+
+
+def load_hub_url() -> str:
+    """Return the last recorded local hub URL, or '' when absent."""
+    try:
+        return hub_url_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def ensure_token(*, rotate: bool = False) -> str:

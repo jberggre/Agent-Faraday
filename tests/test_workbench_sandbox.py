@@ -64,7 +64,14 @@ def test_there_is_no_network(root: Path) -> None:
     server.bind(("127.0.0.1", 0))
     server.listen(1)
     port = server.getsockname()[1]
-    threading.Thread(target=lambda: server.accept(), daemon=True).start()
+    def _accept_once() -> None:
+        try:
+            conn, _ = server.accept()
+            conn.close()
+        except OSError:
+            pass
+
+    threading.Thread(target=_accept_once, daemon=True).start()
     try:
         result = run(root, [sys.executable, "-c", f"import socket; socket.create_connection(('127.0.0.1', {port}), 2)"])
     finally:

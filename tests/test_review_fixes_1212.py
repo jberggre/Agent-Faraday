@@ -168,3 +168,107 @@ def test_launchd_apply_creates_log_directory(tmp_path, monkeypatch):
     # Check that the log directory was created
     log_dir = Path.home() / "Library" / "Logs" / "Faraday"
     assert log_dir.is_dir()
+
+
+def test_windows_move_and_click_include_mouseeventf_move(monkeypatch):
+    """Windows move() and click() must include MOUSEEVENTF_MOVE (0x0001) so SendInput moves the pointer."""
+    from faraday_ops import desktop_windows
+
+    sent_flags: list[int] = []
+
+    class FakeUser32:
+        def SetProcessDpiAwarenessContext(self, ctx):
+            return 1
+
+        def SystemParametersInfoW(self, *args):
+            return 1
+
+        def GetSystemMetrics(self, idx):
+            return {76: 0, 77: 0, 78: 1920, 79: 1080}.get(idx, 0)
+
+        def SendInput(self, count, array, size):
+            for i in range(count):
+                sent_flags.append(int(array[i].union.mi.dwFlags))
+            return count
+
+    fake = FakeUser32()
+    monkeypatch.setattr(desktop_windows, "_dll", lambda name: fake)
+    backend = desktop_windows.WindowsBackend()
+    backend.move(100, 200)
+    backend.click(100, 200, "left", 1)
+    assert sent_flags
+    for flags in sent_flags:
+        assert flags & desktop_windows._MOUSEEVENTF_MOVE
+        assert flags & desktop_windows._MOUSEEVENTF_ABSOLUTE
+
+
+def test_windows_lock_state_uses_wts_session_info_ex_and_frees_handles(monkeypatch):
+    """Windows lock_state() queries current session (-1) with WTSSessionInfoEx (25) and frees both handles."""
+    import ctypes
+    from faraday_ops import desktop_windows
+
+    class _WTSHeader(ctypes.Structure):
+        _fields_ = [
+            ("Level", ctypes.c_uint32),
+            ("SessionId", ctypes.c_uint32),
+            ("SessionState", ctypes.c_uint32),
+            ("SessionFlags", ctypes.c_uint32),
+        ]
+
+    closed_desktops: list[int] = []
+    freed_ptrs: list[int] = []
+    queried: list[tuple[int, int]] = []
+    headers: list[_WTSHeader] = []
+
+    def make_dlls(session_flags: int):
+        hdr = _WTSHeader(1, 1, 0, session_flags)
+        headers.append(hdr)
+        ptr = ctypes.addressof(hdr)
+
+        class FakeUser32:
+            def OpenInputDesktop(self, flags, inherit, access):
+                return 77
+
+            def CloseDesktop(self, h):
+                closed_desktops.append(h)
+                return 1
+
+        class FakeWts:
+            def WTSQuerySessionInformationW(self, server, sid, info_class, pp_buf, p_size):
+                queried.append((sid, info_class))
+                pp_buf._obj.value = ptr
+                p_size._obj.value = ctypes.sizeof(_WTSHeader)
+                return 1
+
+            def WTSFreeMemory(self, buf):
+                freed_ptrs.append(buf.value)
+
+        return {"user32": FakeUser32(), "wtsapi32": FakeWts()}
+
+    dlls = make_dlls(desktop_windows._WTS_SESSIONSTATE_LOCK)
+    monkeypatch.setattr(desktop_windows, "_dll", lambda name: dlls[name])
+    assert desktop_windows.WindowsBackend().lock_state() is True
+    assert queried[-1] == (desktop_windows._WTS_CURRENT_SESSION, desktop_windows._WTS_SESSION_INFO_EX)
+    assert closed_desktops[-1] == 77
+    assert len(freed_ptrs) == 1
+
+    dlls2 = make_dlls(desktop_windows._WTS_SESSIONSTATE_UNLOCK)
+    monkeypatch.setattr(desktop_windows, "_dll", lambda name: dlls2[name])
+    assert desktop_windows.WindowsBackend().lock_state() is False
+    assert len(freed_ptrs) == 2
+
+
+def test_node_client_uses_recorded_hub_url_when_no_flag_is_passed(tmp_path, monkeypatch):
+    """_node_client falls back to the recorded local hub URL when --hub and FARADAY_NODE_HUB are unset."""
+    import argparse
+    from faraday_ops import cli_connections
+    from faraday_ops.node import identity as node_identity
+
+    monkeypatch.setenv("FARADAY_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("FARADAY_NODE_HUB", raising=False)
+    node_identity.ensure_token()
+    node_identity.save_hub_url("http://100.64.0.10:8788")
+
+    args = argparse.Namespace(hub="", token="", token_file="")
+    client = cli_connections._node_client(args)
+    assert client.base_url == "http://100.64.0.10:8788"

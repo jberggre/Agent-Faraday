@@ -20,6 +20,7 @@ _ES_PASSWORD = 0x00000020
 _GWL_STYLE = -16
 
 # Mouse event flags
+_MOUSEEVENTF_MOVE = 0x0001
 _MOUSEEVENTF_ABSOLUTE = 0x8000
 _MOUSEEVENTF_VIRTUALDESK = 0x4000
 _MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -52,7 +53,10 @@ _VK_LEFT = 0x25
 _VK_RIGHT = 0x27
 
 # WTS constants
-_WTS_SESSIONSTATE_LOCK = 0x80000000
+_WTS_CURRENT_SESSION = 0xFFFFFFFF
+_WTS_SESSION_INFO_EX = 25
+_WTS_SESSIONSTATE_LOCK = 0x00000000
+_WTS_SESSIONSTATE_UNLOCK = 0x00000001
 
 # Named key mapping
 _NAMED_KEYS = {
@@ -221,43 +225,58 @@ class WindowsBackend:
 
     def lock_state(self) -> bool | None:
         """Return True if screen is locked, False if unlocked, None if no GUI session."""
+        user32 = None
+        hdesktop = 0
         try:
             # Check if we have an interactive desktop
             user32 = self._get_user32()
             hdesktop = user32.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_READOBJECTS
             if not hdesktop:
                 return None
-            
-            # Check WTS session state
+
+            # Query WTS session lock state via WTSSessionInfoEx (25) on current session (-1)
             wtsapi32 = _dll("wtsapi32")
-            
-            class WTS_SESSION_INFO_1(ctypes.Structure):
+
+            class _WTSINFOEX_HEADER(ctypes.Structure):
                 _fields_ = [
-                    ("pDesktopName", ctypes.c_wchar_p),
-                    ("SessionId", ctypes.c_ulong),
-                    ("State", ctypes.c_ulong),
+                    ("Level", ctypes.c_uint32),
+                    ("SessionId", ctypes.c_uint32),
+                    ("SessionState", ctypes.c_uint32),
+                    ("SessionFlags", ctypes.c_uint32),
                 ]
-            
-            info = WTS_SESSION_INFO_1()
-            size = ctypes.c_ulong(0)
-            
-            # WTSQuerySessionInformationW with WTSSessionInfoEx
+
+            buf = ctypes.c_void_p()
+            size = ctypes.c_uint32(0)
             result = wtsapi32.WTSQuerySessionInformationW(
                 None,  # WTS_CURRENT_SERVER_HANDLE
-                0,     # WTS_CURRENT_SESSION
-                7,     # WTSSessionInfoEx
-                ctypes.byref(info),
-                ctypes.byref(size)
+                _WTS_CURRENT_SESSION,
+                _WTS_SESSION_INFO_EX,
+                ctypes.byref(buf),
+                ctypes.byref(size),
             )
-            
-            if result:
-                # Check if session is locked
-                locked = bool(info.State & _WTS_SESSIONSTATE_LOCK)
-                return locked
-            
-            return None
+            if not result or not buf.value:
+                return None
+            try:
+                if size.value and size.value < ctypes.sizeof(_WTSINFOEX_HEADER):
+                    return None
+                header = _WTSINFOEX_HEADER.from_address(buf.value)
+                if header.Level != 1:
+                    return None
+                if header.SessionFlags == _WTS_SESSIONSTATE_LOCK:
+                    return True
+                if header.SessionFlags == _WTS_SESSIONSTATE_UNLOCK:
+                    return False
+                return None
+            finally:
+                wtsapi32.WTSFreeMemory(buf)
         except Exception:  # noqa: BLE001
             return None
+        finally:
+            if hdesktop and user32 is not None:
+                try:
+                    user32.CloseDesktop(hdesktop)
+                except Exception:  # noqa: BLE001, S110
+                    pass
 
     def windows(self, limit: int) -> list[WindowInfo]:
         """Return list of visible windows."""
@@ -547,7 +566,10 @@ class WindowsBackend:
         self._ensure_dpi_awareness()
         user32 = self._get_user32()
         dx, dy = self._normalized(user32, x, y)
-        _send(user32, _mouse_input(dx, dy, 0, _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK))
+        _send(
+            user32,
+            _mouse_input(dx, dy, 0, _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK),
+        )
 
     def click(self, x: int, y: int, button: str, count: int) -> None:
         """Click at (x, y) in screenshot pixels."""
@@ -557,7 +579,7 @@ class WindowsBackend:
 
         down_flag = _BUTTON_DOWN.get(button, _MOUSEEVENTF_MIDDLEDOWN)
         up_flag = _BUTTON_UP.get(button, _MOUSEEVENTF_MIDDLEUP)
-        absolute = _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
+        absolute = _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
 
         for _ in range(count):
             _send(user32, _mouse_input(dx, dy, 0, absolute))

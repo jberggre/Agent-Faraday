@@ -113,6 +113,7 @@ def _node_client(args: argparse.Namespace):
         args.hub
         or os.environ.get("FARADAY_NODE_HUB")
         or joined.get("hub")
+        or node_identity.load_hub_url()
         or "http://127.0.0.1:8788"
     )
     # A joined node's token belongs to its hub; a token file in the same home is
@@ -695,6 +696,8 @@ def cmd_node(cfg: dict, args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"[faraday] cannot listen on {host}:{port} ({exc})", file=sys.stderr)
             return 1
+        connect_host = "127.0.0.1" if bound_host in ("", "0.0.0.0", "::") else bound_host
+        node_identity.save_hub_url(f"http://{connect_host}:{bound_port}")
         print(
             f"[faraday] node hub listening on {bound_host}:{bound_port}\n"
             f"  addresses: {', '.join(node_identity.urls_for(bound_port))}\n"
