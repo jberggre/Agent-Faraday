@@ -80,3 +80,27 @@ jobs:
           faraday --help
           faraday doctor
           faraday models suggest
+
+  fresh-install-macos:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install as the README says
+        shell: bash
+        run: |
+          python3 -V
+          /bin/bash ./bootstrap.sh
+
+      - name: First commands work
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          faraday --help
+          faraday doctor
+          faraday models suggest

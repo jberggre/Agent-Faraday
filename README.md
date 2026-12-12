@@ -11,7 +11,7 @@ actually run.
 macOS and Windows code paths exist and are unit-tested against fakes; they have not
 been run on real machines. Anything marked `[planned]` is a design target, not code.
 
-## Quick start (Linux)
+## Quick start
 
 ```bash
 git clone <this repository> faraday && cd faraday
@@ -23,6 +23,20 @@ faraday                          # the App in your browser (ui.default in config
 faraday dashboard                # the browser workbench, bound to loopback
 faraday run "fix the failing test" --workspace .   # one agent run, no UI
 ```
+
+### On a Mac
+
+Get Python 3.12+ from https://www.python.org/downloads/macos/, get git with `xcode-select --install`, then the same `git clone` and `./bootstrap.sh`. Add this line to your `~/.zprofile` to put `~/.local/bin` on your PATH:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
+
+Measured on 2026-12-12 on a 2016 Intel MacBook Pro with macOS 12.7.6 and python.org Python 3.12.10: a cold install took 25 s and made a 164 MB `.venv`.
+
+Apple Silicon and macOS 15 are installed on every push by the `fresh-install-macos` CI job.
+
+Intel Macs get cryptography 48.0.1, the last release built for them. It receives no more fixes.
 
 The units in `deploy/systemd/` are optional — they keep services running on a
 machine that should stay alive 24/7. A laptop or a dev box does not need them.

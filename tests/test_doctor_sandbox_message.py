@@ -38,3 +38,15 @@ def test_a_usable_sandbox_is_unchanged(monkeypatch) -> None:
 
     assert ok is True
     assert message == "bubblewrap sandbox usable"
+
+
+def test_macos_doctor_fix_has_no_apt(monkeypatch) -> None:
+    monkeypatch.setattr(sandbox, "available", lambda: False)
+    monkeypatch.setattr(sandbox, "diagnose", lambda: (False, "bwrap not found"))
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+    result = doctor.run_doctor({}, probes={"sandbox": lambda: (False, "bwrap not found")})
+    sandbox_entry = next(c for c in result["checks"] if c["name"] == "sandbox")
+
+    assert "sandbox-exec" in sandbox_entry["fix"]
+    assert "apt" not in sandbox_entry["fix"]

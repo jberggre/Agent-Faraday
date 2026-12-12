@@ -533,6 +533,13 @@ class _ControlsMixin:
         if wanted == "off" or sandbox_mod.available():
             return
         _ok, why = sandbox_mod.diagnose()
+        if sys.platform == "darwin":
+            raise WorkbenchError(
+                503,
+                "sandbox_unavailable",
+                "Faraday keeps commands in a sandbox, and the macOS sandbox (sandbox-exec) is not usable here. "
+                + (why or "Check the detail line above for why."),
+            )
         raise WorkbenchError(
             503,
             "sandbox_unavailable",

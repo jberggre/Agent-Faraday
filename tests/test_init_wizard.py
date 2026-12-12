@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import stat
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -198,3 +199,15 @@ def test_run_init_interactive_reasks_after_a_bad_experience(wizard_env, tmp_path
 
     assert result["experience_level"] == "developer"
     assert "Please choose" in stdout.getvalue()
+
+
+def test_macos_wizard_sandbox_hint_has_no_apt(monkeypatch) -> None:
+    monkeypatch.setattr(sandbox, "available", lambda: False)
+    monkeypatch.setattr(sandbox, "diagnose", lambda: (False, "bwrap not found"))
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+    ok, reason = init_wizard._sandbox_status()
+
+    assert ok is False
+    assert "apt" not in reason
+    assert "fix_sandbox.sh" not in reason

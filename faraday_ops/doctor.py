@@ -205,7 +205,10 @@ def run_doctor(cfg: dict[str, Any], probes: dict[str, Callable[[], tuple[bool, s
             ok, detail = False, f"{type(exc).__name__}: {exc}"
         entry: dict[str, Any] = {"name": name, "ok": bool(ok), "required": name in REQUIRED, "detail": detail}
         if not ok:
-            entry["fix"] = FIXES.get(name, f"Check `{name}` configuration.")
+            if name == "sandbox" and sys.platform == "darwin":
+                entry["fix"] = "The macOS sandbox (sandbox-exec) did not pass its self-test. No install is needed; check the detail line above for why."
+            else:
+                entry["fix"] = FIXES.get(name, f"Check `{name}` configuration.")
         checks.append(entry)
     # Plugin health checks
     from . import plugin_api

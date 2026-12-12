@@ -152,11 +152,15 @@ def _sandbox_status() -> tuple[bool, str]:
         if sandbox.available():
             return True, ""
         _usable, reason = sandbox.diagnose()
+        if sys.platform == "darwin":
+            return False, reason
         return False, (
             f"{reason} Install it with: {SANDBOX_FIX}. "
             f"If it is installed but blocked, run: {SANDBOX_FIX_SCRIPT}."
         )
     except Exception:  # noqa: BLE001 - the wizard must still finish
+        if sys.platform == "darwin":
+            return False, "Could not test the sandbox."
         return False, (
             f"Could not test the sandbox. Install bubblewrap with: {SANDBOX_FIX}. "
             f"If it is installed but blocked, run: {SANDBOX_FIX_SCRIPT}."

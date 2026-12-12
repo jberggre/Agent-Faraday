@@ -68,3 +68,34 @@ def test_the_workflow_still_runs_on_push_to_main() -> None:
     # In PyYAML the `on` key loads as True.
     on = doc.get("on", doc.get(True))
     assert "main" in on["push"]["branches"]
+
+
+def test_the_macos_fresh_install_job_covers_both_chips() -> None:
+    doc = _workflow()
+    jobs = doc["jobs"]
+    assert "fresh-install-macos" in jobs, "the workflow has no fresh-install-macos job"
+    job = jobs["fresh-install-macos"]
+    assert job["strategy"]["matrix"]["os"] == ["macos-15-intel", "macos-15"]
+    assert job["strategy"]["fail-fast"] is False
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert "timeout-minutes" in job
+
+
+def test_macos_install_uses_the_system_bash() -> None:
+    doc = _workflow()
+    job = doc["jobs"]["fresh-install-macos"]
+    text = _run_text(job)
+    assert "/bin/bash ./bootstrap.sh" in text
+    for step in job["steps"]:
+        assert step.get("uses") != "actions/setup-python"
+
+
+def test_macos_install_runs_the_first_commands() -> None:
+    doc = _workflow()
+    job = doc["jobs"]["fresh-install-macos"]
+    text = _run_text(job)
+    bootstrap_idx = text.index("./bootstrap.sh")
+    help_idx = text.index("faraday --help")
+    doctor_idx = text.index("faraday doctor")
+    suggest_idx = text.index("faraday models suggest")
+    assert bootstrap_idx < help_idx < doctor_idx < suggest_idx
