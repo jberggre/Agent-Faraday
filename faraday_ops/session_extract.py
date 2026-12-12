@@ -105,17 +105,26 @@ def _parse_facts_json(raw_text: str, *, strict: bool = False) -> list[dict[str, 
     return cleaned
 
 
-def _ollama_generate(cfg: dict[str, Any], model: str, prompt: str, timeout: float = 60.0) -> str:
+def _ollama_generate(
+    cfg: dict[str, Any],
+    model: str,
+    prompt: str,
+    timeout: float = 60.0,
+    *,
+    json_mode: bool = True,
+    num_predict: int = 1024,
+) -> str:
     host = str(config_mod.get(cfg, "models", "local_ollama_host", default="http://127.0.0.1:11434")).rstrip("/")
     gpu_mod.prepare_provider_vram(cfg, "ollama")
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "prompt": prompt,
         "stream": False,
         "think": False,
-        "format": "json",
-        "options": {"temperature": 0.1, "num_predict": 1024},
+        "options": {"temperature": 0.1, "num_predict": num_predict},
     }
+    if json_mode:
+        payload["format"] = "json"
     req = urllib.request.Request(
         f"{host}/api/generate",
         data=json.dumps(payload).encode("utf-8"),

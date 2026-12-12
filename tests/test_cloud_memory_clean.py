@@ -5,6 +5,8 @@ is contacted and no memory file on the machine leaks into the run.
 """
 from __future__ import annotations
 
+import json
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -102,6 +104,39 @@ def test_clean_text_refuses_a_remote_cleaner(monkeypatch):
     cleaned, reason = cloud_memory.clean_text(cfg, "raw text")
     assert cleaned is None
     assert reason == "cleaning model is not local"
+
+
+def test_clean_text_asks_for_plain_text(monkeypatch):
+    """clean_text must ask Ollama for plain text, not JSON, and allow a long reply."""
+    captured_body: dict = {}
+
+    def fake_urlopen(req, timeout=None):
+        captured_body.update(json.loads(req.data.decode("utf-8")))
+        # Return a response whose JSON is {"response": "A clean note."}
+        import io
+        resp_bytes = json.dumps({"response": "A clean note."}).encode("utf-8")
+        return io.BytesIO(resp_bytes)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(session_extract.gpu_mod, "prepare_provider_vram", lambda cfg, provider: None)
+
+    cleaned, reason = cloud_memory.clean_text({}, "A note.")
+    assert cleaned == "A clean note."
+    assert reason == ""
+    assert "format" not in captured_body, "clean_text must not ask for JSON format"
+    assert captured_body["options"]["num_predict"] >= 4096
+
+
+def test_short_sensitive_values_are_ignored(monkeypatch):
+    """pattern_hits must ignore sensitive values shorter than 8 characters."""
+    monkeypatch.setattr(
+        offload,
+        "sensitive_values",
+        lambda cfg, prompt="", env=None: ["1", "true", "s3cr3t-value-long"],
+    )
+    # "1" and "true" are too short and should be ignored; "s3cr3t-value-long" is long enough.
+    assert "sensitive-value" not in cloud_memory.pattern_hits("step 1 is true", {})
+    assert "sensitive-value" in cloud_memory.pattern_hits("uses s3cr3t-value-long here", {})
 
 
 def test_refresh_cleans_new_and_changed_items(tmp_path: Path):

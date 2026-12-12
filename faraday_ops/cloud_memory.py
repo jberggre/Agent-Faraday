@@ -190,7 +190,7 @@ def pattern_hits(text: str, cfg: dict[str, Any]) -> list[str]:
         values = offload.sensitive_values(cfg)
     except Exception:  # noqa: BLE001 - the value check is best-effort
         values = []
-    if any(value and value in text for value in values):
+    if any(value and len(value) >= 8 and value in text for value in values):
         hits.append("sensitive-value")
     return [name for name in _PATTERN_ORDER if name in hits]
 
@@ -239,7 +239,7 @@ def clean_text(
     else:
         if _local_host(cfg) not in ("localhost", "127.0.0.1", "::1"):
             return None, "cleaning model is not local"
-        raw = session_extract._ollama_generate(cfg, chosen, prompt)
+        raw = session_extract._ollama_generate(cfg, chosen, prompt, json_mode=False, num_predict=4096)
     result = str(raw or "").strip()
     if not result:
         return None, "empty"

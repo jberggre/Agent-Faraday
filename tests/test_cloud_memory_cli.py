@@ -143,7 +143,7 @@ def test_nightly_refresh_cleans_after_extraction(tmp_path, monkeypatch):
         "extract_completed_sessions",
         lambda *args, **kwargs: {"ok": True, "written": 0},
     )
-    report = refresh_mod.run(db_path=db, exports_dir=tmp_path / "exports", tmp_dir=tmp_path)
+    report = refresh_mod.run(db_path=db, exports_dir=tmp_path / "exports", tmp_dir=tmp_path, extract_sessions=True)
     assert recorded["limit"] == 40
     assert report["cloud_memory"]["cleaned"] == 1
 
@@ -161,7 +161,7 @@ def test_nightly_refresh_cloud_memory_failure_does_not_stop(tmp_path, monkeypatc
         "extract_completed_sessions",
         lambda *args, **kwargs: {"ok": True, "written": 0},
     )
-    report = refresh_mod.run(db_path=db, exports_dir=tmp_path / "exports", tmp_dir=tmp_path)
+    report = refresh_mod.run(db_path=db, exports_dir=tmp_path / "exports", tmp_dir=tmp_path, extract_sessions=True)
     assert report["ok"] is True
     assert report["cloud_memory"]["ok"] is False
     assert "model down" in report["cloud_memory"]["error"]

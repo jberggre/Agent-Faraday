@@ -5,10 +5,11 @@ import os
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from faraday_ops import plugin_api, refresh
+from faraday_ops import cloud_memory, plugin_api, refresh
 from faraday_ops.knowledge import Knowledge
 from faraday_ops.plugin_api import Plugin
 
@@ -143,6 +144,8 @@ def test_run_extracts_sessions_when_enabled_and_skips_by_default_for_explicit_db
             ),
         )
 
+    # This test counts extraction calls; cleaning has its own tests, so keep it out of the count.
+    monkeypatch.setattr(refresh.cloud_memory, "refresh", lambda *args, **kwargs: {"ok": True})
     calls = 0
 
     def fake_client(system_prompt: str, user_prompt: str) -> str:
@@ -179,3 +182,59 @@ def test_run_extracts_sessions_when_enabled_and_skips_by_default_for_explicit_db
     assert ran["session_extract"]["written"] == 1
     assert calls == 1
     assert "extracted 1 memory fact(s)" in refresh.snapshot_report(ran)
+
+
+def test_refresh_skips_cleaning_when_extraction_is_off(tmp_path: Path, monkeypatch):
+    """cloud_memory.refresh must not be called when extract_sessions is False."""
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    db = tmp_path / "knowledge.db"
+    with sqlite3.connect(db):
+        pass
+
+    calls = []
+    original_refresh = cloud_memory.refresh
+
+    def spy_refresh(*args, **kwargs):
+        calls.append((args, kwargs))
+        return original_refresh(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_memory, "refresh", spy_refresh)
+
+    refresh.run(
+        db_path=db,
+        tmp_dir=tmp_path,
+        exports_dir=tmp_path / "exports",
+        extract_sessions=False,
+        now=NOW,
+    )
+    assert calls == [], "cloud_memory.refresh must not be called when extraction is off"
+
+
+def test_refresh_passes_its_client_to_cleaning(tmp_path: Path, monkeypatch):
+    """When extract_sessions=True and extract_client is given, cloud_memory.refresh gets that client."""
+    monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path / "data"))
+    db = tmp_path / "knowledge.db"
+    with sqlite3.connect(db):
+        pass
+
+    fake_client = MagicMock()
+    calls = []
+    original_refresh = cloud_memory.refresh
+
+    def spy_refresh(*args, **kwargs):
+        calls.append((args, kwargs))
+        return original_refresh(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_memory, "refresh", spy_refresh)
+
+    refresh.run(
+        db_path=db,
+        tmp_dir=tmp_path,
+        exports_dir=tmp_path / "exports",
+        extract_sessions=True,
+        extract_client=fake_client,
+        now=NOW,
+    )
+    assert len(calls) == 1
+    _, kwargs = calls[0]
+    assert kwargs.get("client") is fake_client

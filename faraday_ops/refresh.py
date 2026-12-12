@@ -155,11 +155,13 @@ def run(
                 )
             except Exception as exc:  # noqa: BLE001 - extraction failure must not block refresh
                 report["session_extract"] = {"ok": False, "written": 0, "error": str(exc)}
-        try:
-            loaded_cfg = cfg if cfg is not None else config_mod.load()
-            report["cloud_memory"] = cloud_memory.refresh(loaded_cfg, db, limit=40)
-        except Exception as exc:  # noqa: BLE001 - cloud memory failure must not block refresh
-            report["cloud_memory"] = {"ok": False, "error": str(exc)}
+            try:
+                loaded_cfg = cfg if cfg is not None else config_mod.load()
+                report["cloud_memory"] = cloud_memory.refresh(loaded_cfg, db, limit=40, client=extract_client)
+            except Exception as exc:  # noqa: BLE001 - cloud memory failure must not block refresh
+                report["cloud_memory"] = {"ok": False, "error": str(exc)}
+        else:
+            report["cloud_memory"] = {"ok": True, "skipped": "extraction disabled"}
         try:
             with Knowledge(db, load_vector=True) as knowledge:
                 report["hygiene"] = memory_hygiene.run(knowledge, now=now)
