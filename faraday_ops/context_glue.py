@@ -225,24 +225,6 @@ def owner_memory_allowed(cfg: dict[str, Any], *, private: bool) -> bool:
 
 
 def hosted_reachable(cfg: dict[str, Any]) -> bool:
-    from .workbench import model as workbench_model
+    from . import cloud_memory
 
-    runtime_section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
-    spec = {}
-    provider = str(runtime_section.get("provider") or "").strip()
-    if provider:
-        spec["provider"] = provider
-    spec = workbench_model.effective_spec(cfg, spec)
-    if workbench_model._is_hosted(spec, runtime_section):
-        return True
-
-    def _has_allow_hosted(value: Any) -> bool:
-        if isinstance(value, dict):
-            if value.get("allow_hosted"):
-                return True
-            return any(_has_allow_hosted(v) for v in value.values())
-        if isinstance(value, list):
-            return any(_has_allow_hosted(v) for v in value)
-        return False
-
-    return _has_allow_hosted(cfg)
+    return cloud_memory.machine_trust(cfg) != "full"

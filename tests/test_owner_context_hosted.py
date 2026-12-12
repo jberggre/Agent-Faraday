@@ -58,7 +58,7 @@ def test_hosted_reachable_false_for_local_only_config():
     )
 
 
-def test_hosted_reachable_true_when_allow_hosted_is_set_anywhere():
+def test_hosted_reachable_counts_real_hosted_seats():
     assert (
         context_glue.hosted_reachable(
             {
@@ -75,7 +75,7 @@ def test_hosted_reachable_true_when_allow_hosted_is_set_anywhere():
         )
         is True
     )
-    assert context_glue.hosted_reachable({"workbench": {"runtime": {"allow_hosted": True}}}) is True
+    assert context_glue.hosted_reachable({"workbench": {"runtime": {"allow_hosted": True}}}) is False
 
 
 def test_hosted_reachable_true_when_default_provider_is_hosted():
