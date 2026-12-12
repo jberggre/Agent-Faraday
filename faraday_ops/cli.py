@@ -54,6 +54,7 @@ from .cli_connections import (
     cmd_outbox,
 )
 from .cli_plugins import cmd_plugins
+from .cli_releases import add_releases_parser, cmd_releases
 from .cli_parsers import (
     add_accounts_parser,
     add_desktop_parser,
@@ -591,6 +592,7 @@ def _subparser_action(
 
 _COMMAND_ORDER = [
     "site",
+    "releases",
     "check",
     "bootcheck",
     "ok",
@@ -693,6 +695,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_system_parser(sub)
     add_plan_parser(sub)
     add_roster_parser(sub)
+    add_releases_parser(sub)
 
     # One wiring pass, not a per-command copy: every registered command accepts
     # the verbosity flags and its colour flags after its own name as well as
@@ -1706,6 +1709,7 @@ _COMMANDS = {
     "init": cmd_init,
     "models": cmd_models,
     "site": cmd_site,
+    "releases": cmd_releases,
     "ext": cmd_ext,
     "eye": cmd_eye,
     "units": cmd_units,
