@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
 from faraday_ops import paths, units
 from faraday_ops.dashboard import control
+
+# A systemctl stand-in that succeeds. macOS has no /bin/true; its true is /usr/bin/true.
+_TRUE = shutil.which("true") or "/bin/true"
 
 
 @pytest.fixture(autouse=True)
@@ -392,7 +396,7 @@ def test_the_pilot_populates_panes_from_a_real_snapshot(declared, monkeypatch, t
 
     from faraday_ops.dashboard import app
 
-    monkeypatch.setenv("FARADAY_SYSTEMCTL", "/bin/true")
+    monkeypatch.setenv("FARADAY_SYSTEMCTL", _TRUE)
     units.apply(units.load(), run=False)
     instance = app.NexusDashboard(
         {"daemon": {}, "models": {}, "offload": {}},
@@ -422,7 +426,7 @@ def test_the_pilot_edits_a_daemon_and_rewrites_only_that_unit(declared, monkeypa
 
     from faraday_ops.dashboard import app
 
-    monkeypatch.setenv("FARADAY_SYSTEMCTL", "/bin/true")
+    monkeypatch.setenv("FARADAY_SYSTEMCTL", _TRUE)
     units.apply(units.load(), run=False)
     instance = app.NexusDashboard(
         {"daemon": {}, "models": {}, "offload": {}},
@@ -475,7 +479,7 @@ def test_the_pilot_refuses_a_bad_cadence_in_the_modal_without_a_write(declared, 
 
     from faraday_ops.dashboard import app
 
-    monkeypatch.setenv("FARADAY_SYSTEMCTL", "/bin/true")
+    monkeypatch.setenv("FARADAY_SYSTEMCTL", _TRUE)
     units.apply(units.load(), run=False)
     before = declared.read_text()
     instance = app.NexusDashboard(
