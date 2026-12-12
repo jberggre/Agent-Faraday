@@ -42,9 +42,12 @@
   --fa-text-xs: 12px;
   --fa-text-sm: 13px;
   --fa-text-md: 14px;
+  --fa-text-base: 15px;
   --fa-text-lg: 16px;
-  --fa-text-xl: 20px;
-  --fa-text-2xl: 24px;
+  --fa-text-xl: 18px;
+  --fa-text-2xl: 20px;
+  --fa-text-3xl: 24px;
+  --fa-text-4xl: 30px;
   --fa-space-1: 4px;
   --fa-space-2: 8px;
   --fa-space-3: 12px;
@@ -127,7 +130,7 @@
   --fa-ember: #d95d16;
   --fa-ember-soft: rgba(217, 93, 22, 0.11);
 
-  --fa-ok: #059669;
+  --fa-ok: #047857;
   --fa-ok-soft: rgba(5, 150, 105, 0.1);
   --fa-warn: #b45309;
   --fa-warn-soft: rgba(180, 83, 9, 0.1);
