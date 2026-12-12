@@ -85,6 +85,8 @@ FROZEN_PATHS = frozenset(
         "faraday_ops/workbench/rules.py",
         "faraday_ops/workbench/runtime.py",
         "faraday_ops/workbench/sandbox.py",
+        "faraday_ops/workbench/sandbox_macos.py",
+        "faraday_ops/workbench/sandbox_macos_launch.py",
         "faraday_ops/workbench/screen_tools.py",
         "faraday_ops/workbench/tools.py",
         "faraday_ops/workbench/tools_base.py",

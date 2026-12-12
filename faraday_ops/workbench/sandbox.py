@@ -31,12 +31,20 @@ MODES = ("off", "read-only", "workspace-write")
 SYSTEM_RO = ("/usr", "/etc", "/opt", "/nix", "/snap")
 
 
+def _on_darwin() -> bool:
+    return sys.platform == "darwin"
+
+
 FIX_COMMAND = "bash tools/fix_sandbox.sh"
 _NAMESPACE_DENIED = ("rtm_newaddr", "uid map", "operation not permitted", "permission denied", "no permissions to create")
 
 
 def diagnose() -> tuple[bool, str]:
     """(usable, plain reason when not). Not cached: it is the self-test itself."""
+    if _on_darwin():
+        from . import sandbox_macos
+
+        return sandbox_macos.diagnose()
     binary = shutil.which("bwrap")
     if not binary:
         return False, "bubblewrap is not installed. Install it with: sudo apt install bubblewrap"
@@ -65,7 +73,11 @@ def diagnose() -> tuple[bool, str]:
 
 @functools.cache
 def available() -> bool:
-    """True when `bwrap` is installed and unprivileged namespaces work."""
+    """True when a sandbox backend is usable on this platform."""
+    if _on_darwin():
+        from . import sandbox_macos
+
+        return sandbox_macos.available()
     return diagnose()[0]
 
 
@@ -214,6 +226,10 @@ def _forwarder() -> list[str]:
 
 
 def describe(mode: str, network: bool = False) -> str:
+    if _on_darwin():
+        from . import sandbox_macos
+
+        return sandbox_macos.describe(mode, network=network)
     if mode == "off":
         return "no sandbox"
     if not network:
@@ -326,24 +342,31 @@ def _walk_protected(workspace: Path) -> tuple[list[Path], set[Path]]:
     planted: set[Path] = set()
     seen = 0
     stack = [workspace] if workspace.is_dir() else []
+    ci = sys.platform == "darwin"
+
+    def _name(name: str) -> str:
+        return name.lower() if ci else name
+
     while stack and seen < PLANTED_LIMIT:
         directory = stack.pop()
         try:
             entries = list(os.scandir(directory))
         except OSError:
             continue
-        if directory != workspace and any(e.name == "pyvenv.cfg" for e in entries):
+        if directory != workspace and any(_name(e.name) == "pyvenv.cfg" for e in entries):
             protected.append(Path(directory))
-            planted.add(Path(directory) / "pyvenv.cfg")
+            cfg = next((e for e in entries if _name(e.name) == "pyvenv.cfg"), None)
+            planted.add(Path(cfg.path) if cfg is not None else Path(directory) / "pyvenv.cfg")
             continue
         for entry in entries:
             seen += 1
             path = Path(entry.path)
-            if entry.name == ".git":
+            ename = _name(entry.name)
+            if ename == ".git":
                 protected.append(path)
                 planted.add(path)
                 continue
-            if entry.name == "pyvenv.cfg" or entry.name.endswith(".pth"):
+            if ename == "pyvenv.cfg" or ename.endswith(".pth"):
                 planted.add(path)
                 continue
             if entry.is_dir(follow_symlinks=False):
@@ -472,6 +495,10 @@ def wrap(
     workspace = workspace.resolve()
     if workspace == Path("/") or Path.home().resolve().is_relative_to(workspace):
         raise ValueError(f"refusing to sandbox {workspace}: the workspace may not be / or contain the home directory")
+    if _on_darwin():
+        from . import sandbox_macos
+
+        return sandbox_macos.wrap(argv, workspace, mode, network=network, proxy=proxy)
     binary = shutil.which("bwrap") or "bwrap"
     command = [binary, "--die-with-parent", "--new-session", "--unshare-all"]
     if network and proxy is not None:
