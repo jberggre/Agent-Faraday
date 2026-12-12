@@ -83,7 +83,10 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     if not host_os.is_linux():
-        rows = host_os.process_table() or []
+        try:
+            rows = host_os.process_table() or []
+        except Exception:  # noqa: BLE001 - boundary: ps failed, assume alive
+            return True
         for row in rows:
             if row.get("pid") != pid:
                 continue

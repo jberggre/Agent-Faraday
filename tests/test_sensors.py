@@ -71,7 +71,7 @@ def test_unparseable_nvidia_output_is_unmeasured(monkeypatch, tmp_path: Path):
 def test_disk_usage_measures_a_real_volume(tmp_path: Path):
     reading = sensors.disk_used_pct(tmp_path)
     assert reading.measured is True
-    assert 0.0 <= (reading.value or -1.0) <= 100.0
+    assert reading.value is not None and 0.0 <= reading.value <= 100.0
     assert sensors.disk_used_pct(tmp_path / "absent").measured is False
 
 

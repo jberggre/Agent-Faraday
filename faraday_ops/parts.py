@@ -21,6 +21,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+try:
+    import resource
+except ImportError:
+    resource = None  # type: ignore[assignment]
+
 from . import connectors, directories, licenses, market, paths
 from .workbench import gitsafe
 from .workbench.procs import stop_process_group
@@ -58,8 +63,8 @@ def _environment(home: Path) -> dict[str, str]:
 
 
 def _limits() -> None:
-    import resource
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PACK, MAX_PACK))
+    if resource is not None:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PACK, MAX_PACK))
 
 
 def _git(store: Path, *args: str, env: dict[str, str], timeout: float = READ_S, limit: int = MAX_LIST) -> bytes:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from faraday_ops import host_os
@@ -247,3 +248,94 @@ Pages speculative:                         2000.
     data = hostinfo.read()
     assert "battery" in data
     assert data["battery"]["percent"] == 85
+
+
+def test_ac_attached_not_charging_is_not_charging(monkeypatch):
+    monkeypatch.setattr(host_os.sys, "platform", "darwin")
+    pmset_text = (
+        "Now drawing from 'AC Power'\n"
+        " -InternalBattery-0 (id=1)\t80%; AC attached; not charging present: true"
+    )
+    result = host_os._parse_pmset(pmset_text)
+    assert result is not None
+    assert result["charging"] is False
+
+
+def test_battery_health_prefers_raw_capacity(monkeypatch):
+    monkeypatch.setattr(host_os.sys, "platform", "darwin")
+    ioreg_text = (
+        '"AppleRawMaxCapacity" = 4000\n'
+        '"MaxCapacity" = 100\n'
+        '"DesignCapacity" = 5103\n'
+    )
+    result = host_os._parse_ioreg(ioreg_text)
+    assert result["health_pct"] == round(4000 / 5103 * 100)
+
+
+def test_battery_health_treats_small_max_capacity_as_percent(monkeypatch):
+    monkeypatch.setattr(host_os.sys, "platform", "darwin")
+    ioreg_text = (
+        '"MaxCapacity" = 87\n'
+        '"DesignCapacity" = 5103\n'
+    )
+    result = host_os._parse_ioreg(ioreg_text)
+    assert result["health_pct"] == 87
+
+
+def test_mac_memory_reads_swap_or_leaves_it_out(monkeypatch):
+    monkeypatch.setattr(host_os.sys, "platform", "darwin")
+
+    def fake_run(argv):
+        if argv == ["sysctl", "-n", "vm.swapusage"]:
+            return "total = 2048.00M  used = 512.50M  free = 1535.50M  (encrypted)"
+        if argv == ["sysctl", "-n", "hw.memsize"]:
+            return "17179869184"
+        if argv == ["vm_stat"]:
+            return """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10000.
+Pages active:                             200000.
+Pages inactive:                           50000.
+Pages speculative:                         2000.
+"""
+        return ""
+
+    data = host_os.memory(run=fake_run)
+    assert data is not None
+    assert data["swap_total_mb"] == 2048.0
+    assert data["swap_used_mb"] == 512.5
+
+    def fake_run_fail(argv):
+        if argv == ["sysctl", "-n", "vm.swapusage"]:
+            raise subprocess.TimeoutExpired("sysctl", 5)
+        if argv == ["sysctl", "-n", "hw.memsize"]:
+            return "17179869184"
+        if argv == ["vm_stat"]:
+            return """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10000.
+Pages active:                             200000.
+Pages inactive:                           50000.
+Pages speculative:                         2000.
+"""
+        return ""
+
+    data2 = host_os.memory(run=fake_run_fail)
+    assert data2 is not None
+    assert "swap_total_mb" not in data2
+    assert "swap_used_mb" not in data2
+
+
+def test_alive_when_ps_fails_on_macos(monkeypatch):
+    monkeypatch.setattr(host_os.sys, "platform", "darwin")
+    from faraday_ops.workbench import procs
+
+    def fake_kill(pid, sig):
+        pass  # succeeds
+
+    def fake_process_table():
+        raise subprocess.TimeoutExpired("ps", 5)
+
+    monkeypatch.setattr("os.kill", fake_kill)
+    monkeypatch.setattr(host_os, "process_table", fake_process_table)
+
+    result = procs._alive(12345)
+    assert result is True

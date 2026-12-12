@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from faraday_ops import sockpath
 from faraday_ops.workbench import egress_proxy
 from faraday_ops.workbench.egress_proxy import EgressProxy, Limits, _default_connect
 from faraday_ops.workbench.egress_rules import EgressError, policy
@@ -288,7 +289,8 @@ def test_start_modes_and_filesystem_checks(
     long_proxy = EgressProxy("r4", pol, long_folder)
     long_sock = long_proxy.start()
     try:
-        assert len(os.fsencode(str(long_sock))) <= 100
+        # Use platform-specific limit from sockpath module
+        assert len(os.fsencode(str(long_sock))) <= sockpath._max_bytes()
         assert long_sock.exists()
         assert not long_folder.exists()
     finally:

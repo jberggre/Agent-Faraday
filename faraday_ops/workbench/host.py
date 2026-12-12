@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 from .. import connectors as connectors_mod
-from .. import paths
+from .. import paths, sockpath
 from .. import resources as _resources
 from . import ui_state
 from .uploads import body_limit
@@ -577,7 +577,7 @@ class WorkbenchHost:
         self.app_root = Path(app_root) if app_root else APP_ROOT
         # None means the Faraday home's state directory, resolved on first use.
         self.ui_state_path = Path(ui_state_path) if ui_state_path else None
-        self.socket_path = Path(socket_path) if socket_path else paths.control_socket_path()
+        self.socket_path = sockpath.fit(Path(socket_path)) if socket_path else paths.control_socket_path()
         self.token_path = Path(token_path) if token_path else paths.control_token_path()
         self.requested_port = int(port or 0)
         self.nonce = secrets.token_urlsafe(24)

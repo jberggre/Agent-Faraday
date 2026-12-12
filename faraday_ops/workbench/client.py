@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .. import paths
+from .. import paths, sockpath
 
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_MAX_BYTES = 1_000_000
@@ -48,7 +48,7 @@ class WorkbenchClient:
         max_bytes: int = DEFAULT_MAX_BYTES,
     ) -> None:
         self.socket_path = (
-            Path(socket_path).expanduser()
+            sockpath.fit(Path(socket_path).expanduser())
             if socket_path
             else paths.control_socket_path()
         )

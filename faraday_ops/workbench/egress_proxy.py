@@ -441,7 +441,22 @@ class EgressProxy:
             original_sock_path = self._folder / "proxy.sock"
             self._sock_path = sockpath.fit(original_sock_path)
             relocated = self._sock_path != original_sock_path
-            self._folder = self._sock_path.parent
+            # When relocated, the socket is in socket_dir/<hash>-proxy.sock
+            # We need to create a private subfolder for it
+            if relocated:
+                # Create a private folder under socket_dir for this proxy
+                private_folder = sockpath.socket_dir() / f"{self._run_id}"
+                try:
+                    private_folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+                    private_folder.chmod(0o700)
+                except OSError as exc:
+                    raise EgressError("Could not create private proxy folder.") from exc
+                # Move the socket path to be inside the private folder
+                self._sock_path = private_folder / "proxy.sock"
+                self._folder = private_folder
+                self._folder_created = True
+            else:
+                self._folder = self._sock_path.parent
 
             parent = self._folder.parent
             try:

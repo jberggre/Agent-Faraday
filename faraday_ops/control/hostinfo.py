@@ -95,15 +95,19 @@ def memory() -> dict[str, Any]:
         available_mb = None
         if isinstance(total_mb, (int, float)) and isinstance(used_mb, (int, float)):
             available_mb = round(total_mb - used_mb, 1)
-        return {
+        result = {
             "total_mb": total_mb,
             "available_mb": available_mb,
             "used_mb": used_mb,
             "used_pct": used_pct,
-            "swap_total_mb": 0.0,
-            "swap_used_mb": 0.0,
             "detail": "",
         }
+        # Include swap keys if present in the underlying data
+        if "swap_total_mb" in data:
+            result["swap_total_mb"] = data["swap_total_mb"]
+        if "swap_used_mb" in data:
+            result["swap_used_mb"] = data["swap_used_mb"]
+        return result
     values = _meminfo()
     if values is None:
         return {"total_mb": None, "used_pct": None, "detail": "/proc/meminfo is unavailable"}

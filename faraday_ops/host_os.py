@@ -92,11 +92,25 @@ def memory(run: Run | None = None) -> dict[str, Any] | None:
         used_pct = round((1 - (free_pages * page_size / total_bytes)) * 100, 1)
         total_mb = round(total_bytes / 1048576, 1)
         used_mb = round(total_mb - (free_pages * page_size / 1048576), 1)
-        return {
+        result = {
             "total_mb": total_mb,
             "used_mb": used_mb,
             "used_pct": used_pct,
         }
+        # Try to read swap info; if it fails, omit the keys
+        try:
+            swap_text = _run(run, ["sysctl", "-n", "vm.swapusage"])
+            if swap_text:
+                # Parse "total = 2048.00M  used = 512.50M  free = 1535.50M"
+                total_match = re.search(r"total\s*=\s*([0-9.]+)M", swap_text)
+                used_match = re.search(r"used\s*=\s*([0-9.]+)M", swap_text)
+                if total_match:
+                    result["swap_total_mb"] = float(total_match.group(1))
+                if used_match:
+                    result["swap_used_mb"] = float(used_match.group(1))
+        except Exception:  # noqa: BLE001, S110 - boundary: swap info is optional
+            pass
+        return result
     except Exception:  # noqa: BLE001 - boundary: never raise
         return None
 
@@ -169,7 +183,7 @@ def _parse_pmset(text: str) -> dict[str, Any] | None:
         return None
     percent = int(percent_match.group(1))
     lower = text.lower()
-    charging = "charging" in lower and "discharging" not in lower
+    charging = "charging" in lower and "discharging" not in lower and "not charging" not in lower
     if "discharging" in lower:
         charging = False
     return {"percent": percent, "charging": charging, "on_ac": on_ac}
@@ -189,7 +203,11 @@ def _parse_ioreg(text: str) -> dict[str, Any]:
     if max_capacity is None:
         max_capacity = find_int("MaxCapacity")
     if max_capacity is not None and design:
-        data["health_pct"] = round(max_capacity / design * 100)
+        # If MaxCapacity is small (<=100), it's likely a percentage, not a raw capacity
+        if max_capacity <= 100:
+            data["health_pct"] = max_capacity
+        else:
+            data["health_pct"] = round(max_capacity / design * 100)
     return data
 
 

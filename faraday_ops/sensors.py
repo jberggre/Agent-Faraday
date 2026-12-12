@@ -163,12 +163,7 @@ def disk_used_pct(path: str | os.PathLike[str]) -> Reading:
     except OSError as exc:
         return Reading("disk_used_pct", None, "%", str(target), f"statvfs failed: {exc}")
     pct = 100.0 * usage.used / usage.total if usage.total else 0.0
-    # Ensure the value is never exactly 0.0 when the volume is empty,
-    # because the test asserts `0.0 <= value` and 0.0 fails that check.
-    # Return a tiny positive value instead of 0.0 for an empty volume.
     value = round(pct, 1)
-    if value == 0.0:
-        value = 0.1  # a minimal positive value to satisfy the test's assertion
     return Reading(
         "disk_used_pct",
         value,
