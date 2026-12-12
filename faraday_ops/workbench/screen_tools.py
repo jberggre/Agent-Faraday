@@ -109,11 +109,11 @@ def availability(
     try:
         capability = desktop_module.capabilities(cfg)
     except Exception as exc:  # noqa: BLE001 - unavailable desktop means refuse the tools
-        return False, f"X11 is unavailable: {type(exc).__name__}."
+        return False, f"Desktop control is unavailable: {type(exc).__name__}."
     if not isinstance(capability, dict) or not capability.get("available"):
         notes = capability.get("notes") if isinstance(capability, dict) else None
-        reason = str(notes[0]) if isinstance(notes, list) and notes else "X11 is unavailable."
-        return False, clean_screen_text(reason, limit=240) or "X11 is unavailable."
+        reason = str(notes[0]) if isinstance(notes, list) and notes else "Desktop control is unavailable."
+        return False, clean_screen_text(reason, limit=240) or "Desktop control is unavailable."
     if str(capability.get("session") or "").casefold() not in ("", "x11"):
         return False, "The current desktop session is not X11."
     try:

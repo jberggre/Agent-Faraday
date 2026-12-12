@@ -195,3 +195,61 @@ def test_current_refuses_an_unsupported_platform(monkeypatch):
     monkeypatch.setattr(sys, "platform", "plan9")
     with pytest.raises(desktop.DesktopUnavailable):
         desktop_backend.current()
+
+
+def test_capabilities_name_the_backend_and_permissions(cfg, fake):
+    """capabilities() should include backend name and permissions dict."""
+    caps = desktop.capabilities(cfg)
+    assert caps["backend"] == "fake"
+    assert caps["permissions"] == fake.permissions()
+
+
+def test_mac_hint_says_where_to_allow_it():
+    """setup_hint for darwin should mention Accessibility and System Settings paths."""
+    hint = desktop_backend.setup_hint("darwin", {"accessibility": False, "screen_recording": True})
+    assert hint is not None
+    assert "Accessibility" in hint
+    assert "System Preferences > Security & Privacy > Privacy" in hint or "System Settings > Privacy & Security" in hint
+
+
+def test_mac_hint_names_the_gui_session():
+    """setup_hint for darwin should mention GUI session requirement."""
+    hint = desktop_backend.setup_hint("darwin", {"gui_session": False})
+    assert hint is not None
+    assert "logged-in user" in hint.lower() or "session" in hint.lower()
+
+
+def test_windows_hint_names_elevated_windows():
+    """setup_hint for win32 should mention elevated windows."""
+    hint = desktop_backend.setup_hint("win32", {"interactive_desktop": True, "foreground_elevated": True})
+    assert hint is not None
+    assert "administrator" in hint.lower() or "elevated" in hint.lower()
+
+
+def test_nothing_missing_means_no_hint():
+    """setup_hint should return None when all permissions are granted."""
+    hint = desktop_backend.setup_hint("darwin", {"accessibility": True, "screen_recording": True, "gui_session": True})
+    assert hint is None
+
+
+def test_screen_tools_wording_is_platform_neutral():
+    """When capabilities raises, screen-tools refusal should not say 'X11'."""
+    from faraday_ops.workbench import screen_tools
+
+    # Create a fake desktop module that raises
+    class RaisingDesktop:
+        def capabilities(self, _cfg):
+            raise RuntimeError("no display")
+
+    fake_desktop = RaisingDesktop()
+
+    available, reason = screen_tools.availability(
+        {"data_dir": "/tmp"},
+        private=True,
+        local_provider=True,
+        vision=True,
+        desktop_module=fake_desktop,
+    )
+    assert not available
+    assert "X11" not in reason
+    assert "Desktop control is unavailable" in reason or "unavailable" in reason.lower()

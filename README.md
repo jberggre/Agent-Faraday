@@ -139,6 +139,30 @@ you run an `ollama pull` command yourself.
   refused. The full grant-to-keystroke path has had a self-test but no soak: treat it
   as experimental.
 
+### Desktop control on a Mac or Windows PC
+
+macOS and Windows backends exist and are unit-tested against fakes; they have not been run on real machines. The same grant, lock and password guards apply on every platform.
+
+**macOS:**
+
+1. **Accessibility** — System Preferences > Security & Privacy > Privacy (Monterey) or System Settings > Privacy & Security (Ventura and later). Add your terminal or Faraday to the Accessibility list.
+2. **Screen Recording** — the same pane. Without it, screenshots are refused.
+3. **A GUI session** — the process must run in the logged-in user's session, not over SSH or outside the desktop. A locked screen refuses input.
+
+**Windows:**
+
+1. **An interactive desktop** — the process must run in a session with a desktop, not as a service.
+2. **Elevated windows** — input cannot reach an administrator window. Run Faraday as a normal user, not elevated.
+3. **Per-monitor DPI awareness** — the backend sets this once; coordinates are screenshot pixels and are converted to physical pixels internally.
+
+**All platforms:**
+
+- Coordinates are screenshot pixels. A backend converts them to the OS's own units (points on a Retina Mac, physical pixels on Windows with per-monitor DPI awareness).
+- Negative coordinates pass through unchanged for a second monitor to the left of or above the main one.
+- A password field whose window title doesn't say "password" is still refused when the OS-level secure-input signal is True.
+- Screenshots never leave the disk. No backend uploads anything.
+- No new dependencies. Pillow 13.0.0 is already pinned. `python-xlib` stays Linux-only.
+
 ## Safety model
 
 Deny by default. Approvals are previews, not blanket permissions. Secrets come from

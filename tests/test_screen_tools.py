@@ -73,7 +73,7 @@ def test_screen_tools_need_private_local_vision_x11_and_a_scoped_grant(tmp_path)
         vision=True,
         desktop_module=desktop(grant_path, available=False),
     )
-    assert not available and "X11" in reason
+    assert not available and "Desktop control" in reason
     for bad_grant in (
         None,
         {"id": "missing-scope", "scopes": [], "windows": ["id:41"]},

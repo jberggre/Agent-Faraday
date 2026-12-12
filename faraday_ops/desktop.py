@@ -709,6 +709,9 @@ def capabilities(cfg: dict[str, Any]) -> dict[str, Any]:
         "python": "",
         "locked": lock_state(cfg),
         "notes": [],
+        "backend": "",
+        "permissions": {},
+        "fix": None,
     }
     try:
         import Xlib
@@ -730,6 +733,16 @@ def capabilities(cfg: dict[str, Any]) -> dict[str, Any]:
     report["idle_ms"] = idle
     if idle is None:
         report["notes"].append(f"idle time unknown: {why}")
+    
+    # Add backend info
+    try:
+        backend = desktop_backend.current()
+        report["backend"] = backend.name
+        report["permissions"] = backend.permissions()
+        report["fix"] = desktop_backend.setup_hint(sys.platform, report["permissions"])
+    except Exception as exc:  # noqa: BLE001
+        report["notes"].append(f"backend info unavailable: {exc}")
+    
     return report
 
 

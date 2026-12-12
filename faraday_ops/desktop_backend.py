@@ -137,3 +137,51 @@ def normalize_combo(combo: str, platform: str) -> list[str]:
         if name not in out or last:
             out.append(name)
     return out
+
+
+def setup_hint(platform: str, permissions: dict[str, bool | None]) -> str | None:
+    """Return a human-readable hint about missing permissions, or None if all are granted.
+
+    This is a pure function: it does not check the current state, it only formats
+    a message based on what the caller already knows from `permissions()`.
+    """
+    missing: list[str] = []
+
+    if platform == "darwin":
+        if permissions.get("accessibility") is False:
+            missing.append(
+                "Accessibility permission is not granted. "
+                "Go to System Preferences > Security & Privacy > Privacy > Accessibility "
+                "(Monterey) or System Settings > Privacy & Security > Accessibility (Ventura and later), "
+                "and enable Faraday."
+            )
+        if permissions.get("screen_recording") is False:
+            missing.append(
+                "Screen Recording permission is not granted. "
+                "Go to System Preferences > Security & Privacy > Privacy > Screen Recording "
+                "(Monterey) or System Settings > Privacy & Security > Screen Recording (Ventura and later), "
+                "and enable Faraday."
+            )
+        if permissions.get("gui_session") is False:
+            missing.append(
+                "No GUI session detected. Faraday must run in the logged-in user's session, "
+                "not over SSH or in a background service."
+            )
+
+    elif platform == "win32":
+        if permissions.get("interactive_desktop") is False:
+            missing.append(
+                "No interactive desktop session. Faraday must run in a user session, "
+                "not as a Windows service."
+            )
+        if permissions.get("foreground_elevated") is True:
+            missing.append(
+                "The focused window is elevated (running as administrator). "
+                "Input cannot reach an administrator window from a non-elevated process. "
+                "Run Faraday as administrator, or close the elevated window."
+            )
+
+    if not missing:
+        return None
+
+    return "\n\n".join(missing)
