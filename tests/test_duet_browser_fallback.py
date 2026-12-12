@@ -36,7 +36,14 @@ def test_detect_wall_catches_captcha_payment_and_login_and_allows_normal_pages()
     assert detect_wall(url="https://docs.example.com/guide", title="API Guide", text="Public documentation") == ("", "")
 
 
-def test_browser_fallback_off_by_default_and_pings_blocked_on_walls(tmp_path: Path):
+def test_browser_fallback_off_by_default_and_pings_blocked_on_walls(tmp_path: Path, monkeypatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))],
+    )
     now = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
     cfg_off = {"paths": {"data_dir": str(tmp_path)}, "browser_fallback": {"enabled": False}}
     res_off = run_browser_fallback(cfg_off, url="https://docs.example.com", fetcher=lambda u: {"url": u, "title": "Docs", "html": "", "text": "ok"})
