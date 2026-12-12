@@ -498,10 +498,8 @@ def test_drift_ignores_agents_faraday_did_not_write(tmp_path):
     }
     orphan_plist.write_bytes(plistlib.dumps(orphan_dict))
 
-    # Check drift
+    # Check drift without calling apply first (apply now removes orphaned plists)
     spec = _spec(name="worker")
-    launchd.apply([spec], agents_dir=agents_dir, run=False)
-
     report = launchd.drift([spec], agents_dir=agents_dir)
 
     # The foreign plist should NOT be orphaned

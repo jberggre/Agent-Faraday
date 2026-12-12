@@ -46,57 +46,92 @@ def _parse_interval(interval: str) -> int:
     raise units.UnitError(f"invalid interval unit: {unit}")
 
 
-def _parse_calendar_expression(expr: str, spec_name: str) -> dict[str, int]:
-    """Parse a systemd on_calendar expression to launchd StartCalendarInterval."""
-    # Supported formats:
-    # "*-*-* HH:MM" -> {"Hour": H, "Minute": M}
-    # "Day *-*-* HH:MM" -> {"Weekday": W, "Hour": H, "Minute": M}
+def _parse_calendar_expression(expr: str, spec_name: str) -> dict[str, int] | list[dict[str, int]]:
+    """Parse a systemd on_calendar expression to launchd StartCalendarInterval.
+
+    Accepted forms:
+      "*-*-* HH:MM[:SS]"           -> {"Hour": H, "Minute": M}
+      "Mon *-*-* HH:MM[:SS]"       -> {"Weekday": W, "Hour": H, "Minute": M}
+      "Mon,Wed,Fri *-*-* HH:MM"    -> [{"Weekday": W, ...}, ...]
+      "Mon..Fri *-*-* HH:MM"       -> [{"Weekday": W, ...}, ...]
+
+    Seconds must be 00.  Weekday numbers follow launchd: Sun=0, Mon=1, ..., Sat=6.
+    """
     parts = expr.strip().split()
     if len(parts) not in (2, 3):
         raise units.UnitError(
-            f"spec '{spec_name}' has unsupported on_calendar expression: {expr}"
+            f"spec '{spec_name}' has unsupported on_calendar expression: {expr}. "
+            "Accepted forms: [DAYS] *-*-* HH:MM[:SS] where DAYS is a weekday name, "
+            "comma-separated list, or range (e.g. Mon, Mon,Wed, Mon..Fri)"
         )
 
     if len(parts) == 3:
-        # "Mon *-*-* 03:15" -> parts = ["Mon", "*-*-*", "03:15"]
         date_part = parts[0]
         time_part = parts[2]
     else:
         date_part, time_part = parts
 
-    # Parse time
-    time_match = re.fullmatch(r"(\d{1,2}):(\d{2})", time_part)
+    # Parse time: HH:MM or HH:MM:SS
+    time_match = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", time_part)
     if not time_match:
         raise units.UnitError(
-            f"spec '{spec_name}' has unsupported on_calendar expression: {expr}"
+            f"spec '{spec_name}' has unsupported on_calendar expression: {expr}. "
+            "Time must be HH:MM or HH:MM:SS"
         )
     hour = int(time_match.group(1))
     minute = int(time_match.group(2))
+    second_str = time_match.group(3)
+    if second_str is not None and int(second_str) != 0:
+        raise units.UnitError(
+            f"spec '{spec_name}' has unsupported on_calendar expression: {expr}. "
+            "Seconds must be 00"
+        )
 
-    result: dict[str, int] = {"Hour": hour, "Minute": minute}
+    # Weekday name -> launchd weekday number (Sun=0, Mon=1, ..., Sat=6)
+    day_map = {"Sun": 0, "Mon": 1, "Tue": 2, "Wed": 3, "Thu": 4, "Fri": 5, "Sat": 6}
+
+    def _weekday_number(name: str) -> int:
+        if name not in day_map:
+            raise units.UnitError(
+                f"spec '{spec_name}' has unsupported on_calendar expression: {expr}. "
+                "DAYS must be a weekday name (Sun, Mon, Tue, Wed, Thu, Fri, Sat), "
+                "comma-separated list, or range (e.g. Mon..Fri)"
+            )
+        return day_map[name]
 
     # Parse date part
     if date_part == "*-*-*":
-        # Daily
-        pass
-    elif date_part in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"):
-        # Weekly on a specific day
-        day_map = {
-            "Mon": 1,
-            "Tue": 2,
-            "Wed": 3,
-            "Thu": 4,
-            "Fri": 5,
-            "Sat": 6,
-            "Sun": 7,
-        }
-        result["Weekday"] = day_map[date_part]
-    else:
-        raise units.UnitError(
-            f"spec '{spec_name}' has unsupported on_calendar expression: {expr}"
-        )
+        # Daily — no weekday constraint
+        return {"Hour": hour, "Minute": minute}
 
-    return result
+    # Check for range: Mon..Fri
+    range_match = re.fullmatch(r"(\w+)\.\.(\w+)", date_part)
+    if range_match:
+        start_name, end_name = range_match.group(1), range_match.group(2)
+        start_wd = _weekday_number(start_name)
+        end_wd = _weekday_number(end_name)
+        # Build list of weekdays from start to end (wrapping around if needed)
+        weekdays = []
+        current = start_wd
+        while True:
+            weekdays.append({"Weekday": current, "Hour": hour, "Minute": minute})
+            if current == end_wd:
+                break
+            current = (current + 1) % 7
+        return weekdays
+
+    # Check for comma-separated list: Mon,Wed,Fri
+    if "," in date_part:
+        names = date_part.split(",")
+        weekdays = []
+        for name in names:
+            wd = _weekday_number(name.strip())
+            weekdays.append({"Weekday": wd, "Hour": hour, "Minute": minute})
+        return weekdays
+
+    # Single weekday
+    wd = _weekday_number(date_part)
+    return {"Weekday": wd, "Hour": hour, "Minute": minute}
 
 
 def plist_for(spec: units.DaemonSpec) -> dict[str, Any] | None:
@@ -134,6 +169,9 @@ def plist_for(spec: units.DaemonSpec) -> dict[str, Any] | None:
     env_vars["FARADAY_APPROVAL"] = spec.approval
     env_vars["FARADAY_GPU_POLICY"] = spec.gpu_policy
     env_vars["FARADAY_UNIT"] = spec.name
+    # Add FARADAY_MODEL if the spec has a model set
+    if spec.model:
+        env_vars["FARADAY_MODEL"] = spec.model
     plist["EnvironmentVariables"] = env_vars
 
     # StandardOutPath and StandardErrorPath
@@ -244,6 +282,7 @@ def apply(
     written: list[str] = []
     unchanged: list[str] = []
     removed: list[str] = []
+    disabled: list[str] = []
     linked: list[str] = []
     changed_files: set[str] = set()
     new_files: set[str] = set()
@@ -275,6 +314,20 @@ def apply(
         existed_before = plist_path.exists()
         if existed_before:
             existing_bytes = plist_path.read_bytes()
+            # Refuse to replace a plist that does not carry our FARADAY_UNIT marker
+            try:
+                existing_plist = plistlib.loads(existing_bytes)
+                env_vars = existing_plist.get("EnvironmentVariables", {})
+                if "FARADAY_UNIT" not in env_vars:
+                    raise units.UnitError(
+                        f"refusing to replace {plist_path.name}: "
+                        "existing plist does not carry FARADAY_UNIT marker"
+                    )
+            except (plistlib.InvalidFileException, OSError, ValueError) as exc:
+                raise units.UnitError(
+                    f"refusing to replace {plist_path.name}: "
+                    f"existing plist is not valid: {exc}"
+                ) from exc
             if existing_bytes == plist_bytes:
                 unchanged.append(plist_path.name)
                 continue
@@ -286,15 +339,47 @@ def apply(
         if not existed_before:
             new_files.add(label(spec))
 
-    # Remove stale plists (only those we manage)
+    # Remove plists for specs that are no longer in the declaration or are disabled
     for candidate in sorted(agents_dir.glob("dev.faraday.*.plist")):
-        # Extract label from filename
-        stem = candidate.stem
-        if stem not in managed_labels:
-            # This is not one of our managed agents, leave it alone
+        # Only touch plists that carry our FARADAY_UNIT marker
+        try:
+            plist_data = plistlib.loads(candidate.read_bytes())
+            env_vars = plist_data.get("EnvironmentVariables", {})
+            if "FARADAY_UNIT" not in env_vars:
+                continue
+            unit_name = env_vars["FARADAY_UNIT"]
+        except (plistlib.InvalidFileException, OSError, ValueError):
             continue
-        # Check if there's a corresponding spec
-        # (We don't remove here; that's handled by the declaration)
+
+        # If this spec is no longer declared or is disabled, remove it
+        spec_for_this_plist = next((s for s in specs if s.name == unit_name), None)
+        should_remove = False
+        if spec_for_this_plist is None:
+            # Spec is gone from the declaration
+            should_remove = True
+        elif not spec_for_this_plist.enabled:
+            # Spec is disabled
+            should_remove = True
+
+        if should_remove:
+            # Boot out the agent if run is true
+            if run:
+                call = runner or _default_runner
+                uid = os.getuid()
+                bootout_result = call(
+                    ["launchctl", "bootout", f"gui/{uid}/{candidate.stem}"]
+                )
+                # We don't check the return code here; bootout may fail if not loaded
+
+            # Delete the plist file
+            candidate.unlink()
+            if spec_for_this_plist is None:
+                removed.append(candidate.name)
+            else:
+                # Disabled spec
+                disabled.append(candidate.name)
+
+    # Run launchctl commands if requested
 
     # Run launchctl commands if requested
     if run:
@@ -350,7 +435,7 @@ def apply(
         restarted=tuple(restarted),
         started=tuple(started),
         enabled=(),
-        disabled=(),
+        disabled=tuple(disabled),
         failed=tuple(failed),
     )
 
@@ -420,15 +505,16 @@ def drift(
     if agents_dir.is_dir():
         for candidate in sorted(agents_dir.glob("dev.faraday.*.plist")):
             stem = candidate.stem
-            if stem not in expected_labels:
-                # Check if this plist has FARADAY_UNIT in its EnvironmentVariables
-                try:
-                    plist_data = plistlib.loads(candidate.read_bytes())
-                except (plistlib.InvalidFileException, OSError, ValueError):
-                    # If we can't parse it, don't count it as orphaned
-                    continue
-                env_vars = plist_data.get("EnvironmentVariables", {})
-                if "FARADAY_UNIT" in env_vars:
+            # Check if this plist has FARADAY_UNIT in its EnvironmentVariables
+            try:
+                plist_data = plistlib.loads(candidate.read_bytes())
+            except (plistlib.InvalidFileException, OSError, ValueError):
+                # If we can't parse it, don't count it as orphaned
+                continue
+            env_vars = plist_data.get("EnvironmentVariables", {})
+            if "FARADAY_UNIT" in env_vars:
+                # This plist carries our marker; check if it's expected
+                if stem not in expected_labels:
                     orphaned.append(candidate.name)
 
     # Check manager state if requested
