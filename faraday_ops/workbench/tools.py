@@ -1205,6 +1205,8 @@ _SHELL_BUILTINS = frozenset({
     "readonly", "typeset", "declare", "local", "trap", "return", "exit", "break", "continue",
     "read", "wait", "bg", "fg", "jobs", "kill", "hash", "type", "ulimit", "umask",
 })
+# The only built-ins that still do their job as a separate program (macOS ships /usr/bin/cd too, which changes nothing).
+_BUILTINS_THAT_WORK_AS_PROGRAMS = frozenset({"kill", "type"})
 _SHELL_OPERATORS = frozenset({"&&", "||", "|", ";", ">", ">>", "<", "2>&1"})
 # Programs that take `;`, `|` and friends as DATA: `find ... -exec rm {} ;`, `grep -e "|"`.
 _OPERATORS_AS_DATA = frozenset({
@@ -1216,8 +1218,8 @@ _OPERATORS_AS_DATA = frozenset({
 def _refuse_shell_syntax_in_argv(ctx: ToolContext, argv: Sequence[str]) -> None:
     """argv runs ONE program with no shell. Say so when the model passed shell syntax.
 
-    Built-ins are refused only when no program of that name exists (`/bin/kill` is
-    a real program). A standalone operator is refused unless the program takes such
+    Built-ins are refused, except kill and type when a program of that name exists
+    (`/bin/kill` is a real program; macOS's `/usr/bin/cd` changes nothing for the caller). A standalone operator is refused unless the program takes such
     tokens as data or the token is the value of an option (`grep -e "|" f`).
     """
     program = os.path.basename(argv[0])
@@ -1226,7 +1228,7 @@ def _refuse_shell_syntax_in_argv(ctx: ToolContext, argv: Sequence[str]) -> None:
         if ctx.sandbox != "off"
         else "scripts need the sandbox, which is off for this run: run each program on its own"
     )
-    if program in _SHELL_BUILTINS and shutil.which(argv[0]) is None:
+    if program in _SHELL_BUILTINS and (program not in _BUILTINS_THAT_WORK_AS_PROGRAMS or shutil.which(argv[0]) is None):
         raise ToolError(f'argv runs one program with no shell, so "{argv[0]}" is not available; {hint}')
     for index, part in enumerate(argv):
         if part not in _SHELL_OPERATORS:
