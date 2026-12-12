@@ -318,3 +318,163 @@ def test_above_lists_visible_windows_over_the_target(backend, fake_dll):
     fake_dll.on("user32", "GetWindowRect", fill_window_rect)
     result = backend.above(3)
     assert result == [(0, 0, 100, 50)]
+
+# -- input records, refusals and release ---------------------------------
+
+
+def _sent_records(fake_dll):
+    """Every INPUT record passed to SendInput, as (flags_kind, record) in order."""
+    records = []
+    for n, array, _size in fake_dll.called("user32", "SendInput"):
+        pointer = ctypes.cast(array, ctypes.POINTER(desktop_windows.INPUT))
+        for i in range(n):
+            records.append(pointer[i])
+    return records
+
+
+def test_input_record_is_the_windows_size():
+    expected = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+    assert ctypes.sizeof(desktop_windows.INPUT) == expected
+    members = {name for name, _type in desktop_windows.INPUT._fields_[1][1]._fields_}
+    assert members == {"mi", "ki", "hi"}
+
+
+def test_every_send_uses_the_full_record_size(backend, fake_dll):
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
+    backend.key("ctrl+c")
+    backend.type_text("ab")
+    backend.click(10, 10, "left", 1)
+    backend.scroll(10, 10, 0, -1)
+    calls = fake_dll.called("user32", "SendInput")
+    assert calls
+    assert all(args[2] == ctypes.sizeof(desktop_windows.INPUT) for args in calls)
+
+
+def test_a_refused_key_raises(backend, fake_dll):
+    fake_dll.on("user32", "SendInput", lambda *a: 0)
+    with pytest.raises(OSError):
+        backend.key("a")
+    assert backend._held == set()
+
+
+def test_typing_stops_and_raises_when_windows_refuses(backend, fake_dll):
+    answers = iter([1, 1])  # the down and up of the first character
+
+    fake_dll.on("user32", "SendInput", lambda *a: next(answers, 0))
+    with pytest.raises(OSError):
+        backend.type_text("abc")
+    # Nothing after the refused event was attempted.
+    assert len(fake_dll.called("user32", "SendInput")) == 3
+
+
+def test_an_emoji_is_sent_as_two_surrogates(backend, fake_dll):
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
+    result = backend.type_text("\U0001F600")
+    assert result["typed"] == 1
+    records = _sent_records(fake_dll)
+    assert [r.union.ki.wScan for r in records] == [0xD83D, 0xD83D, 0xDE00, 0xDE00]
+    keyup = desktop_windows._KEYEVENTF_KEYUP
+    assert [bool(r.union.ki.dwFlags & keyup) for r in records] == [False, True, False, True]
+
+
+def test_a_failed_key_press_releases_the_modifier(backend, fake_dll):
+    calls = [0]
+
+    def send_input(*args):
+        calls[0] += 1
+        if calls[0] == 2:
+            raise OSError("second key-down refused")
+        return 1
+
+    fake_dll.on("user32", "SendInput", send_input)
+    with pytest.raises(OSError):
+        backend.key("ctrl+c")
+    keyup = desktop_windows._KEYEVENTF_KEYUP
+    ups = [
+        r.union.ki.wVk
+        for r in _sent_records(fake_dll)
+        if r.union.ki.dwFlags & keyup
+    ]
+    assert 0x11 in ups
+    assert backend._held == set()
+
+
+def test_a_failed_key_up_does_not_stop_the_other_releases(backend, fake_dll):
+    keyup = desktop_windows._KEYEVENTF_KEYUP
+
+    def send_input(n, array, size):
+        record = ctypes.cast(array, ctypes.POINTER(desktop_windows.INPUT))[0]
+        if record.union.ki.dwFlags & keyup and record.union.ki.wVk == 0x43:
+            raise OSError("key-up refused")
+        return 1
+
+    fake_dll.on("user32", "SendInput", send_input)
+    with pytest.raises(OSError, match="key-up refused"):
+        backend.key("ctrl+c")
+    ups = [
+        ctypes.cast(args[1], ctypes.POINTER(desktop_windows.INPUT))[0].union.ki.wVk
+        for args in fake_dll.called("user32", "SendInput")
+        if ctypes.cast(args[1], ctypes.POINTER(desktop_windows.INPUT))[0].union.ki.dwFlags & keyup
+    ]
+    assert ups == [0x43, 0x11]
+    assert backend._held == set()
+
+
+def test_release_all_tries_every_release(backend, fake_dll):
+    backend._held.update({("key", 0x11), ("left", 0)})
+    attempts = []
+
+    def send_input(n, array, size):
+        attempts.append(1)
+        raise OSError("refused")
+
+    fake_dll.on("user32", "SendInput", send_input)
+    with pytest.raises(OSError):
+        backend.release_all()
+    assert len(attempts) == 2
+    assert backend._held == set()
+
+
+def _focus_with_style(fake_dll, class_name, style):
+    def fill_gui_thread_info(*args):
+        args[1]._obj.hwndFocus = ctypes.c_void_p(55)
+        return 1
+
+    def class_name_of(hwnd, buffer, size):
+        buffer.value = class_name
+        return len(class_name)
+
+    fake_dll.on("user32", "GetGUIThreadInfo", fill_gui_thread_info)
+    fake_dll.on("user32", "GetWindowLongW", lambda hwnd, idx: style)
+    fake_dll.on("user32", "GetClassNameW", class_name_of)
+    fake_dll.on("user32", "GetForegroundWindow", lambda: 100)
+    fake_dll.on("user32", "GetWindowThreadProcessId", lambda hwnd, byref_pid: None)
+    fake_dll.on("kernel32", "OpenProcess", lambda *a: 1234)
+
+    def fill_image_name(*args):
+        args[2].value = "C:\\Program Files\\App\\app.exe"
+        return 1
+
+    fake_dll.on("kernel32", "QueryFullProcessImageNameW", fill_image_name)
+    fake_dll.on("kernel32", "CloseHandle", lambda *a: 1)
+
+
+def test_password_bit_on_a_checkbox_is_not_secure_input(backend, fake_dll):
+    _focus_with_style(fake_dll, "Button", 0x20)
+    assert backend.secure_input() is False
+
+
+def test_password_bit_on_an_edit_is_secure_input(backend, fake_dll):
+    _focus_with_style(fake_dll, "Edit", 0x20)
+    assert backend.secure_input() is True
+
+
+def test_password_bit_on_a_rich_edit_is_secure_input(backend, fake_dll):
+    _focus_with_style(fake_dll, "RICHEDIT50W", 0x20)
+    assert backend.secure_input() is True
+
+
+def test_permissions_closes_the_input_desktop(backend, fake_dll):
+    fake_dll.on("user32", "OpenInputDesktop", lambda *a: 77)
+    backend.permissions()
+    assert fake_dll.called("user32", "CloseDesktop") == [(77,)]

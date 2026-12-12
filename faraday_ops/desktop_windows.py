@@ -77,6 +77,87 @@ _NAMED_KEYS = {
 }
 
 
+_BUTTON_DOWN = {
+    "left": _MOUSEEVENTF_LEFTDOWN,
+    "right": _MOUSEEVENTF_RIGHTDOWN,
+    "middle": _MOUSEEVENTF_MIDDLEDOWN,
+}
+_BUTTON_UP = {
+    "left": _MOUSEEVENTF_LEFTUP,
+    "right": _MOUSEEVENTF_RIGHTUP,
+    "middle": _MOUSEEVENTF_MIDDLEUP,
+}
+
+_INPUT_MOUSE = 0
+_INPUT_KEYBOARD = 1
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_uint16),
+        ("wScan", ctypes.c_uint16),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_int32),
+        ("dy", ctypes.c_int32),
+        ("mouseData", ctypes.c_uint32),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", ctypes.c_uint32),
+        ("wParamL", ctypes.c_uint16),
+        ("wParamH", ctypes.c_uint16),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    """The Windows INPUT record: 40 bytes on 64-bit, 28 on 32-bit."""
+
+    _fields_ = [("type", ctypes.c_uint32), ("union", _INPUT_UNION)]
+
+
+def _key_input(vk: int, scan: int, flags: int) -> INPUT:
+    record = INPUT()
+    record.type = _INPUT_KEYBOARD
+    record.union.ki.wVk = vk
+    record.union.ki.wScan = scan
+    record.union.ki.dwFlags = flags
+    return record
+
+
+def _mouse_input(dx: int, dy: int, data: int, flags: int) -> INPUT:
+    record = INPUT()
+    record.type = _INPUT_MOUSE
+    record.union.mi.dx = dx
+    record.union.mi.dy = dy
+    record.union.mi.mouseData = data & 0xFFFFFFFF
+    record.union.mi.dwFlags = flags
+    return record
+
+
+def _send(user32: Any, *inputs: INPUT) -> None:
+    """Send input records; raise OSError when Windows accepts fewer than given."""
+    array = (INPUT * len(inputs))(*inputs)
+    sent = user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        raise OSError(f"Windows refused {len(inputs)} input events")
+
+
 def _dll(name: str) -> Any:
     """Load a Windows DLL. This is the one seam tests replace."""
     return ctypes.WinDLL(name)
@@ -345,72 +426,47 @@ class WindowsBackend:
     # -- acting ----------------------------------------------------------
 
     def type_text(self, text: str, should_stop: Any = None) -> dict[str, Any]:
-        """Type text as Unicode events."""
+        """Type text as Unicode events (UTF-16 units, surrogate pairs above the BMP).
+
+        Raises OSError as soon as Windows refuses an event.
+        """
         typed = 0
         skipped = 0
         stopped = False
 
-        try:
-            self._ensure_dpi_awareness()
-            user32 = self._get_user32()
-            
-            class KEYBDINPUT(ctypes.Structure):
-                _fields_ = [
-                    ("wVk", ctypes.c_ushort),
-                    ("wScan", ctypes.c_ushort),
-                    ("dwFlags", ctypes.c_ulong),
-                    ("time", ctypes.c_ulong),
-                    ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-                ]
-            
-            class INPUT(ctypes.Structure):
-                class _INPUT_UNION(ctypes.Union):
-                    _fields_ = [("ki", KEYBDINPUT)]
-                _fields_ = [
-                    ("type", ctypes.c_ulong),
-                    ("union", _INPUT_UNION),
-                ]
-            
-            for char in text:
-                if should_stop is not None and should_stop():
-                    stopped = True
-                    break
-                
-                # Send as Unicode
-                inp = INPUT()
-                inp.type = 1  # INPUT_KEYBOARD
-                inp.union.ki.wVk = 0
-                inp.union.ki.wScan = ord(char)
-                inp.union.ki.dwFlags = _KEYEVENTF_UNICODE
-                inp.union.ki.time = 0
-                inp.union.ki.dwExtraInfo = None
-                
-                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        self._ensure_dpi_awareness()
+        user32 = self._get_user32()
+
+        for char in text:
+            if should_stop is not None and should_stop():
+                stopped = True
+                break
+
+            raw = char.encode("utf-16-le")
+            units = [
+                int.from_bytes(raw[i : i + 2], "little") for i in range(0, len(raw), 2)
+            ]
+            for unit in units:
+                _send(user32, _key_input(0, unit, _KEYEVENTF_UNICODE))
                 time.sleep(0.01)
-                
-                # Key up
-                inp.union.ki.dwFlags = _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP
-                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+                _send(user32, _key_input(0, unit, _KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP))
                 time.sleep(0.01)
-                
-                typed += 1
-        except Exception as e:  # noqa: BLE001
-            logger.debug("Failed to send text input: %s", e)
+            typed += 1
 
         return {"typed": typed, "skipped": skipped, "stopped": stopped}
 
     def key(self, combo: str) -> None:
         """Press a key combination."""
         from .desktop_backend import normalize_combo
-        
+
         parts = normalize_combo(combo, "win32")
-        
+
         # Map key names to virtual key codes
         VK_CTRL = 0x11
         VK_SHIFT = 0x10
         VK_ALT = 0x12
         VK_WIN = 0x5B
-        
+
         def get_vk(name: str) -> int:
             if name in _NAMED_KEYS:
                 return _NAMED_KEYS[name]
@@ -429,250 +485,98 @@ class WindowsBackend:
                 if '0' <= name <= '9':
                     return ord(name)
             raise ValueError(f"unknown key {name!r} in {combo!r}")
-        
+
         # Convert all parts to virtual key codes
         vks = [get_vk(part) for part in parts]
-        
+
         user32 = self._get_user32()
-        
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", ctypes.c_ushort),
-                ("wScan", ctypes.c_ushort),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class INPUT(ctypes.Structure):
-            class _INPUT_UNION(ctypes.Union):
-                _fields_ = [("ki", KEYBDINPUT)]
-            _fields_ = [
-                ("type", ctypes.c_ulong),
-                ("union", _INPUT_UNION),
-            ]
-        
+
+        pressed: list[int] = []
+        first_error: OSError | None = None
         try:
-            # Press modifiers in order, then the key
+            # Press modifiers in order, then the key. Each key is recorded as
+            # held as soon as Windows accepted its key-down.
             for vk in vks:
-                inp = INPUT()
-                inp.type = 1  # INPUT_KEYBOARD
-                inp.union.ki.wVk = vk
-                inp.union.ki.wScan = 0
-                inp.union.ki.dwFlags = 0  # key down
-                inp.union.ki.time = 0
-                inp.union.ki.dwExtraInfo = None
-                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-                time.sleep(0.01)
-            
-            # Release in reverse order
-            for vk in reversed(vks):
-                inp = INPUT()
-                inp.type = 1  # INPUT_KEYBOARD
-                inp.union.ki.wVk = vk
-                inp.union.ki.wScan = 0
-                inp.union.ki.dwFlags = _KEYEVENTF_KEYUP  # key up
-                inp.union.ki.time = 0
-                inp.union.ki.dwExtraInfo = None
-                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+                _send(user32, _key_input(vk, 0, 0))
+                self._held.add(("key", vk))
+                pressed.append(vk)
                 time.sleep(0.01)
         finally:
-            # Always release all held keys
-            self.release_all()
+            # Release in reverse order; a failed key-up must not stop the rest.
+            for vk in reversed(pressed):
+                try:
+                    _send(user32, _key_input(vk, 0, _KEYEVENTF_KEYUP))
+                except OSError as exc:
+                    if first_error is None:
+                        first_error = exc
+                finally:
+                    self._held.discard(("key", vk))
+                time.sleep(0.01)
+        if first_error is not None:
+            raise first_error
+
+    def _normalized(self, user32: Any, x: int, y: int) -> tuple[int, int]:
+        """Screenshot pixels to the 0-65535 absolute range."""
+
+        class RECT(ctypes.Structure):
+            _fields_ = [
+                ("left", ctypes.c_long),
+                ("top", ctypes.c_long),
+                ("right", ctypes.c_long),
+                ("bottom", ctypes.c_long),
+            ]
+
+        rect = RECT()
+        # SPI_GETWORKAREA = 0x0030
+        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
+
+        width = rect.right - rect.left
+        height = rect.bottom - rect.top
+
+        if width > 0 and height > 0:
+            dx = int((x - rect.left) * 65535 / width)
+            dy = int((y - rect.top) * 65535 / height)
+        else:
+            dx = 32767
+            dy = 32767
+
+        return max(0, min(65535, dx)), max(0, min(65535, dy))
 
     def move(self, x: int, y: int) -> None:
         """Move mouse to (x, y) in screenshot pixels."""
         self._ensure_dpi_awareness()
         user32 = self._get_user32()
-        
-        # Get virtual screen bounds using SystemParametersInfo
-        class RECT(ctypes.Structure):
-            _fields_ = [
-                ("left", ctypes.c_long),
-                ("top", ctypes.c_long),
-                ("right", ctypes.c_long),
-                ("bottom", ctypes.c_long),
-            ]
-        
-        rect = RECT()
-        # SPI_GETWORKAREA = 0x0030
-        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
-        
-        # Normalize coordinates to 0-65535 range
-        width = rect.right - rect.left
-        height = rect.bottom - rect.top
-        
-        if width > 0 and height > 0:
-            dx = int((x - rect.left) * 65535 / width)
-            dy = int((y - rect.top) * 65535 / height)
-        else:
-            dx = 32767
-            dy = 32767
-        
-        # Clamp to valid range
-        dx = max(0, min(65535, dx))
-        dy = max(0, min(65535, dy))
-        
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", ctypes.c_long),
-                ("dy", ctypes.c_long),
-                ("mouseData", ctypes.c_ulong),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class INPUT(ctypes.Structure):
-            class _INPUT_UNION(ctypes.Union):
-                _fields_ = [("mi", MOUSEINPUT)]
-            _fields_ = [
-                ("type", ctypes.c_ulong),
-                ("union", _INPUT_UNION),
-            ]
-        
-        inp = INPUT()
-        inp.type = 0  # INPUT_MOUSE
-        inp.union.mi.dx = dx
-        inp.union.mi.dy = dy
-        inp.union.mi.mouseData = 0
-        inp.union.mi.dwFlags = _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
-        inp.union.mi.time = 0
-        inp.union.mi.dwExtraInfo = None
-        
-        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        dx, dy = self._normalized(user32, x, y)
+        _send(user32, _mouse_input(dx, dy, 0, _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK))
 
     def click(self, x: int, y: int, button: str, count: int) -> None:
         """Click at (x, y) in screenshot pixels."""
         self._ensure_dpi_awareness()
         user32 = self._get_user32()
-        
-        # Get virtual screen bounds
-        class RECT(ctypes.Structure):
-            _fields_ = [
-                ("left", ctypes.c_long),
-                ("top", ctypes.c_long),
-                ("right", ctypes.c_long),
-                ("bottom", ctypes.c_long),
-            ]
-        
-        rect = RECT()
-        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
-        
-        # Normalize coordinates to 0-65535 range
-        width = rect.right - rect.left
-        height = rect.bottom - rect.top
-        
-        if width > 0 and height > 0:
-            dx = int((x - rect.left) * 65535 / width)
-            dy = int((y - rect.top) * 65535 / height)
-        else:
-            dx = 32767
-            dy = 32767
-        
-        # Clamp to valid range
-        dx = max(0, min(65535, dx))
-        dy = max(0, min(65535, dy))
-        
-        # Map button to flags
-        if button == "left":
-            down_flag = _MOUSEEVENTF_LEFTDOWN
-            up_flag = _MOUSEEVENTF_LEFTUP
-        elif button == "right":
-            down_flag = _MOUSEEVENTF_RIGHTDOWN
-            up_flag = _MOUSEEVENTF_RIGHTUP
-        else:  # middle
-            down_flag = _MOUSEEVENTF_MIDDLEDOWN
-            up_flag = _MOUSEEVENTF_MIDDLEUP
-        
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", ctypes.c_long),
-                ("dy", ctypes.c_long),
-                ("mouseData", ctypes.c_ulong),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class INPUT(ctypes.Structure):
-            class _INPUT_UNION(ctypes.Union):
-                _fields_ = [("mi", MOUSEINPUT)]
-            _fields_ = [
-                ("type", ctypes.c_ulong),
-                ("union", _INPUT_UNION),
-            ]
-        
+        dx, dy = self._normalized(user32, x, y)
+
+        down_flag = _BUTTON_DOWN.get(button, _MOUSEEVENTF_MIDDLEDOWN)
+        up_flag = _BUTTON_UP.get(button, _MOUSEEVENTF_MIDDLEUP)
+        absolute = _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
+
         for _ in range(count):
-            # Move to position
-            inp = INPUT()
-            inp.type = 0  # INPUT_MOUSE
-            inp.union.mi.dx = dx
-            inp.union.mi.dy = dy
-            inp.union.mi.mouseData = 0
-            inp.union.mi.dwFlags = _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK
-            inp.union.mi.time = 0
-            inp.union.mi.dwExtraInfo = None
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-            
-            # Button down
-            inp.union.mi.dwFlags = _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK | down_flag
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-            
-            # Button up
-            inp.union.mi.dwFlags = _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK | up_flag
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            _send(user32, _mouse_input(dx, dy, 0, absolute))
+            _send(user32, _mouse_input(dx, dy, 0, absolute | down_flag))
+            _send(user32, _mouse_input(dx, dy, 0, absolute | up_flag))
 
     def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
         """Scroll at (x, y). Positive dy is up."""
         self.move(x, y)
-        
+
         user32 = self._get_user32()
-        
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", ctypes.c_long),
-                ("dy", ctypes.c_long),
-                ("mouseData", ctypes.c_ulong),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class INPUT(ctypes.Structure):
-            class _INPUT_UNION(ctypes.Union):
-                _fields_ = [("mi", MOUSEINPUT)]
-            _fields_ = [
-                ("type", ctypes.c_ulong),
-                ("union", _INPUT_UNION),
-            ]
-        
         _MOUSEEVENTF_HWHEEL = 0x1000
-        
-        # Send vertical wheel if dy is not 0
+
         if dy != 0:
-            inp = INPUT()
-            inp.type = 0  # INPUT_MOUSE
-            inp.union.mi.dx = 0
-            inp.union.mi.dy = 0
-            inp.union.mi.mouseData = dy * 120  # positive dy is up
-            inp.union.mi.dwFlags = _MOUSEEVENTF_WHEEL
-            inp.union.mi.time = 0
-            inp.union.mi.dwExtraInfo = None
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            _send(user32, _mouse_input(0, 0, (dy * 120) & 0xFFFFFFFF, _MOUSEEVENTF_WHEEL))
             time.sleep(0.01)
-        
-        # Send horizontal wheel if dx is not 0
+
         if dx != 0:
-            inp = INPUT()
-            inp.type = 0  # INPUT_MOUSE
-            inp.union.mi.dx = 0
-            inp.union.mi.dy = 0
-            inp.union.mi.mouseData = dx * 120
-            inp.union.mi.dwFlags = _MOUSEEVENTF_HWHEEL
-            inp.union.mi.time = 0
-            inp.union.mi.dwExtraInfo = None
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            _send(user32, _mouse_input(0, 0, (dx * 120) & 0xFFFFFFFF, _MOUSEEVENTF_HWHEEL))
             time.sleep(0.01)
 
     def drag(
@@ -680,77 +584,33 @@ class WindowsBackend:
     ) -> None:
         """Drag from (x1, y1) to (x2, y2)."""
         self.move(x1, y1)
-        
+
         user32 = self._get_user32()
-        
-        # Map button to flags
-        if button == "left":
-            down_flag = _MOUSEEVENTF_LEFTDOWN
-            up_flag = _MOUSEEVENTF_LEFTUP
-        elif button == "right":
-            down_flag = _MOUSEEVENTF_RIGHTDOWN
-            up_flag = _MOUSEEVENTF_RIGHTUP
-        else:  # middle
-            down_flag = _MOUSEEVENTF_MIDDLEDOWN
-            up_flag = _MOUSEEVENTF_MIDDLEUP
-        
+        down_flag = _BUTTON_DOWN.get(button, _MOUSEEVENTF_MIDDLEDOWN)
+        up_flag = _BUTTON_UP.get(button, _MOUSEEVENTF_MIDDLEUP)
+
         # Add to held set
         self._held.add((button, 0))
-        
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", ctypes.c_long),
-                ("dy", ctypes.c_long),
-                ("mouseData", ctypes.c_ulong),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class INPUT(ctypes.Structure):
-            class _INPUT_UNION(ctypes.Union):
-                _fields_ = [("mi", MOUSEINPUT)]
-            _fields_ = [
-                ("type", ctypes.c_ulong),
-                ("union", _INPUT_UNION),
-            ]
-        
+
         try:
             # Press the button
-            inp = INPUT()
-            inp.type = 0  # INPUT_MOUSE
-            inp.union.mi.dx = 0
-            inp.union.mi.dy = 0
-            inp.union.mi.mouseData = 0
-            inp.union.mi.dwFlags = down_flag
-            inp.union.mi.time = 0
-            inp.union.mi.dwExtraInfo = None
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            _send(user32, _mouse_input(0, 0, 0, down_flag))
             time.sleep(0.01)
-            
+
             # Make evenly spaced moves ending exactly at (x2, y2)
             for i in range(1, steps + 1):
-                # Interpolate position
                 t = i / steps
                 x = int(x1 + (x2 - x1) * t)
                 y = int(y1 + (y2 - y1) * t)
                 self.move(x, y)
                 time.sleep(0.01)
         finally:
-            # Always release the button
-            inp = INPUT()
-            inp.type = 0  # INPUT_MOUSE
-            inp.union.mi.dx = 0
-            inp.union.mi.dy = 0
-            inp.union.mi.mouseData = 0
-            inp.union.mi.dwFlags = up_flag
-            inp.union.mi.time = 0
-            inp.union.mi.dwExtraInfo = None
-            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-            time.sleep(0.01)
-            
-            # Remove from held set
-            self._held.discard((button, 0))
+            # Always try to release the button
+            try:
+                _send(user32, _mouse_input(0, 0, 0, up_flag))
+                time.sleep(0.01)
+            finally:
+                self._held.discard((button, 0))
 
     def focus(self, window_id: int) -> None:
         """Focus a window."""
@@ -772,7 +632,7 @@ class WindowsBackend:
         """Return True if a secure input field has focus, False if not, None if unknown."""
         try:
             user32 = self._get_user32()
-            
+
             # Check if focused control has ES_PASSWORD style
             class GUI_THREAD_INFO(ctypes.Structure):
                 _fields_ = [
@@ -786,24 +646,26 @@ class WindowsBackend:
                     ("hwndCaret", ctypes.c_void_p),
                     ("rcCaret", ctypes.c_long * 4),
                 ]
-            
+
             info = GUI_THREAD_INFO()
             info.cbSize = ctypes.sizeof(GUI_THREAD_INFO)
-            
+
             gui_thread_info_ok = False
             if user32.GetGUIThreadInfo(0, ctypes.byref(info)):
-                # Check if the focused window has ES_PASSWORD style
-                style = user32.GetWindowLongW(info.hwndFocus, _GWL_STYLE)
-                if style & _ES_PASSWORD:
-                    return True
                 gui_thread_info_ok = True
-            
+                if info.hwndFocus:
+                    style = user32.GetWindowLongW(info.hwndFocus, _GWL_STYLE)
+                    if style & _ES_PASSWORD and self._focus_may_hold_password(
+                        user32, info.hwndFocus
+                    ):
+                        return True
+
             # Check if foreground process is a secure process
             hwnd = user32.GetForegroundWindow()
             if hwnd:
                 pid = ctypes.c_ulong(0)
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                
+
                 kernel32 = _dll("kernel32")
                 # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
                 h = kernel32.OpenProcess(0x1000, False, pid.value)
@@ -821,15 +683,30 @@ class WindowsBackend:
                                 return True
                     finally:
                         kernel32.CloseHandle(h)
-            
+
             # Return False only if both checks were read and neither matched
             if gui_thread_info_ok:
                 return False
-            
+
             # Return None if we couldn't read anything
             return None
         except Exception:  # noqa: BLE001
             return None
+
+    @staticmethod
+    def _focus_may_hold_password(user32: Any, hwnd: Any) -> bool:
+        """Whether style bit 0x20 means ES_PASSWORD for this control's class.
+
+        The bit means something else on other classes (BS_LEFTTEXT on a
+        button). Only an edit or rich edit control uses it as ES_PASSWORD.
+        When the class name cannot be read the answer is True, because
+        wrongly allowing typing into a password field is the worse mistake.
+        """
+        buffer = ctypes.create_unicode_buffer(256)
+        if not user32.GetClassNameW(hwnd, buffer, 256):
+            return True
+        name = buffer.value.lower()
+        return name == "edit" or name.startswith("richedit")
 
     def permissions(self) -> dict[str, bool | None]:
         """Return permission status."""
@@ -837,19 +714,23 @@ class WindowsBackend:
             # Check if we have an interactive desktop
             user32 = self._get_user32()
             hdesktop = user32.OpenInputDesktop(0, False, 0x0100)
-            interactive_desktop = bool(hdesktop)
-            
+            try:
+                interactive_desktop = bool(hdesktop)
+            finally:
+                if hdesktop:
+                    user32.CloseDesktop(hdesktop)
+
             # Check if foreground window is elevated
             foreground_elevated = None
-            
+
             hwnd = user32.GetForegroundWindow()
             if hwnd:
                 pid = ctypes.c_ulong(0)
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                
+
                 kernel32 = _dll("kernel32")
                 advapi32 = _dll("advapi32")
-                
+
                 # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
                 h = kernel32.OpenProcess(0x1000, False, pid.value)
                 if h:
@@ -861,10 +742,10 @@ class WindowsBackend:
                                 # TokenElevation = 20
                                 class TOKEN_ELEVATION(ctypes.Structure):
                                     _fields_ = [("TokenIsElevated", ctypes.c_ulong)]
-                                
+
                                 elevation = TOKEN_ELEVATION()
                                 size = ctypes.c_ulong(ctypes.sizeof(TOKEN_ELEVATION))
-                                
+
                                 if advapi32.GetTokenInformation(token, 20, ctypes.byref(elevation), size, ctypes.byref(size)):
                                     foreground_elevated = bool(elevation.TokenIsElevated)
                             finally:
@@ -872,7 +753,7 @@ class WindowsBackend:
                                 kernel32.CloseHandle(token)
                     finally:
                         kernel32.CloseHandle(h)
-            
+
             return {
                 "interactive_desktop": interactive_desktop,
                 "foreground_elevated": foreground_elevated,
@@ -884,68 +765,28 @@ class WindowsBackend:
             }
 
     def release_all(self) -> None:
-        """Release any held mouse button and modifier key."""
+        """Release every held key and mouse button, trying each even if one fails.
+
+        Re-raises the first error once every release was attempted.
+        """
         if not self._held:
             return
-        
+
         user32 = self._get_user32()
-        
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", ctypes.c_ushort),
-                ("wScan", ctypes.c_ushort),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", ctypes.c_long),
-                ("dy", ctypes.c_long),
-                ("mouseData", ctypes.c_ulong),
-                ("dwFlags", ctypes.c_ulong),
-                ("time", ctypes.c_ulong),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
-            ]
-        
-        class INPUT(ctypes.Structure):
-            class _INPUT_UNION(ctypes.Union):
-                _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
-            _fields_ = [
-                ("type", ctypes.c_ulong),
-                ("union", _INPUT_UNION),
-            ]
-        
-        # Release all held keys and buttons
-        for (button, vk) in list(self._held):
-            if vk > 0:  # keyboard key
-                inp = INPUT()
-                inp.type = 1  # INPUT_KEYBOARD
-                inp.union.ki.wVk = vk
-                inp.union.ki.wScan = 0
-                inp.union.ki.dwFlags = _KEYEVENTF_KEYUP
-                inp.union.ki.time = 0
-                inp.union.ki.dwExtraInfo = None
-                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-            else:  # mouse button
-                inp = INPUT()
-                inp.type = 0  # INPUT_MOUSE
-                inp.union.mi.dx = 0
-                inp.union.mi.dy = 0
-                inp.union.mi.mouseData = 0
-                # Map button name to up flag
-                if button == "left":
-                    inp.union.mi.dwFlags = _MOUSEEVENTF_LEFTUP
-                elif button == "right":
-                    inp.union.mi.dwFlags = _MOUSEEVENTF_RIGHTUP
-                else:  # middle
-                    inp.union.mi.dwFlags = _MOUSEEVENTF_MIDDLEUP
-                inp.union.mi.time = 0
-                inp.union.mi.dwExtraInfo = None
-                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        
+        first_error: OSError | None = None
+        for item in list(self._held):
+            button, vk = item
+            try:
+                if button == "key":
+                    _send(user32, _key_input(vk, 0, _KEYEVENTF_KEYUP))
+                else:
+                    _send(user32, _mouse_input(0, 0, 0, _BUTTON_UP[button]))
+            except OSError as exc:
+                if first_error is None:
+                    first_error = exc
         self._held.clear()
+        if first_error is not None:
+            raise first_error
 
     def window_at(self, x: int, y: int) -> int | None:
         """Return the id of the frontmost window under (x, y), or None."""
