@@ -126,6 +126,25 @@ def test_the_snapshot_and_the_save_are_owner_only(make_host) -> None:
     assert not state_file.exists()
 
 
+@pytest.mark.parametrize("site", ["same-site", "cross-site"])
+def test_another_page_cannot_load_the_snapshot_as_a_script(make_host, site) -> None:
+    # SameSite ignores ports, so a page on another 127.0.0.1 port sends the owner's cookie
+    # with a <script src> to the snapshot and could read the saved settings from the global.
+    make, _ = make_host
+    host = make()
+    cookie = _open(host)
+    _save(host.port, cookie, {"faraday.app.ui.v1": '{"theme":"dark"}'})
+    status, _, body = _request(
+        host.port, "GET", host_mod.UI_STATE_SCRIPT, cookie=cookie, headers={"Sec-Fetch-Site": site}
+    )
+    assert status == 403
+    assert b"dark" not in body
+    status, _, _ = _request(
+        host.port, "GET", host_mod.UI_STATE_SCRIPT, cookie=cookie, headers={"Sec-Fetch-Site": "same-origin"}
+    )
+    assert status == 200
+
+
 def test_a_cross_origin_save_is_refused(make_host) -> None:
     make, state_file = make_host
     host = make()

@@ -481,6 +481,11 @@ class _Handler(BaseHTTPRequestHandler):
             if route == APP_PREFIX + "/live.html":
                 return self._static("live.html")
             if route == UI_STATE_SCRIPT:
+                # SameSite ignores ports: a page on another 127.0.0.1 port would send the cookie
+                # with a <script src> here and read the settings from the global it sets.
+                site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if site in ("same-site", "cross-site"):
+                    return self._refuse(403, "refused: the App's settings load only from the App")
                 try:
                     script = ui_state.snapshot_script(self.server.ui_state_path)
                 except OSError:
