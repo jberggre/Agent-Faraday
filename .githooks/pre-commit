@@ -20,7 +20,8 @@ allowed_prefixes=("uploads/" "assets/catalog/" "docs/img/" "hud/assets/")
 blocked=()
 
 while IFS= read -r -d '' path; do
-  case "${path,,}" in
+  # tr, not ${path,,}: macOS ships bash 3.2, which does not have it.
+  case "$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')" in
     *.jpg | *.jpeg | *.png | *.webp | *.heic | *.heif | *.gif | *.bmp | *.tif | *.tiff)
       ok=0
       for prefix in "${allowed_prefixes[@]}"; do
