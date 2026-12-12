@@ -62,30 +62,7 @@ def fit(path: str | os.PathLike[str]) -> Path:
         return candidate
     parent = candidate.parent.resolve()
     digest = hashlib.sha256(str(parent).encode("utf-8")).hexdigest()[:12]
-    # Build a short name: digest prefix + truncated original name
-    base_name = candidate.name
-    # Reserve space for: socket_dir path + "/" + digest + "-" + name + null terminator
-    # We'll truncate the name to fit
-    socket_dir_path = socket_dir()
-    prefix = f"{digest}-"
-    # Calculate how much space we have for the name
-    # Format: <socket_dir>/<prefix><name>
-    # We need: len(socket_dir) + 1 + len(prefix) + len(name) <= limit
-    available_for_name = limit - len(os.fsencode(str(socket_dir_path))) - 1 - len(prefix)
-    if available_for_name < 1:
-        raise SocketPathError(
-            f"socket_dir {socket_dir_path} is too long to fit any socket path"
-        )
-    # Truncate the name to fit
-    name_bytes = os.fsencode(base_name)
-    if len(name_bytes) > available_for_name:
-        # Truncate and add extension if present
-        truncated = name_bytes[:available_for_name]
-        # Try to preserve extension if it fits
-        if b"." in name_bytes:
-            ext = name_bytes[name_bytes.rfind(b").") :]
-            if len(ext) < available_for_name:
-                truncated = name_bytes[: available_for_name - len(ext)] + ext
-        base_name = os.fsdecode(truncated)
-    fitted = socket_dir_path / f"{prefix}{base_name}"
+    fitted = socket_dir() / f"{digest}-{candidate.name}"
+    if len(os.fsencode(str(fitted))) > limit:
+        raise SocketPathError(f"fitted socket path {fitted} is still over {limit} bytes")
     return fitted

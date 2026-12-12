@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import errno
+import hashlib
 import ipaddress
 import os
 from pathlib import Path
@@ -363,6 +364,31 @@ def _read_tls_first_bytes(sock: socket.socket, remainder: bytes, head_s: float) 
         buf.extend(chunk)
 
 
+def _private_folder(folder: Path) -> Path:
+    """The proxy's own folder inside the shared socket folder, named for its usual folder."""
+    digest = hashlib.sha256(str(folder.resolve()).encode("utf-8")).hexdigest()[:12]
+    return sockpath.socket_dir() / digest
+
+
+def _make_private_folder(folder: Path) -> None:
+    """Create `folder` as 0700, or reuse one this user left; refuse a link or anyone else's."""
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise EgressError("Could not create private proxy folder.") from exc
+    try:
+        info = os.lstat(folder)
+    except OSError as exc:
+        raise EgressError("Could not inspect private proxy folder.") from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise EgressError("Private proxy folder is not a plain directory.")
+    if info.st_uid != sockpath._current_uid():
+        raise EgressError("Private proxy folder belongs to another user.")
+    os.chmod(folder, 0o700)
+
+
 class EgressProxy:
     """Host-side AF_UNIX CONNECT proxy enforcing policy, DNS public-IP checks, SNI, and limits."""
 
@@ -441,19 +467,12 @@ class EgressProxy:
             original_sock_path = self._folder / "proxy.sock"
             self._sock_path = sockpath.fit(original_sock_path)
             relocated = self._sock_path != original_sock_path
-            # When relocated, the socket is in socket_dir/<hash>-proxy.sock
-            # We need to create a private subfolder for it
             if relocated:
-                # Create a private folder under socket_dir for this proxy
-                private_folder = sockpath.socket_dir() / f"{self._run_id}"
-                try:
-                    private_folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-                    private_folder.chmod(0o700)
-                except OSError as exc:
-                    raise EgressError("Could not create private proxy folder.") from exc
-                # Move the socket path to be inside the private folder
-                self._sock_path = private_folder / "proxy.sock"
-                self._folder = private_folder
+                self._folder = _private_folder(self._folder)
+                self._sock_path = self._folder / "proxy.sock"
+                if len(os.fsencode(str(self._sock_path))) > sockpath._max_bytes():
+                    raise EgressError("Proxy socket path is too long even in the socket folder.")
+                _make_private_folder(self._folder)
                 self._folder_created = True
             else:
                 self._folder = self._sock_path.parent

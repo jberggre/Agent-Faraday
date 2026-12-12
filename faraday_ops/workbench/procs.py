@@ -84,8 +84,10 @@ def _alive(pid: int) -> bool:
         return True
     if not host_os.is_linux():
         try:
-            rows = host_os.process_table() or []
+            rows = host_os.process_table()
         except Exception:  # noqa: BLE001 - boundary: ps failed, assume alive
+            return True
+        if rows is None:  # ps failed or printed nothing, and os.kill just found the pid
             return True
         for row in rows:
             if row.get("pid") != pid:

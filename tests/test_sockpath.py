@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import shutil
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from faraday_ops import paths, sockpath, state
 from faraday_ops.workbench.egress_proxy import EgressProxy
-from faraday_ops.workbench.egress_rules import policy
+from faraday_ops.workbench.egress_rules import EgressError, policy
+
+_SHORT_DIRS: list[Path] = []
+
+
+@pytest.fixture(autouse=True)
+def _remove_short_socket_dirs():
+    yield
+    while _SHORT_DIRS:
+        shutil.rmtree(_SHORT_DIRS.pop(), ignore_errors=True)
 
 
 def _over_limit(base: Path, leaf: str = "a.sock") -> Path:
@@ -23,8 +36,8 @@ def _over_limit(base: Path, leaf: str = "a.sock") -> Path:
 
 def _use_socket_dir(monkeypatch: pytest.MonkeyPatch, folder: Path) -> Path:
     """Point FARADAY_SOCKET_DIR at a short path under /tmp so the fitted path fits."""
-    import tempfile
     short = Path(tempfile.mkdtemp(prefix="faraday-sock-", dir="/tmp"))
+    _SHORT_DIRS.append(short)
     monkeypatch.setenv("FARADAY_SOCKET_DIR", str(short))
     return short
 
@@ -191,30 +204,72 @@ def test_egress_proxy_gets_its_own_private_folder(
         proxy.stop()
 
 
+def _path_of(length: int) -> str:
+    leaf = "/s.sock"
+    return "/" + "d" * (length - 1 - len(leaf)) + leaf
+
+
 def test_the_limit_is_per_platform(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """fit returns a 107-byte path unchanged on linux and moves a 108-byte one; 103 on darwin."""
+    """fit keeps a 107-byte path on linux and moves a 108-byte one; 103 and 104 on darwin."""
+    socket_dir = _use_socket_dir(monkeypatch, tmp_path / "sockets").resolve()
+    for platform, kept in (("linux", 107), ("darwin", 103)):
+        monkeypatch.setattr(sys, "platform", platform)
+        assert len(_path_of(kept)) == kept
+        assert sockpath.fit(_path_of(kept)) == Path(_path_of(kept))
+        moved = sockpath.fit(_path_of(kept + 1))
+        assert moved.parent == socket_dir
+        assert moved.name.endswith("-s.sock")
+
+
+def test_a_name_too_long_to_move_is_refused_not_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cutting names would let two sockets in one folder share a path, so fit refuses instead."""
     _use_socket_dir(monkeypatch, tmp_path / "sockets")
-    
-    # Test linux limit
-    monkeypatch.setattr(sys, "platform", "linux")
-    path_107 = "x" * 107
-    path_108 = "x" * 108
+    with pytest.raises(sockpath.SocketPathError):
+        sockpath.fit(tmp_path / ("n" * 120 + ".sock"))
 
-    result_107 = sockpath.fit(path_107)
-    result_108 = sockpath.fit(path_108)
 
-    assert len(os.fsencode(str(result_107))) == 107
-    assert len(os.fsencode(str(result_108))) <= 107
+def _private_name(folder: Path) -> str:
+    return hashlib.sha256(str(folder.resolve()).encode("utf-8")).hexdigest()[:12]
 
-    # Test darwin limit
-    monkeypatch.setattr(sys, "platform", "darwin")
-    path_103 = "x" * 103
-    path_104 = "x" * 104
 
-    result_103 = sockpath.fit(path_103)
-    result_104 = sockpath.fit(path_104)
+def test_egress_proxy_refuses_a_symlink_at_its_private_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    socket_dir = _use_socket_dir(monkeypatch, tmp_path / "sockets")
+    folder = _over_limit(tmp_path, leaf="proxy.sock")
+    folder.mkdir(parents=True, exist_ok=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    elsewhere.chmod(0o755)
+    (socket_dir / _private_name(folder)).symlink_to(elsewhere)
 
-    assert len(os.fsencode(str(result_103))) == 103
-    assert len(os.fsencode(str(result_104))) <= 103
+    with pytest.raises(EgressError):
+        EgressProxy("r-link", policy(["example.com"]), folder).start()
+
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o755
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_egress_proxy_leaves_the_socket_dir_mode_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    socket_dir = _use_socket_dir(monkeypatch, tmp_path / "sockets")
+    socket_dir.chmod(0o755)
+    folder = _over_limit(tmp_path, leaf="proxy.sock")
+    folder.mkdir(parents=True, exist_ok=True)
+    proxy = EgressProxy("r-mode", policy(["example.com"]), folder)
+
+    sock = proxy.start()
+    try:
+        assert sock.name == "proxy.sock"
+        assert sock.parent.name == _private_name(folder)
+        assert sock.parent.parent == sockpath.socket_dir()
+        assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(socket_dir.stat().st_mode) == 0o755
+    finally:
+        proxy.stop()
+    assert not sock.parent.exists()

@@ -339,3 +339,18 @@ def test_alive_when_ps_fails_on_macos(monkeypatch):
 
     result = procs._alive(12345)
     assert result is True
+
+
+def test_alive_when_the_real_ps_command_fails_on_macos(monkeypatch):
+    """process_table() swallows a ps failure and returns None; _alive must still say alive."""
+    monkeypatch.setattr(host_os.sys, "platform", "darwin")
+    from faraday_ops.workbench import procs
+
+    def timing_out_run(argv):
+        raise subprocess.TimeoutExpired(argv, 5)
+
+    monkeypatch.setattr("os.kill", lambda pid, sig: None)
+    monkeypatch.setattr(host_os, "default_run", timing_out_run)
+
+    assert host_os.process_table() is None
+    assert procs._alive(12345) is True
