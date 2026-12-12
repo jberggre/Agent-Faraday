@@ -683,6 +683,7 @@ def run_gates(
     try:
         from .plan_gates_node import node_gate
         from .plan_gates_scope import scope_gate
+        from .plan_gate_docs import doc_names
         red_result = (
             GateResult(name="red", ok=True, outcome="waived", detail="red gate waived by the step: " + waiver)
             if waiver
@@ -695,6 +696,7 @@ def run_gates(
             lint_and_size(workspace, base, all_changed, python=python, run=run),
             node_gate(workspace, base, all_changed, run=run),
             scope_gate(all_changed, task),
+            doc_names(workspace, base, all_changed),
         ]
     except BaseUnavailable as exc:
         return [GateResult(name="gates", ok=False, outcome="no-base", detail=str(exc))]
