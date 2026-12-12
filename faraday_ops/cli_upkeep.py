@@ -415,6 +415,20 @@ def cmd_desktop(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def cmd_memory(cfg: dict, args: argparse.Namespace) -> int:
+    if not cfg:
+        cfg = config_mod.load()
+    if args.clean:
+        from . import cloud_memory
+
+        report = cloud_memory.refresh(cfg, knowledge_mod.database_path(), limit=None)
+        print(json.dumps(report, indent=2))
+        return 1 if report.get("error") else 0
+    if args.trust:
+        from . import cloud_memory
+
+        report = cloud_memory.status(cfg, knowledge_mod.database_path())
+        print(json.dumps(report, indent=2))
+        return 0
     if args.export or args.check:
         return _memory_export(cfg, args)
     db = knowledge_mod.database_path()

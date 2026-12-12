@@ -176,6 +176,8 @@ def add_store_parser(sub: argparse._SubParsersAction) -> None:
     )
     memory.add_argument("--persona", default="nebula", type=canonical_persona, choices=["nebula", "sparky"])
     memory.add_argument("--limit", type=int, default=10)
+    memory.add_argument("--clean", action="store_true", help="clean memory for cloud seats now, with the local model")
+    memory.add_argument("--trust", action="store_true", help="show each seat's memory trust and the cleaned copies")
 
 
 def add_learning_parser(sub: argparse._SubParsersAction) -> None:

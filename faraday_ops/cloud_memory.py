@@ -11,6 +11,7 @@ import hashlib
 import re
 import urllib.parse
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
@@ -469,3 +470,48 @@ def refresh(
                 report["error"] = str(exc)
                 break
     return report
+
+
+def status(cfg: dict[str, Any], db_path: Any) -> dict[str, Any]:
+    """Seat trust and cleaned-copy state for this machine."""
+    providers = config_mod.get(cfg, "seats", "chat_providers", default={}) or {}
+    seats: list[dict[str, Any]] = []
+    if isinstance(providers, dict):
+        for name, spec in providers.items():
+            if not isinstance(spec, dict):
+                continue
+            seats.append(
+                {
+                    "name": str(name),
+                    "trust": seat_trust(cfg, spec),
+                    "usable": seat_usable(cfg, spec),
+                }
+            )
+
+    clean: dict[str, int] = {"ok": 0, "dropped": 0, "stale": 0}
+    last_cleaned = ""
+    path = Path(db_path)
+    if path.exists():
+        with Knowledge(path, load_vector=False) as knowledge:
+            counts = knowledge.clean_counts()
+            clean["ok"] = int(counts.get("ok", 0))
+            clean["dropped"] = int(counts.get("dropped", 0))
+            for name in memoryfiles.NAMES:
+                content = memoryfiles.read(name)
+                row = knowledge.clean_item(f"file:{name}")
+                if (
+                    row is not None
+                    and row.get("status") == "ok"
+                    and row.get("source_hash") != source_hash(name, content)
+                ):
+                    clean["stale"] += 1
+            row = knowledge.conn.execute("SELECT MAX(cleaned_at) FROM memory_clean").fetchone()
+            if row is not None and row[0]:
+                last_cleaned = str(row[0])
+
+    return {
+        "machine_trust": machine_trust(cfg),
+        "seats": seats,
+        "clean": clean,
+        "last_cleaned": last_cleaned,
+    }
