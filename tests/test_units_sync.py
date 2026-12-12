@@ -8,6 +8,12 @@ import pytest
 from faraday_ops import units
 
 
+@pytest.fixture(autouse=True)
+def _systemd_backend(monkeypatch):
+    # These tests feed systemctl output; on a Mac units.runtime would read launchctl instead.
+    monkeypatch.setenv("FARADAY_UNIT_BACKEND", "systemd")
+
+
 def _runner(stdout: str):
     def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
