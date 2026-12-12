@@ -111,7 +111,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def start(cfg: dict[str, Any]) -> str:
+def start(cfg: dict[str, Any], *, path: str | os.PathLike[str] | None = None) -> str:
     """Start the banner as a detached process. Returns `"shown"` or a reason."""
     if os.environ.get("FARADAY_NO_BANNER"):
         return "not shown: FARADAY_NO_BANNER is set"
@@ -140,7 +140,7 @@ def start(cfg: dict[str, Any]) -> str:
     try:
         # The banner process loads the default config, so hand it the grants file this
         # grant was written to; a grant made under another config would be missed.
-        grants = str(desktop_mod.grants_path(cfg))
+        grants = str(Path(path)) if path is not None else str(desktop_mod.grants_path(cfg))
         proc = subprocess.Popen(
             [sys.executable, "-m", "faraday_ops.desktop_banner", "--grants", grants], **kwargs
         )

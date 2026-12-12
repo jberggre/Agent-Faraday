@@ -31,14 +31,17 @@ def is_safe_url(url: str) -> bool:
         return False
     if is_forbidden_host(hostname):
         return False
-    try:
-        import socket
+    import socket
 
-        infos = socket.getaddrinfo(hostname, None, socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        infos = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        if not infos:
+            return False
         for info in infos:
             resolved_ip = info[4][0]
             if is_forbidden_host(resolved_ip):
                 return False
     except (socket.gaierror, OSError):
-        pass
+        # Fail closed on DNS errors for safety
+        return False
     return True

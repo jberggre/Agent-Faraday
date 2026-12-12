@@ -218,10 +218,24 @@ class TestExceptionDetailsPreserved:
 class TestIsSafeUrl:
     """Direct unit tests for the URL safety helper."""
 
-    def test_http_is_safe(self):
+    def test_http_is_safe(self, monkeypatch):
+        import socket
+
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))],
+        )
         assert _is_safe_url("http://example.com/") is True
 
-    def test_https_is_safe(self):
+    def test_https_is_safe(self, monkeypatch):
+        import socket
+
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))],
+        )
         assert _is_safe_url("https://example.com/") is True
 
     def test_non_http_refused(self):

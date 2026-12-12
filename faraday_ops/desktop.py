@@ -337,7 +337,9 @@ def grant(
     from . import desktop_banner
 
     try:
-        banner_answer = desktop_banner.start(cfg)
+        banner_answer = (
+            desktop_banner.start(cfg, path=path) if path is not None else desktop_banner.start(cfg)
+        )
     except Exception as error:  # noqa: BLE001
         banner_answer = "not shown: " + str(error)
     return {
@@ -1360,7 +1362,16 @@ def type_text(
         return _refuse(cfg, "type", why, now=now)
     outcome = outcome or {}
     typed = int(outcome.get("typed", len(body)))
-    skipped = list(str(outcome.get("skipped") or ""))
+    raw_skipped = outcome.get("skipped")
+    if isinstance(raw_skipped, int) and not isinstance(raw_skipped, bool):
+        skipped_text = ""
+        skipped_count = max(0, raw_skipped)
+    elif isinstance(raw_skipped, (list, tuple)):
+        skipped_text = "".join(str(item) for item in raw_skipped)
+        skipped_count = len(skipped_text)
+    else:
+        skipped_text = str(raw_skipped or "")
+        skipped_count = len(skipped_text)
     stopped = bool(outcome.get("stopped"))
     if stopped:
         moment = now or datetime.now(UTC)
@@ -1381,13 +1392,13 @@ def type_text(
         path=grants_override,
         detail={
             "characters": typed,
-            "skipped": "".join(skipped)[:40],
+            "skipped": skipped_text[:40],
             "window": (window or {}).get("id"),
         },
     )
-    result.update({"typed": typed, "skipped": "".join(skipped)})
-    if skipped:
-        result["reason"] = f"skipped {len(skipped)} character(s) this keyboard cannot type"
+    result.update({"typed": typed, "skipped": skipped_text})
+    if skipped_count:
+        result["reason"] = f"skipped {skipped_count} character(s) this keyboard cannot type"
     return result
 
 

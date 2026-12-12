@@ -16,10 +16,12 @@ def write_text_atomic(path: Path, content: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     closed = False
     try:
-        os.write(fd, content.encode("utf-8"))
-        os.fsync(fd)
-        os.close(fd)
+        handle = os.fdopen(fd, "wb")
         closed = True
+        with handle:
+            handle.write(content.encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, str(path))
     except BaseException:
         if not closed:
@@ -35,5 +37,5 @@ def data_dir_from(cfg: dict[str, Any]) -> Path:
     paths_cfg = cfg.get("paths") or {}
     raw = paths_cfg.get("data_dir") or cfg.get("data_dir")
     if raw:
-        return Path(raw)
+        return Path(raw).expanduser()
     return config_mod.data_dir(cfg)

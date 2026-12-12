@@ -282,6 +282,7 @@ def apply(
         agents_dir = Path(agents_dir)
 
     agents_dir.mkdir(parents=True, exist_ok=True)
+    (Path.home() / "Library" / "Logs" / "Faraday").mkdir(parents=True, exist_ok=True)
 
     written: list[str] = []
     unchanged: list[str] = []

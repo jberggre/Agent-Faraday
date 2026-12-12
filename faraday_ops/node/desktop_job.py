@@ -115,14 +115,14 @@ def run(payload: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         # Wrap any exception from the desktop module in a NodeError.
         raise NodeError(f"desktop action {action!r} failed: {exc}") from exc
-
-    # Ensure the backend releases any held button or key, even on failure.
-    try:
-        backend = desktop_mod._backend()
-        if hasattr(backend, "release_all"):
-            backend.release_all()
-    except Exception:  # noqa: BLE001, S110 - a failure to release is not fatal
-        pass
+    finally:
+        # Ensure the backend releases any held button or key, even on failure.
+        try:
+            backend = desktop_mod._backend()
+            if hasattr(backend, "release_all"):
+                backend.release_all()
+        except Exception:  # noqa: BLE001, S110 - a failure to release is not fatal
+            pass
 
     return result
 
