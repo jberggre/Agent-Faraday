@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import binpath
 from . import childenv
 from . import color as color_mod
 from . import config as config_mod
@@ -93,4 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     except config_mod.ConfigError:
         cfg = None
     hydrate(secrets_path(cfg))
+    # A service or launcher PATH lacks ~/.local/bin and npm's folder, where
+    # `claude` and `agy` install; without this the App calls them not installed.
+    binpath.extend_path()
     return cli_main(args)

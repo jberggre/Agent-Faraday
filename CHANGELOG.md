@@ -55,6 +55,11 @@ All notable changes are listed here. The format follows
   you and ones Faraday can retry. The nightshift service does not write it automatically yet.
 
 ### Fixed
+- Claude Code and Antigravity (`agy`) showed as not installed, and were hidden as optional helpers, when Faraday ran
+  as a service or from a launcher: that PATH leaves out `~/.local/bin`, where both installers put their launcher.
+  Faraday now appends the usual install folders that exist (`~/.local/bin`, npm's global folder, nvm's node versions, newest first,
+  pnpm, Volta, Bun, `/usr/local/bin`) to PATH at start, after what is already there, so a helper it shows as
+  installed also starts. `FARADAY_KEEP_PATH=1` turns this off. Unit-tested with fake launchers; not run on the hub.
 - Opening the App without its link shows a page that says how to get one, instead of JSON.
 - The Logs page asked for a service that does not exist on computers without services.
 - The App showed a streamed answer without what the finished report added, such as a file that was claimed and not written.
