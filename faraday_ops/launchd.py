@@ -16,6 +16,9 @@ from typing import Any
 
 from . import units
 
+# `launchctl bootout` exits 3 ("No such process") for an agent that is not loaded (measured on macOS 12).
+_BOOTOUT_NOT_LOADED = 3
+
 LABEL_PREFIX = "dev.faraday."
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
@@ -101,6 +104,14 @@ def plist_for(spec: units.DaemonSpec) -> dict[str, Any] | None:
     if not spec.enabled:
         return None
 
+    # Validate command[0] is absolute, same as units.exec_start
+    first = spec.command[0] if spec.command else ""
+    if not os.path.isabs(first):
+        if not spec.cwd or not os.path.isabs(spec.cwd):
+            raise units.UnitError(
+                f"{spec.name}.command[0] must be absolute, or {spec.name}.cwd must be absolute"
+            )
+
     plist: dict[str, Any] = {}
 
     # Label
@@ -118,6 +129,11 @@ def plist_for(spec: units.DaemonSpec) -> dict[str, Any] | None:
     # Add FARADAY_DATA_DIR - use the default unless the spec explicitly sets it
     if "FARADAY_DATA_DIR" not in env_vars:
         env_vars["FARADAY_DATA_DIR"] = str(Path.home() / "Library" / "Application Support" / "Faraday")
+    # Add the standard Faraday environment variables
+    env_vars["PYTHONUNBUFFERED"] = "1"
+    env_vars["FARADAY_APPROVAL"] = spec.approval
+    env_vars["FARADAY_GPU_POLICY"] = spec.gpu_policy
+    env_vars["FARADAY_UNIT"] = spec.name
     plist["EnvironmentVariables"] = env_vars
 
     # StandardOutPath and StandardErrorPath
@@ -231,6 +247,9 @@ def apply(
     linked: list[str] = []
     changed_files: set[str] = set()
     new_files: set[str] = set()
+    failed: list[dict[str, str]] = []
+    started: list[str] = []
+    restarted: list[str] = []
 
     # Track which labels we're managing
     managed_labels: set[str] = set()
@@ -295,21 +314,32 @@ def apply(
 
             plist_path = agents_dir / f"{spec_label}.plist"
 
-            # Bootout first (ignore errors if not loaded)
-            # Only bootout if this is not a new file
+            # Bootout first, only if this is not a new file. Exit 3 ("No such process") means the
+            # agent was not loaded, which is fine: the bootstrap below loads the new plist.
             if spec_label not in new_files:
-                call(
+                bootout_result = call(
                     ["launchctl", "bootout", f"gui/{uid}", str(plist_path)]
                 )
-                # Don't fail if bootout fails (agent might not be loaded)
+                if bootout_result.returncode not in (0, _BOOTOUT_NOT_LOADED):
+                    stderr_text = (bootout_result.stderr or bootout_result.stdout or "").strip()
+                    first_line = stderr_text.split("\n")[0] if stderr_text else "bootout failed"
+                    failed.append({"unit": spec_label, "error": first_line})
+                    continue
 
             # Bootstrap
             bootstrap_result = call(
                 ["launchctl", "bootstrap", f"gui/{uid}", str(plist_path)]
             )
             if bootstrap_result.returncode != 0:
-                # Record failure but continue
-                pass
+                stderr_text = (bootstrap_result.stderr or bootstrap_result.stdout or "").strip()
+                first_line = stderr_text.split("\n")[0] if stderr_text else "bootstrap failed"
+                failed.append({"unit": spec_label, "error": first_line})
+            else:
+                # Track whether this is a new start or a restart
+                if spec_label in new_files:
+                    started.append(spec_label)
+                else:
+                    restarted.append(spec_label)
 
     return units.ApplyReport(
         written=tuple(written),
@@ -317,11 +347,11 @@ def apply(
         removed=tuple(removed),
         linked=tuple(linked),
         reloaded=False,
-        restarted=(),
-        started=(),
+        restarted=tuple(restarted),
+        started=tuple(started),
         enabled=(),
         disabled=(),
-        failed=(),
+        failed=tuple(failed),
     )
 
 
@@ -386,12 +416,20 @@ def drift(
                 }
             )
 
-    # Check for orphaned plists (only those with our prefix)
+    # Check for orphaned plists (only those with our prefix and FARADAY_UNIT)
     if agents_dir.is_dir():
         for candidate in sorted(agents_dir.glob("dev.faraday.*.plist")):
             stem = candidate.stem
             if stem not in expected_labels:
-                orphaned.append(candidate.name)
+                # Check if this plist has FARADAY_UNIT in its EnvironmentVariables
+                try:
+                    plist_data = plistlib.loads(candidate.read_bytes())
+                except (plistlib.InvalidFileException, OSError, ValueError):
+                    # If we can't parse it, don't count it as orphaned
+                    continue
+                env_vars = plist_data.get("EnvironmentVariables", {})
+                if "FARADAY_UNIT" in env_vars:
+                    orphaned.append(candidate.name)
 
     # Check manager state if requested
     not_running: list[dict[str, Any]] = []
@@ -406,37 +444,39 @@ def drift(
         uid = os.getuid()
 
         try:
-            # Try to check if agents are loaded
-            # We'll use launchctl print to check
-            probe_result = call(["launchctl", "print", f"gui/{uid}"])
-            available = probe_result.returncode == 0
-            detail = "" if available else (probe_result.stderr or probe_result.stdout or "").strip()[:400]
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            available, detail = False, str(exc)
-
-        manager = {"checked": True, "available": available, "detail": detail}
-
-        if available:
+            # Check each agent individually with launchctl print
             for spec in specs:
                 if not spec.enabled:
                     continue
 
                 spec_label = label(spec)
-                # Check if this agent is loaded
-                # For now, we'll just mark it as not running if we can't verify
-                # A full implementation would parse launchctl print output
-                not_running.append(
-                    {
-                        "unit": spec_label,
-                        "active": "unknown",
-                        "failed": False,
-                        "reason": "launchd agent state not verified",
-                    }
-                )
+                probe_result = call(["launchctl", "print", f"gui/{uid}/{spec_label}"])
+                if probe_result.returncode != 0:
+                    not_running.append(
+                        {
+                            "unit": spec_label,
+                            "active": "unknown",
+                            "failed": False,
+                            "reason": "not loaded",
+                        }
+                    )
+
+            # launchd answered every probe; agents it does not know are listed in not_running.
+            available, detail = True, ""
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            available, detail = False, str(exc)
+
+        manager = {"checked": True, "available": available, "detail": detail}
 
     ok = not (missing or stale or orphaned or not_running)
     if check_manager and not manager["available"]:
         ok = False
+
+    # Check for timeout_s notes
+    notes: list[str] = []
+    for spec in specs:
+        if spec.enabled and spec.timeout_s:
+            notes.append(f"{spec.name}: timeout_s={spec.timeout_s} is not enforced on macOS")
 
     result: dict[str, Any] = {
         "ok": ok,
@@ -456,6 +496,7 @@ def drift(
         "enabled_mismatch": [],
         "not_running": not_running,
         "systemd": manager,
+        "notes": notes,
     }
 
     if stale_details:

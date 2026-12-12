@@ -312,3 +312,272 @@ def test_units_dispatch_on_macos(monkeypatch, tmp_path):
     result = units.drift([spec], unit_dir=tmp_path / "units")
     assert len(drift_calls) == 1
     assert result["ok"] is True
+
+
+# ============================================================================
+# New tests for M7: Make the launchd agents report what really happened
+# ============================================================================
+
+
+def test_apply_reports_a_failed_bootstrap(tmp_path):
+    """When bootstrap fails, the spec appears in failed, not started."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+
+    def failing_runner(argv):
+        if "bootstrap" in argv:
+            return subprocess.CompletedProcess(argv, 5, "", "bootstrap failed")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    spec = _spec(name="worker")
+    report = launchd.apply([spec], agents_dir=agents_dir, run=True, runner=failing_runner)
+
+    # The spec should be in failed
+    assert len(report.failed) == 1
+    assert report.failed[0]["unit"] == "dev.faraday.worker"
+    assert "bootstrap failed" in report.failed[0]["error"]
+
+    # The spec should NOT be in started
+    assert "dev.faraday.worker" not in report.started
+
+
+def test_apply_reports_started_and_restarted(tmp_path):
+    """First apply lists specs in started; after a change, only that spec is in restarted."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+
+    def success_runner(argv):
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    spec = _spec(name="worker")
+
+    # First apply: should list in started
+    report1 = launchd.apply([spec], agents_dir=agents_dir, run=True, runner=success_runner)
+    assert "dev.faraday.worker" in report1.started
+    assert len(report1.restarted) == 0
+
+    # Change the spec and apply again
+    changed_spec = _spec(name="worker", description="changed")
+    report2 = launchd.apply([changed_spec], agents_dir=agents_dir, run=True, runner=success_runner)
+
+    # Should be in restarted, not started
+    assert "dev.faraday.worker" in report2.restarted
+    assert "dev.faraday.worker" not in report2.started
+
+
+def test_a_failed_bootout_is_reported(tmp_path):
+    """When bootout fails on a changed spec, that spec appears in failed."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+
+    def failing_bootout_runner(argv):
+        if "bootout" in argv:
+            return subprocess.CompletedProcess(argv, 5, "", "bootout failed")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    spec = _spec(name="worker")
+
+    # First apply to create the plist
+    launchd.apply([spec], agents_dir=agents_dir, run=True, runner=lambda argv: subprocess.CompletedProcess(argv, 0, "", ""))
+
+    # Change the spec and apply again with failing bootout
+    changed_spec = _spec(name="worker", description="changed")
+    report = launchd.apply([changed_spec], agents_dir=agents_dir, run=True, runner=failing_bootout_runner)
+
+    # The spec should be in failed
+    assert len(report.failed) == 1
+    assert report.failed[0]["unit"] == "dev.faraday.worker"
+    assert "bootout failed" in report.failed[0]["error"]
+
+
+def test_plist_carries_the_unit_environment(tmp_path):
+    """EnvironmentVariables has PYTHONUNBUFFERED, FARADAY_APPROVAL, FARADAY_GPU_POLICY, and FARADAY_UNIT."""
+    from faraday_ops import launchd
+
+    spec = _spec(
+        name="worker",
+        approval="manual",
+        gpu_policy="local_gpu_exclusive",
+        env={"CUSTOM": "value"},
+    )
+    plist = launchd.plist_for(spec)
+    assert plist is not None
+
+    env_vars = plist.get("EnvironmentVariables", {})
+
+    # Check the required environment variables
+    assert env_vars.get("PYTHONUNBUFFERED") == "1"
+    assert env_vars.get("FARADAY_APPROVAL") == "manual"
+    assert env_vars.get("FARADAY_GPU_POLICY") == "local_gpu_exclusive"
+    assert env_vars.get("FARADAY_UNIT") == "worker"
+
+    # The spec's own env should still be present
+    assert env_vars.get("CUSTOM") == "value"
+
+
+def test_a_relative_command_is_refused(tmp_path):
+    """A spec with a relative command[0] and no absolute cwd raises UnitError."""
+    from faraday_ops import launchd
+
+    spec = _spec(
+        name="worker",
+        command=["relative/python", "-m", "faraday_ops"],
+        cwd="",  # No absolute cwd
+    )
+
+    with pytest.raises(units.UnitError) as exc_info:
+        launchd.plist_for(spec)
+
+    error_msg = str(exc_info.value)
+    assert "worker" in error_msg
+    assert "command[0]" in error_msg or "must be absolute" in error_msg
+
+
+def test_drift_asks_launchd_about_each_agent(tmp_path):
+    """With check_manager=True, drift checks each agent individually with launchctl print."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir(parents=True)
+
+    calls = []
+
+    def success_runner(argv):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    spec1 = _spec(name="worker1")
+    spec2 = _spec(name="worker2")
+
+    # Create plists
+    launchd.apply([spec1, spec2], agents_dir=agents_dir, run=False)
+
+    # Check drift with check_manager=True
+    report = launchd.drift([spec1, spec2], agents_dir=agents_dir, check_manager=True, runner=success_runner)
+
+    # Should have called launchctl print for each agent
+    print_calls = [c for c in calls if len(c) >= 3 and c[0] == "launchctl" and c[1] == "print"]
+    assert len(print_calls) == 2, f"Expected 2 print calls, got {len(print_calls)}: {calls}"
+
+    # Check that the calls are for the right labels
+    labels_checked = set()
+    for call in print_calls:
+        # Extract the label from the call: ['launchctl', 'print', 'gui/1000/dev.faraday.worker1']
+        if len(call) >= 3:
+            # The label is the last part after the last slash
+            label_part = call[2].split('/')[-1]
+            labels_checked.add(label_part)
+
+    assert "dev.faraday.worker1" in labels_checked
+    assert "dev.faraday.worker2" in labels_checked
+
+    # When all agents are loaded and nothing else differs, ok should be True
+    assert report["ok"] is True
+
+
+def test_drift_ignores_agents_faraday_did_not_write(tmp_path):
+    """A plist without FARADAY_UNIT is not orphaned; one with FARADAY_UNIT but no spec is."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir(parents=True)
+
+    # Create a foreign plist without FARADAY_UNIT
+    foreign_plist = agents_dir / "dev.faraday.node.plist"
+    foreign_plist.write_bytes(b"fake plist content")
+
+    # Create a plist with FARADAY_UNIT but no matching spec
+    orphan_plist = agents_dir / "dev.faraday.orphan.plist"
+    import plistlib
+    orphan_dict = {
+        "Label": "dev.faraday.orphan",
+        "EnvironmentVariables": {"FARADAY_UNIT": "orphan"},
+    }
+    orphan_plist.write_bytes(plistlib.dumps(orphan_dict))
+
+    # Check drift
+    spec = _spec(name="worker")
+    launchd.apply([spec], agents_dir=agents_dir, run=False)
+
+    report = launchd.drift([spec], agents_dir=agents_dir)
+
+    # The foreign plist should NOT be orphaned
+    assert "dev.faraday.node.plist" not in report["orphaned"]
+
+    # The orphan plist SHOULD be orphaned
+    assert "dev.faraday.orphan.plist" in report["orphaned"]
+
+
+def test_timeout_is_noted_not_failed(tmp_path):
+    """A spec with timeout_s set gives a drift note, but ok stays True."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir(parents=True)
+
+    spec = _spec(name="worker", timeout_s=300)
+
+    # Create the plist
+    launchd.apply([spec], agents_dir=agents_dir, run=False)
+
+    # Check drift
+    report = launchd.drift([spec], agents_dir=agents_dir)
+
+    # ok should be True (timeout is not enforced on macOS, just noted)
+    assert report["ok"] is True
+
+    # There should be a note about timeout_s
+    assert "notes" in report
+    assert len(report["notes"]) > 0
+
+    # The note should mention timeout_s and macOS
+    note_text = " ".join(report["notes"])
+    assert "timeout_s" in note_text
+    assert "macOS" in note_text or "not enforced" in note_text
+
+
+def test_bootout_of_an_agent_that_is_not_loaded_still_loads_the_new_plist(tmp_path):
+    """macOS 12 answers `bootout` of an unloaded agent with exit 3 "No such process" (measured on the Mac node)."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    calls = []
+
+    def not_loaded_runner(argv):
+        calls.append(argv)
+        if "bootout" in argv:
+            return subprocess.CompletedProcess(argv, 3, "", "Boot-out failed: 3: No such process")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    launchd.apply([_spec(name="worker")], agents_dir=agents_dir, run=True, runner=lambda argv: subprocess.CompletedProcess(argv, 0, "", ""))
+    report = launchd.apply([_spec(name="worker", description="changed")], agents_dir=agents_dir, run=True, runner=not_loaded_runner)
+
+    assert report.failed == ()
+    assert "dev.faraday.worker" in report.restarted
+    assert any("bootstrap" in argv for argv in calls)
+
+
+def test_drift_keeps_launchctl_available_when_an_agent_is_not_loaded(tmp_path):
+    """`launchctl print` exits 113 for a missing agent; launchd answered, so the manager is available."""
+    from faraday_ops import launchd
+
+    agents_dir = tmp_path / "agents"
+    agents_dir.mkdir(parents=True)
+    spec1, spec2 = _spec(name="worker1"), _spec(name="worker2")
+    launchd.apply([spec1, spec2], agents_dir=agents_dir, run=False)
+
+    def one_missing(argv):
+        if argv[:2] == ["launchctl", "print"] and argv[2].endswith("dev.faraday.worker2"):
+            return subprocess.CompletedProcess(argv, 113, "", "Could not find service")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    report = launchd.drift([spec1, spec2], agents_dir=agents_dir, check_manager=True, runner=one_missing)
+
+    assert report["ok"] is False
+    assert report["systemd"]["available"] is True
+    assert [item["unit"] for item in report["not_running"]] == ["dev.faraday.worker2"]
+    assert report["not_running"][0]["reason"] == "not loaded"
+    assert "unavailable" not in report.get("reason", "")
