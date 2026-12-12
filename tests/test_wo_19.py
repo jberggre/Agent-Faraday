@@ -113,7 +113,7 @@ class TestPlantedEntriesIntegration(TestCase):
 
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp()
-        self.workspace = Path(self.tmp)
+        self.workspace = Path(self.tmp).resolve()
 
     def tearDown(self) -> None:
         import shutil

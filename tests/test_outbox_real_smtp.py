@@ -1,10 +1,8 @@
 """A real TLS conversation with a small mail server on this computer."""
 from __future__ import annotations
 
-import shutil
 import socket
 import ssl
-import subprocess
 import threading
 from email import message_from_bytes, policy
 from pathlib import Path
@@ -13,20 +11,13 @@ import pytest
 
 from faraday_ops.outbox import Outbox
 from faraday_ops.outbox_smtp import SMTPTransport
-
-pytestmark = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl is not installed")
+from tls_certs import self_signed
 
 
 @pytest.fixture(scope="module")
 def certificate(tmp_path_factory):
     folder = tmp_path_factory.mktemp("cert")
-    cert, key = folder / "c.pem", folder / "k.pem"
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2",
-         "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
-        check=True, capture_output=True,
-    )
-    return cert, key
+    return self_signed(folder, common_name="localhost", names=("localhost",))
 
 
 class Server:

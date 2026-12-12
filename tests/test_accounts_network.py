@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import ipaddress
-import shutil
 import ssl
-import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from faraday_ops.accounts import oauth
+from tls_certs import self_signed
 
 
 @pytest.mark.parametrize(
@@ -43,33 +42,7 @@ def test_local_https_uses_verified_name_and_ignores_proxy_environment(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("FARADAY_HOME", str(tmp_path / "home"))
-    openssl = shutil.which("openssl")
-    if not openssl:
-        pytest.skip("openssl is unavailable")
-    cert = tmp_path / "cert.pem"
-    key = tmp_path / "key.pem"
-    subprocess.run(
-        [
-            openssl,
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-keyout",
-            str(key),
-            "-out",
-            str(cert),
-            "-subj",
-            "/CN=localhost",
-            "-addext",
-            "subjectAltName=DNS:localhost,IP:127.0.0.1",
-            "-days",
-            "1",
-        ],
-        check=True,
-        capture_output=True,
-    )
+    cert, key = self_signed(tmp_path, common_name="localhost", names=("localhost", "127.0.0.1"))
     calls = []
 
     class Handler(BaseHTTPRequestHandler):

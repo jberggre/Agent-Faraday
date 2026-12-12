@@ -4,7 +4,6 @@ from __future__ import annotations
 import shutil
 import socket
 import ssl
-import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -19,6 +18,7 @@ from test_egress_proxy import (
     _close_quietly, _connect_unix, _fake_resolve, _local_connect_factory, _LocalTCPServer, _LogRecorder, _recv_all, policy,
 )
 from test_egress_run import call, cfg, ctx, home, needs_bwrap  # noqa: F401
+from tls_certs import self_signed
 
 MADE_UP = "made-up-key-" + "0123456789abcdef"  # nothing real
 AT = chr(64)
@@ -148,14 +148,8 @@ def test_plain_text_is_not_held_back():
 
 @pytest.fixture(scope="module")
 def certificate(tmp_path_factory):
-    if shutil.which("openssl") is None:
-        pytest.skip("no openssl")
     folder = tmp_path_factory.mktemp("cert")
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=a.com",
-         "-addext", "subjectAltName=DNS:a.com", "-keyout", "k.pem", "-out", "c.pem"],
-        cwd=folder, check=True, capture_output=True,
-    )
+    self_signed(folder, common_name="a.com", names=("a.com",))
     return folder
 
 
@@ -172,7 +166,7 @@ class Site:
     def __init__(self, certificate, answer):
         self.got: list[bytes] = []
         self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self._context.load_cert_chain(certificate / "c.pem", certificate / "k.pem")
+        self._context.load_cert_chain(certificate / "cert.pem", certificate / "key.pem")
         self._answer = answer
         self.server = _LocalTCPServer(self._serve)
 
@@ -201,7 +195,7 @@ def ask(certificate, short, raw, *, answer=lambda _r: OK, trusted=True, allowed=
     site = Site(certificate, answer)
     resolve, _ = _fake_resolve(["93.184.216.34"])
     logs = _LogRecorder()
-    context = ssl.create_default_context(cafile=str(certificate / "c.pem")) if trusted else None
+    context = ssl.create_default_context(cafile=str(certificate / "cert.pem")) if trusted else None
     with site.server as server:
         connect, calls = _local_connect_factory(server.port)
         with EgressProxy(
@@ -338,7 +332,7 @@ def test_a_missing_key_stops_the_command_before_it_runs(tmp_path):
 def test_a_command_uses_the_key_and_cannot_find_it(tmp_path, certificate, monkeypatch):
     site = Site(certificate, lambda r: b"HTTP/1.1 200 OK\r\n\r\n" + r)
     resolve, _ = _fake_resolve(["93.184.216.34"])
-    context = ssl.create_default_context(cafile=str(certificate / "c.pem"))
+    context = ssl.create_default_context(cafile=str(certificate / "cert.pem"))
     code = (
         "import os, glob, urllib.request\n"
         "print(urllib.request.urlopen('http://a.com/v1', timeout=5).read().decode())\n"

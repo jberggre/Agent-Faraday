@@ -36,12 +36,14 @@ def remote(tmp_path):
     return root
 
 
-def put(root: Path, files: dict[str, str | bytes], message="m") -> str:
+def put(root: Path, files: dict[str, str | bytes], message="m", executable=()) -> str:
     for name, text in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text if isinstance(text, bytes) else text.encode())
-    git(root, "add", "-A", "-f")
+        blob = text if isinstance(text, bytes) else text.encode()
+        sha = subprocess.run(["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+                             input=blob, capture_output=True, check=True).stdout.decode().strip()
+        mode = "100755" if name in executable else "100644"
+        subprocess.run(["git", "-C", str(root), "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}"],
+                       capture_output=True, check=True)
     git(root, "commit", "-qm", message, "--allow-empty")
     return git(root, "rev-parse", "HEAD")
 
@@ -102,7 +104,7 @@ def test_git_is_given_no_key_no_home_and_no_settings(remote, tmp_path, monkeypat
         monkeypatch.setenv(name, "marker")
     seen = []
     real = subprocess.Popen
-    monkeypatch.setattr(parts.subprocess, "Popen", lambda argv, **kw: seen.append((argv, kw)) or real(argv, **kw))
+    monkeypatch.setattr(parts.subprocess, "Popen", lambda argv, **kw: (seen.append((argv, kw)), real(argv, **kw))[1] if argv and argv[0] == "git" else real(argv, **kw))
     got(remote, sha)
     assert seen and all("marker" not in json.dumps(kw["env"]) for _argv, kw in seen)
     assert all(kw["env"]["HOME"] != os.environ.get("HOME") and kw["env"]["GIT_CONFIG_GLOBAL"] == "/dev/null" for _argv, kw in seen)
@@ -119,9 +121,9 @@ def test_hooks_filters_and_attributes_in_it_run_nothing(remote, tmp_path):
 
 
 def test_nothing_stored_is_executable_and_all_of_it_is_private(remote):
-    sha = put(remote, {"bin/run.sh": "#!/bin/sh\n"})
-    (remote / "bin" / "run.sh").chmod(0o755)
+    put(remote, {"bin/run.sh": "#!/bin/sh\n"}, executable={"bin/run.sh"})
     sha = put(remote, {"b": "x"})
+    assert git(remote, "ls-tree", sha, "bin/run.sh").startswith("100755")
     folder = got(remote, sha)
     for path in folder.rglob("*"):
         assert path.stat().st_mode & 0o077 == 0 and (path.is_dir() or path.stat().st_mode & 0o111 == 0)
@@ -131,6 +133,8 @@ def test_links_and_other_repositories_are_left_out_and_never_followed(remote, tm
     (tmp_path / "secret").write_text("secret")
     (remote / "link").symlink_to(tmp_path / "secret")
     (remote / "dir").symlink_to("/etc")
+    git(remote, "add", "link", "dir")
+    git(remote, "commit", "-qm", "links")
     found = taken(remote, {"a.txt": "x"})
     folder = parts.place(entry(git(remote, "rev-parse", "HEAD")))
     assert not (folder / "link").exists() and not (folder / "dir").exists()
@@ -348,6 +352,7 @@ def test_many_links_are_refused(remote, monkeypatch):
     monkeypatch.setattr(parts, "MAX_FILES", 5)
     for n in range(8):
         (remote / f"l{n}").symlink_to("x")
+    subprocess.run(["git", "-C", str(remote), "add", *[f"l{n}" for n in range(8)]], check=True)
     with pytest.raises(parts.PartsError, match="links"):
         got(remote, put(remote, {"a": "x"}))
 

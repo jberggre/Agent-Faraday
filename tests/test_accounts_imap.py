@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import socket
 import ssl
-import subprocess
 import threading
 
 import pytest
 
 from faraday_ops.accounts import oauth
 from faraday_ops.accounts.imap import read_mail
+from tls_certs import self_signed
 
 
 def _server(cert, key):
@@ -68,32 +67,8 @@ def _server(cert, key):
 
 
 def test_bridge_uses_starttls_and_peek_only(tmp_path, monkeypatch):
-    openssl = shutil.which("openssl")
-    if not openssl:
-        pytest.skip("openssl is unavailable")
     monkeypatch.setenv("FARADAY_HOME", str(tmp_path / "home"))
-    cert = tmp_path / "cert.pem"
-    key = tmp_path / "key.pem"
-    subprocess.run(
-        [
-            openssl,
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-keyout",
-            str(key),
-            "-out",
-            str(cert),
-            "-subj",
-            "/CN=127.0.0.1",
-            "-days",
-            "1",
-        ],
-        check=True,
-        capture_output=True,
-    )
+    cert, key = self_signed(tmp_path, common_name="127.0.0.1", names=("127.0.0.1",))
     fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
     thread, commands, ready, port = _server(cert, key)
     items = read_mail(
