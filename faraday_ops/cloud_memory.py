@@ -27,7 +27,7 @@ def seat_trust(cfg: dict[str, Any], spec: dict[str, Any]) -> str:
         return declared if declared in TRUST_LEVELS else "none"
     runtime_section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
     effective = workbench_model.effective_spec(cfg, spec)
-    if workbench_model._is_hosted(effective, runtime_section):
+    if spec.get("allow_hosted") or workbench_model._is_hosted(effective, runtime_section):
         return "none"
     return "full"
 
@@ -74,25 +74,18 @@ def _fallback_trust(
     return seat_trust(cfg, spec)
 
 
-def _has_allow_hosted_in_seats(cfg: dict[str, Any]) -> bool:
-    """Check if any seat spec has allow_hosted set."""
-    seats = cfg.get("seats", {})
-    if not isinstance(seats, dict):
-        return False
-    providers = seats.get("chat_providers", {})
-    if not isinstance(providers, dict):
-        return False
-    for spec in providers.values():
-        if isinstance(spec, dict) and spec.get("allow_hosted"):
-            return True
-    return False
-
-
 def machine_trust(cfg: dict[str, Any]) -> str:
     """The lowest trust across every seat this machine could send memory to."""
     try:
         runtime_section = config_mod.get(cfg, "workbench", "runtime", default={}) or {}
-        levels = [seat_trust(cfg, {**runtime_section, **workbench_model.effective_spec(cfg, {})})]
+        default_spec = workbench_model.effective_spec(cfg, {})
+        default_spec.pop("allow_hosted", None)
+        if runtime_section.get("memory_trust"):
+            default_spec["memory_trust"] = runtime_section["memory_trust"]
+        # The runtime section's provider decides whether the default seat is hosted.
+        if runtime_section.get("provider"):
+            default_spec["provider"] = runtime_section["provider"]
+        levels = [seat_trust(cfg, default_spec)]
         providers = config_mod.get(cfg, "seats", "chat_providers", default={}) or {}
         if isinstance(providers, dict):
             for spec in providers.values():
@@ -102,10 +95,7 @@ def machine_trust(cfg: dict[str, Any]) -> str:
             trust = _fallback_trust(cfg, spec, runtime_section)
             if trust is not None:
                 levels.append(trust)
-        result = lowest(levels)
-        if _has_allow_hosted_in_seats(cfg):
-            result = lowest([result, "none"])
-        return result
+        return lowest(levels)
     except Exception:  # noqa: BLE001 - trust must fail closed
         return "none"
 

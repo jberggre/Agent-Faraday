@@ -97,3 +97,24 @@ def test_trust_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cloud_memory, "seat_trust", boom)
     assert cloud_memory.machine_trust({}) == "none"
     assert cloud_memory.run_trust({}, dict(HOSTED), private=False) == "none"
+
+
+def test_allow_hosted_seat_respects_memory_trust() -> None:
+    assert cloud_memory.machine_trust({"seats": {"chat_providers": {"x": {"allow_hosted": True, "memory_trust": "cleaned"}}}}) == "cleaned"
+
+
+def test_allow_hosted_seat_without_trust_is_none() -> None:
+    assert cloud_memory.machine_trust({"seats": {"chat_providers": {"x": {"allow_hosted": True}}}}) == "none"
+
+
+def test_disabled_allow_hosted_seat_does_not_count() -> None:
+    assert cloud_memory.machine_trust({"seats": {"chat_providers": {"x": {"allow_hosted": True, "enabled": False}}}}) == "full"
+
+
+def test_runtime_memory_trust_applies_to_default_seat() -> None:
+    assert cloud_memory.machine_trust({"workbench": {"runtime": {"provider": "anthropic", "memory_trust": "cleaned"}}}) == "cleaned"
+
+
+def test_run_trust_allow_hosted_chat_spec() -> None:
+    assert cloud_memory.run_trust({}, {"allow_hosted": True}, private=False) == "none"
+    assert cloud_memory.run_trust({}, {"allow_hosted": True, "memory_trust": "cleaned"}, private=False) == "cleaned"
