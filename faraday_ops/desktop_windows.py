@@ -295,8 +295,41 @@ class WindowsBackend:
 
     def above(self, window_id: int) -> list[tuple[int, int, int, int]] | None:
         """Return rects of windows above the given window."""
-        # For now, return None - this requires more complex z-order traversal
-        return None
+        try:
+            user32 = self._get_user32()
+            
+            # Check if the window exists
+            if not user32.IsWindow(window_id):
+                return None
+            
+            results: list[tuple[int, int, int, int]] = []
+            
+            # Walk the z-order from the target window upward
+            # GW_HWNDPREV = 3
+            current = user32.GetWindow(window_id, 3)
+            
+            while current:
+                # Check if window is visible and not minimized
+                if user32.IsWindowVisible(current) and not user32.IsIconic(current):
+                    # Get window rect
+                    class RECT(ctypes.Structure):
+                        _fields_ = [
+                            ("left", ctypes.c_long),
+                            ("top", ctypes.c_long),
+                            ("right", ctypes.c_long),
+                            ("bottom", ctypes.c_long),
+                        ]
+                    
+                    rect = RECT()
+                    user32.GetWindowRect(current, ctypes.byref(rect))
+                    results.append((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+                
+                # Move to the next window in z-order
+                current = user32.GetWindow(current, 3)
+            
+            return results
+        except Exception:  # noqa: BLE001
+            return None
 
     def capture(self, path: Path, region: tuple[int, int, int, int] | None) -> None:
         """Capture screen to path using PIL.ImageGrab."""
@@ -368,8 +401,84 @@ class WindowsBackend:
 
     def key(self, combo: str) -> None:
         """Press a key combination."""
-        # For now, just a placeholder
-        pass
+        from .desktop_backend import normalize_combo
+        
+        parts = normalize_combo(combo, "win32")
+        
+        # Map key names to virtual key codes
+        VK_CTRL = 0x11
+        VK_SHIFT = 0x10
+        VK_ALT = 0x12
+        VK_WIN = 0x5B
+        
+        def get_vk(name: str) -> int:
+            if name in _NAMED_KEYS:
+                return _NAMED_KEYS[name]
+            if name == "ctrl":
+                return VK_CTRL
+            if name == "shift":
+                return VK_SHIFT
+            if name == "alt":
+                return VK_ALT
+            if name == "win":
+                return VK_WIN
+            if len(name) == 1:
+                # Single character: a-z or 0-9
+                if 'a' <= name <= 'z':
+                    return ord(name.upper())
+                if '0' <= name <= '9':
+                    return ord(name)
+            raise ValueError(f"unknown key {name!r} in {combo!r}")
+        
+        # Convert all parts to virtual key codes
+        vks = [get_vk(part) for part in parts]
+        
+        user32 = self._get_user32()
+        
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", ctypes.c_ushort),
+                ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+        
+        class INPUT(ctypes.Structure):
+            class _INPUT_UNION(ctypes.Union):
+                _fields_ = [("ki", KEYBDINPUT)]
+            _fields_ = [
+                ("type", ctypes.c_ulong),
+                ("union", _INPUT_UNION),
+            ]
+        
+        try:
+            # Press modifiers in order, then the key
+            for vk in vks:
+                inp = INPUT()
+                inp.type = 1  # INPUT_KEYBOARD
+                inp.union.ki.wVk = vk
+                inp.union.ki.wScan = 0
+                inp.union.ki.dwFlags = 0  # key down
+                inp.union.ki.time = 0
+                inp.union.ki.dwExtraInfo = None
+                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+                time.sleep(0.01)
+            
+            # Release in reverse order
+            for vk in reversed(vks):
+                inp = INPUT()
+                inp.type = 1  # INPUT_KEYBOARD
+                inp.union.ki.wVk = vk
+                inp.union.ki.wScan = 0
+                inp.union.ki.dwFlags = _KEYEVENTF_KEYUP  # key up
+                inp.union.ki.time = 0
+                inp.union.ki.dwExtraInfo = None
+                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+                time.sleep(0.01)
+        finally:
+            # Always release all held keys
+            self.release_all()
 
     def move(self, x: int, y: int) -> None:
         """Move mouse to (x, y) in screenshot pixels."""
@@ -516,20 +625,146 @@ class WindowsBackend:
 
     def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
         """Scroll at (x, y). Positive dy is up."""
-        # For now, just a placeholder
-        pass
+        self.move(x, y)
+        
+        user32 = self._get_user32()
+        
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", ctypes.c_long),
+                ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+        
+        class INPUT(ctypes.Structure):
+            class _INPUT_UNION(ctypes.Union):
+                _fields_ = [("mi", MOUSEINPUT)]
+            _fields_ = [
+                ("type", ctypes.c_ulong),
+                ("union", _INPUT_UNION),
+            ]
+        
+        _MOUSEEVENTF_HWHEEL = 0x1000
+        
+        # Send vertical wheel if dy is not 0
+        if dy != 0:
+            inp = INPUT()
+            inp.type = 0  # INPUT_MOUSE
+            inp.union.mi.dx = 0
+            inp.union.mi.dy = 0
+            inp.union.mi.mouseData = dy * 120  # positive dy is up
+            inp.union.mi.dwFlags = _MOUSEEVENTF_WHEEL
+            inp.union.mi.time = 0
+            inp.union.mi.dwExtraInfo = None
+            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            time.sleep(0.01)
+        
+        # Send horizontal wheel if dx is not 0
+        if dx != 0:
+            inp = INPUT()
+            inp.type = 0  # INPUT_MOUSE
+            inp.union.mi.dx = 0
+            inp.union.mi.dy = 0
+            inp.union.mi.mouseData = dx * 120
+            inp.union.mi.dwFlags = _MOUSEEVENTF_HWHEEL
+            inp.union.mi.time = 0
+            inp.union.mi.dwExtraInfo = None
+            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            time.sleep(0.01)
 
     def drag(
         self, x1: int, y1: int, x2: int, y2: int, button: str, steps: int = 12
     ) -> None:
         """Drag from (x1, y1) to (x2, y2)."""
-        # For now, just a placeholder
-        pass
+        self.move(x1, y1)
+        
+        user32 = self._get_user32()
+        
+        # Map button to flags
+        if button == "left":
+            down_flag = _MOUSEEVENTF_LEFTDOWN
+            up_flag = _MOUSEEVENTF_LEFTUP
+        elif button == "right":
+            down_flag = _MOUSEEVENTF_RIGHTDOWN
+            up_flag = _MOUSEEVENTF_RIGHTUP
+        else:  # middle
+            down_flag = _MOUSEEVENTF_MIDDLEDOWN
+            up_flag = _MOUSEEVENTF_MIDDLEUP
+        
+        # Add to held set
+        self._held.add((button, 0))
+        
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", ctypes.c_long),
+                ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+        
+        class INPUT(ctypes.Structure):
+            class _INPUT_UNION(ctypes.Union):
+                _fields_ = [("mi", MOUSEINPUT)]
+            _fields_ = [
+                ("type", ctypes.c_ulong),
+                ("union", _INPUT_UNION),
+            ]
+        
+        try:
+            # Press the button
+            inp = INPUT()
+            inp.type = 0  # INPUT_MOUSE
+            inp.union.mi.dx = 0
+            inp.union.mi.dy = 0
+            inp.union.mi.mouseData = 0
+            inp.union.mi.dwFlags = down_flag
+            inp.union.mi.time = 0
+            inp.union.mi.dwExtraInfo = None
+            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            time.sleep(0.01)
+            
+            # Make evenly spaced moves ending exactly at (x2, y2)
+            for i in range(1, steps + 1):
+                # Interpolate position
+                t = i / steps
+                x = int(x1 + (x2 - x1) * t)
+                y = int(y1 + (y2 - y1) * t)
+                self.move(x, y)
+                time.sleep(0.01)
+        finally:
+            # Always release the button
+            inp = INPUT()
+            inp.type = 0  # INPUT_MOUSE
+            inp.union.mi.dx = 0
+            inp.union.mi.dy = 0
+            inp.union.mi.mouseData = 0
+            inp.union.mi.dwFlags = up_flag
+            inp.union.mi.time = 0
+            inp.union.mi.dwExtraInfo = None
+            user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            time.sleep(0.01)
+            
+            # Remove from held set
+            self._held.discard((button, 0))
 
     def focus(self, window_id: int) -> None:
         """Focus a window."""
-        # For now, just a placeholder
-        pass
+        user32 = self._get_user32()
+        
+        # Check if window is minimized and restore it
+        if user32.IsIconic(window_id):
+            # SW_RESTORE = 9
+            user32.ShowWindow(window_id, 9)
+        
+        # Bring to foreground
+        result = user32.SetForegroundWindow(window_id)
+        if result == 0:
+            raise OSError(f"Windows refused to bring window {window_id} to the front")
 
     # -- guards ----------------------------------------------------------
 
@@ -538,20 +773,60 @@ class WindowsBackend:
         try:
             user32 = self._get_user32()
             
+            # Check if focused control has ES_PASSWORD style
+            class GUI_THREAD_INFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", ctypes.c_uint),
+                    ("flags", ctypes.c_uint),
+                    ("hwndActive", ctypes.c_void_p),
+                    ("hwndFocus", ctypes.c_void_p),
+                    ("hwndCapture", ctypes.c_void_p),
+                    ("hwndMenuOwner", ctypes.c_void_p),
+                    ("hwndMoveSize", ctypes.c_void_p),
+                    ("hwndCaret", ctypes.c_void_p),
+                    ("rcCaret", ctypes.c_long * 4),
+                ]
+            
+            info = GUI_THREAD_INFO()
+            info.cbSize = ctypes.sizeof(GUI_THREAD_INFO)
+            
+            gui_thread_info_ok = False
+            if user32.GetGUIThreadInfo(0, ctypes.byref(info)):
+                # Check if the focused window has ES_PASSWORD style
+                style = user32.GetWindowLongW(info.hwndFocus, _GWL_STYLE)
+                if style & _ES_PASSWORD:
+                    return True
+                gui_thread_info_ok = True
+            
             # Check if foreground process is a secure process
             hwnd = user32.GetForegroundWindow()
             if hwnd:
                 pid = ctypes.c_ulong(0)
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                 
-                # For now, just check if we can get the process name
-                # In a real implementation, we'd check against consent.exe, CredentialUIBroker.exe, LogonUI.exe
-                # For testing, we'll return None to indicate unknown
-                pass
+                kernel32 = _dll("kernel32")
+                # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+                h = kernel32.OpenProcess(0x1000, False, pid.value)
+                if h:
+                    try:
+                        # QueryFullProcessImageNameW
+                        buffer = ctypes.create_unicode_buffer(260)
+                        size = ctypes.c_ulong(260)
+                        if kernel32.QueryFullProcessImageNameW(h, 0, buffer, ctypes.byref(size)):
+                            image_name = buffer.value.lower()
+                            # Check if it's a secure process
+                            secure_processes = ["consent.exe", "credentialuibroker.exe", "logonui.exe"]
+                            basename = image_name.split("\\")[-1] if "\\" in image_name else image_name
+                            if basename in secure_processes:
+                                return True
+                    finally:
+                        kernel32.CloseHandle(h)
             
-            # Check if focused control has ES_PASSWORD style
-            # This requires GetGUIThreadInfo and GetWindowLongW
-            # For now, return None
+            # Return False only if both checks were read and neither matched
+            if gui_thread_info_ok:
+                return False
+            
+            # Return None if we couldn't read anything
             return None
         except Exception:  # noqa: BLE001
             return None
@@ -565,8 +840,38 @@ class WindowsBackend:
             interactive_desktop = bool(hdesktop)
             
             # Check if foreground window is elevated
-            # For now, return None
             foreground_elevated = None
+            
+            hwnd = user32.GetForegroundWindow()
+            if hwnd:
+                pid = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                
+                kernel32 = _dll("kernel32")
+                advapi32 = _dll("advapi32")
+                
+                # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+                h = kernel32.OpenProcess(0x1000, False, pid.value)
+                if h:
+                    try:
+                        # TOKEN_QUERY = 0x0008
+                        token = ctypes.c_void_p(0)
+                        if advapi32.OpenProcessToken(h, 0x0008, ctypes.byref(token)):
+                            try:
+                                # TokenElevation = 20
+                                class TOKEN_ELEVATION(ctypes.Structure):
+                                    _fields_ = [("TokenIsElevated", ctypes.c_ulong)]
+                                
+                                elevation = TOKEN_ELEVATION()
+                                size = ctypes.c_ulong(ctypes.sizeof(TOKEN_ELEVATION))
+                                
+                                if advapi32.GetTokenInformation(token, 20, ctypes.byref(elevation), size, ctypes.byref(size)):
+                                    foreground_elevated = bool(elevation.TokenIsElevated)
+                            finally:
+                                # CloseHandle(token) - token is a handle
+                                kernel32.CloseHandle(token)
+                    finally:
+                        kernel32.CloseHandle(h)
             
             return {
                 "interactive_desktop": interactive_desktop,
@@ -580,6 +885,66 @@ class WindowsBackend:
 
     def release_all(self) -> None:
         """Release any held mouse button and modifier key."""
+        if not self._held:
+            return
+        
+        user32 = self._get_user32()
+        
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", ctypes.c_ushort),
+                ("wScan", ctypes.c_ushort),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+        
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", ctypes.c_long),
+                ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_ulong),
+                ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+        
+        class INPUT(ctypes.Structure):
+            class _INPUT_UNION(ctypes.Union):
+                _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+            _fields_ = [
+                ("type", ctypes.c_ulong),
+                ("union", _INPUT_UNION),
+            ]
+        
+        # Release all held keys and buttons
+        for (button, vk) in list(self._held):
+            if vk > 0:  # keyboard key
+                inp = INPUT()
+                inp.type = 1  # INPUT_KEYBOARD
+                inp.union.ki.wVk = vk
+                inp.union.ki.wScan = 0
+                inp.union.ki.dwFlags = _KEYEVENTF_KEYUP
+                inp.union.ki.time = 0
+                inp.union.ki.dwExtraInfo = None
+                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            else:  # mouse button
+                inp = INPUT()
+                inp.type = 0  # INPUT_MOUSE
+                inp.union.mi.dx = 0
+                inp.union.mi.dy = 0
+                inp.union.mi.mouseData = 0
+                # Map button name to up flag
+                if button == "left":
+                    inp.union.mi.dwFlags = _MOUSEEVENTF_LEFTUP
+                elif button == "right":
+                    inp.union.mi.dwFlags = _MOUSEEVENTF_RIGHTUP
+                else:  # middle
+                    inp.union.mi.dwFlags = _MOUSEEVENTF_MIDDLEUP
+                inp.union.mi.time = 0
+                inp.union.mi.dwExtraInfo = None
+                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        
         self._held.clear()
 
     def window_at(self, x: int, y: int) -> int | None:

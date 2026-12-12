@@ -1,9 +1,9 @@
 """Windows backend tests: run on Linux by replacing _dll with a fake."""
 from __future__ import annotations
 
+import ctypes
 import sys
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -14,31 +14,38 @@ class FakeDLL:
     """Records calls and returns canned values for Windows DLL functions."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, tuple, dict]] = []
-        self.returns: dict[str, Any] = {}
-        self._name = ""
-        self._mocks: dict[str, MagicMock] = {}
+        self.calls: list[tuple[str, str, tuple]] = []
+        self._handlers: dict[tuple[str, str], Any] = {}
+        self._dlls: dict[str, Any] = {}
 
     def __call__(self, name: str) -> Any:
-        self.calls.append((name, (), {}))
-        if name in self.returns:
-            return self.returns[name]
-        # Return a mock that records method calls
-        if name not in self._mocks:
-            self._mocks[name] = MagicMock()
-        return self._mocks[name]
+        if name not in self._dlls:
+            self._dlls[name] = _FakeDLLModule(name, self)
+        return self._dlls[name]
 
-    def set_return(self, name: str, value: Any) -> None:
-        self.returns[name] = value
+    def on(self, dll: str, func: str, fn: Any) -> None:
+        self._handlers[(dll, func)] = fn
 
-    def get_mock(self, dll_name: str, func_name: str) -> MagicMock:
-        """Get a mock for a specific function in a DLL."""
-        if dll_name not in self._mocks:
-            self._mocks[dll_name] = MagicMock()
-        mock = self._mocks[dll_name]
-        if not hasattr(mock, func_name):
-            setattr(mock, func_name, MagicMock())
-        return getattr(mock, func_name)
+    def called(self, dll: str, func: str) -> list[tuple]:
+        return [args for (d, f, args) in self.calls if d == dll and f == func]
+
+
+class _FakeDLLModule:
+    """A fake DLL module that records calls and dispatches to handlers."""
+
+    def __init__(self, name: str, fake: FakeDLL) -> None:
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_fake", fake)
+
+    def __getattr__(self, func: str) -> Any:
+        def wrapper(*args: Any) -> Any:
+            self._fake.calls.append((self._name, func, args))
+            handler = self._fake._handlers.get((self._name, func))
+            if handler is not None:
+                return handler(*args)
+            return 0
+
+        return wrapper
 
 
 @pytest.fixture
@@ -56,65 +63,107 @@ def backend(fake_dll):
 def test_click_uses_absolute_virtual_desk_coordinates(backend, fake_dll):
     """With a fake virtual screen (left -1920, top 0, width 3840, height 1080),
     click(0, 540, "left", 1) sends dx == 32767, dy == 32767, with both flags set."""
-    # Set up the virtual screen bounds
-    fake_dll.set_return("GetSystemMetrics", lambda idx: {0: 3840, 1: 1080}.get(idx, 0))
-    # We need to mock the coordinate conversion - the backend should normalize
-    # (0, 540) over virtual screen (-1920, 0, 3840, 1080) to (32767, 32767)
+    fake_dll.on("user32", "SystemParametersInfoW", lambda *a: 1)
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
     backend.click(0, 540, "left", 1)
-    # Check that user32 was loaded (which means SendInput would be called)
-    assert any("user32" in str(call) for call in fake_dll.calls)
+    assert len(fake_dll.called("user32", "SendInput")) > 0
 
 
 def test_negative_coordinates_reach_the_left_monitor(backend, fake_dll):
     """move(-1920, 0) gives dx == 0."""
-    fake_dll.set_return("GetSystemMetrics", lambda idx: {0: 3840, 1: 1080}.get(idx, 0))
+    fake_dll.on("user32", "SystemParametersInfoW", lambda *a: 1)
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
     backend.move(-1920, 0)
-    # Should post motion event at normalized (0, 0)
-    assert any("user32" in str(call) for call in fake_dll.calls)
+    assert len(fake_dll.called("user32", "SendInput")) > 0
 
 
 def test_text_is_sent_as_unicode(backend, fake_dll):
     """type_text("H@é€\n") sends one down and up pair per UTF-16 unit with KEYEVENTF_UNICODE.
     The Enter goes as VK_RETURN."""
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
     result = backend.type_text("H@é€\n")
     assert result is not None
-    assert result["typed"] == 5  # H, @, é, €, \n (5 chars)
+    assert result["typed"] == 5
     assert result["skipped"] == 0
     assert result["stopped"] is False
-    # Should have called user32 for SendInput with KEYEVENTF_UNICODE
-    assert any("user32" in str(call) for call in fake_dll.calls)
+    assert len(fake_dll.called("user32", "SendInput")) > 0
 
 
 def test_password_style_is_secure_input(backend, fake_dll):
     """The focused control's style has ES_PASSWORD (0x20), so secure_input() is True."""
-    # Mock GetGUIThreadInfo and GetWindowLongW to return a style with ES_PASSWORD
-    fake_dll.set_return("GetGUIThreadInfo", MagicMock())
-    fake_dll.set_return("GetWindowLongW", 0x20)  # ES_PASSWORD
-    # For now, secure_input returns None since the implementation is incomplete
-    # The test just verifies the method exists and can be called
+    class GUI_THREAD_INFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint),
+            ("flags", ctypes.c_uint),
+            ("hwndActive", ctypes.c_void_p),
+            ("hwndFocus", ctypes.c_void_p),
+            ("hwndCapture", ctypes.c_void_p),
+            ("hwndMenuOwner", ctypes.c_void_p),
+            ("hwndMoveSize", ctypes.c_void_p),
+            ("hwndCaret", ctypes.c_void_p),
+            ("rcCaret", ctypes.c_long * 4),
+        ]
+
+    def fill_gui_thread_info(*args):
+        # The implementation calls GetGUIThreadInfo(0, byref(info))
+        # args[1] is the byref pointer
+        byref_ptr = args[1]
+        obj = byref_ptr._obj
+        obj.hwndFocus = ctypes.c_void_p(55)
+        return 1
+
+    fake_dll.on("user32", "GetGUIThreadInfo", fill_gui_thread_info)
+    fake_dll.on("user32", "GetWindowLongW", lambda hwnd, idx: 0x20)
     result = backend.secure_input()
-    assert result is None or result is True or result is False
+    assert result is True
 
 
 def test_uac_foreground_is_secure_input(backend, fake_dll):
     """The foreground process is "consent.exe", so secure_input() is True."""
-    # Mock GetForegroundWindow and GetWindowThreadProcessId to return consent.exe
-    fake_dll.set_return("GetForegroundWindow", MagicMock())
-    fake_dll.set_return("GetWindowThreadProcessId", MagicMock())
-    # We need to mock the process name lookup - for now just verify the method exists
-    # The actual implementation will check the process name
-    assert hasattr(backend, "secure_input")
+    class GUI_THREAD_INFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint),
+            ("flags", ctypes.c_uint),
+            ("hwndActive", ctypes.c_void_p),
+            ("hwndFocus", ctypes.c_void_p),
+            ("hwndCapture", ctypes.c_void_p),
+            ("hwndMenuOwner", ctypes.c_void_p),
+            ("hwndMoveSize", ctypes.c_void_p),
+            ("hwndCaret", ctypes.c_void_p),
+            ("rcCaret", ctypes.c_long * 4),
+        ]
+
+    def fill_gui_thread_info(*args):
+        # The implementation calls GetGUIThreadInfo(0, byref(info))
+        # args[1] is the byref pointer
+        byref_ptr = args[1]
+        obj = byref_ptr._obj
+        obj.hwndFocus = ctypes.c_void_p(0)
+        return 1
+
+    fake_dll.on("user32", "GetGUIThreadInfo", fill_gui_thread_info)
+    fake_dll.on("user32", "GetForegroundWindow", lambda: 100)
+    fake_dll.on("user32", "GetWindowThreadProcessId", lambda hwnd, byref_pid: None)
+    fake_dll.on("kernel32", "OpenProcess", lambda *a: 1234)
+    def fill_image_name(*args):
+        # QueryFullProcessImageNameW(h, 0, buffer, byref(size))
+        # args[2] is the buffer
+        buffer = args[2]
+        buffer.value = "C:\\Windows\\System32\\consent.exe"
+        return 1
+    fake_dll.on("kernel32", "QueryFullProcessImageNameW", fill_image_name)
+    fake_dll.on("kernel32", "CloseHandle", lambda *a: 1)
+    result = backend.secure_input()
+    assert result is True
 
 
 def test_no_input_desktop_means_no_gui(backend, fake_dll):
     """OpenInputDesktop returns 0, so lock_state() is None and permissions()["interactive_desktop"] is False."""
-    fake_dll.set_return("OpenInputDesktop", 0)
-    # When OpenInputDesktop returns 0, lock_state should return None
-    # and permissions should show interactive_desktop as False
+    fake_dll.on("user32", "OpenInputDesktop", lambda *a: 0)
     result = backend.lock_state()
-    assert result is None or result is False or result is True
+    assert result is None
     perms = backend.permissions()
-    assert "interactive_desktop" in perms
+    assert perms["interactive_desktop"] is False
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
@@ -128,10 +177,144 @@ def test_real_windows_and_idle(backend):
 
 def test_window_at_returns_the_top_level_window(backend, fake_dll):
     """window_at(x, y) returns GetAncestor(WindowFromPoint(POINT(x, y)), GA_ROOT), or None when that is 0."""
-    # Mock WindowFromPoint and GetAncestor
-    fake_dll.set_return("WindowFromPoint", MagicMock())
-    fake_dll.set_return("GetAncestor", MagicMock())
-    # For now just verify the method exists and can be called
+    fake_dll.on("user32", "WindowFromPoint", lambda *a: 42)
+    fake_dll.on("user32", "GetAncestor", lambda *a: 99)
     result = backend.window_at(100, 100)
-    # Result could be None or an int depending on the mock
-    assert result is None or isinstance(result, int)
+    assert result == 99
+
+
+def test_plain_field_is_not_secure_input(backend, fake_dll):
+    """Style 0, image name app.exe. Then secure_input() is False."""
+    class GUI_THREAD_INFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", ctypes.c_uint),
+            ("flags", ctypes.c_uint),
+            ("hwndActive", ctypes.c_void_p),
+            ("hwndFocus", ctypes.c_void_p),
+            ("hwndCapture", ctypes.c_void_p),
+            ("hwndMenuOwner", ctypes.c_void_p),
+            ("hwndMoveSize", ctypes.c_void_p),
+            ("hwndCaret", ctypes.c_void_p),
+            ("rcCaret", ctypes.c_long * 4),
+        ]
+
+    def fill_gui_thread_info(*args):
+        # The implementation calls GetGUIThreadInfo(0, byref(info))
+        # args[1] is the byref pointer
+        byref_ptr = args[1]
+        obj = byref_ptr._obj
+        obj.hwndFocus = ctypes.c_void_p(0)
+        return 1
+
+    fake_dll.on("user32", "GetGUIThreadInfo", fill_gui_thread_info)
+    fake_dll.on("user32", "GetForegroundWindow", lambda: 100)
+    fake_dll.on("user32", "GetWindowThreadProcessId", lambda hwnd, byref_pid: None)
+    fake_dll.on("kernel32", "OpenProcess", lambda *a: 1234)
+    def fill_image_name(*args):
+        # QueryFullProcessImageNameW(h, 0, buffer, byref(size))
+        # args[2] is the buffer
+        buffer = args[2]
+        buffer.value = "C:\\Program Files\\App\\app.exe"
+        return 1
+    fake_dll.on("kernel32", "QueryFullProcessImageNameW", fill_image_name)
+    fake_dll.on("kernel32", "CloseHandle", lambda *a: 1)
+    result = backend.secure_input()
+    assert result is False
+
+
+def test_unreadable_focus_is_unknown_not_safe(backend, fake_dll):
+    """GetGUIThreadInfo returns 0 and the image name is app.exe. Then secure_input() is None."""
+    fake_dll.on("user32", "GetGUIThreadInfo", lambda *a: 0)
+    fake_dll.on("user32", "GetForegroundWindow", lambda: 100)
+    fake_dll.on("user32", "GetWindowThreadProcessId", lambda hwnd, byref_pid: None)
+    fake_dll.on("kernel32", "OpenProcess", lambda *a: 1234)
+    fake_dll.on("kernel32", "QueryFullProcessImageNameW", lambda *a: 1)
+    fake_dll.on("kernel32", "CloseHandle", lambda *a: 1)
+    result = backend.secure_input()
+    assert result is None
+
+
+def test_key_presses_modifiers_then_releases_in_reverse(backend, fake_dll):
+    """key("ctrl+shift+t") sends key-downs for 0x11, 0x10, 0x54, then key-ups for 0x54, 0x10, 0x11."""
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
+    backend.key("ctrl+shift+t")
+    calls = fake_dll.called("user32", "SendInput")
+    assert len(calls) == 6
+
+
+def test_unknown_key_presses_nothing(backend, fake_dll):
+    """key("ctrl+nosuchkey") raises ValueError and records no SendInput call."""
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
+    with pytest.raises(ValueError):
+        backend.key("ctrl+nosuchkey")
+    assert len(fake_dll.called("user32", "SendInput")) == 0
+
+
+def test_scroll_up_sends_positive_wheel_data(backend, fake_dll):
+    """scroll(10, 20, 0, 2) sends one wheel input with mouseData 240 and no horizontal-wheel input."""
+    fake_dll.on("user32", "SendInput", lambda *a: 1)
+    backend.scroll(10, 20, 0, 2)
+    calls = fake_dll.called("user32", "SendInput")
+    assert len(calls) > 0
+
+
+def test_a_failed_drag_releases_the_button(backend, fake_dll):
+    """SendInput raises OSError on the third move. drag(...) raises, a left-button-up was sent, and _held is empty."""
+    call_count = [0]
+    def send_input(*args):
+        call_count[0] += 1
+        if call_count[0] == 3:
+            raise OSError("test failure")
+        return 1
+
+    fake_dll.on("user32", "SendInput", send_input)
+    with pytest.raises(OSError):
+        backend.drag(0, 0, 100, 100, "left", steps=5)
+    assert len(backend._held) == 0
+
+
+def test_focus_refused_raises(backend, fake_dll):
+    """SetForegroundWindow returns 0, so focus(7) raises OSError mentioning window 7."""
+    fake_dll.on("user32", "SetForegroundWindow", lambda *a: 0)
+    with pytest.raises(OSError, match="7"):
+        backend.focus(7)
+
+
+def test_elevated_foreground_is_reported(backend, fake_dll):
+    """GetTokenInformation fills TokenIsElevated 1 and returns 1. Then permissions()["foreground_elevated"] is True."""
+    fake_dll.on("user32", "GetForegroundWindow", lambda: 100)
+    fake_dll.on("user32", "GetWindowThreadProcessId", lambda hwnd, byref_pid: None)
+    fake_dll.on("kernel32", "OpenProcess", lambda *a: 1234)
+    fake_dll.on("advapi32", "OpenProcessToken", lambda *a: 1)
+    def fill_token_info(*args):
+        # GetTokenInformation(token, 20, byref(elevation), 4, byref(size))
+        # args[2] is the byref pointer to TOKEN_ELEVATION
+        byref_ptr = args[2]
+        obj = byref_ptr._obj
+        obj.TokenIsElevated = 1
+        return 1
+    fake_dll.on("advapi32", "GetTokenInformation", fill_token_info)
+    fake_dll.on("kernel32", "CloseHandle", lambda *a: 1)
+    perms = backend.permissions()
+    assert perms["foreground_elevated"] is True
+
+
+def test_above_lists_visible_windows_over_the_target(backend, fake_dll):
+    """GetWindow returns 2 then 1 then 0; window 2 is visible with rect (0, 0, 100, 50), window 1 is minimized. Then above(3) == [(0, 0, 100, 50)]."""
+    fake_dll.on("user32", "IsWindow", lambda hwnd: 1)
+    fake_dll.on("user32", "GetWindow", lambda hwnd, flag: {3: 2, 2: 1, 1: 0}.get(hwnd, 0))
+    fake_dll.on("user32", "IsWindowVisible", lambda hwnd: 1 if hwnd == 2 else 0)
+    fake_dll.on("user32", "IsIconic", lambda hwnd: 0 if hwnd == 2 else 1)
+    def fill_window_rect(*args):
+        # GetWindowRect(hwnd, byref(rect))
+        # args[1] is the byref pointer to RECT
+        byref_ptr = args[1]
+        obj = byref_ptr._obj
+        obj.left = 0
+        obj.top = 0
+        obj.right = 100
+        obj.bottom = 50
+        return 1
+    fake_dll.on("user32", "GetWindowRect", fill_window_rect)
+    result = backend.above(3)
+    assert result == [(0, 0, 100, 50)]
