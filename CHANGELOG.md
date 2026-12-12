@@ -10,8 +10,9 @@ All notable changes are listed here. The format follows
 - A roster of helpers by job: `faraday roster` and *Helpers by job* in the Dashboard's Team section switch each
   helper on or off for each kind of job and put them in order, saved in `routing.json` (schema 2). A job you never
   change routes as before. Every delegation preview says which helper takes it and why the others were skipped,
-  and a position's helper list in the Team view now limits its delegations. Unit-tested against fake helpers;
-  not run against live helpers.
+  and a position's helper list in the Team view now limits its delegations for each kind of job (writing or
+  read-only) the list has a helper for; a kind it has no helper for keeps Faraday's default, and the preview says so.
+  Unit-tested against fake helpers; not run against live helpers.
 - The companion is named Sparky again, and `buddy` still works as a setting value.
 - A copy of the project for each conversation (`worktree_per_conversation`, off by default), with a panel that shows
   its work and brings it into the project.

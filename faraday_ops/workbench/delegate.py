@@ -27,9 +27,10 @@ def choose(
     """Return eligible providers in routed order, or refuse with skip reasons.
 
     `allowed` is the position's own helper list (the Team view). Empty or None
-    means no limit, which is every shipped position.
+    means no limit, which is every shipped position. A list limits only the kinds
+    of job it has a helper for (see `position_limit`).
     """
-    position = {str(name) for name in allowed or ()}
+    position = position_limit(cfg, allowed, writing="write" in need)
     workbench = cfg.get("workbench") or {}
     runtime = workbench.get("runtime") if isinstance(workbench, dict) else {}
     if private or (isinstance(runtime, dict) and runtime.get("private")):
@@ -115,6 +116,27 @@ def choose(
     raise ToolError(f"no eligible delegation provider; skipped: {skipped}")
 
 
+def position_limit(cfg: dict[str, Any], allowed: Sequence[str] | None, *, writing: bool) -> set[str]:
+    """The helpers a position may hand this kind of job to; an empty set means no limit.
+
+    Many positions were given a list before the list limited anything, and such a
+    list often names only helpers that edit files. Treating it as strict would
+    refuse every review or question from that position. So a list limits a kind of
+    job (writing, or read-only) only when it names a helper that can do that kind.
+    """
+    position = {str(name) for name in allowed or ()}
+    if not position:
+        return set()
+    configured = offload_mod.providers(cfg)
+    for name in position:
+        candidate = configured.get(name)
+        if candidate is None or candidate.blocked_reason or candidate.mode != "batch":
+            continue
+        if candidate.read_only != writing:
+            return position
+    return set()
+
+
 def why(
     cfg: dict[str, Any],
     need: Sequence[str],
@@ -150,7 +172,7 @@ def why(
         rank = order.index(first) + 1
         source = f"Faraday's {rank}{_suffix(rank)} pick"
     head = f"{roster_mod.label(task)}: " if task else ""
-    position = {str(name) for name in allowed or ()}
+    position = position_limit(cfg, allowed, writing="write" in need)
     skips = [
         (entry["name"], entry["reason"])
         for entry in routed.get("skipped") or []
@@ -167,6 +189,8 @@ def why(
     line = f"{head}{first} ({source})."
     if shown:
         line += f" Skipped: {shown}{more}."
+    if allowed and not position:
+        line += " This position's helper list has no helper for this job, so Faraday's default was used."
     return line
 
 
