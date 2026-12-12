@@ -60,7 +60,7 @@ from .persona_names import canonical_persona, stored_names
 DEFAULT_DIMENSION = 768
 SYSTEM_DB = Path("/var/lib/faraday/knowledge.db")
 DEVELOPMENT_DB = Path(__file__).resolve().parent.parent / "data" / "knowledge.db"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PERSONAS = ("nebula", "sparky")
 
 # The nouns Faraday actually needs to join: money, work and decisions. A new kind
@@ -423,6 +423,21 @@ class Knowledge:
             );
 
             CREATE INDEX IF NOT EXISTS links_to ON links(to_id);
+
+            CREATE TABLE IF NOT EXISTS memory_clean (
+                item_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                persona_scope TEXT NOT NULL DEFAULT 'both',
+                source_hash TEXT NOT NULL,
+                topic TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                cleaned_at TEXT NOT NULL
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS memory_clean_fts USING fts5(topic, content, item_id UNINDEXED);
             """
         )
         if SCHEMA_EXTRA:
@@ -910,6 +925,126 @@ class Knowledge:
         docs_deleted = doc_cursor.rowcount
         self.conn.commit()
         return docs_deleted
+
+    # -- cleaned memory copies ------------------------------------------------
+    def put_clean(
+        self,
+        item_id: str,
+        *,
+        kind: str,
+        persona_scope: str,
+        source_hash: str,
+        topic: str,
+        content: str,
+        status: str,
+        reason: str,
+        model: str,
+    ) -> None:
+        """Upsert a cleaned copy. FTS5 row exists only while status is 'ok'."""
+        item_id = (item_id or "").strip()
+        if not item_id:
+            raise KnowledgeError("item_id is required")
+        
+        self.conn.execute(
+            "INSERT OR REPLACE INTO memory_clean "
+            "(item_id, kind, persona_scope, source_hash, topic, content, status, reason, model, cleaned_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (item_id, kind, persona_scope, source_hash, topic, content, status, reason, model, _now()),
+        )
+        
+        # FTS5 row only for ok status
+        self.conn.execute("DELETE FROM memory_clean_fts WHERE item_id = ?", (item_id,))
+        if status == "ok":
+            self.conn.execute(
+                "INSERT INTO memory_clean_fts(item_id, topic, content) VALUES (?, ?, ?)",
+                (item_id, topic, content),
+            )
+        
+        self.conn.commit()
+
+    def clean_item(self, item_id: str) -> dict[str, Any] | None:
+        """Return the cleaned copy for item_id, or None if not found."""
+        row = self.conn.execute(
+            "SELECT item_id, kind, persona_scope, source_hash, topic, content, status, reason, model, cleaned_at "
+            "FROM memory_clean WHERE item_id = ?",
+            (item_id,),
+        ).fetchone()
+        return None if row is None else dict(row)
+
+    def search_clean(
+        self, query: str, *, persona: str, kinds: tuple[str, ...], limit: int
+    ) -> list[dict[str, Any]]:
+        """Search cleaned copies, persona-filtered, ok rows only, ranked by bm25."""
+        persona = canonical_persona(persona)
+        if persona not in PERSONAS:
+            raise KnowledgeError(f"persona must be one of {', '.join(PERSONAS)}")
+        
+        sql = (
+            "SELECT c.item_id, c.kind, c.topic, c.content, c.source_hash, c.status, "
+            "       bm25(memory_clean_fts) AS score "
+            "FROM memory_clean_fts JOIN memory_clean c ON c.item_id = memory_clean_fts.item_id "
+            "WHERE memory_clean_fts MATCH ? AND c.status = 'ok'"
+        )
+        params: list[Any] = [_fts_query(query)]
+        
+        if persona == "sparky":
+            names = (*stored_names("sparky"), "both")
+            sql += f" AND c.persona_scope IN ({', '.join('?' * len(names))})"
+            params.extend(names)
+        
+        if kinds:
+            sql += f" AND c.kind IN ({', '.join('?' * len(kinds))})"
+            params.extend(kinds)
+        
+        sql += " ORDER BY score LIMIT ?"
+        params.append(max(1, int(limit)))
+        
+        try:
+            rows = self.conn.execute(sql, params).fetchall()
+        except sqlite3.OperationalError as exc:
+            raise KnowledgeError(f"clean search failed: {exc}") from exc
+        
+        return [dict(row) for row in rows]
+
+    def clean_sources(self) -> list[dict[str, Any]]:
+        """List all documents and rules as clean sources."""
+        sources: list[dict[str, Any]] = []
+        
+        # Documents
+        doc_rows = self.conn.execute(
+            "SELECT d.doc_id, d.persona_scope, d.topic, f.content FROM memory_docs d "
+            "LEFT JOIN memory_fts f ON f.rowid = d.id"
+        ).fetchall()
+        for row in doc_rows:
+            sources.append({
+                "item_id": row["doc_id"],
+                "kind": "doc",
+                "persona_scope": row["persona_scope"],
+                "topic": row["topic"],
+                "content": row["content"] if row["content"] is not None else "",
+            })
+        
+        # Rules
+        rule_rows = self.conn.execute(
+            "SELECT rule_id, category, rule_text FROM system_rules"
+        ).fetchall()
+        for row in rule_rows:
+            sources.append({
+                "item_id": f"rule:{row['rule_id']}",
+                "kind": "rule",
+                "persona_scope": "both",
+                "topic": row["category"],
+                "content": row["rule_text"],
+            })
+        
+        return sources
+
+    def clean_counts(self) -> dict[str, int]:
+        """Return counts of cleaned items by status."""
+        rows = self.conn.execute(
+            "SELECT status, COUNT(*) as count FROM memory_clean GROUP BY status"
+        ).fetchall()
+        return {row["status"]: row["count"] for row in rows}
 
     # -- verification telemetry (owned by the gate; read-only here) --------
     def recent_failures(self, *, since_iso: str, limit: int = 60) -> list[dict[str, Any]]:
