@@ -1137,7 +1137,11 @@ def _typing_target(
     — what is about to receive these characters — so they are decided together,
     before a single key is sent.
     """
-    if _backend().secure_input() is True:
+    try:
+        secure = _backend().secure_input()
+    except Exception as exc:  # noqa: BLE001 - a guard that cannot answer must refuse
+        return None, f"cannot ask the OS whether a password field has focus ({type(exc).__name__}); refusing to type"
+    if secure is True:
         return None, "a password field has focus (the OS reports secure input); refusing to type"
     window, why = _focused_window(cfg)
     if why:

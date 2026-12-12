@@ -113,6 +113,19 @@ def test_type_text_refused_when_secure_input_is_on(cfg, fake):
     assert "type_text" not in fake.calls
 
 
+def test_type_text_refused_when_the_secure_input_check_fails(cfg, fake, monkeypatch):
+    _granted(cfg)
+
+    def broken() -> bool:
+        raise OSError("Carbon is unavailable")
+
+    monkeypatch.setattr(fake, "secure_input", broken)
+    result = desktop.type_text(cfg, "hi", now=MOMENT)
+    assert result["ok"] is False
+    assert "password" in result["reason"]
+    assert "type_text" not in fake.calls
+
+
 def test_secure_input_is_checked_before_the_title(cfg, fake):
     _granted(cfg)
     fake.secure = True
