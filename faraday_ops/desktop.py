@@ -1117,8 +1117,26 @@ def _pointer_target(
     """
     if not _window_rules(record):
         return None, ""
-    if _backend().name != "x11":
-        return None, "window allowlists cannot resolve the window under a point on this platform yet"
+    backend = _backend()
+    if backend.name != "x11":
+        wid = backend.window_at(x, y)
+        if wid is None:
+            return None, "no window found under that point"
+        # Look up the window info for the allowlist check
+        listing = windows(cfg, limit=200)
+        if not listing.get("ok"):
+            return None, str(listing.get("reason") or "cannot list windows")
+        found = None
+        for item in listing.get("windows") or []:
+            if int(item["id"]) == wid:
+                found = item
+                break
+        if found is None:
+            return None, f"window {wid} not in the listing"
+        denied = _window_permitted(record, found)
+        if denied:
+            return None, denied
+        return found, ""
     window, why = _window_at(cfg, x, y)
     if why:
         return None, why

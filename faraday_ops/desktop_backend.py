@@ -72,6 +72,9 @@ class Backend(Protocol):
     def release_all(self) -> None:
         """Release any held mouse button and modifier key. Never raises."""
 
+    def window_at(self, x: int, y: int) -> int | None:
+        """Return the id of the frontmost window under (x, y), or None."""
+
 
 def current() -> Backend:
     """The backend for this platform; the platform modules load lazily."""

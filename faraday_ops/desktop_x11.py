@@ -226,4 +226,8 @@ class X11Backend:
                 display.sync()
         except Exception:  # noqa: BLE001, S110 - best effort: the connection may be gone
             pass
+
+    def window_at(self, x: int, y: int) -> int | None:
+        """Return the id of the frontmost window under (x, y), or None."""
+        return None
         self._held.clear()
