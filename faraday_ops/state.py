@@ -23,6 +23,8 @@ from typing import Union
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from faraday_ops import sockpath
+
 SOCKET_ENV = "FARADAY_HUD_SOCKET"
 SOCKET_NAME = "nebula.sock"
 DEFAULT_TIMEOUT_S = 0.1
@@ -90,7 +92,7 @@ def _login_runtime_dir() -> Path | None:
 def socket_path(path: str | os.PathLike[str] | None = None) -> str:
     """Where the HUD listens: an explicit path, then the env, then the default."""
     chosen = path or os.environ.get(SOCKET_ENV) or default_socket()
-    return str(chosen)
+    return str(sockpath.fit(chosen))
 
 
 def use_tcp() -> bool:

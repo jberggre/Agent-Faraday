@@ -257,7 +257,9 @@ def test_limits_defaults_and_frozen() -> None:
         lim.tunnels = 4  # type: ignore[misc]
 
 
-def test_start_modes_and_filesystem_checks(short_dir: Path, tmp_path: Path) -> None:
+def test_start_modes_and_filesystem_checks(
+    short_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pol = policy(["a.com"])
 
     # Existing folder refused.
@@ -278,13 +280,19 @@ def test_start_modes_and_filesystem_checks(short_dir: Path, tmp_path: Path) -> N
     with pytest.raises(EgressError):
         EgressProxy("r3", pol, short_dir / "missing" / "proxy").start()
 
-    # Long socket path (> 100 bytes) refused without creating folder.
+    # Long socket path (> 100 bytes) is relocated to the short socket dir.
+    monkeypatch.setenv("FARADAY_SOCKET_DIR", str(tmp_path / "sockets"))
     long_parent = tmp_path / ("x" * 95)
     long_parent.mkdir(parents=True, exist_ok=True)
     long_folder = long_parent / "proxy"
-    with pytest.raises(EgressError):
-        EgressProxy("r4", pol, long_folder).start()
-    assert not long_folder.exists()
+    long_proxy = EgressProxy("r4", pol, long_folder)
+    long_sock = long_proxy.start()
+    try:
+        assert len(os.fsencode(str(long_sock))) <= 100
+        assert long_sock.exists()
+        assert not long_folder.exists()
+    finally:
+        long_proxy.stop()
 
     # Valid start creates 0700 folder and 0600 socket, and registers no atexit.
     before_atexit = atexit._ncallbacks()

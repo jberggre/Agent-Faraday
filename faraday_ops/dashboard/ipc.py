@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import paths
+from faraday_ops import sockpath
 
 HEADER = struct.Struct("!I")
 MAX_FRAME = 4 * 1024 * 1024
@@ -121,7 +122,7 @@ class Publisher:
     """Best-effort push of one snapshot. Never raises for a closed dashboard."""
 
     def __init__(self, path: str | os.PathLike[str] | None = None) -> None:
-        self.path = Path(path) if path else paths.socket_path()
+        self.path = sockpath.fit(Path(path) if path else paths.socket_path())
 
     def publish(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not self.path.exists():
@@ -153,7 +154,9 @@ class Listener:
         path: str | os.PathLike[str] | None = None,
         expected_uid: int | None = None,
     ) -> None:
-        self.path = _prepare(Path(path) if path else paths.socket_path())
+        self.path = _prepare(
+            sockpath.fit(Path(path) if path else paths.socket_path())
+        )
         self.on_state = on_state
         self.expected_uid = os.getuid() if expected_uid is None else expected_uid
         self._server: socket.socket | None = None

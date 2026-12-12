@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from faraday_ops import sockpath
+
 HOME_ENV = "FARADAY_HOME"
 CONTROL_SOCKET_ENV = "FARADAY_CONTROL_SOCKET"
 CONTROL_TOKEN_ENV = "FARADAY_CONTROL_TOKEN"
@@ -104,7 +106,7 @@ def socket_path(override: str | os.PathLike[str] | None = None) -> Path:
     A world-writable `/tmp` name can be pre-created by another user, which is how
     a "dashboard" ends up connected to someone else's socket.
     """
-    return state_file("harness.sock", override)
+    return sockpath.fit(state_file("harness.sock", override))
 
 
 def _control_override(
@@ -124,8 +126,9 @@ def control_socket_path(override: str | os.PathLike[str] | None = None) -> Path:
     The service unit and the Node proxy share this environment override. An
     explicit argument still wins for tests and one-off runs.
     """
-    return _control_override(override, CONTROL_SOCKET_ENV) or state_file(
-        "control.sock", override
+    return sockpath.fit(
+        _control_override(override, CONTROL_SOCKET_ENV)
+        or state_file("control.sock", override)
     )
 
 

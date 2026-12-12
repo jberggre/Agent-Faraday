@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .. import budget as budget_mod, config as config_mod, paths
+from faraday_ops import sockpath
 from ..everywhere import EverywhereError
 from ..folders import FolderError
 from ..parts import PartsError
@@ -329,7 +330,8 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         return self._outbox
 
     def server_bind(self) -> None:
-        path = Path(self.server_address)
+        path = sockpath.fit(Path(self.server_address))
+        self.server_address = str(path)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if path.is_socket():
             probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1594,7 +1596,7 @@ def make_server(
     start_publisher: bool = False,
     workbench: WorkbenchService | None = None,
 ) -> ControlServer:
-    socket_file = (
+    socket_file = sockpath.fit(
         Path(socket_path).expanduser() if socket_path else paths.control_socket_path()
     )
     token_file = (
@@ -1630,7 +1632,7 @@ def run(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    socket_file = (
+    socket_file = sockpath.fit(
         Path(socket_path).expanduser() if socket_path else paths.control_socket_path()
     )
     token_file = (

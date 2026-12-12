@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from faraday_ops import state
+from faraday_ops import sockpath
 from faraday_ops.eye_mood import MoodBoard
 
 MAX_PULSE_BYTES = 4096
@@ -77,7 +78,7 @@ class PulseListener:
             if self._endpoint is None:
                 self._endpoint = (
                     ("tcp", state.TCP_HOST, 0, "") if state.use_tcp()
-                    else ("unix", state.socket_path())
+                    else ("unix", str(sockpath.fit(state.socket_path())))
                 )
             if self._endpoint[0] == "tcp":
                 self._start_tcp()

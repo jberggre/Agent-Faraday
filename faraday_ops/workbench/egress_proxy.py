@@ -21,6 +21,7 @@ import time
 from typing import Any
 import unicodedata
 
+from faraday_ops import sockpath
 from faraday_ops.workbench import egress_keys
 from faraday_ops.workbench.egress_rules import (
     EgressError,
@@ -437,8 +438,10 @@ class EgressProxy:
             if self._started or self._stopped:
                 raise EgressError("Proxy cannot be started more than once.")
 
-            if len(os.fsencode(self._sock_path)) > _MAX_UNIX_PATH_BYTES:
-                raise EgressError("Unix socket path exceeds 100 bytes.")
+            original_sock_path = self._folder / "proxy.sock"
+            self._sock_path = sockpath.fit(original_sock_path)
+            relocated = self._sock_path != original_sock_path
+            self._folder = self._sock_path.parent
 
             parent = self._folder.parent
             try:
@@ -451,11 +454,14 @@ class EgressProxy:
                 raise EgressError("Proxy parent path is not a directory.")
 
             try:
-                os.mkdir(self._folder, 0o700)
-                os.chmod(self._folder, 0o700)
+                if relocated:
+                    os.chmod(self._folder, 0o700)
+                else:
+                    os.mkdir(self._folder, 0o700)
+                    os.chmod(self._folder, 0o700)
+                    self._folder_created = True
             except OSError as exc:
                 raise EgressError("Could not create proxy folder.") from exc
-            self._folder_created = True
 
             listener: socket.socket | None = None
             pipe_r: int | None = None

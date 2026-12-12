@@ -1,5 +1,7 @@
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -197,4 +199,26 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(slow_marker)
 
 
+_created_basetemp: str | None = None
 
+
+def pytest_configure(config):
+    """On macOS, keep pytest's tmp tree short enough for AF_UNIX sockets."""
+    global _created_basetemp
+    if sys.platform != "darwin":
+        return
+    if hasattr(config, "workerinput"):
+        return
+    if getattr(config.option, "basetemp", None) is not None:
+        return
+    _created_basetemp = tempfile.mkdtemp(prefix="fp-", dir="/tmp")
+    config.option.basetemp = _created_basetemp
+
+
+def pytest_unconfigure(config):
+    global _created_basetemp
+    del config
+    if _created_basetemp is None:
+        return
+    shutil.rmtree(_created_basetemp, ignore_errors=True)
+    _created_basetemp = None
