@@ -1,6 +1,6 @@
 # Plan: review as a state a helper is put into
 
-For the Faraday Claude Code session. Repository: jberggre/Agent-Faraday, read at commit 52f5c33 (2026-12-11).
+Design plan drafted at commit 52f5c33 (2026-12-11).
 One PR. Follow AGENTS.md: no AI attribution in commits, measured claims only, no new code in a Python file
 over 2,000 lines (`faraday_ops/offload.py` is at 1,741), and tests write only under `tmp_path`.
 
