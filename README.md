@@ -144,7 +144,7 @@ you run an `ollama pull` command yourself.
 
 ### Desktop control on a Mac or Windows PC
 
-macOS and Windows backends exist and are unit-tested against fakes; they have not been run on real machines. The same grant, lock and password guards apply on every platform.
+macOS and Windows backends exist and are unit-tested against fakes; they have not been run on real machines. The same grant, lock and password guards apply on every platform. Setting `FARADAY_NO_REAL_DESKTOP=1` forbids real screen, pointer and keyboard access in that process and the processes it starts; the test suite sets it.
 
 **macOS:**
 

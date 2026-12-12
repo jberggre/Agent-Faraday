@@ -164,6 +164,9 @@ def _send(user32: Any, *inputs: INPUT) -> None:
 
 def _dll(name: str) -> Any:
     """Load a Windows DLL. This is the one seam tests replace."""
+    from .desktop_backend import refuse_if_real_desktop_is_off
+
+    refuse_if_real_desktop_is_off()
     return ctypes.WinDLL(name)
 
 
@@ -433,6 +436,9 @@ class WindowsBackend:
 
     def capture(self, path: Path, region: tuple[int, int, int, int] | None) -> None:
         """Capture screen to path using PIL.ImageGrab."""
+        from .desktop_backend import refuse_if_real_desktop_is_off
+
+        refuse_if_real_desktop_is_off()
         from PIL import ImageGrab
 
         if region:

@@ -765,8 +765,9 @@ def test_every_event_is_released_after_posting(backend, fake_lib):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
-def test_real_idle_and_lock_read():
+def test_real_idle_and_lock_read(monkeypatch):
     """On a real Mac, idle_ms()[0] is an int of at least 0, and lock_state() is True, False or None."""
+    monkeypatch.delenv("FARADAY_NO_REAL_DESKTOP", raising=False)
     backend = mac.MacBackend()
     idle, _ = backend.idle_ms()
     assert idle is None or (isinstance(idle, int) and idle >= 0)

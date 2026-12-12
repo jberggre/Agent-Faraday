@@ -569,6 +569,9 @@ def _protocol_errors() -> tuple[type[BaseException], ...]:
 
 @contextmanager
 def _display() -> Iterator[Any]:
+    from .desktop_backend import refuse_if_real_desktop_is_off
+
+    refuse_if_real_desktop_is_off()
     if not os.environ.get("DISPLAY"):
         raise DesktopUnavailable("DISPLAY is not set; there is no X server to talk to")
     xdisplay = _xlib()
@@ -591,6 +594,9 @@ def _display() -> Iterator[Any]:
 
 
 def _xtest(display: Any) -> Any:
+    from .desktop_backend import refuse_if_real_desktop_is_off
+
+    refuse_if_real_desktop_is_off()
     from Xlib.ext import xtest
 
     if not display.has_extension("XTEST"):

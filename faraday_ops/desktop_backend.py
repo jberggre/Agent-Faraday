@@ -76,6 +76,23 @@ class Backend(Protocol):
         """Return the id of the frontmost window under (x, y), or None."""
 
 
+def refuse_if_real_desktop_is_off() -> None:
+    """Raise when FARADAY_NO_REAL_DESKTOP=1 forbids real screen/pointer/keyboard access.
+
+    The environment variable reaches child processes too, so a test that starts a
+    subprocess inherits the switch. Call this first thing in every real seam, before
+    any library is loaded or program run.
+    """
+    import os
+
+    if os.environ.get("FARADAY_NO_REAL_DESKTOP") == "1":
+        from .desktop import DesktopUnavailable
+
+        raise DesktopUnavailable(
+            "real desktop control is switched off in this process (FARADAY_NO_REAL_DESKTOP=1)"
+        )
+
+
 def current() -> Backend:
     """The backend for this platform; the platform modules load lazily."""
     if sys.platform.startswith("linux"):

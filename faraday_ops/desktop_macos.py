@@ -92,6 +92,9 @@ class CGRect(ctypes.Structure):
 
 def _lib(name: str) -> Any:
     """Load a macOS framework. This is the one seam tests replace."""
+    from .desktop_backend import refuse_if_real_desktop_is_off
+
+    refuse_if_real_desktop_is_off()
     path = f"/System/Library/Frameworks/{name}.framework/{name}"
     return ctypes.CDLL(path)
 
@@ -362,6 +365,9 @@ class MacBackend:
 
     def capture(self, path: Path, region: tuple[int, int, int, int] | None) -> None:
         """Capture the screen to `path` using PIL.ImageGrab (which runs screencapture)."""
+        from .desktop_backend import refuse_if_real_desktop_is_off
+
+        refuse_if_real_desktop_is_off()
         from PIL import ImageGrab
 
         ImageGrab.grab(bbox=region if region else None).save(str(path))

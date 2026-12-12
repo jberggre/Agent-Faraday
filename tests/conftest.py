@@ -71,9 +71,13 @@ def _no_real_mac_or_windows_screen(monkeypatch):
     events to the logged-in desktop. The suite gets the X11 backend there instead: its
     display access goes through the fakes the desktop tests install, and without them it
     finds no X server and refuses. Linux keeps its own picker.
+
+    The environment switch reaches child processes too, so a test that starts a subprocess
+    inherits the refusal.
     """
     from faraday_ops import desktop_backend
 
+    monkeypatch.setenv("FARADAY_NO_REAL_DESKTOP", "1")
     real = desktop_backend.current
 
     def guarded():

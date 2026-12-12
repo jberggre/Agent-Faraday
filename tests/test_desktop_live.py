@@ -51,6 +51,7 @@ def _x11_ready() -> bool:
 def test_real_xtest_input_lands_in_a_window_faraday_owns(tmp_path, monkeypatch):
     if not _x11_ready():
         pytest.skip("no X display with XTEST on this host")
+    monkeypatch.delenv("FARADAY_NO_REAL_DESKTOP", raising=False)
     monkeypatch.setenv("FARADAY_DATA_DIR", str(tmp_path))
     cfg = config.load()
     assert desktop.grant(cfg, 3, "pytest: prove the real XTEST path", actor="pytest")["ok"]

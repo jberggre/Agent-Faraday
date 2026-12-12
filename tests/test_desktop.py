@@ -366,6 +366,7 @@ def test_an_x_error_mid_action_is_a_refusal_not_a_traceback(cfg, monkeypatch):
     from Xlib import error as xerror
 
     _granted(cfg)
+    monkeypatch.delenv("FARADAY_NO_REAL_DESKTOP", raising=False)
 
     class DeadDisplay:
         def sync(self) -> None:
@@ -408,6 +409,7 @@ def test_a_key_this_keyboard_does_not_have_is_named(cfg, wired):
 
 def test_a_capture_stays_on_this_disk(cfg, wired, monkeypatch):
     _granted(cfg)
+    monkeypatch.delenv("FARADAY_NO_REAL_DESKTOP", raising=False)
     written: dict[str, bytes] = {}
 
     def fake_capture(target: Path, region) -> None:

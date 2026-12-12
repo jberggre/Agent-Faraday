@@ -59,6 +59,9 @@ class X11Backend:
         return _d.windows_above({}, window_id)
 
     def capture(self, path: Path, region: tuple[int, int, int, int] | None) -> None:
+        from .desktop_backend import refuse_if_real_desktop_is_off
+
+        refuse_if_real_desktop_is_off()
         binary = _d.shutil.which("scrot")
         if not binary:
             _d._capture_xlib(path, region)
