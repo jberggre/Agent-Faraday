@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from . import publish_local as publish_mod
 from . import releases as releases_mod
+from . import tunnel_plan as tunnel_plan_mod
 
 
 def add_releases_parser(sub: argparse._SubParsersAction) -> None:
@@ -49,6 +51,12 @@ def add_releases_parser(sub: argparse._SubParsersAction) -> None:
     rollback_cmd.add_argument("--to", help="the release id to roll back to")
     rollback_cmd.add_argument("--unit", help="systemd user unit to restart after rolling back")
     rollback_cmd.add_argument("--json", action="store_true", help="print JSON")
+
+    tunnel_cmd = releases_sub.add_parser("tunnel-plan", help="plan a new public hostname on the Cloudflare tunnel")
+    tunnel_cmd.add_argument("--config", required=True, help="path to the cloudflared config file")
+    tunnel_cmd.add_argument("--hostname", required=True, help="the new public hostname")
+    tunnel_cmd.add_argument("--port", required=True, type=int, help="the local port to route to")
+    tunnel_cmd.add_argument("--yes", action="store_true", help="approve the change")
 
 
 def cmd_releases(cfg: dict, args: argparse.Namespace) -> int:
@@ -147,6 +155,60 @@ def cmd_releases(cfg: dict, args: argparse.Namespace) -> int:
             else:
                 print(f"rolled back {result['from']} -> {result['to']}")
             return 0
+
+        if args.releases_action == "tunnel-plan":
+            config_path = Path(args.config)
+            if not config_path.exists():
+                print(f"error: {config_path} does not exist", file=sys.stderr)
+                return 1
+            original_text = config_path.read_text(encoding="utf-8")
+            allowed = tunnel_plan_mod.allowed_ports()
+            try:
+                new_text = tunnel_plan_mod.plan_ingress(
+                    original_text, args.hostname, args.port, allowed=allowed
+                )
+            except tunnel_plan_mod.TunnelPlanError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+
+            if not args.yes:
+                # Print a unified diff and the commands the owner would run.
+                diff = difflib.unified_diff(
+                    original_text.splitlines(keepends=True),
+                    new_text.splitlines(keepends=True),
+                    fromfile=str(config_path),
+                    tofile=f"{config_path} (planned)",
+                )
+                print("".join(diff))
+                # The owner needs the tunnel id to route DNS.
+                import yaml
+                data = yaml.safe_load(original_text)
+                tunnel_id = data.get("tunnel", "")
+                hostname = args.hostname.lower()
+                argv = tunnel_plan_mod.route_dns_argv(tunnel_id, hostname)
+                print(" ".join(argv))
+                print("systemctl --user restart faraday-tunnel.service")
+                print("nothing was changed")
+                return 0
+
+            # With --yes, apply the change.
+            try:
+                backup = tunnel_plan_mod.apply(
+                    config_path, new_text, approved=True
+                )
+                print(f"backup: {backup}")
+                import yaml
+                data = yaml.safe_load(original_text)
+                tunnel_id = data.get("tunnel", "")
+                hostname = args.hostname.lower()
+                argv = tunnel_plan_mod.route_dns_argv(tunnel_id, hostname)
+                print(" ".join(argv))
+                print("systemctl --user restart faraday-tunnel.service")
+                print("these commands are still the owner's to run")
+                return 0
+            except tunnel_plan_mod.TunnelPlanError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
 
     except (releases_mod.ReleaseError, publish_mod.PublishError) as exc:
         print(f"error: {exc}", file=sys.stderr)
