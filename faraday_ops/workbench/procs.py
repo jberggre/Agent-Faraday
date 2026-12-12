@@ -16,6 +16,8 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from faraday_ops import host_os
+
 MAX_PROCS = 4
 RING_BYTES = 64 * 1024
 
@@ -25,13 +27,31 @@ class ProcError(RuntimeError):
 
 
 def _descendants(root_pid: int) -> list[int]:
-    """Every process below `root_pid` (children, grandchildren...), read from /proc; [] where there is none.
+    """Every process below `root_pid` (children, grandchildren...), read from /proc or ps; [] where there is none.
 
     Taken before anything is signalled: a command that left the process group (the sandbox starts
     its command in a new session) is still a descendant, and once its parent dies it would be
     re-parented and impossible to find.
     """
-    parents: dict[int, list[int]] = {}
+    if not host_os.is_linux():
+        rows = host_os.process_table()
+        if not rows:
+            return []
+        parents: dict[int, list[int]] = {}
+        for row in rows:
+            pid = row.get("pid")
+            ppid = row.get("ppid")
+            if isinstance(pid, int) and isinstance(ppid, int):
+                parents.setdefault(ppid, []).append(pid)
+        found: list[int] = []
+        queue = [root_pid]
+        while queue:
+            for child in parents.get(queue.pop(), []):
+                if child not in found:
+                    found.append(child)
+                    queue.append(child)
+        return found
+    parents = {}
     try:
         entries = os.listdir("/proc")
     except OSError:
@@ -62,6 +82,14 @@ def _alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    if not host_os.is_linux():
+        rows = host_os.process_table() or []
+        for row in rows:
+            if row.get("pid") != pid:
+                continue
+            stat = str(row.get("stat", ""))
+            return not stat.startswith("Z")
+        return False
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as handle:
             return handle.read().rsplit(")", 1)[1].split()[0] != "Z"  # a zombie is already dead

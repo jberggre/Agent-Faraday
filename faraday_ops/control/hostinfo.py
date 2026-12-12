@@ -11,6 +11,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from faraday_ops import host_os
+
 _CPU_LOCK = threading.Lock()
 _CPU_LAST: tuple[int, int] | None = None
 
@@ -36,6 +38,16 @@ def _cpu_totals() -> tuple[int, int] | None:
 def cpu() -> dict[str, Any]:
     """CPU utilisation since the previous call; the first call has no rate."""
     global _CPU_LAST
+    if host_os.is_macos():
+        load_data = host_os.cpu_load()
+        if load_data is None:
+            return {"util_pct": None, "detail": "loadavg unavailable"}
+        cpus = load_data.get("cpus")
+        load1 = load_data.get("load1")
+        util_pct = None
+        if isinstance(load1, (int, float)) and isinstance(cpus, int) and cpus > 0:
+            util_pct = round(min(100.0, max(0.0, load1 / cpus * 100.0)), 1)
+        return {"util_pct": util_pct, "detail": ""}
     current = _cpu_totals()
     if current is None:
         return {"util_pct": None, "detail": "/proc/stat is unavailable"}
@@ -73,6 +85,25 @@ def _meminfo() -> dict[str, int] | None:
 
 
 def memory() -> dict[str, Any]:
+    if host_os.is_macos():
+        data = host_os.memory()
+        if data is None:
+            return {"total_mb": None, "used_pct": None, "detail": "memory unavailable"}
+        total_mb = data.get("total_mb")
+        used_pct = data.get("used_pct")
+        used_mb = data.get("used_mb")
+        available_mb = None
+        if isinstance(total_mb, (int, float)) and isinstance(used_mb, (int, float)):
+            available_mb = round(total_mb - used_mb, 1)
+        return {
+            "total_mb": total_mb,
+            "available_mb": available_mb,
+            "used_mb": used_mb,
+            "used_pct": used_pct,
+            "swap_total_mb": 0.0,
+            "swap_used_mb": 0.0,
+            "detail": "",
+        }
     values = _meminfo()
     if values is None:
         return {"total_mb": None, "used_pct": None, "detail": "/proc/meminfo is unavailable"}
@@ -130,6 +161,8 @@ def disk(paths: list[str] | tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 def uptime_s() -> float | None:
+    if host_os.is_macos():
+        return host_os.uptime_s()
     try:
         raw = Path("/proc/uptime").read_text(encoding="utf-8").split()[0]
         return round(float(raw), 1)
@@ -138,6 +171,16 @@ def uptime_s() -> float | None:
 
 
 def load() -> dict[str, Any]:
+    if host_os.is_macos():
+        data = host_os.cpu_load()
+        if data is None:
+            return {"load_1": None, "load_5": None, "load_15": None, "detail": "loadavg unavailable"}
+        return {
+            "load_1": round(float(data["load1"]), 2),
+            "load_5": round(float(data["load5"]), 2),
+            "load_15": round(float(data["load15"]), 2),
+            "detail": "",
+        }
     try:
         one, five, fifteen = os.getloadavg()
     except (OSError, AttributeError):
@@ -154,6 +197,10 @@ def read(*, disk_paths: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
     load_data = load()
     cpu_data = cpu()
     cpu_count = os.cpu_count()
+    if host_os.is_macos():
+        mac = host_os.cpu_load()
+        if mac and isinstance(mac.get("cpus"), int):
+            cpu_count = mac["cpus"]
     load_one = load_data.get("load_1")
     load_pct = (
         round(load_one / cpu_count * 100.0, 1)
@@ -166,4 +213,5 @@ def read(*, disk_paths: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
         "disk": disk(disk_paths),
         "load": load_data,
         "uptime_s": uptime_s(),
+        "battery": host_os.battery(),
     }
