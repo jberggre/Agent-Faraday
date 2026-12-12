@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
+from . import publish_local as publish_mod
 from . import releases as releases_mod
 
 
@@ -31,6 +33,21 @@ def add_releases_parser(sub: argparse._SubParsersAction) -> None:
     rollback_cmd = releases_sub.add_parser("rollback-options", help="what a rollback can bring back")
     rollback_cmd.add_argument("app", help="the app name")
     rollback_cmd.add_argument("--environment", default="production", help="preview or production")
+    rollback_cmd.add_argument("--json", action="store_true", help="print JSON")
+
+    publish_cmd = releases_sub.add_parser("publish", help="publish a site to this machine")
+    publish_cmd.add_argument("app", help="the app name")
+    publish_cmd.add_argument("source", help="the source folder to publish")
+    publish_cmd.add_argument("--environment", required=True, choices=["preview", "production"], help="preview or production")
+    publish_cmd.add_argument("--unit", help="systemd user unit to restart after publishing")
+    publish_cmd.add_argument("--repo", help="git repository to read commit info from")
+    publish_cmd.add_argument("--yes", action="store_true", help="approve production publishing")
+    publish_cmd.add_argument("--json", action="store_true", help="print JSON")
+
+    rollback_cmd = releases_sub.add_parser("rollback", help="roll back to a previous release")
+    rollback_cmd.add_argument("app", help="the app name")
+    rollback_cmd.add_argument("--to", help="the release id to roll back to")
+    rollback_cmd.add_argument("--unit", help="systemd user unit to restart after rolling back")
     rollback_cmd.add_argument("--json", action="store_true", help="print JSON")
 
 
@@ -81,7 +98,57 @@ def cmd_releases(cfg: dict, args: argparse.Namespace) -> int:
                     print(f"{opt['id']}  {opt['date']}  {opt['brings_back']}")
             return 0
 
-    except releases_mod.ReleaseError as exc:
+        if args.releases_action == "publish":
+            commit = ""
+            branch = ""
+            subject = ""
+            if getattr(args, "repo", None):
+                repo = Path(args.repo)
+                try:
+                    commit = subprocess.run(
+                        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                        capture_output=True, text=True, check=True
+                    ).stdout.strip()
+                    branch = subprocess.run(
+                        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+                        capture_output=True, text=True, check=True
+                    ).stdout.strip()
+                    subject = subprocess.run(
+                        ["git", "-C", str(repo), "log", "-1", "--format=%s"],
+                        capture_output=True, text=True, check=True
+                    ).stdout.strip()
+                except subprocess.CalledProcessError:
+                    pass  # Not a git repo or git failed; leave empty.
+
+            record = publish_mod.publish(
+                args.app,
+                Path(args.source),
+                environment=args.environment,
+                commit=commit,
+                branch=branch,
+                subject=subject,
+                unit=getattr(args, "unit", None),
+                approved=getattr(args, "yes", False),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(record, indent=2))
+            else:
+                print(f"published {record['id']}  {record['environment']}  {record['status']}")
+            return 0
+
+        if args.releases_action == "rollback":
+            result = publish_mod.rollback(
+                args.app,
+                to=getattr(args, "to", None),
+                unit=getattr(args, "unit", None),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"rolled back {result['from']} -> {result['to']}")
+            return 0
+
+    except (releases_mod.ReleaseError, publish_mod.PublishError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
