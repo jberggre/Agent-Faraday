@@ -688,13 +688,20 @@ def runtime(specs: Iterable[units.DaemonSpec], *, runner: Runner | None = None) 
                     pid_val = None
             elif stripped.startswith("last exit code = "):
                 last_exit_code = stripped[len("last exit code = "):]
-        row["active"] = "active" if state_text == "running" else "inactive"
-        row["sub"] = state_text
+        running = state_text == "running"
+        if spec.cadence.tier == "continuous":
+            row["active"] = "active" if running else "inactive"
+            row["sub"] = state_text
+        else:
+            # A loaded scheduled agent is a timer waiting for its next run, which
+            # systemd reports as active/waiting; the job itself runs only now and then.
+            row["active"] = "active"
+            row["sub"] = "running" if running else "waiting"
         row["pid"] = pid_val
         if last_exit_code == "0" or last_exit_code == "(never exited)":
             row["service_result"] = "success"
         else:
             row["service_result"] = "exit-code"
-        row["service_active"] = row["active"]
+        row["service_active"] = "active" if running else "inactive"
         rows.append(row)
     return rows

@@ -149,3 +149,49 @@ def test_every_agent_raises_its_open_file_limit():
     plist = launchd.plist_for(spec)
     assert plist is not None
     assert plist["SoftResourceLimits"] == {"NumberOfFiles": 4096}
+
+def _scheduled_spec() -> units.DaemonSpec:
+    return units.DaemonSpec(
+        name="daily-refresh",
+        command=("/usr/bin/env", "python", "-m", "faraday_ops"),
+        cwd="/tmp",
+        enabled=True,
+        cadence=units.Cadence(tier="daily_light", at="04:00"),
+    )
+
+
+def _print_output(state: str, pid: int, last_exit: str) -> str:
+    return (
+        "gui/501/dev.faraday.daily-refresh = {\n"
+        f"\tstate = {state}\n\tpid = {pid}\n\tlast exit code = {last_exit}\n}}\n"
+    )
+
+
+def test_a_loaded_scheduled_agent_between_runs_reads_as_a_waiting_timer():
+    """systemd reports a waiting timer as active/waiting; a loaded scheduled agent must match."""
+    output = _print_output("not running", 0, "0")
+    runner = FakeRunner([subprocess.CompletedProcess(args=[], returncode=0, stdout=output, stderr="")])
+    row = launchd.runtime([_scheduled_spec()], runner=runner)[0]
+    assert row["active"] == "active"
+    assert row["sub"] == "waiting"
+    assert row["service_active"] == "inactive"
+    assert row["service_result"] == "success"
+
+
+def test_a_scheduled_agent_mid_run_reads_as_running():
+    output = _print_output("running", 4242, "(never exited)")
+    runner = FakeRunner([subprocess.CompletedProcess(args=[], returncode=0, stdout=output, stderr="")])
+    row = launchd.runtime([_scheduled_spec()], runner=runner)[0]
+    assert row["active"] == "active"
+    assert row["sub"] == "running"
+    assert row["service_active"] == "active"
+    assert row["pid"] == 4242
+
+
+def test_a_continuous_agent_that_stopped_is_still_inactive():
+    output = _print_output("not running", 0, "1")
+    runner = FakeRunner([subprocess.CompletedProcess(args=[], returncode=0, stdout=output, stderr="")])
+    row = launchd.runtime([_spec()], runner=runner)[0]
+    assert row["active"] == "inactive"
+    assert row["service_active"] == "inactive"
+    assert row["service_result"] == "exit-code"
