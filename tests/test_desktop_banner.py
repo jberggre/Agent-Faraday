@@ -221,3 +221,35 @@ def test_only_one_banner_runs(cfg, monkeypatch):
         raise AssertionError("Popen should not be called")
     monkeypatch.setattr(subprocess, "Popen", fail_popen)
     assert desktop_banner.start(cfg) == "not shown: already showing"
+
+def test_the_banner_process_is_told_which_grants_file_to_watch(cfg, monkeypatch, tmp_path):
+    """A grant made under a non-default config must still show its banner."""
+    monkeypatch.delenv("FARADAY_NO_BANNER", raising=False)
+    monkeypatch.setattr(desktop_banner.sys, "platform", "darwin")
+    started: list[list[str]] = []
+
+    class FakeProc:
+        pid = 4242
+
+    def fake_popen(argv, **_kwargs):
+        started.append(list(argv))
+        return FakeProc()
+
+    monkeypatch.setattr(desktop_banner.subprocess, "Popen", fake_popen)
+    assert desktop_banner.start(cfg) == "shown"
+    argv = started[0]
+    assert argv[argv.index("--grants") + 1] == str(desktop.grants_path(cfg))
+
+
+def test_main_watches_the_grants_file_it_was_given(cfg, monkeypatch, tmp_path):
+    """main() reads the grant from --grants, not from whatever the default config says."""
+    desktop.grant(cfg, 5, "test", now=datetime.now(UTC))
+    seen: dict[str, object] = {}
+
+    def fake_active(_cfg, *, now=None, path=None):
+        seen["path"] = path
+        return None
+
+    monkeypatch.setattr(desktop_banner.desktop_mod, "active_grant", fake_active)
+    assert desktop_banner.main(["--grants", str(desktop.grants_path(cfg))]) == 0
+    assert seen["path"] == str(desktop.grants_path(cfg))

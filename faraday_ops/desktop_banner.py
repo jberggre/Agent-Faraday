@@ -138,8 +138,11 @@ def start(cfg: dict[str, Any]) -> str:
     else:
         kwargs["start_new_session"] = True
     try:
+        # The banner process loads the default config, so hand it the grants file this
+        # grant was written to; a grant made under another config would be missed.
+        grants = str(desktop_mod.grants_path(cfg))
         proc = subprocess.Popen(
-            [sys.executable, "-m", "faraday_ops.desktop_banner"], **kwargs
+            [sys.executable, "-m", "faraday_ops.desktop_banner", "--grants", grants], **kwargs
         )
     except OSError as error:
         return "not shown: " + str(error)
@@ -150,12 +153,17 @@ def start(cfg: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for `python -m faraday_ops.desktop_banner`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m faraday_ops.desktop_banner")
+    parser.add_argument("--grants", default=None, help="the grants file to watch")
+    args = parser.parse_args(argv)
     cfg = config_mod.load()
-    if desktop_mod.active_grant(cfg) is None:
+    if desktop_mod.active_grant(cfg, path=args.grants) is None:
         return 0
     import tkinter as tk_module
 
-    banner = Banner(cfg, tk_module=tk_module)
+    banner = Banner(cfg, tk_module=tk_module, path=args.grants)
     banner.tick()
     banner.root.mainloop()
     return 0
