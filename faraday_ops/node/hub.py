@@ -37,7 +37,7 @@ MAX_WAIT_S = 30.0
 DEFAULT_JOB_TIMEOUT_S = 60.0
 MAX_JOB_TIMEOUT_S = 900.0
 MAX_RESULT_BYTES = 1024 * 1024
-JOB_KINDS = ("ping", "deploy", "sites", "stop")
+JOB_KINDS = ("ping", "deploy", "sites", "stop", "desktop")
 
 
 class HubError(RuntimeError):

@@ -842,6 +842,17 @@ def cmd_node(cfg: dict, args: argparse.Namespace) -> int:
             result = client.run(target, "ping", timeout=float(args.wait))
         elif action == "sites":
             result = client.run(target, "sites", timeout=float(args.wait))
+        elif action == "desktop":
+            from .node import desktop_remote
+            result = desktop_remote.request(
+                client.base_url,
+                client.token,
+                target,
+                str(args.desktop_action or "status"),
+                args.desktop_args if hasattr(args, "desktop_args") else {},
+                timeout=float(args.wait),
+                capture_dir=Path(args.capture_dir) if hasattr(args, "capture_dir") and args.capture_dir else None,
+            )
         elif action == "deploy":
             directory = Path(args.site).expanduser().resolve()
             site_name = node_identity.clean_name(args.name, directory.name)

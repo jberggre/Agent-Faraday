@@ -415,6 +415,7 @@ class Agent:
         home: Path | None = None,
         poll_wait: float = 25.0,
         request_timeout: float = 45.0,
+        cfg: dict[str, Any] | None = None,
     ) -> None:
         self.hub_url = str(hub_url).rstrip("/")
         self.token = token
@@ -426,6 +427,7 @@ class Agent:
         self.jobs_run = 0
         self.last_error = ""
         self.registered: dict[str, Any] | None = None
+        self.cfg: dict[str, Any] = cfg if cfg is not None else {}
 
     # -- transport -----------------------------------------------------
     def _call(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -497,6 +499,9 @@ class Agent:
             return {"sites": list_sites(self.home)}
         if kind == "stop":
             return stop_site(site=str(payload.get("site") or ""), home=self.home)
+        if kind == "desktop":
+            from . import desktop_job
+            return desktop_job.run(payload, self.cfg)
         raise NodeError(f"this node does not run job kind {kind!r}")
 
     def ping(self) -> dict[str, Any]:
