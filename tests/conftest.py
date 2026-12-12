@@ -107,6 +107,8 @@ def _isolated_faraday_env(monkeypatch, tmp_path, tmp_path_factory, request):
         monkeypatch.delenv(name, raising=False)
     # Helper probes must never start real programs during a test run.
     monkeypatch.setenv("FARADAY_NO_HELPER_PROBE", "1")
+    # No test may start a real banner window.
+    monkeypatch.setenv("FARADAY_NO_BANNER", "1")
     # A test never reads the owner's real allowances, which would also reorder helpers.
     from faraday_ops import usage_widget
 

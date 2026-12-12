@@ -341,7 +341,19 @@ def grant(
             "windows": window_rules,
         },
     )
-    return {"ok": True, "grant": record, "capped": span < float(minutes), "ceiling_minutes": ceiling}
+    from . import desktop_banner
+
+    try:
+        banner_answer = desktop_banner.start(cfg)
+    except Exception as error:  # noqa: BLE001
+        banner_answer = "not shown: " + str(error)
+    return {
+        "ok": True,
+        "grant": record,
+        "capped": span < float(minutes),
+        "ceiling_minutes": ceiling,
+        "banner": banner_answer,
+    }
 
 
 def revoke(
