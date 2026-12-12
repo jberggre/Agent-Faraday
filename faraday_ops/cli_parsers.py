@@ -286,6 +286,12 @@ def add_learning_parser(sub: argparse._SubParsersAction) -> None:
         "--scoreboard", action="store_true", help="per-provider runs, outcomes and latency"
     )
     offload.add_argument("--days", type=int, default=7, help="scoreboard window (default 7)")
+    offload.add_argument(
+        "--prove-review",
+        metavar="NAME",
+        default=None,
+        help="prove the review state for NAME and exit",
+    )
 
 
 def add_worker_parser(sub: argparse._SubParsersAction) -> None:

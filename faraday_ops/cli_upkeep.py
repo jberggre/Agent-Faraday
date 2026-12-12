@@ -641,6 +641,20 @@ def cmd_offload(cfg: dict, args: argparse.Namespace) -> int:
     if args.scoreboard:
         print(json.dumps(offload_mod.scoreboard(cfg, days=args.days), indent=2))
         return 0
+    if getattr(args, "prove_review", None):
+        from . import offload_review as review_mod
+
+        try:
+            result = review_mod.prove(cfg, args.prove_review)
+        except review_mod.OffloadError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if result["ok"]:
+            print(f"review state for {args.prove_review}: proved")
+            return 0
+        print(f"review state for {args.prove_review}: not proved: {result['detail']}")
+        return 1
+
     if args.doctor:
         try:
             report = offload_mod.doctor(cfg)

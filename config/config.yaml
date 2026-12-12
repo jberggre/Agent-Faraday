@@ -554,6 +554,12 @@ offload:
         Never add bypassPermissions. A provably read-only reviewer variant
         (`--disallowedTools Edit Write MultiEdit NotebookEdit Bash`) is planned
         but must be proven by a probe after sign-in before `read_only: true`.
+      review:
+        command: ["claude", "-p", "{prompt}", "--output-format", "text", "--no-session-persistence",
+                  "--permission-mode", "plan",
+                  "--disallowedTools", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"]
+        guard: "flags"
+        timeout_s: 600
     - name: "antigravity"
       mode: "batch"           # `agy -p "..."` is documented headless/print mode
       handoff: "paste"
@@ -587,6 +593,11 @@ offload:
         Measured 2026-11-28: with the --settings allow-list it runs the venv
         python/pytest/ruff (18 passed, live). No deny-rule syntax tried
         stopped a file write, so run review tasks on a disposable checkout.
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-low",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-sonnet"
       mode: "batch"
       handoff: "paste"
@@ -607,6 +618,11 @@ offload:
         [not run] High-importance Antigravity variant pinned to
         `claude-sonnet-4-6` (shares the `antigravity_claude` pool). Use for
         high-importance architecture/review tasks once quota resets.
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "claude-sonnet-4-6",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-hydrogen"
       mode: "batch"
       handoff: "paste"
@@ -626,6 +642,11 @@ offload:
       notes: >-
         [not run] Deep research & large-context planning variant pinned to
         `gemini-4-hydrogen-high` (shares the `antigravity_gemini` pool).
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-high",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-opus"
       mode: "batch"
       handoff: "paste"
@@ -645,6 +666,11 @@ offload:
       notes: >-
         [not run] Reserved hardest-problem / final-audit variant pinned to
         `claude-opus-4-6-thinking` (shares the `antigravity_claude` pool).
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "claude-opus-4-6-thinking",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-gpt"
       mode: "batch"
       handoff: "paste"
@@ -663,6 +689,11 @@ offload:
       strengths: ["implement", "review"]
       notes: >-
         [not run] Open-weight GPT-OSS 120B variant via Antigravity (`gpt-oss-120b-medium`).
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "gpt-oss-120b-medium",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
 
 verification_gate:
   enabled: true

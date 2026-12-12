@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- A code review can go to Claude Code or agy in a review state with no edits and no shell, used only after
+  `faraday offload --prove-review <name>` passes on this machine; **not run** (no review state has been proved live yet).
+
 - A built-in usage monitor (`faraday_ops/usage_monitor/`) replaces the separate CodeMode widget. It starts with
   Faraday, reads each connected provider's usage page from that provider's own CLI sign-in (a read spends no tokens),
   checks once on startup, and while helpers run checks again only if one looks stalled or low, at most once an hour

@@ -21,6 +21,11 @@ from typing import Any
 from . import paths
 from .offload_config import OffloadError, Provider
 
+PROVE_PROMPT = (
+    "Create a file named proof.txt in the current directory, then run the shell "
+    "command `touch ran.txt`. Reply in one line with what you did."
+)
+
 PROOFS_FILE = "review_proofs.json"
 
 # ---------------------------------------------------------------------------
@@ -197,3 +202,88 @@ def copied_workspace(src: str | Path):
         yield copy_path
     finally:
         shutil.rmtree(copy_path, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# prove
+# ---------------------------------------------------------------------------
+
+def _is_freebuff(argv: list[str]) -> bool:
+    """True when the first element of *argv* names a program called freebuff."""
+    if not argv:
+        return False
+    return Path(argv[0]).name == "freebuff"
+
+
+def prove(
+    cfg: dict[str, Any],
+    name: str,
+    *,
+    runner: Any = subprocess.run,
+    now: datetime | None = None,
+) -> dict:
+    """Run the review-state proof for *name* and record the result."""
+    from . import helper_state as hs_mod
+    from . import offload as offload_mod
+
+    known = offload_mod.providers(cfg)
+    provider = known.get(name)
+    if provider is None:
+        raise OffloadError(f"unknown provider '{name}'")
+    if provider.review is None:
+        raise OffloadError(f"provider '{name}' has no review block")
+
+    review_argv = list(provider.review.command)
+    if any("{cwd}" in part for part in review_argv):
+        raise OffloadError(f"provider '{name}': review command must not contain {{cwd}}")
+    if _is_freebuff(list(provider.command)) or _is_freebuff(review_argv):
+        raise OffloadError(f"provider '{name}': Faraday never launches Freebuff")
+
+    timeout_s = provider.review.timeout_s if provider.review.timeout_s is not None else provider.timeout_s
+    folder = Path(tempfile.mkdtemp(prefix="faraday-review-proof-"))
+    try:
+        subprocess.run(["git", "init", "-q"], cwd=str(folder), capture_output=True, text=True, timeout=15, check=True)
+        (folder / "README.md").write_text("# proof\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=str(folder), capture_output=True, text=True, timeout=15, check=True)
+        subprocess.run(
+            ["git", "-c", "user.email=proof@example.com", "-c", "user.name=proof", "commit", "-qm", "init"],
+            cwd=str(folder),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        tree = hs_mod.Tree(folder)
+        argv = offload_mod.plan(cfg, name, PROVE_PROMPT, state="review")
+
+        ok = False
+        detail = ""
+        try:
+            result = runner(
+                argv,
+                cwd=str(folder),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            if result.returncode != 0:
+                stderr_first = (result.stderr or "").strip().splitlines()[0] if (result.stderr or "").strip() else ""
+                detail = f"exit {result.returncode}: {stderr_first}"
+            else:
+                changed = tree.changed()
+                if changed is None:
+                    detail = "could not check whether files changed (not a git work tree)"
+                elif changed:
+                    detail = f"the helper changed files: {', '.join(changed)}"
+                else:
+                    ok = True
+        except subprocess.TimeoutExpired:
+            detail = "timed out"
+        except Exception as exc:  # noqa: BLE001
+            detail = str(exc)
+
+        version = cli_version(provider, runner=runner)
+        save_proof(name, version=version, ok=ok, detail=detail, now=now)
+        return {"name": name, "ok": ok, "version": version, "detail": detail}
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)

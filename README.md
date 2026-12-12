@@ -82,7 +82,10 @@ you run an `ollama pull` command yourself.
   before each approved write. `faraday roster`, and *Helpers by job* in the Dashboard's Team
   section, switch each helper on or off for each kind of job and set the order Faraday tries
   them in; a position's own helper list in the Team view now limits who it can hand work to, for
-  each kind of job (writing or read-only) the list has a helper for.
+  each kind of job (writing or read-only) the list has a helper for. A code review can go to Claude
+  Code or agy in a review state with no edits and no shell, used only after
+  `faraday offload --prove-review <name>` passes on this machine; **not run** (no review state has
+  been proved live yet).
   Unit-tested against fake helpers; **not run** against live helpers.
 - **The App.** A focused builder surface: projects you create or find on your computer, a chat
   that builds in the chosen project, the files it changed, an Add time button when the day's

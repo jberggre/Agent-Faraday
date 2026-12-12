@@ -443,16 +443,26 @@ def doctor(cfg: dict[str, Any]) -> dict[str, Any]:
         state, reason = _helper_state(provider, binary, report["health"].get(provider.name, {}))
         # A resting helper is still usable: the router skips it until its rest is over.
         usable = state in ("ready", "resting")
+        review_status = None
+        if provider.review is not None:
+            from . import offload_review
+
+            review_status = offload_review.status_line(cfg, provider)
+        entry: dict[str, Any] = {
+            "name": provider.name,
+            "state": state,
+            "mode": provider.mode,
+            "binary": binary,
+            "installed": binary is not None,
+            "usable": usable,
+            "version": _probe(provider) if binary and not provider.blocked_reason else None,
+            "produces_code": provider.produces_code,
+        }
+        if review_status is not None:
+            entry["review_status"] = review_status
         report["providers"].append(
             {
-                "name": provider.name,
-                "state": state,
-                "mode": provider.mode,
-                "binary": binary,
-                "installed": binary is not None,
-                "usable": usable,
-                "version": _probe(provider) if binary and not provider.blocked_reason else None,
-                "produces_code": provider.produces_code,
+                **entry,
                 "handoff": provider.handoff,
                 "family": provider.family,
                 "read_only": provider.read_only,
