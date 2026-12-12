@@ -23,7 +23,10 @@ The owner boundary follows the control socket's reasoning:
   page or the URL;
 * static paths are resolved and must stay under ``web/workbench``, and only
   known web extensions are served;
-* a request body is bounded, and only ``/v1`` API paths are proxied.
+* a request body is bounded, and only ``/v1`` API paths are proxied;
+* the App's own settings are kept by the host in the Faraday home
+  (``ui-state-snapshot.js`` to read, ``PUT ui-state`` to change), because the browser's
+  storage is keyed by origin and the port, so the origin, changes every launch.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 from .. import connectors as connectors_mod
 from .. import paths
 from .. import resources as _resources
+from . import ui_state
 from .uploads import body_limit
 from ..app_launcher import APP_PATH
 
@@ -53,6 +57,8 @@ API_PREFIX = "/admin/api/faraday"
 UPSTREAM_PREFIX = "/v1"
 APP_PREFIX = "/faraday"
 COOKIE_NAME = "faraday_workbench"
+UI_STATE_SCRIPT = APP_PREFIX + "/ui-state-snapshot.js"
+UI_STATE_ROUTE = APP_PREFIX + "/ui-state"
 MAX_BODY = 1 << 20
 # The control service sends a keepalive on an idle run stream every 10 s.
 STREAM_IDLE_TIMEOUT = 35.0
@@ -186,8 +192,10 @@ class _Server(ThreadingHTTPServer):
         session: str,
         nonce: str,
         token_getter: Callable[[], str | None] | None = None,
+        ui_state_path: Path | None = None,
     ) -> None:
         super().__init__(address, handler)
+        self.ui_state_path = ui_state_path
         self.app_root = Path(app_root).resolve()
         self.socket_path = Path(socket_path)
         self.token = token
@@ -384,6 +392,35 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             connection.close()
 
+    # -- the App's own settings ----------------------------------------
+    def _save_ui_state(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length <= 0:
+            self.close_connection = True
+            return self._refuse(400, "send the changed settings as a JSON body")
+        if length > ui_state.MAX_BODY:
+            self.close_connection = True
+            return self._refuse(413, "request body too large")
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            self.close_connection = True
+            return self._refuse(415, "request body must be application/json")
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeError, ValueError):
+            return self._refuse(400, "the body is not JSON")
+        changes = body.get("changes") if isinstance(body, dict) else None
+        try:
+            saved = ui_state.apply_changes(changes, self.server.ui_state_path)
+        except ui_state.UiStateError as exc:
+            return self._refuse(400, str(exc))
+        except OSError as exc:
+            return self._refuse(500, f"could not save the App's settings ({type(exc).__name__})")
+        self._json(200, {"ok": True, "kept": len(saved["items"])})
+
     # -- routing --------------------------------------------------------
     def _handle(self, method: str) -> None:
         if not self._host_ok():
@@ -434,6 +471,8 @@ class _Handler(BaseHTTPRequestHandler):
         if method not in ("GET", "HEAD") and not self._same_origin():
             self.close_connection = True
             return self._refuse(403, "refused: cross-origin request")
+        if route == UI_STATE_ROUTE and method == "PUT":
+            return self._save_ui_state()
         if method in ("GET", "HEAD"):
             if route in ("/", APP_PREFIX, APP_PREFIX + "/"):
                 return self._static("index.html")
@@ -441,6 +480,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._static("app.html")
             if route == APP_PREFIX + "/live.html":
                 return self._static("live.html")
+            if route == UI_STATE_SCRIPT:
+                try:
+                    script = ui_state.snapshot_script(self.server.ui_state_path)
+                except OSError:
+                    script = b"globalThis.__FARADAY_UI_STATE__ = null;\n"
+                return self._send(200, script, STATIC_TYPES[".js"])
             if route == "/favicon.ico":
                 return self._static("media/faraday-mark-32.png")
             if route == APP_PREFIX + "/" + APP_PATH:
@@ -492,8 +537,11 @@ class WorkbenchHost:
         socket_path: str | Path | None = None,
         token_path: str | Path | None = None,
         port: int = 0,
+        ui_state_path: str | Path | None = None,
     ) -> None:
         self.app_root = Path(app_root) if app_root else APP_ROOT
+        # None means the Faraday home's state directory, resolved on first use.
+        self.ui_state_path = Path(ui_state_path) if ui_state_path else None
         self.socket_path = Path(socket_path) if socket_path else paths.control_socket_path()
         self.token_path = Path(token_path) if token_path else paths.control_token_path()
         self.requested_port = int(port or 0)
@@ -536,6 +584,7 @@ class WorkbenchHost:
                 token_getter=self._token,
                 session=self.session,
                 nonce=self.nonce,
+                ui_state_path=self.ui_state_path,
             )
         except OSError as exc:
             raise HostError(f"cannot bind 127.0.0.1:{self.requested_port} ({exc})") from exc

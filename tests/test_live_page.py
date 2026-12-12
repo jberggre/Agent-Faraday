@@ -33,17 +33,21 @@ def test_live_page_uses_the_app_owner_gate_and_is_served_as_html(served, app_roo
 def test_live_page_references_only_local_assets():
     page = (WORKBENCH / "live.html").read_text(encoding="utf-8")
     stylesheet = re.search(r'<link[^>]+href="([^"]+)"', page)
-    script = re.search(r'<script[^>]+src="([^"]+)"', page)
+    script = re.search(r'<script type="module"[^>]+src="([^"]+)"', page)
     assert stylesheet and script
     assert stylesheet.group(1).startswith("/faraday/assets/")
     assert script.group(1).startswith("/faraday/assets/")
+    # The saved-settings snapshot is the one script the host writes, not a bundle file.
+    for src in re.findall(r'<script[^>]+src="([^"]+)"', page):
+        assert src.startswith("/faraday/assets/") or src == "/faraday/ui-state-snapshot.js"
     assert not re.search(r"https?://", page, re.IGNORECASE)
 
     for asset in (stylesheet.group(1), script.group(1)):
         relative = asset.removeprefix("/faraday/assets/")
         assert (WORKBENCH / relative).is_file()
 
-    pending = [WORKBENCH / script.group(1).removeprefix("/faraday/assets/")]
+    modules = re.findall(r'<script type="module"[^>]+src="([^"]+)"', page)
+    pending = [WORKBENCH / src.removeprefix("/faraday/assets/") for src in modules]
     visited = set()
     while pending:
         source = pending.pop()

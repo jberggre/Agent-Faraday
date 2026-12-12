@@ -68,6 +68,10 @@ All notable changes are listed here. The format follows
   Faraday now appends the usual install folders that exist (`~/.local/bin`, npm's global folder, nvm's node versions, newest first,
   pnpm, Volta, Bun, `/usr/local/bin`) to PATH at start, after what is already there, so a helper it shows as
   installed also starts. `FARADAY_KEEP_PATH=1` turns this off. Unit-tested with fake launchers; not run on the hub.
+- The App's own settings (theme, sidebar, mascot and tutor, the model picked per project, the Live face) were
+  lost every time Faraday started again: the browser keeps them per origin, and the App's host picks a new port on
+  each launch. The host now keeps a copy in `state/app-ui-state.json` and hands it back on the next launch.
+  Unit-tested across two host launches; not run in a real browser.
 - Opening the App without its link shows a page that says how to get one, instead of JSON.
 - The Logs page asked for a service that does not exist on computers without services.
 - The App showed a streamed answer without what the finished report added, such as a file that was claimed and not written.
