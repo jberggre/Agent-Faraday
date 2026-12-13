@@ -113,6 +113,7 @@ FROZEN_PREFIXES = (
     # Modules split out of frozen files. Code moved out of a frozen file stays frozen in
     # the module it moved to, including splits made later.
     "faraday_ops/offload_",
+    "faraday_ops/sprint_",
     "faraday_ops/control/server_",
     "faraday_ops/workbench/runtime_",
     "faraday_ops/workbench/tools_",

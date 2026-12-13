@@ -493,6 +493,7 @@ def _run_one(
 
     facade = _offload_mod()
     providers_fn = getattr(facade, "providers", providers)
+    plan_fn = getattr(facade, "plan", plan)
     chain_fn = getattr(facade, "run_chain", run_chain)
     parallel_fn = getattr(facade, "run_parallel", run_parallel)
     kill_fn = getattr(facade, "_kill", _kill)
@@ -552,7 +553,7 @@ def _run_one(
 
     if dry_run:
         try:
-            result["argv"] = plan(cfg, name, text, cwd=str(workdir), state=state)
+            result["argv"] = plan_fn(cfg, name, text, cwd=str(workdir), state=state)
         except OffloadError as exc:
             result["reason"] = str(exc)
             return result
@@ -617,7 +618,7 @@ def _run_one(
         else:
             result["paste_rules"] = "left out: with the rules the task is over the helper's prompt cap"
     try:
-        argv = plan(cfg, name, sent, cwd=str(workdir), brief=brief_path, state=state)
+        argv = plan_fn(cfg, name, sent, cwd=str(workdir), brief=brief_path, state=state)
     except OffloadError as exc:
         result["reason"] = str(exc)
         _discard_brief(cfg, brief_path)

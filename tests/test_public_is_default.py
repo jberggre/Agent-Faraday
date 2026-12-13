@@ -49,6 +49,7 @@ IMPORT_EXEMPT_FILES: set[str] = {
     "faraday_ops/workbench/team_apply.py",
     "faraday_ops/workbench/automations.py",
     "faraday_ops/workbench/runtime.py",
+    "faraday_ops/workbench/runtime_launch.py",  # holds runtime.py's former catalogue import
 }
 
 
