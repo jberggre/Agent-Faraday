@@ -381,3 +381,56 @@ class TestCLIIntegration:
         data = json.loads(captured.out)
         assert "rungs" in data
         assert isinstance(data["rungs"], dict)
+
+    def test_doctor_and_rungs_ignore_non_box_hooks(self, scratch_home: Path, scratch_faraday_home: Path):
+        """Pre-existing settings/hooks files without Box hooks report False and not Rung 2."""
+        (scratch_home / ".claude").mkdir(parents=True)
+        (scratch_home / ".claude" / "settings.json").write_text('{"hooks": {"PreToolUse": [{"command": "echo hi"}]}}')
+        (scratch_home / ".gemini" / "config").mkdir(parents=True)
+        (scratch_home / ".gemini" / "config" / "hooks.json").write_text('{"PreToolUse": [{"command": "echo hi"}]}')
+
+        doc = run_doctor(cfg={"box": {"enabled": True}}, user_home=scratch_home, faraday_home=scratch_faraday_home)
+        assert doc["claude_hooks"] is False
+        assert doc["agy_hooks"] is False
+
+        rungs = tool_rungs(
+            cfg={"box": {"enabled": True}},
+            user_home=scratch_home,
+            faraday_home=scratch_faraday_home,
+            which_fn=lambda name: f"/usr/bin/{name}",
+        )
+        assert rungs["claude"]["rung"] == 1
+        assert rungs["agy"]["rung"] == 1
+
+    def test_tool_rungs_reports_disabled_when_box_off(self, scratch_home: Path, scratch_faraday_home: Path):
+        """Installed Box hooks report Rung 0 (box disabled) when box.enabled is False."""
+        install_box(cfg={"box": {"enabled": True}}, user_home=scratch_home, faraday_home=scratch_faraday_home, yes=True)
+        rungs = tool_rungs(
+            cfg={"box": {"enabled": False}},
+            user_home=scratch_home,
+            faraday_home=scratch_faraday_home,
+            which_fn=lambda name: f"/usr/bin/{name}",
+        )
+        assert rungs["claude"] == {"rung": 0, "reason": "box disabled"}
+        assert rungs["agy"] == {"rung": 0, "reason": "box disabled"}
+
+    def test_install_box_idempotent_and_uses_mcp_entrypoint(self, scratch_home: Path, scratch_faraday_home: Path, minimal_cfg: dict):
+        """Calling install_box twice does not duplicate hooks and configures mcp_servers/faraday_box.py."""
+        install_box(cfg=minimal_cfg, user_home=scratch_home, faraday_home=scratch_faraday_home, yes=True)
+        install_box(cfg=minimal_cfg, user_home=scratch_home, faraday_home=scratch_faraday_home, yes=True)
+
+        claude_settings = json.loads((scratch_home / ".claude" / "settings.json").read_text())
+        assert len(claude_settings["hooks"]["PreToolUse"]) == 1
+
+        claude_mcp = json.loads((scratch_home / ".claude.json").read_text())
+        assert claude_mcp["mcpServers"]["faraday-box"]["args"][0].endswith("mcp_servers/faraday_box.py")
+
+        agy_mcp = json.loads((scratch_home / ".gemini" / "config" / "mcp_config.json").read_text())
+        assert agy_mcp["mcpServers"]["faraday-box"]["args"][0].endswith("mcp_servers/faraday_box.py")
+
+    def test_get_profile_empty_cfg_returns_normalized_defaults(self):
+        """get_profile returns normalized Box settings even when cfg is empty."""
+        prof = get_profile(cfg={})
+        assert prof["name"] == "custom"
+        assert "enabled" in prof["settings"]
+        assert "paths" in prof["settings"]

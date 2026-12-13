@@ -68,7 +68,8 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
 
     prove = box_sub.add_parser("prove", help="run canary proof harness for claude or agy")
     prove.add_argument("tool", choices=["claude", "agy"], help="tool to prove")
-    prove.add_argument("--latency", action="store_true", help="measure hook latency percentiles")
+    prove.add_argument("--latency", action="store_true", help="measure hook latency percentiles (default: enabled)")
+    prove.add_argument("--no-latency", action="store_true", help="skip hook latency measurement")
     prove.add_argument("--live", action="store_true", help="run against real CLI binary")
     prove.add_argument("--json", action="store_true", help="output as JSON")
     prove.add_argument("--out", default=None, help="directory for proof markdown file")

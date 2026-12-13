@@ -558,3 +558,12 @@ class TestBoxSnippetCLI:
             result = render_snippet(tool)
             assert result["tool"] == tool
             assert result["rung"] == 1
+            args = result["mcp_config"]["mcpServers"]["faraday-box"]["args"]
+            assert any(str(a).endswith("mcp_servers/faraday_box.py") for a in args)
+
+    def test_plugin_mcp_entrypoints_point_to_faraday_box_server(self):
+        """Plugin MCP configs point to mcp_servers/faraday_box.py, not hooks or shim."""
+        for mcp_path in [Path("box/claude-plugin/.mcp.json"), Path("box/agy-plugin/mcp_config.json")]:
+            data = json.loads(mcp_path.read_text(encoding="utf-8"))
+            args = data["mcpServers"]["faraday-box"]["args"]
+            assert any(str(a).endswith("mcp_servers/faraday_box.py") for a in args)

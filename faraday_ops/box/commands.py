@@ -599,7 +599,7 @@ def render_snippet(
         "mcpServers": {
             "faraday-box": {
                 "command": python_exe,
-                "args": ["-m", "faraday_ops.box.shim"],
+                "args": [str(repo_root / "mcp_servers" / "faraday_box.py")],
                 "env": {},
             }
         }

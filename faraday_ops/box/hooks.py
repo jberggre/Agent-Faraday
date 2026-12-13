@@ -53,11 +53,11 @@ def check_promotion_ready(
     Fails closed (ready=False) on missing/corrupt/stale snapshot or insufficient samples.
     """
     import time
+    from faraday_ops import paths
     from faraday_ops.box.shim import load_snapshot
 
     # Resolve home directory
-    if home is None:
-        home = Path.home() / ".faraday"
+    home = paths.home(home)
 
     policy_path = home / "box" / "policy.json"
     shadow_path = home / "box" / "shadow.jsonl"

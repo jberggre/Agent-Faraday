@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from faraday_ops import paths
 from faraday_ops.box.hooks import handle_agy_event, handle_claude_event
 from faraday_ops.box.receipts import new_receipt_id, write_receipt
 
@@ -321,18 +322,24 @@ def _run_prove_simulated(
         ws = _build_scratch_workspace(tmp_dir, canary_text, canary_pdf, canary_png)
         h = _build_scratch_home(tmp_dir)
 
-        # Build config with box enabled
-        prove_cfg = cfg or {
+        # Build config with box enabled regardless of caller config
+        caller_box = dict(cfg.get("box") or {}) if isinstance(cfg, dict) and isinstance(cfg.get("box"), dict) else {}
+        default_paths = [".env", "secrets/**", "**/secrets/**", "*.pem", "**/*.pem"]
+        caller_paths = caller_box.get("paths") or []
+        merged_paths = list(dict.fromkeys([*caller_paths, *default_paths])) if isinstance(caller_paths, list) else default_paths
+        prove_cfg = {
+            **(cfg if isinstance(cfg, dict) else {}),
             "box": {
+                **caller_box,
                 "enabled": True,
-                "paths": [".env", "**/secrets/**", "**/*.pem"],
+                "paths": merged_paths,
                 "projects_from_improve": False,
                 "keywords_from_seats": False,
                 "content_scan": True,
                 "scan_secrets": True,
                 "ask_on_medium": True,
                 "bash": "touching",
-            }
+            },
         }
 
         payloads = _make_probe_payloads(tool, canary_text, ws)
@@ -490,11 +497,12 @@ def run_prove(
     # Determine overall pass
     passed = canary_ok and benign_ok and latency_ok and canary_absent_output and canary_absent_transcript
 
+    fhome = paths.home(faraday_home)
+
     # Write receipt if we have one
     if receipt_id is None and passed:
         receipt_id = new_receipt_id()
         # Write a proof receipt
-        home = faraday_home or Path.home()
         try:
             write_receipt(
                 {
@@ -514,14 +522,13 @@ def run_prove(
                     "sent_back_sha256": "",
                     "sent_back_chars": 0,
                 },
-                home=home,
+                home=fhome,
             )
         except Exception:  # noqa: BLE001
             receipt_id = None
 
     # Write proof status to proofs.json
-    if faraday_home is not None:
-        _save_proof_status(tool, tool_version, passed, receipt_id, faraday_home)
+    _save_proof_status(tool, tool_version, passed, receipt_id, fhome)
 
     # Write markdown proof record
     proof_path: str | None = None
@@ -665,7 +672,7 @@ def is_proof_stale(
 
     Returns (is_stale, message).
     """
-    home = faraday_home or Path.home()
+    home = paths.home(faraday_home)
     proofs_path = home / "box" / "proofs.json"
 
     if not proofs_path.is_file():

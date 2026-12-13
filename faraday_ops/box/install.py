@@ -150,6 +150,65 @@ def _backup_file(path: Path, backup_dir: Path) -> str | None:
         return None
 
 
+def _is_box_hook_cmd(cmd: str) -> bool:
+    """Return True if *cmd* invokes a Faraday Box hook."""
+    return (
+        "faraday_ops.box.hooks" in cmd
+        or "box/wrap.sh" in cmd
+        or "box\\wrap.sh" in cmd
+        or cmd.strip().startswith("wrap.sh")
+    )
+
+
+def _contains_box_hook(node: Any) -> bool:
+    """Recursively check whether a JSON value contains a Faraday Box hook command."""
+    if isinstance(node, str):
+        return _is_box_hook_cmd(node)
+    if isinstance(node, dict):
+        return any(_contains_box_hook(v) for v in node.values())
+    if isinstance(node, list):
+        return any(_contains_box_hook(v) for v in node)
+    return False
+
+
+def _has_box_hooks(path: Path) -> bool:
+    """Return True if *path* contains an installed Faraday Box hook entry."""
+    data = _read_json_file(path)
+    if not data:
+        return False
+    return _contains_box_hook(data)
+
+
+def _box_journal_path(fhome: Path) -> Path:
+    return fhome / everywhere.JOURNAL_NAME
+
+
+def _read_box_journal(fhome: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    data = _read_json_file(_box_journal_path(fhome))
+    return data if isinstance(data, dict) else {}
+
+
+def _write_box_journal(fhome: Path, data: dict[str, dict[str, dict[str, Any]]]) -> None:
+    _write_json_file(_box_journal_path(fhome), data)
+
+
+def _box_journal_lock(fhome: Path):
+    import fcntl
+    fhome.mkdir(parents=True, exist_ok=True)
+    lock_path = fhome / everywhere.LOCK_FILE
+    handle = lock_path.open("a+", encoding="utf-8")
+    try:
+        try:
+            os.chmod(lock_path, 0o600)
+        except OSError:
+            pass
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
 def _restore_file(backup_path: str | None, target: Path) -> bool:
     """Restore a file from backup. Returns True on success."""
     if backup_path is None:
@@ -352,204 +411,252 @@ def install_box(
     except OSError:
         pass
     
-    journal_lock = everywhere._journal_lock()
+    journal_lock = _box_journal_lock(fhome)
+    mcp_entrypoint = str(repo_root / "mcp_servers" / "faraday_box.py")
     try:
-        journal = everywhere._read_journal()
-        
+        journal = _read_box_journal(fhome)
+
         # Process each tool
         for tool in tools:
             if tool == "claude":
                 # Claude settings.json hooks
                 settings_path = home / ".claude" / "settings.json"
-                backup_path = _backup_file(settings_path, backup_dir)
-                
-                # Merge hooks
+                item_id = "box:claude:hooks"
+                existing_record = journal.get(item_id, {}).get("claude")
+                backup_path = (
+                    existing_record["entry"].get("backup")
+                    if isinstance(existing_record, dict) and isinstance(existing_record.get("entry"), dict)
+                    else _backup_file(settings_path, backup_dir)
+                )
+
+                # Merge hooks idempotently
                 settings = _read_json_file(settings_path) or {}
                 hooks = settings.get("hooks", {})
-                
-                # Add Box hook entry
+                if not isinstance(hooks, dict):
+                    hooks = {}
+
                 box_hook = {
                     "command": f"{python_exe} -m faraday_ops.box.hooks claude",
                     "onFailure": "block",
                 }
-                
-                if "PreToolUse" not in hooks:
-                    hooks["PreToolUse"] = []
-                hooks["PreToolUse"].append(box_hook)
-                
+
+                pre_tool_use = hooks.get("PreToolUse", [])
+                if not isinstance(pre_tool_use, list):
+                    pre_tool_use = []
+                if not _contains_box_hook(pre_tool_use):
+                    pre_tool_use.append(box_hook)
+                hooks["PreToolUse"] = pre_tool_use
+
                 settings["hooks"] = hooks
                 _write_json_file(settings_path, settings)
-                
+
                 # Journal entry
-                item_id = "box:claude:hooks"
                 if item_id not in journal:
                     journal[item_id] = {}
-                journal[item_id]["claude"] = {
-                    "path": str(settings_path),
-                    "key": "hooks",
-                    "entry": {
-                        "existed": backup_path is not None,
-                        "backup": backup_path,
-                        "sha256": None,
-                        "kind": "hooks",
-                    },
-                }
-                
+                if "claude" not in journal[item_id]:
+                    journal[item_id]["claude"] = {
+                        "path": str(settings_path),
+                        "key": "hooks",
+                        "entry": {
+                            "existed": backup_path is not None,
+                            "backup": backup_path,
+                            "sha256": None,
+                            "kind": "hooks",
+                        },
+                    }
+
                 # Claude MCP config
                 mcp_path = home / ".claude.json"
-                backup_path = _backup_file(mcp_path, backup_dir)
-                
+                item_id = "box:claude:mcp"
+                existing_mcp_rec = journal.get(item_id, {}).get("claude")
+                backup_path = (
+                    existing_mcp_rec["entry"].get("backup")
+                    if isinstance(existing_mcp_rec, dict) and isinstance(existing_mcp_rec.get("entry"), dict)
+                    else _backup_file(mcp_path, backup_dir)
+                )
+
                 mcp_config = _read_json_file(mcp_path) or {}
                 mcp_servers = mcp_config.get("mcpServers", {})
-                
+                if not isinstance(mcp_servers, dict):
+                    mcp_servers = {}
+
                 # Add Box MCP server
                 mcp_servers["faraday-box"] = {
                     "command": python_exe,
-                    "args": ["-m", "faraday_ops.box.hooks", "claude"],
+                    "args": [mcp_entrypoint],
                 }
-                
+
                 mcp_config["mcpServers"] = mcp_servers
                 _write_json_file(mcp_path, mcp_config)
-                
+
                 # Journal entry
-                item_id = "box:claude:mcp"
                 if item_id not in journal:
                     journal[item_id] = {}
-                journal[item_id]["claude"] = {
-                    "path": str(mcp_path),
-                    "key": "mcpServers",
-                    "entry": {
-                        "existed": backup_path is not None,
-                        "backup": backup_path,
-                        "sha256": None,
-                        "kind": "mcp",
-                    },
-                }
-                
+                if "claude" not in journal[item_id]:
+                    journal[item_id]["claude"] = {
+                        "path": str(mcp_path),
+                        "key": "mcpServers",
+                        "entry": {
+                            "existed": backup_path is not None,
+                            "backup": backup_path,
+                            "sha256": None,
+                            "kind": "mcp",
+                        },
+                    }
+
                 # Claude skills directory
                 skills_dir = home / ".claude" / "skills"
                 skills_dir.mkdir(parents=True, exist_ok=True)
-                
+
                 # Create faraday-managed marker
                 marker = skills_dir / "faraday-managed.json"
                 _write_json_file(marker, {"managed": True, "tools": ["claude"]})
-            
+
             elif tool == "agy":
                 # Agy hooks
                 hooks_path = home / ".gemini" / "config" / "hooks.json"
-                backup_path = _backup_file(hooks_path, backup_dir)
-                
+                item_id = "box:agy:hooks"
+                existing_record = journal.get(item_id, {}).get("agy")
+                backup_path = (
+                    existing_record["entry"].get("backup")
+                    if isinstance(existing_record, dict) and isinstance(existing_record.get("entry"), dict)
+                    else _backup_file(hooks_path, backup_dir)
+                )
+
                 hooks_config = _read_json_file(hooks_path) or {}
                 pre_tool_use = hooks_config.get("PreToolUse", [])
-                
-                # Add Box hook entry
+                if not isinstance(pre_tool_use, list):
+                    pre_tool_use = []
+
                 box_hook = {
                     "command": f"{python_exe} -m faraday_ops.box.hooks agy",
                 }
-                
-                pre_tool_use.append(box_hook)
+
+                if not _contains_box_hook(pre_tool_use):
+                    pre_tool_use.append(box_hook)
                 hooks_config["PreToolUse"] = pre_tool_use
                 _write_json_file(hooks_path, hooks_config)
-                
+
                 # Journal entry
-                item_id = "box:agy:hooks"
                 if item_id not in journal:
                     journal[item_id] = {}
-                journal[item_id]["agy"] = {
-                    "path": str(hooks_path),
-                    "key": "PreToolUse",
-                    "entry": {
-                        "existed": backup_path is not None,
-                        "backup": backup_path,
-                        "sha256": None,
-                        "kind": "hooks",
-                    },
-                }
-                
+                if "agy" not in journal[item_id]:
+                    journal[item_id]["agy"] = {
+                        "path": str(hooks_path),
+                        "key": "PreToolUse",
+                        "entry": {
+                            "existed": backup_path is not None,
+                            "backup": backup_path,
+                            "sha256": None,
+                            "kind": "hooks",
+                        },
+                    }
+
                 # Agy MCP config
                 mcp_path = home / ".gemini" / "config" / "mcp_config.json"
-                backup_path = _backup_file(mcp_path, backup_dir)
-                
+                item_id = "box:agy:mcp"
+                existing_mcp_rec = journal.get(item_id, {}).get("agy")
+                backup_path = (
+                    existing_mcp_rec["entry"].get("backup")
+                    if isinstance(existing_mcp_rec, dict) and isinstance(existing_mcp_rec.get("entry"), dict)
+                    else _backup_file(mcp_path, backup_dir)
+                )
+
                 mcp_config = _read_json_file(mcp_path) or {}
                 mcp_servers = mcp_config.get("mcpServers", {})
-                
+                if not isinstance(mcp_servers, dict):
+                    mcp_servers = {}
+
                 # Add Box MCP server
                 mcp_servers["faraday-box"] = {
                     "command": python_exe,
-                    "args": ["-m", "faraday_ops.box.hooks", "agy"],
+                    "args": [mcp_entrypoint],
                 }
-                
+
                 mcp_config["mcpServers"] = mcp_servers
                 _write_json_file(mcp_path, mcp_config)
-                
+
                 # Journal entry
-                item_id = "box:agy:mcp"
                 if item_id not in journal:
                     journal[item_id] = {}
-                journal[item_id]["agy"] = {
-                    "path": str(mcp_path),
-                    "key": "mcpServers",
-                    "entry": {
-                        "existed": backup_path is not None,
-                        "backup": backup_path,
-                        "sha256": None,
-                        "kind": "mcp",
-                    },
-                }
-                
+                if "agy" not in journal[item_id]:
+                    journal[item_id]["agy"] = {
+                        "path": str(mcp_path),
+                        "key": "mcpServers",
+                        "entry": {
+                            "existed": backup_path is not None,
+                            "backup": backup_path,
+                            "sha256": None,
+                            "kind": "mcp",
+                        },
+                    }
+
                 # Agy skills directory
                 skills_dir = home / ".gemini" / "skills"
                 skills_dir.mkdir(parents=True, exist_ok=True)
-                
+
                 # Create faraday-managed marker
                 marker = skills_dir / "faraday-managed.json"
                 _write_json_file(marker, {"managed": True, "tools": ["agy"]})
-        
+
         # Write Faraday config overlay
         config_path = fhome / "config.yaml"
-        backup_path = _backup_file(config_path, backup_dir)
-        
+        item_id = "box:faraday:config"
+        existing_cfg_rec = journal.get(item_id, {}).get("faraday")
+        backup_path = (
+            existing_cfg_rec["entry"].get("backup")
+            if isinstance(existing_cfg_rec, dict) and isinstance(existing_cfg_rec.get("entry"), dict)
+            else _backup_file(config_path, backup_dir)
+        )
+
         # Load existing config or create new
         if config_path.exists():
             with config_path.open("r", encoding="utf-8") as f:
                 config_data = yaml.safe_load(f) or {}
         else:
             config_data = {}
-        
+
         # Merge box.enabled: true
-        if "box" not in config_data:
+        if "box" not in config_data or not isinstance(config_data["box"], dict):
             config_data["box"] = {}
         config_data["box"]["enabled"] = True
-        
+
         # Write atomically
         config_path.parent.mkdir(parents=True, exist_ok=True)
         with config_path.open("w", encoding="utf-8") as f:
             yaml.dump(config_data, f, default_flow_style=False, sort_keys=False)
         config_path.chmod(0o600)
-        
+
         # Journal entry
-        item_id = "box:faraday:config"
         if item_id not in journal:
             journal[item_id] = {}
-        journal[item_id]["faraday"] = {
-            "path": str(config_path),
-            "key": "box.enabled",
-            "entry": {
-                "existed": backup_path is not None,
-                "backup": backup_path,
-                "sha256": None,
-                "kind": "config",
-            },
-        }
-        
+        if "faraday" not in journal[item_id]:
+            journal[item_id]["faraday"] = {
+                "path": str(config_path),
+                "key": "box.enabled",
+                "entry": {
+                    "existed": backup_path is not None,
+                    "backup": backup_path,
+                    "sha256": None,
+                    "kind": "config",
+                },
+            }
+
         # Write journal
-        everywhere._write_journal(journal)
-    
+        _write_box_journal(fhome, journal)
+
     finally:
         journal_lock.close()
-    
+
     # Write policy snapshot
-    write_policy_snapshot(cfg, home=fhome)
+    snapshot_cfg = {
+        **(cfg if isinstance(cfg, dict) else {}),
+        "box": {
+            **(cfg.get("box") if isinstance(cfg, dict) and isinstance(cfg.get("box"), dict) else {}),
+            "enabled": True,
+        },
+    }
+    write_policy_snapshot(snapshot_cfg, home=fhome)
     
     return {
         "ok": True,
@@ -577,27 +684,27 @@ def uninstall_box(
     home = _resolve_home(user_home)
     fhome = _resolve_faraday_home(faraday_home)
     
-    journal_lock = everywhere._journal_lock()
+    journal_lock = _box_journal_lock(fhome)
     try:
-        journal = everywhere._read_journal()
-        
+        journal = _read_box_journal(fhome)
+
         # Restore each journaled file
         for item_id, tools in list(journal.items()):
             if not item_id.startswith("box:"):
                 continue
-            
+
             for tool, record in tools.items():
                 path_text = record.get("path")
                 key = record.get("key")
                 entry = record.get("entry", {})
-                
+
                 if not path_text or not key:
                     continue
-                
+
                 target = Path(path_text)
                 backup = entry.get("backup")
                 existed = entry.get("existed", False)
-                
+
                 if existed and backup:
                     # Restore from backup
                     _restore_file(backup, target)
@@ -607,13 +714,13 @@ def uninstall_box(
                         target.unlink(missing_ok=True)
                     except OSError:
                         pass
-            
+
             # Remove from journal
             del journal[item_id]
-        
+
         # Write updated journal
-        everywhere._write_journal(journal)
-    
+        _write_box_journal(fhome, journal)
+
     finally:
         journal_lock.close()
     
@@ -662,24 +769,29 @@ def tool_rungs(
 ) -> dict[str, dict[str, Any]]:
     """Compute trust rung for each tool."""
     home = _resolve_home(user_home)
-    
+    box_enabled = bool(load_box_config((cfg or {}).get("box")).get("enabled", False)) if cfg else False
+
     rungs: dict[str, dict[str, Any]] = {}
-    
+
     # Claude
     claude_installed = which_fn("claude") is not None
-    claude_hooks = (home / ".claude" / "settings.json").exists()
-    if claude_installed and claude_hooks:
+    claude_hooks = _has_box_hooks(home / ".claude" / "settings.json")
+    if claude_installed and claude_hooks and box_enabled:
         rungs["claude"] = {"rung": 2, "reason": "enforced"}
+    elif claude_installed and claude_hooks and not box_enabled:
+        rungs["claude"] = {"rung": 0, "reason": "box disabled"}
     elif claude_installed:
         rungs["claude"] = {"rung": 1, "reason": "asked"}
     else:
         rungs["claude"] = {"rung": 0, "reason": "off"}
-    
+
     # Agy (CLI)
     agy_installed = which_fn("agy") is not None
-    agy_hooks = (home / ".gemini" / "config" / "hooks.json").exists()
-    if agy_installed and agy_hooks:
+    agy_hooks = _has_box_hooks(home / ".gemini" / "config" / "hooks.json")
+    if agy_installed and agy_hooks and box_enabled:
         rungs["agy"] = {"rung": 2, "reason": "enforced"}
+    elif agy_installed and agy_hooks and not box_enabled:
+        rungs["agy"] = {"rung": 0, "reason": "box disabled"}
     elif agy_installed:
         rungs["agy"] = {"rung": 1, "reason": "asked"}
     else:
@@ -738,8 +850,8 @@ def run_doctor(
         checks["seat_refusal"] = refusal
     
     # Check hooks installed
-    claude_hooks = (home / ".claude" / "settings.json").exists()
-    agy_hooks = (home / ".gemini" / "config" / "hooks.json").exists()
+    claude_hooks = _has_box_hooks(home / ".claude" / "settings.json")
+    agy_hooks = _has_box_hooks(home / ".gemini" / "config" / "hooks.json")
     checks["claude_hooks"] = claude_hooks
     checks["agy_hooks"] = agy_hooks
     
@@ -768,17 +880,14 @@ def run_doctor(
 
 def get_profile(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """Get current profile settings."""
-    if cfg is None:
-        cfg = {}
-    
-    box_cfg = cfg.get("box", {})
-    
+    box_cfg = load_box_config((cfg or {}).get("box"))
+
     # Try to match a known profile
     for name, profile in PROFILES.items():
         profile_box = profile.get("box", {})
         if all(box_cfg.get(k) == v for k, v in profile_box.items()):
-            return {"name": name, "settings": profile_box}
-    
+            return {"name": name, "settings": box_cfg}
+
     return {"name": "custom", "settings": box_cfg}
 
 
@@ -790,20 +899,21 @@ def set_profile(
 ) -> dict[str, Any]:
     """Set profile settings and write to config."""
     fhome = _resolve_faraday_home(faraday_home)
-    
+    preset_name: str | None = updates if isinstance(updates, str) else None
+
     # Handle preset name as string
     if isinstance(updates, str):
         if updates in PROFILES:
             updates = PROFILES[updates].get("box", {})
         else:
             return {"ok": False, "error": f"unknown profile: {updates}"}
-    
+
     # Validate updates
     try:
         validated = load_box_config(updates)
     except BoxConfigError as exc:
         return {"ok": False, "error": str(exc)}
-    
+
     # Load existing config
     config_path = fhome / "config.yaml"
     if config_path.exists():
@@ -811,31 +921,28 @@ def set_profile(
             config_data = yaml.safe_load(f) or {}
     else:
         config_data = {}
-    
+
     # Merge updates
-    if "box" not in config_data:
+    if "box" not in config_data or not isinstance(config_data["box"], dict):
         config_data["box"] = {}
     config_data["box"].update(validated)
-    
+
     # Write atomically
     config_path.parent.mkdir(parents=True, exist_ok=True)
     with config_path.open("w", encoding="utf-8") as f:
         yaml.dump(config_data, f, default_flow_style=False, sort_keys=False)
     config_path.chmod(0o600)
-    
+
     # Refresh policy snapshot
     write_policy_snapshot(config_data, home=fhome)
-    
+
     # Determine profile name
-    profile_name = "custom"
-    if isinstance(updates, str):
-        profile_name = updates
-    else:
-        # Try to match a known profile
+    profile_name = preset_name or "custom"
+    if preset_name is None:
         for name, profile in PROFILES.items():
             profile_box = profile.get("box", {})
             if all(validated.get(k) == v for k, v in profile_box.items()):
                 profile_name = name
                 break
-    
+
     return {"ok": True, "name": profile_name, "settings": validated}

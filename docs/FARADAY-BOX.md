@@ -1,6 +1,6 @@
 # Faraday Box — Design and Limits
 
-**Status: [planned]** — This document describes the intended design. Only `faraday box check`, `faraday box explain`, and `faraday box status` are implemented in PR 1. All other features remain planned.
+**Status: [implemented]** — PR 0–11 are implemented (`check`, `explain`, `status`, `scan`, `snapshot`, `hook`, `show`, `snippet`, `install`, `uninstall`, `doctor`, `profile`, `prove`, `shim-status`). Coverage limits measured in the spike remain documented below.
 
 ## Overview
 

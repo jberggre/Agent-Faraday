@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from faraday_ops import paths
 from .commands import render_snippet
 from .config import BoxConfigError, load_box_config
 from .index import scan_workspace
@@ -373,17 +374,16 @@ def _cmd_doctor(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return 1
 
     if as_json:
-        # Ensure checks and rungs keys are present for test compatibility
-        if "checks" not in result:
-            result["checks"] = {}
-        if "rungs" not in result:
-            result["rungs"] = {}
-        print(json.dumps(result, indent=2))
+        checks = {k: v for k, v in result.items() if k != "rungs"}
+        payload = {**result, "checks": checks}
+        if "rungs" not in payload:
+            payload["rungs"] = {}
+        print(json.dumps(payload, indent=2))
     else:
-        checks = result.get("checks", {})
-        for name, check in checks.items():
-            status = check.get("status", "unknown")
-            print(f"{name}: {status}")
+        for name, val in result.items():
+            if name == "rungs":
+                continue
+            print(f"{name}: {val}")
         rungs = result.get("rungs", {})
         print(f"trust rungs: {len(rungs)} tools")
 
@@ -422,13 +422,19 @@ def _cmd_profile(cfg: dict[str, Any], args: argparse.Namespace) -> int:
             if preset:
                 result = set_profile(preset, cfg=cfg)
             elif keys:
-                updates = {}
+                updates: dict[str, Any] = {}
                 for kv in keys:
                     if "=" not in kv:
                         print(f"[faraday] invalid key=value: {kv}", file=sys.stderr)
                         return 1
                     k, v = kv.split("=", 1)
-                    updates[k] = v
+                    v_lower = v.strip().lower()
+                    if v_lower == "true":
+                        updates[k] = True
+                    elif v_lower == "false":
+                        updates[k] = False
+                    else:
+                        updates[k] = v
                 result = set_profile(updates, cfg=cfg)
             else:
                 print("[faraday] profile set requires a preset or key=value pairs", file=sys.stderr)
@@ -466,11 +472,18 @@ def _cmd_prove(cfg: dict[str, Any], args: argparse.Namespace) -> int:
 
     as_json = getattr(args, "json", False)
     live = getattr(args, "live", False)
-    latency = getattr(args, "latency", False)
+    latency = not getattr(args, "no_latency", False)
     out_dir = getattr(args, "out", None)
 
     try:
-        report = run_prove(tool, live=live, latency=latency, out_dir=Path(out_dir) if out_dir else None, cfg=cfg)
+        report = run_prove(
+            tool,
+            live=live,
+            latency=latency,
+            out_dir=Path(out_dir) if out_dir else None,
+            faraday_home=paths.home(),
+            cfg=cfg,
+        )
     except Exception as exc:  # noqa: BLE001
         print(f"[faraday] prove failed: {exc}", file=sys.stderr)
         return 1

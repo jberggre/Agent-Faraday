@@ -164,6 +164,22 @@ class TestRunProve:
         assert report.warm_p95_ms == 0.0
         assert report.cold_p95_ms == 0.0
 
+    @pytest.mark.parametrize("tool", ["claude", "agy"])
+    def test_run_prove_succeeds_even_when_caller_cfg_disabled(self, tmp_path: Path, tool: str):
+        """run_prove enables box inside isolated proof harness even if caller cfg has enabled=False."""
+        report = run_prove(
+            tool,
+            live=False,
+            latency=True,
+            out_dir=tmp_path / "proofs",
+            faraday_home=tmp_path / "home",
+            cfg={"box": {"enabled": False}},
+        )
+        assert report.passed is True
+        assert report.kinds == {"text": True, "pdf": True, "image": True}
+        assert report.warm_p50_ms > 0.0
+        assert report.benign_denied == 0
+
 
 class TestRenderProofMarkdown:
     """Test render_proof_markdown function."""
