@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,183 @@ from faraday_ops.box.policy import _extract_cfg_layers, classify as policy_class
 
 # Maximum stdin size for hook payloads (1 MiB).
 MAX_STDIN_BYTES = 1_048_576
+
+
+@dataclass(frozen=True)
+class PromotionStatus:
+    """Status of Tier A shim promotion readiness."""
+    ready: bool
+    reason: str
+    samples: int
+    agreement_pct: float
+    warm_p50_ms: float
+    snapshot_valid: bool
+    snapshot_fresh: bool
+
+
+def check_promotion_ready(
+    *,
+    home: Path | None = None,
+    cfg: dict[str, Any] | None = None,
+    min_samples: int = 20,
+    max_warm_p50_ms: float = 25.0,
+    max_snapshot_age_s: float = 86400.0,
+) -> PromotionStatus:
+    """Check whether Tier A shim promotion criteria are met.
+
+    Returns PromotionStatus with ready=True when:
+    - policy.json snapshot is valid and fresh (generated_at within max_snapshot_age_s)
+    - shadow.jsonl has >= min_samples entries
+    - all entries have agree=True (100% agreement)
+    - warm median latency <= max_warm_p50_ms
+
+    Fails closed (ready=False) on missing/corrupt/stale snapshot or insufficient samples.
+    """
+    import time
+    from faraday_ops.box.shim import load_snapshot
+
+    # Resolve home directory
+    if home is None:
+        home = Path.home() / ".faraday"
+
+    policy_path = home / "box" / "policy.json"
+    shadow_path = home / "box" / "shadow.jsonl"
+
+    # Step 1: Load and validate policy snapshot
+    snapshot = load_snapshot(policy_path)
+    snapshot_valid = snapshot is not None
+    snapshot_fresh = False
+
+    if not snapshot_valid:
+        return PromotionStatus(
+            ready=False,
+            reason="snapshot missing or corrupt",
+            samples=0,
+            agreement_pct=0.0,
+            warm_p50_ms=0.0,
+            snapshot_valid=False,
+            snapshot_fresh=False,
+        )
+
+    # Check freshness
+    generated_at = snapshot.get("generated_at", 0)
+    age_s = time.time() - generated_at
+    snapshot_fresh = age_s <= max_snapshot_age_s
+
+    if not snapshot_fresh:
+        return PromotionStatus(
+            ready=False,
+            reason=f"snapshot stale ({age_s:.0f}s old)",
+            samples=0,
+            agreement_pct=0.0,
+            warm_p50_ms=0.0,
+            snapshot_valid=True,
+            snapshot_fresh=False,
+        )
+
+    # Step 2: Read shadow log
+    if not shadow_path.exists():
+        return PromotionStatus(
+            ready=False,
+            reason="shadow log missing",
+            samples=0,
+            agreement_pct=0.0,
+            warm_p50_ms=0.0,
+            snapshot_valid=True,
+            snapshot_fresh=True,
+        )
+
+    try:
+        lines = shadow_path.read_text(encoding="utf-8").strip().split("\n")
+        lines = [line for line in lines if line.strip()]  # Ignore blank lines
+    except Exception:  # noqa: BLE001
+        return PromotionStatus(
+            ready=False,
+            reason="shadow log unreadable",
+            samples=0,
+            agreement_pct=0.0,
+            warm_p50_ms=0.0,
+            snapshot_valid=True,
+            snapshot_fresh=True,
+        )
+
+    if len(lines) < min_samples:
+        return PromotionStatus(
+            ready=False,
+            reason=f"insufficient samples ({len(lines)} < {min_samples})",
+            samples=len(lines),
+            agreement_pct=0.0,
+            warm_p50_ms=0.0,
+            snapshot_valid=True,
+            snapshot_fresh=True,
+        )
+
+    # Step 3: Parse entries and check agreement
+    entries: list[dict[str, Any]] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            entries.append(entry)
+        except json.JSONDecodeError:
+            # Malformed entry: fail closed
+            return PromotionStatus(
+                ready=False,
+                reason="malformed shadow log entry",
+                samples=len(entries),
+                agreement_pct=0.0,
+                warm_p50_ms=0.0,
+                snapshot_valid=True,
+                snapshot_fresh=True,
+            )
+
+    # Check agreement
+    agree_count = sum(1 for e in entries if e.get("agree") is True)
+    agreement_pct = (agree_count / len(entries)) * 100.0 if entries else 0.0
+
+    if agreement_pct < 100.0:
+        return PromotionStatus(
+            ready=False,
+            reason=f"agreement below 100% ({agreement_pct:.1f}%)",
+            samples=len(entries),
+            agreement_pct=agreement_pct,
+            warm_p50_ms=0.0,
+            snapshot_valid=True,
+            snapshot_fresh=True,
+        )
+
+    # Step 4: Compute warm median latency
+    latencies = [e.get("latency_ms", 0.0) for e in entries]
+
+    # Drop first cold entry when len > 1, or use all when min_samples == 1
+    if len(latencies) > 1:
+        warm_latencies = latencies[1:]
+    else:
+        warm_latencies = latencies
+
+    warm_latencies.sort()
+    warm_p50_ms = warm_latencies[len(warm_latencies) // 2] if warm_latencies else 0.0
+
+    if warm_p50_ms > max_warm_p50_ms:
+        return PromotionStatus(
+            ready=False,
+            reason=f"warm latency too high ({warm_p50_ms:.2f} ms > {max_warm_p50_ms:.2f} ms)",
+            samples=len(entries),
+            agreement_pct=agreement_pct,
+            warm_p50_ms=warm_p50_ms,
+            snapshot_valid=True,
+            snapshot_fresh=True,
+        )
+
+    # All criteria met
+    return PromotionStatus(
+        ready=True,
+        reason="promotion criteria met",
+        samples=len(entries),
+        agreement_pct=agreement_pct,
+        warm_p50_ms=warm_p50_ms,
+        snapshot_valid=True,
+        snapshot_fresh=True,
+    )
 
 # ------------------------------------------------------------------ Canonical message formatters
 
@@ -158,16 +336,29 @@ def _handle_pre_tool_use(
 
     box_cfg, _, _, _ = _extract_cfg_layers(cfg, (), None, None)
 
+    # Check if shim is promoted for fast path
+    promotion_status = check_promotion_ready(home=home, cfg=cfg)
+    use_shim_fast_path = promotion_status.ready
+
     # Handle file tools: Read, Edit, Write, MultiEdit, NotebookEdit
     if tool_name in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path")
         if not path:
             return (0, "", "")
 
-        verdict = policy_classify(path=path, workspace=workspace, cfg=cfg, home=home)
+        if use_shim_fast_path:
+            # Use shim fast path: skip policy.classify entirely for path checks
+            from faraday_ops.box.shim import classify_path as shim_classify_path, load_snapshot
 
-        # Shadow logging: compare shim vs policy when policy.json exists
-        if home is not None:
+            policy_path = home / "box" / "policy.json" if home else None
+            snapshot = load_snapshot(policy_path) if policy_path and policy_path.exists() else None
+            verdict = shim_classify_path(path, workspace=workspace, snapshot=snapshot, home=home)
+        else:
+            # Fall back to policy.classify
+            verdict = policy_classify(path=path, workspace=workspace, cfg=cfg, home=home)
+
+        # Shadow logging: compare shim vs policy when policy.json exists and not using fast path
+        if home is not None and not use_shim_fast_path:
             policy_path = home / "box" / "policy.json"
             if policy_path.exists():
                 import time
@@ -401,7 +592,45 @@ def _handle_agy_pre_tool_use(
     if tool_name in ("read_file", "view_file", "write_file", "edit_file", "replace_file_content", "multi_replace_file_content"):
         path = tool_args.get("path") or tool_args.get("Path") or tool_args.get("TargetFile")
         if path:
-            verdict = policy_classify(path=path, workspace=workspace, cfg=cfg, home=home)
+            # Check if promoted to Tier A shim fast-path
+            promotion = check_promotion_ready(home=home, cfg=cfg)
+            if promotion.ready:
+                # Use shim fast-path for path classification
+                from faraday_ops.box.shim import classify_path as shim_classify_path, load_snapshot
+
+                policy_path = home / "box" / "policy.json" if home else None
+                snapshot = load_snapshot(policy_path) if policy_path else None
+                shim_verdict = shim_classify_path(path, workspace=workspace, snapshot=snapshot, home=home)
+
+                # Shadow logging: compare shim vs policy when policy.json exists
+                if home is not None:
+                    policy_path = home / "box" / "policy.json"
+                    if policy_path.exists():
+                        import time
+                        from faraday_ops.box.shim import log_shadow_comparison
+
+                        policy_verdict = policy_classify(path=path, workspace=workspace, cfg=cfg, home=home)
+                        start = time.perf_counter()
+                        # Re-run shim to measure latency (already done above, but for logging)
+                        shim_verdict2 = shim_classify_path(path, workspace=workspace, snapshot=snapshot, home=home)
+                        latency_ms = (time.perf_counter() - start) * 1000
+
+                        agree = (policy_verdict.boxed == shim_verdict2.boxed and policy_verdict.confidence == shim_verdict2.confidence)
+                        shadow_log = home / "box" / "shadow.jsonl"
+                        log_shadow_comparison(
+                            shadow_log,
+                            agree=agree,
+                            shim_reason=shim_verdict2.reason,
+                            policy_reason=policy_verdict.reason,
+                            latency_ms=latency_ms,
+                        )
+
+                # Use shim verdict for decision
+                verdict = shim_verdict
+            else:
+                # Fall back to policy.classify
+                verdict = policy_classify(path=path, workspace=workspace, cfg=cfg, home=home)
+
             if verdict.boxed and verdict.confidence in ("high", "medium"):
                 # Emit deny for both high and medium; use different message for medium
                 if verdict.confidence == "medium":
@@ -416,7 +645,45 @@ def _handle_agy_pre_tool_use(
             # Check path-like tokens in command (absolute paths, relative paths with /, and dotfiles)
             path_tokens = re.findall(r"(?:/[\w./\-]+|[\w\-]+/[\w./\-]+|\.[\w\-]+(?:/[\w\-]+)*)", command)
             for token in path_tokens:
-                verdict = policy_classify(path=token, workspace=workspace, cfg=cfg, home=home)
+                # Check if promoted to Tier A shim fast-path
+                promotion = check_promotion_ready(home=home, cfg=cfg)
+                if promotion.ready:
+                    # Use shim fast-path for path classification
+                    from faraday_ops.box.shim import classify_path as shim_classify_path, load_snapshot
+
+                    policy_path = home / "box" / "policy.json" if home else None
+                    snapshot = load_snapshot(policy_path) if policy_path else None
+                    shim_verdict = shim_classify_path(token, workspace=workspace, snapshot=snapshot, home=home)
+
+                    # Shadow logging: compare shim vs policy when policy.json exists
+                    if home is not None:
+                        policy_path = home / "box" / "policy.json"
+                        if policy_path.exists():
+                            import time
+                            from faraday_ops.box.shim import log_shadow_comparison
+
+                            policy_verdict = policy_classify(path=token, workspace=workspace, cfg=cfg, home=home)
+                            start = time.perf_counter()
+                            # Re-run shim to measure latency (already done above, but for logging)
+                            shim_verdict2 = shim_classify_path(token, workspace=workspace, snapshot=snapshot, home=home)
+                            latency_ms = (time.perf_counter() - start) * 1000
+
+                            agree = (policy_verdict.boxed == shim_verdict2.boxed and policy_verdict.confidence == shim_verdict2.confidence)
+                            shadow_log = home / "box" / "shadow.jsonl"
+                            log_shadow_comparison(
+                                shadow_log,
+                                agree=agree,
+                                shim_reason=shim_verdict2.reason,
+                                policy_reason=policy_verdict.reason,
+                                latency_ms=latency_ms,
+                            )
+
+                    # Use shim verdict for decision
+                    verdict = shim_verdict
+                else:
+                    # Fall back to policy.classify
+                    verdict = policy_classify(path=token, workspace=workspace, cfg=cfg, home=home)
+
                 if verdict.boxed and verdict.confidence in ("high", "medium"):
                     reason = refused_shell_msg()
                     return (0, json.dumps({"decision": "deny", "reason": reason}), "")

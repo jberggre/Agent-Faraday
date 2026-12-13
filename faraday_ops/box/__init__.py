@@ -19,6 +19,7 @@ from .config import (
     validate_box_config,
 )
 from .findings import SchemaError, parse_findings_json, parse_summary_json
+from .hooks import PromotionStatus, check_promotion_ready
 from .images import IMAGE_EXTENSIONS, ImageInfo, inspect_image, prepare_safe_image
 from .install import (
     InstallAction,
@@ -47,10 +48,12 @@ __all__ = [
     "PdfExtractResult",
     "PlaceholderSession",
     "PROFILES",
+    "PromotionStatus",
     "ProofReport",
     "SchemaError",
     "ScrubResult",
     "SNIPPET_TOOLS",
+    "check_promotion_ready",
     "dispatch_user_command",
     "extract_pdf_text",
     "get_profile",

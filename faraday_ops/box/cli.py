@@ -23,6 +23,7 @@ from .install import (
 from .policy import classify
 from .receipts import read_local_answer, read_receipt
 from .snapshot import write_policy_snapshot
+from .hooks import check_promotion_ready
 
 
 def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
@@ -54,6 +55,8 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return _cmd_profile(cfg, args)
     if action == "prove":
         return _cmd_prove(cfg, args)
+    if action == "shim-status":
+        return _cmd_shim_status(cfg, args)
     print("[faraday] unknown box action", file=sys.stderr)
     return 1
 
@@ -494,3 +497,42 @@ def _cmd_prove(cfg: dict[str, Any], args: argparse.Namespace) -> int:
                 print(f"  - {note}")
 
     return 0 if report.passed else 1
+
+
+def _cmd_shim_status(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Check Tier A shim promotion readiness."""
+    as_json = getattr(args, "json", False)
+    min_samples = getattr(args, "min_samples", 20)
+
+    # Resolve home from FARADAY_HOME env or default
+    import os
+    home_env = os.environ.get("FARADAY_HOME")
+    home = Path(home_env) if home_env else None
+
+    try:
+        status = check_promotion_ready(home=home, cfg=cfg, min_samples=min_samples)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[faraday] shim-status failed: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(json.dumps({
+            "ready": status.ready,
+            "reason": status.reason,
+            "samples": status.samples,
+            "agreement_pct": status.agreement_pct,
+            "warm_p50_ms": status.warm_p50_ms,
+            "snapshot_valid": status.snapshot_valid,
+            "snapshot_fresh": status.snapshot_fresh,
+        }, indent=2))
+    else:
+        promoted = "promoted" if status.ready else "not promoted"
+        print(f"shim: {promoted}")
+        print(f"reason: {status.reason}")
+        print(f"samples: {status.samples}")
+        print(f"agreement: {status.agreement_pct:.1f}%")
+        print(f"warm_p50_ms: {status.warm_p50_ms:.2f}")
+        print(f"snapshot_valid: {status.snapshot_valid}")
+        print(f"snapshot_fresh: {status.snapshot_fresh}")
+
+    return 0

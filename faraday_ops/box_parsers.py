@@ -72,3 +72,7 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
     prove.add_argument("--live", action="store_true", help="run against real CLI binary")
     prove.add_argument("--json", action="store_true", help="output as JSON")
     prove.add_argument("--out", default=None, help="directory for proof markdown file")
+
+    shim_status = box_sub.add_parser("shim-status", help="check Tier A shim promotion readiness")
+    shim_status.add_argument("--json", action="store_true", help="output as JSON")
+    shim_status.add_argument("--min-samples", type=int, default=20, help="minimum shadow samples required")
