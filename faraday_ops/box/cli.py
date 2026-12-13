@@ -12,6 +12,7 @@ from .config import BoxConfigError, load_box_config
 from .index import scan_workspace
 from .classify import classify_file
 from .policy import classify
+from .snapshot import write_policy_snapshot
 
 
 def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
@@ -25,6 +26,8 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return _cmd_status(cfg, args)
     if action == "scan":
         return _cmd_scan(cfg, args)
+    if action == "snapshot":
+        return _cmd_snapshot(cfg, args)
     print("[faraday] unknown box action", file=sys.stderr)
     return 1
 
@@ -134,6 +137,9 @@ def _cmd_scan(cfg: dict[str, Any], args: argparse.Namespace) -> int:
 
     report = scan_workspace(workspace, cfg=cfg, refresh=refresh, max_files=max_files)
 
+    # Auto-refresh policy.json snapshot after scan
+    write_policy_snapshot(cfg, workspaces=[workspace])
+
     if as_json:
         print(json.dumps(dataclasses.asdict(report), indent=2))
     else:
@@ -141,5 +147,37 @@ def _cmd_scan(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         print(f"cached: {report.cached}")
         print(f"boxed_high: {report.boxed_high}")
         print(f"boxed_medium: {report.boxed_medium}")
+
+    return 0
+
+
+def _cmd_snapshot(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Generate policy.json snapshot for shim."""
+    try:
+        load_box_config(cfg.get("box"))
+    except BoxConfigError as exc:
+        print(f"[faraday] box config error: {exc}", file=sys.stderr)
+        return 1
+
+    workspace = getattr(args, "workspace", None)
+    as_json = getattr(args, "json", False)
+
+    workspaces = [Path(workspace)] if workspace else None
+    policy_path = write_policy_snapshot(cfg, workspaces=workspaces)
+
+    # Read back the snapshot to report enabled status and workspaces
+    with policy_path.open("r", encoding="utf-8") as f:
+        snapshot = json.load(f)
+
+    if as_json:
+        print(json.dumps({
+            "path": str(policy_path),
+            "enabled": snapshot["box"]["enabled"],
+            "workspaces": list(snapshot["workspace_paths"].keys()),
+        }, indent=2))
+    else:
+        print(f"policy snapshot written: {policy_path}")
+        print(f"enabled: {snapshot['box']['enabled']}")
+        print(f"workspaces: {len(snapshot['workspace_paths'])}")
 
     return 0

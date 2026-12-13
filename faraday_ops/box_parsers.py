@@ -28,3 +28,7 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
     scan.add_argument("--refresh", action="store_true", help="force re-scan, ignore cache")
     scan.add_argument("--max-files", type=int, default=2000, help="maximum files to scan")
     scan.add_argument("workspace", nargs="?", default=None, help="workspace directory to scan")
+
+    snapshot = box_sub.add_parser("snapshot", help="generate policy.json snapshot for shim")
+    snapshot.add_argument("--json", action="store_true", help="output as JSON")
+    snapshot.add_argument("--workspace", default=None, help="workspace directory for path classification")
