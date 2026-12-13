@@ -180,6 +180,74 @@ console turn is handed to an external agent CLI (Claude Code, Antigravity, OpenC
 that CLI runs its own tools under its own permission settings; Faraday's gate does not
 see them.
 
+## Faraday Box
+
+Faraday Box is a sandboxed file review and policy enforcement system for protecting sensitive content from cloud AI tools. It classifies paths and text against policy rules, enforces boundaries via external agent CLI hooks, and provides deterministic local classification with a closed reason vocabulary.
+
+### Limits and Coverage Gaps
+
+Before using Faraday Box, understand what it does and does not cover:
+
+**What Box Covers (Rungs 1–3):**
+- Path classification against globs, protected paths, private projects, and keywords
+- Text classification for secrets and private keywords
+- Hook enforcement on Claude Code 2.1.341 and Antigravity CLI (agy) 1.5.30
+- Deterministic local classification with closed reason vocabulary (max 40 chars per reason)
+
+**What Box Does NOT Cover:**
+1. **Antigravity IDE/Desktop hooks**: Not measured in the spike; remains at Rung 1 (asked)
+2. **Hook timeout on agy**: Timeout failures fail open; `wrap.sh` is mandatory to catch non-zero exits
+3. **PostToolUse output replacement**: Claude Code does not replace Bash output via `updatedToolOutput`; rely on `PreToolUse` for enforcement
+4. **@file expansion in client context**: Marked unmeasured; OAuth token rotation prevented follow-up testing
+5. **PermissionDenied events**: Do not fire on `PreToolUse` deny; trigger eager review inside `PreToolUse` instead
+6. **Hook enforcement on other AI tools**: Only Claude Code and agy measured; other tools untested
+
+**Rung 4 deferred**: Full sandbox isolation for all tool calls is a design target, not implemented.
+
+### Implemented Commands
+
+- `faraday box check` — classify paths or stdin text against box policy
+- `faraday box explain` — explain which rule applies to a path
+- `faraday box status` — show current box configuration state
+- `faraday box scan` — scan workspace for boxed files
+- `faraday box snapshot` — generate policy.json snapshot for shim
+- `faraday box hook` — run hook handler for claude or agy
+- `faraday box show` — show receipt and local answer for a review
+- `faraday box snippet` — render tool integration snippet
+- `faraday box install` — install Box hooks, MCP, and skills
+- `faraday box uninstall` — remove Box hooks, MCP, and skills
+- `faraday box doctor` — check Box readiness and trust rungs
+- `faraday box profile` — show or set Box profile
+- `faraday box prove` — run canary proof harness for claude or agy
+
+### Canary Proof Harness
+
+The `faraday box prove` command mechanically proves canary blocking, transcript absence, receipt creation, hook latency, and 0/20 benign false positives on `claude` and `agy` before graduating documentation to Release 1 wording.
+
+```bash
+# Prove claude hooks (simulated mode)
+faraday box prove claude
+
+# Prove agy hooks with latency measurement
+faraday box prove agy --latency
+
+# Live mode (requires actual CLI installed)
+faraday box prove claude --live
+
+# JSON output
+faraday box prove claude --json --out /tmp/proofs
+```
+
+The proof harness creates synthetic canaries (text file with secret token, minimal PDF with canary string, PNG image with EXIF GPS), runs them through the real Box hook pipeline, and verifies:
+- Canary strings are absent from output and transcripts
+- Receipts are created correctly
+- Hook latency meets Launch Gate 4 thresholds (warm_p50 ≤ 60ms, warm_p95 ≤ 150ms, cold_p95 ≤ 300ms)
+- Zero benign false positives across 20 test prompts/paths
+
+Proof records are written as dated markdown files (`PROOF-<tool>.md`) and status metadata is saved to `<faraday_home>/box/proofs.json` for staleness detection.
+
+See [box/README.md](box/README.md) and [docs/FARADAY-BOX.md](docs/FARADAY-BOX.md) for full details.
+
 ## Configuration
 
 `config/config.yaml` is the default configuration; `config/config.example.yaml` is the

@@ -45,7 +45,7 @@ See `box/SPIKE.md` for the full 14-probe spike measuring hook behavior on:
 - Prompt-level hook event names (`PreInvocation`, `UserPromptSubmit`, `BeforeAgent`) do NOT fire in 1.5.30
 - `PreToolUse` receives `lastUserInput` on every tool call
 
-## Implemented Commands (PR 1)
+## Implemented Commands
 
 ### `faraday box check`
 
@@ -102,6 +102,33 @@ faraday box status
 faraday box status --json
 ```
 
+### `faraday box prove`
+
+Run canary proof harness for claude or agy. Mechanically proves canary blocking, transcript absence, receipt creation, hook latency, and benign false-positive rate.
+
+```bash
+# Prove claude hooks (simulated mode)
+faraday box prove claude
+
+# Prove agy hooks with latency measurement
+faraday box prove agy --latency
+
+# Run against real CLI binary
+faraday box prove claude --live
+
+# JSON output
+faraday box prove claude --json
+
+# Specify output directory for proof markdown
+faraday box prove claude --out /path/to/output
+```
+
+Returns:
+- Exit code 0 if all canary probes pass and benign_denied == 0
+- Exit code 1 if any probe fails
+- Writes `PROOF-<tool>.md` to output directory
+- Saves proof status to `<faraday_home>/box/proofs.json` for staleness detection
+
 ## Planned Commands
 
 The following commands are planned but not yet implemented:
@@ -109,7 +136,6 @@ The following commands are planned but not yet implemented:
 - `faraday box review` — eager review of flagged content
 - `faraday box receipts` — view stored classification receipts
 - `faraday box config` — interactive configuration wizard
-- `faraday box install` — install hooks for Claude Code and agy
 - `faraday box test` — run policy tests against sample content
 
 ## Configuration

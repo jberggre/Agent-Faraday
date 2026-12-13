@@ -33,6 +33,7 @@ from .install import (
 )
 from .ocr import OcrResult, PdfExtractResult, extract_pdf_text, ocr_capabilities, ocr_image, render_pdf_page_png
 from .placeholders import PlaceholderSession
+from .prove import ProofReport, is_proof_stale, render_proof_markdown, run_prove
 from .scrub import ScrubResult, scrub_findings, scrub_summary, scrub_text
 
 __all__ = [
@@ -46,6 +47,7 @@ __all__ = [
     "PdfExtractResult",
     "PlaceholderSession",
     "PROFILES",
+    "ProofReport",
     "SchemaError",
     "ScrubResult",
     "SNIPPET_TOOLS",
@@ -57,6 +59,7 @@ __all__ = [
     "inspect_image",
     "install_box",
     "is_allowed",
+    "is_proof_stale",
     "load_box_config",
     "ocr_capabilities",
     "ocr_image",
@@ -67,8 +70,10 @@ __all__ = [
     "prepare_safe_image",
     "record_allow",
     "render_pdf_page_png",
+    "render_proof_markdown",
     "render_snippet",
     "run_doctor",
+    "run_prove",
     "scrub_findings",
     "scrub_summary",
     "scrub_text",

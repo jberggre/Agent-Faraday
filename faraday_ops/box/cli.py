@@ -52,6 +52,8 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return _cmd_doctor(cfg, args)
     if action == "profile":
         return _cmd_profile(cfg, args)
+    if action == "prove":
+        return _cmd_prove(cfg, args)
     print("[faraday] unknown box action", file=sys.stderr)
     return 1
 
@@ -448,3 +450,47 @@ def _cmd_profile(cfg: dict[str, Any], args: argparse.Namespace) -> int:
 
     print("[faraday] unknown profile action", file=sys.stderr)
     return 1
+
+
+def _cmd_prove(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Run canary proof harness for claude or agy."""
+    from .prove import run_prove
+
+    tool = getattr(args, "tool", None)
+    if not tool:
+        print("[faraday] prove requires a tool argument (claude or agy)", file=sys.stderr)
+        return 1
+
+    as_json = getattr(args, "json", False)
+    live = getattr(args, "live", False)
+    latency = getattr(args, "latency", False)
+    out_dir = getattr(args, "out", None)
+
+    try:
+        report = run_prove(tool, live=live, latency=latency, out_dir=Path(out_dir) if out_dir else None, cfg=cfg)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[faraday] prove failed: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        import dataclasses
+        print(json.dumps(dataclasses.asdict(report), indent=2))
+    else:
+        print(f"tool: {report.tool}")
+        print(f"version: {report.tool_version}")
+        print(f"mode: {report.mode}")
+        print(f"passed: {report.passed}")
+        print(f"canary_absent_output: {report.canary_absent_output}")
+        print(f"canary_absent_transcript: {report.canary_absent_transcript}")
+        print(f"receipt_id: {report.receipt_id}")
+        print(f"benign_denied: {report.benign_denied}/{report.benign_total}")
+        if report.warm_p50_ms > 0:
+            print(f"warm_p50_ms: {report.warm_p50_ms:.2f}")
+            print(f"warm_p95_ms: {report.warm_p95_ms:.2f}")
+            print(f"cold_p95_ms: {report.cold_p95_ms:.2f}")
+        if report.notes:
+            print("notes:")
+            for note in report.notes:
+                print(f"  - {note}")
+
+    return 0 if report.passed else 1
