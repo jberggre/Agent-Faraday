@@ -177,6 +177,10 @@ class TestBoxIndexPrune:
         removed = idx.prune(max_entries=5)
         assert removed == 5
         assert len(idx._entries) == 5
+        for i in range(5):
+            assert str(tmp_path / f"file{i}.txt") not in idx._entries
+        for i in range(5, 10):
+            assert str(tmp_path / f"file{i}.txt") in idx._entries
 
 
 class TestScanWorkspace:

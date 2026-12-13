@@ -70,27 +70,27 @@ def prepare_safe_image(
         output = io.BytesIO()
         img.save(output, format="PNG")
         result = output.getvalue()
-        
-        # If still too large, try JPEG with decreasing quality
+
+        # If still too large, convert RGBA -> RGB (JPEG cannot store alpha) and try decreasing quality
         if len(result) > max_bytes:
+            jpeg_img = img.convert("RGB") if img.mode != "RGB" else img
             for quality in (95, 90, 85, 80, 75, 70, 65, 60):
                 output = io.BytesIO()
-                img.save(output, format="JPEG", quality=quality)
+                jpeg_img.save(output, format="JPEG", quality=quality)
                 result = output.getvalue()
                 if len(result) <= max_bytes:
                     break
-        
-        # If still too large, downscale further
-        if len(result) > max_bytes:
-            width, height = img.size
+
+            # If still too large, downscale further
+            width, height = jpeg_img.size
             while len(result) > max_bytes and max(width, height) > 100:
                 ratio = 0.9
                 new_width = int(width * ratio)
                 new_height = int(height * ratio)
-                img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+                jpeg_img = jpeg_img.resize((new_width, new_height), Image.Resampling.LANCZOS)
                 output = io.BytesIO()
-                img.save(output, format="JPEG", quality=75)
+                jpeg_img.save(output, format="JPEG", quality=75)
                 result = output.getvalue()
-                width, height = img.size
-        
+                width, height = jpeg_img.size
+
         return result

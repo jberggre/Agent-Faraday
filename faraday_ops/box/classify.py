@@ -8,10 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from faraday_ops.box.config import load_box_config
 from faraday_ops.box.images import IMAGE_EXTENSIONS, inspect_image
 from faraday_ops.box.ocr import extract_pdf_text, ocr_image
-from faraday_ops.box.policy import REASONS, Verdict, classify as policy_classify
+from faraday_ops.box.policy import REASONS, Verdict, _extract_cfg_layers, classify as policy_classify
 from faraday_ops.workbench import documents
 
 ARCHIVE_MEDIA_EXTENSIONS = frozenset({
@@ -66,11 +65,8 @@ def classify_file(
     if tier_a.reason == "disabled" or (tier_a.boxed and tier_a.confidence == "high"):
         return tier_a
     
-    # Step 2: Load box config
-    try:
-        box_cfg = load_box_config(cfg.get("box") if isinstance(cfg, dict) and "box" in cfg else cfg)
-    except Exception:  # noqa: BLE001
-        box_cfg = load_box_config(None)
+    # Step 2: Load box config identically to policy.classify
+    box_cfg, _, _, _ = _extract_cfg_layers(cfg, (), None, None)
     
     if not box_cfg["content_scan"]:
         return tier_a

@@ -279,8 +279,8 @@ def classify_path(
             if cue in filename:
                 return ShimVerdict(True, "medium", "personal document", cue)
 
-    # Step 8: Optional index_data cached verdict lookup
-    if index_data is not None:
+    # Step 8: Optional index_data cached verdict lookup (supports index.json and flat maps)
+    if isinstance(index_data, dict):
         try:
             realpath = os.path.realpath(path)
             st = os.stat(realpath)
@@ -288,8 +288,26 @@ def classify_path(
                 data = f.read(65536)
             digest = hashlib.sha256(data).hexdigest()
 
-            fp_key = f"{realpath}:{st.st_size}:{st.st_mtime_ns}:{digest}"
-            cached = index_data.get(fp_key)
+            entries = (
+                index_data.get("entries")
+                if isinstance(index_data.get("entries"), dict) and index_data.get("version") == 1
+                else index_data
+            )
+            cached = None
+            candidate = entries.get(realpath) if isinstance(entries, dict) else None
+            if (
+                isinstance(candidate, dict)
+                and candidate.get("size") == st.st_size
+                and candidate.get("mtime_ns") == st.st_mtime_ns
+                and candidate.get("sha256_64k") == digest
+            ):
+                cached = candidate
+            elif isinstance(entries, dict):
+                fp_key = f"{realpath}:{st.st_size}:{st.st_mtime_ns}:{digest}"
+                alt = entries.get(fp_key)
+                if isinstance(alt, dict):
+                    cached = alt
+
             if cached is not None:
                 return ShimVerdict(
                     boxed=cached.get("boxed", False),

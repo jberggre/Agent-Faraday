@@ -117,7 +117,8 @@ class BoxIndex:
         if len(self._entries) <= max_entries:
             return 0
         sorted_keys = sorted(self._entries.keys(), key=lambda k: self._entries[k].get("updated_at", 0))
-        to_remove = sorted_keys[max_entries:]
+        drop_count = len(sorted_keys) if max_entries <= 0 else len(sorted_keys) - max_entries
+        to_remove = sorted_keys[:drop_count]
         for k in to_remove:
             del self._entries[k]
         return len(to_remove)

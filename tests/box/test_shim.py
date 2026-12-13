@@ -40,30 +40,35 @@ class TestShimIsolation:
             assert imp != "yaml", f"shim.py imports yaml: {imp}"
 
     def test_subprocess_standalone_execution(self, tmp_path: Path):
-        """Run shim.py in a subprocess with minimal sys.path to verify stdlib-only."""
-        # Create a minimal test script that imports shim and calls classify_path
+        """Load shim.py directly by file path in isolated python -I and verify stdlib-only sys.modules."""
+        shim_file = Path(__file__).parent.parent.parent / "faraday_ops" / "box" / "shim.py"
         test_script = tmp_path / "test_shim_import.py"
         test_script.write_text(
-            """
-import sys
-sys.path.insert(0, str(__import__('pathlib').Path(__file__).parent.parent.parent))
-from faraday_ops.box import shim
-verdict = shim.classify_path("/tmp/test.txt")
-print(f"boxed={verdict.boxed} confidence={verdict.confidence} reason={verdict.reason}")
+            f"""
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("shim_standalone", {str(shim_file)!r})
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+verdict = mod.classify_path("/tmp/test.txt")
+bad = [k for k in sys.modules if k.startswith("faraday_ops") or k in ("yaml", "PIL")]
+print(json.dumps({{"boxed": verdict.boxed, "reason": verdict.reason, "bad": bad}}))
 """,
             encoding="utf-8",
         )
 
-        # Run in subprocess with isolated environment
         result = subprocess.run(
-            [sys.executable, str(test_script)],
+            [sys.executable, "-I", str(test_script)],
             capture_output=True,
             text=True,
             timeout=5,
         )
 
         assert result.returncode == 0, f"shim.py failed to execute: {result.stderr}"
-        assert "boxed=" in result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["boxed"] is True
+        assert payload["reason"] == "config error"
+        assert payload["bad"] == []
 
 
 class TestParityMatrix:
@@ -302,6 +307,34 @@ class TestAdversarial:
         latencies.sort()
         median = latencies[len(latencies) // 2]
         assert median < 25.0, f"Warm latency median {median:.2f} ms exceeds 25 ms"
+
+    def test_index_data_cache_hit_and_toctou_invalidation(self, home_dir: Path, workspace: Path, snapshot: dict):
+        """Verify shim hits real index.json format and invalidates when file content changes."""
+        import os
+        from faraday_ops.box.index import BoxIndex
+        from faraday_ops.box.policy import Verdict
+
+        target = workspace / "note.txt"
+        target.write_text("alpha", encoding="utf-8")
+        idx = BoxIndex.load(home_dir)
+        idx.put(target, Verdict(True, "high", "secret content", "aws_access_key"))
+        saved = idx.save()
+        index_data = json.loads(saved.read_text(encoding="utf-8"))
+
+        v_hit = shim.classify_path(target, workspace=workspace, snapshot=snapshot, index_data=index_data, home=home_dir)
+        assert v_hit.cache_hit is True
+        assert v_hit.boxed is True
+        assert v_hit.reason == "secret content"
+
+        # Modify content preserving size and mtime -> cache must invalidate
+        st = os.stat(target)
+        target.write_text("bravo", encoding="utf-8")
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        v_miss = shim.classify_path(target, workspace=workspace, snapshot=snapshot, index_data=index_data, home=home_dir)
+        assert v_miss.cache_hit is False
+        assert v_miss.boxed is False
+        assert v_miss.reason == "not boxed"
 
 
 class TestSnapshotGeneration:

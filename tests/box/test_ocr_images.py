@@ -138,6 +138,20 @@ class TestPrepareSafeImage:
         clean_img = Image.open(io.BytesIO(result))
         assert max(clean_img.size) <= 1000
 
+    def test_rgba_png_falls_back_to_jpeg_cleanly(self, tmp_path: Path):
+        # Large noisy RGBA image exceeds tight byte budget as PNG and must fall back cleanly to JPEG
+        import random
+        rng = random.Random(42)
+        img = Image.new("RGBA", (300, 300))
+        img.putdata([(rng.randint(0, 255), rng.randint(0, 255), rng.randint(0, 255), 128) for _ in range(300 * 300)])
+        path = tmp_path / "noisy.png"
+        img.save(path, format="PNG")
+
+        result = prepare_safe_image(path, max_bytes=20_000, max_dim=300)
+        assert len(result) <= 20_000
+        clean_img = Image.open(io.BytesIO(result))
+        assert clean_img.format == "JPEG"
+
 
 class TestOcrCapabilities:
     """Test ocr_capabilities reports tool availability."""
