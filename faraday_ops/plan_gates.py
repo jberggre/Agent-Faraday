@@ -116,6 +116,32 @@ class BaseUnavailable(RuntimeError):
     """The base commit could not be exported, so no gate can compare against it."""
 
 
+_BASE_ISOLATION_BOOTSTRAP = """\
+import pathlib, runpy, sys
+ws = pathlib.Path(sys.argv[1]).resolve()
+bt = pathlib.Path(sys.argv[2]).resolve()
+def _in_ws(p):
+    try:
+        rp = pathlib.Path(p).resolve()
+        return rp == ws or rp.is_relative_to(ws)
+    except Exception:
+        return False
+sys.path[:] = [str(bt)] + [p for p in sys.path if not (p and _in_ws(p)) and "__editable__." not in str(p)]
+def _finder_in_ws(f):
+    mod = sys.modules.get(getattr(f, "__module__", ""))
+    m = getattr(mod, "MAPPING", None) or getattr(f, "MAPPING", None)
+    return isinstance(m, dict) and any(_in_ws(v) for v in m.values())
+sys.meta_path[:] = [f for f in sys.meta_path if not _finder_in_ws(f)]
+sys.argv = ["pytest", *sys.argv[3:]]
+runpy.run_module("pytest", run_name="__main__")
+"""
+
+
+def _base_pytest_argv(python: str, workspace: Path, base_tree: Path, pytest_flags: list[str]) -> list[str]:
+    """Run pytest on *base_tree* while stripping editable finders/paths pointing at *workspace*."""
+    return [python, "-c", _BASE_ISOLATION_BOOTSTRAP, str(workspace), str(base_tree), *pytest_flags]
+
+
 def _make_base_copy(workspace: Path, base: str, *, overlay_tests: bool = True) -> Path:
     """Export base into a new folder; with overlay_tests, copy tests/ from the workspace on top."""
     root = Path(tempfile.mkdtemp(prefix="faraday-gate-", dir=tempfile.gettempdir()))
@@ -229,7 +255,7 @@ def red_on_base(
         base_tree = base_copy / "base"
         # Build the pytest command for the changed test files
         test_paths = [str(base_tree / f) for f in runnable]
-        argv = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", *test_paths]
+        argv = _base_pytest_argv(python, workspace, base_tree, ["-q", "-p", "no:cacheprovider", *test_paths])
         exit_code, output = runner(argv, base_tree)
 
         # Check for import-only failures
@@ -576,7 +602,8 @@ def regressions(
         base_copy = _make_base_copy(workspace, base, overlay_tests=False)
         try:
             base_tree = base_copy / "base"
-            base_exit_code, base_output = runner(pytest_args, base_tree)
+            base_pytest_args = _base_pytest_argv(python, workspace, base_tree, pytest_args[3:])
+            base_exit_code, base_output = runner(base_pytest_args, base_tree)
         finally:
             _remove_tree(base_copy)
         if not _finished(base_exit_code, base_output):
