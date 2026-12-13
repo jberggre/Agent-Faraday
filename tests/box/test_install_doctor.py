@@ -421,6 +421,14 @@ class TestCLIIntegration:
 
         claude_settings = json.loads((scratch_home / ".claude" / "settings.json").read_text())
         assert len(claude_settings["hooks"]["PreToolUse"]) == 1
+        assert len(claude_settings["hooks"]["UserPromptSubmit"]) == 1
+        assert claude_settings["hooks"]["PreToolUse"][0]["matcher"] == "*"
+        assert "wrap.sh claude" in claude_settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        assert "wrap.sh claude" in claude_settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+
+        agy_hooks = json.loads((scratch_home / ".gemini" / "config" / "hooks.json").read_text())
+        assert len(agy_hooks["PreToolUse"]) == 1
+        assert "wrap.sh agy" in agy_hooks["PreToolUse"][0]["command"]
 
         claude_mcp = json.loads((scratch_home / ".claude.json").read_text())
         assert claude_mcp["mcpServers"]["faraday-box"]["args"][0].endswith("mcp_servers/faraday_box.py")

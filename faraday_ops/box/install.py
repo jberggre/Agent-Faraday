@@ -400,9 +400,10 @@ def install_box(
             return {"ok": False, "cancelled": True}
     
     # Ensure wrap.sh is executable
-    wrap_sh = Path(__file__).parent / "wrap.sh"
+    wrap_sh = (Path(__file__).parent / "wrap.sh").resolve()
     _ensure_executable(wrap_sh)
-    
+    wrap_sh_str = str(wrap_sh)
+
     # Backup and journal setup
     backup_dir = fhome / "shared-copies"
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -410,7 +411,7 @@ def install_box(
         backup_dir.chmod(0o700)
     except OSError:
         pass
-    
+
     journal_lock = _box_journal_lock(fhome)
     mcp_entrypoint = str(repo_root / "mcp_servers" / "faraday_box.py")
     try:
@@ -429,23 +430,30 @@ def install_box(
                     else _backup_file(settings_path, backup_dir)
                 )
 
-                # Merge hooks idempotently
+                # Merge matcher-wrapped hooks idempotently for PreToolUse and UserPromptSubmit
                 settings = _read_json_file(settings_path) or {}
                 hooks = settings.get("hooks", {})
                 if not isinstance(hooks, dict):
                     hooks = {}
 
                 box_hook = {
-                    "command": f"{python_exe} -m faraday_ops.box.hooks claude",
-                    "onFailure": "block",
+                    "matcher": "*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": f"{wrap_sh_str} claude {python_exe}",
+                            "onFailure": "block",
+                        }
+                    ],
                 }
 
-                pre_tool_use = hooks.get("PreToolUse", [])
-                if not isinstance(pre_tool_use, list):
-                    pre_tool_use = []
-                if not _contains_box_hook(pre_tool_use):
-                    pre_tool_use.append(box_hook)
-                hooks["PreToolUse"] = pre_tool_use
+                for hook_event in ("PreToolUse", "UserPromptSubmit"):
+                    event_hooks = hooks.get(hook_event, [])
+                    if not isinstance(event_hooks, list):
+                        event_hooks = []
+                    if not _contains_box_hook(event_hooks):
+                        event_hooks.append(box_hook)
+                    hooks[hook_event] = event_hooks
 
                 settings["hooks"] = hooks
                 _write_json_file(settings_path, settings)
@@ -529,7 +537,7 @@ def install_box(
                     pre_tool_use = []
 
                 box_hook = {
-                    "command": f"{python_exe} -m faraday_ops.box.hooks agy",
+                    "command": f"{wrap_sh_str} agy {python_exe}",
                 }
 
                 if not _contains_box_hook(pre_tool_use):
