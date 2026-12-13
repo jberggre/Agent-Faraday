@@ -129,3 +129,12 @@ def test_a_dotted_path_in_the_files_list_keeps_its_dot():
     from faraday_ops.plan_gates_scope import files_from
 
     assert files_from("Files: .githooks/commit-msg, faraday_ops/a.py.") == [".githooks/commit-msg", "faraday_ops/a.py"]
+
+
+def test_scope_gate_ignores_transient_cache_artifacts():
+    result = scope_gate(
+        ["public/styles.css", "tests/__pycache__/test_x.cpython-312.pyc", ".pytest_cache/README.md"],
+        "Files: public/styles.css",
+    )
+    assert result.ok is True
+    assert result.outcome == "in-scope"

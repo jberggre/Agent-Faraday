@@ -39,7 +39,7 @@ def _free_port() -> int:
 def test_scaffold_writes_a_site_with_its_dashboard(tmp_path: Path) -> None:
     site = sites.scaffold("Cactus Cards", tmp_path / "cactus", port=8200)
     root = Path(site["path"])
-    for relative in ("server/server.mjs", "server/monitor.mjs", "public/index.html", "dashboard.html", "package.json", "README.md"):
+    for relative in ("server/server.mjs", "server/monitor.mjs", "public/index.html", "dashboard.html", "package.json", "README.md", ".gitignore"):
         assert (root / relative).is_file(), relative
     dashboard = (root / "dashboard.html").read_text(encoding="utf-8")
     assert "Cactus Cards" in dashboard and "/api/health" in dashboard

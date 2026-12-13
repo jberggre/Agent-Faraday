@@ -37,9 +37,22 @@ def scratch(path: str) -> bool:
     return "/" not in path and path.startswith(("debug_", "scratch_", "tmp_"))
 
 
+_CACHE_PARTS = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
+
+
+def _is_cache_artifact(path: str) -> bool:
+    """Return True for transient Python/linter cache paths that should not affect scope."""
+    norm = path.replace("\\", "/")
+    if norm.endswith((".pyc", ".pyo")):
+        return True
+    return any(part in _CACHE_PARTS for part in norm.split("/"))
+
+
 def scope_gate(changed: list[str], task: str) -> GateResult:
     """Gate: check that changed files are in scope and not scratch files."""
     from .plan_gates import GateResult
+
+    changed = [f for f in changed if not _is_cache_artifact(f)]
     
     # Check for scratch files first (applies with or without a Files line)
     scratch_files = [f for f in changed if scratch(f)]

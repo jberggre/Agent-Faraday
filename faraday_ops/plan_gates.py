@@ -57,12 +57,14 @@ TIMED_OUT = 124
 def _default_runner(argv: list[str], cwd: Path, timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
     """Run argv inside the workspace-write sandbox, return (exit_code, combined_output)."""
     wrapped = sandbox.wrap(argv, cwd, "workspace-write")
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         result = subprocess.run(
             wrapped,
             capture_output=True,
             text=True,
             cwd=str(cwd),
+            env=env,
             timeout=timeout,
             check=False,
         )

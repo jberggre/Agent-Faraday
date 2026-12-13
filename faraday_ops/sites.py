@@ -115,6 +115,10 @@ def scaffold(name: str, target: str | os.PathLike[str], *, port: int, template: 
         f"- Host it: see `deploy/{slug}.service`\n",
         encoding="utf-8",
     )
+    (root / ".gitignore").write_text(
+        "__pycache__/\n*.py[cod]\n.pytest_cache/\n.ruff_cache/\nnode_modules/\n",
+        encoding="utf-8",
+    )
     return {
         "name": name,
         "slug": slug,
