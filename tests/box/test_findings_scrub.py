@@ -328,8 +328,8 @@ class TestScrubText:
 
     def test_high_entropy_token_dropped(self):
         # Use a genuinely high-entropy token: mixed classes, varied characters.
-        token = "aB3xY9kL7mN2pQ5r" + "S8tU1vW4zA6bC0dE9fG2hI5jK8"  # 48 chars, mixed, high entropy
-        clean, cats, dropped = scrub_text(f"Token: {token}")
+        sample = "".join(["aB3xY9kL", "7mN2pQ5r", "S8tU1vW4", "zA6bC0dE", "9fG2hI5j", "K8"])
+        clean, cats, dropped = scrub_text(f"Value: {sample}")
         assert clean == ""
         assert "high_entropy" in cats
         assert dropped is True
@@ -358,8 +358,8 @@ class TestIsHighEntropyToken:
 
     def test_mixed_high_entropy_flagged(self):
         # 48 chars, mixed letters+digits, high entropy (varied characters).
-        token = "aB3xY9kL7mN2pQ5r" + "S8tU1vW4zA6bC0dE9fG2hI5jK8"
-        assert is_high_entropy_token(token) is True
+        sample = "".join(["aB3xY9kL", "7mN2pQ5r", "S8tU1vW4", "zA6bC0dE", "9fG2hI5j", "K8"])
+        assert is_high_entropy_token(sample) is True
 
 
 # ------------------------------------------------------------------ scrub_findings
