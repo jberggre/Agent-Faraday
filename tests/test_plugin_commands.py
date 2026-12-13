@@ -315,3 +315,31 @@ def test_plugin_cli_policy_gates_plan_mode_and_smart_write():
     assert allowed["ok"] is True
     assert allowed["policy"]["rule"] == "perms.smart.write"
     assert calls == [["x.txt"]]
+
+
+def test_cli_plugin_command_handles_dict_result(capsys):
+    def handler_ok(argv):
+        return {"ok": True, "output": f"mission ok: {' '.join(argv)}"}
+
+    def handler_fail(argv):
+        del argv
+        return {"ok": False, "output": "mission failed\n"}
+
+    def setup(host):
+        host.cli("demo-dict-ok", "ok dict", handler_ok)
+        host.cli("demo-dict-fail", "fail dict", handler_fail)
+
+    registry = plugin_api.load_plugins({}, entry_points=[_ep("acme", plugin_api.Plugin("acme", setup))])
+    plugin_api.set_active(registry)
+
+    code_ok = cli.main(["demo-dict-ok", "status"])
+    out_ok = capsys.readouterr()
+    assert code_ok == 0
+    assert out_ok.out == "mission ok: status\n"
+    assert out_ok.err == ""
+
+    code_fail = cli.main(["demo-dict-fail"])
+    out_fail = capsys.readouterr()
+    assert code_fail == 1
+    assert out_fail.out == "mission failed\n"
+    assert out_fail.err == ""

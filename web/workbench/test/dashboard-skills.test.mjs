@@ -89,3 +89,38 @@ test("controller loads skills, selects skill, previews, applies, and reverts cus
   await ctl.revertCustomization("rev-1");
   assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/customization/revert" && c.body.revision === "rev-1"));
 });
+
+test("skill load, preview, apply, and revert failures populate wbSkillsError rather than wbSkillsNotice", async () => {
+  const state = { route: { tab: "dashboard", project: "", section: "skills" } };
+  const api = {
+    async get() {
+      throw new Error("read failed");
+    },
+    async post(path) {
+      throw new Error(`post failed: ${path}`);
+    },
+  };
+  const ctl = createDashboardWorkbenchController({
+    state,
+    api,
+    render: () => {},
+    prompt: () => "REVERT CUSTOMIZATION",
+  });
+
+  ctl.selectSkill("dispatcher", "route-request");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(state.wbSkillsError, /read failed/);
+  assert.equal(state.wbSkillsNotice, "");
+
+  await ctl.previewSkillEdit("# Draft");
+  assert.match(state.wbSkillsError, /post failed: \/workbench\/customization\/skills\/preview/);
+  assert.equal(state.wbSkillsNotice, "");
+
+  await ctl.applySkillEdit("prev-1", "APPLY SKILL");
+  assert.match(state.wbSkillsError, /post failed: \/workbench\/customization\/skills\/apply/);
+  assert.equal(state.wbSkillsNotice, "");
+
+  await ctl.revertCustomization("rev-1");
+  assert.match(state.wbSkillsError, /post failed: \/workbench\/customization\/revert/);
+  assert.equal(state.wbSkillsNotice, "");
+});

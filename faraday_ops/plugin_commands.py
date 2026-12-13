@@ -45,6 +45,11 @@ def run(entry: plugin_api.CommandEntry, argv: list[str]) -> int:
     """Run a plugin command handler. Returns exit code. On exception, prints one line to stderr and returns 1."""
     try:
         result = entry.handler(list(argv))
+        if isinstance(result, dict):
+            output = str(result.get("output") or "")
+            if output:
+                print(output, end="" if output.endswith("\n") else "\n")
+            return 0 if result.get("ok") else 1
         return int(result or 0)
     except Exception as exc:  # noqa: BLE001 - a plugin command must not crash the caller
         print(f"[faraday] plugin command {entry.name!r} ({entry.plugin}) failed: {exc}", file=sys.stderr)

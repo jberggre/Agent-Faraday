@@ -106,3 +106,43 @@ test("controller manages plugin install/enable/disable/remove and connector inst
   await ctl.saveConnectorSecret("GITHUB_TOKEN", "secret-val");
   assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/connectors/secret" && c.body.env === "GITHUB_TOKEN"));
 });
+
+test("plugin and connector action failures populate error fields rather than green notices", async () => {
+  const state = { route: { tab: "dashboard", project: "", section: "plugins" } };
+  const api = {
+    async get(path) {
+      if (path === "/workbench/plugins") return { plugins: [] };
+      if (path === "/connectors") return { rows: [] };
+      return {};
+    },
+    async post(path) {
+      throw new Error(`boom at ${path}`);
+    },
+  };
+  const ctl = createDashboardWorkbenchController({
+    state,
+    api,
+    render: () => {},
+    confirm: () => true,
+  });
+
+  await ctl.installPlugin("/bad/path");
+  assert.match(state.wbPluginsError, /boom at \/workbench\/plugins\/install/);
+  assert.equal(state.wbPluginsNotice, "");
+
+  await ctl.togglePlugin("demo-plug", "enable");
+  assert.match(state.wbPluginsError, /boom at \/workbench\/plugins\/demo-plug\/enable/);
+  assert.equal(state.wbPluginsNotice, "");
+
+  await ctl.removePlugin("demo-plug");
+  assert.match(state.wbPluginsError, /boom at \/workbench\/plugins\/demo-plug\/remove/);
+  assert.equal(state.wbPluginsNotice, "");
+
+  await ctl.installConnector("github");
+  assert.match(state.wbConnectorsError, /boom at \/connectors\/install/);
+  assert.equal(state.wbConnectorsNotice, "");
+
+  await ctl.saveConnectorSecret("GITHUB_TOKEN", "val");
+  assert.match(state.wbConnectorsError, /boom at \/workbench\/connectors\/secret/);
+  assert.equal(state.wbConnectorsNotice, "");
+});

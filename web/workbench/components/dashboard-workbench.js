@@ -141,14 +141,14 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   }
 
   /** Load plugins from the workbench API. */
-  async function loadPlugins() {
+  async function loadPlugins({ preserveError = false } = {}) {
     state.wbPluginsLoading = true;
-    state.wbPluginsError = "";
+    if (!preserveError) state.wbPluginsError = "";
     try {
       const plugins = await api.get("/workbench/plugins");
       state.wbPlugins = plugins;
     } catch (err) {
-      state.wbPluginsError = describe(err) || String(err);
+      if (!preserveError) state.wbPluginsError = describe(err) || String(err);
     }
     state.wbPluginsLoading = false;
     render();
@@ -163,33 +163,44 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   /** Install a plugin from a local directory path. */
   async function installPlugin(path) {
     state.wbPluginsBusy = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    let failed = false;
     try {
       const result = await api.post("/workbench/plugins/install", { path }, { timeoutMs: 30000 });
       state.wbPluginsNotice = result?.ok ? "Plugin installed." : "";
     } catch (err) {
-      state.wbPluginsNotice = describe(err) || String(err);
+      failed = true;
+      state.wbPluginsError = describe(err) || String(err);
     }
     state.wbPluginsBusy = false;
-    await loadPlugins();
+    await loadPlugins({ preserveError: failed });
   }
 
   /** Enable or disable a plugin. */
   async function togglePlugin(id, action) {
     state.wbPluginsBusy = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    let failed = false;
     try {
       const result = await api.post(`/workbench/plugins/${encodeURIComponent(id)}/${action}`, {}, { timeoutMs: 30000 });
       state.wbPluginsNotice = result?.ok ? `Plugin ${action}d.` : "";
     } catch (err) {
-      state.wbPluginsNotice = describe(err) || String(err);
+      failed = true;
+      state.wbPluginsError = describe(err) || String(err);
     }
     state.wbPluginsBusy = false;
-    await loadPlugins();
+    await loadPlugins({ preserveError: failed });
   }
 
   /** Remove a plugin to trash. */
   async function removePlugin(id) {
     if (!confirm(`Remove plugin "${id}" to trash?`)) return;
     state.wbPluginsBusy = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    let failed = false;
     try {
       const result = await api.post(`/workbench/plugins/${encodeURIComponent(id)}/remove`, {}, { timeoutMs: 30000 });
       if (result?.ok && state.wbPluginSelected === id) {
@@ -197,21 +208,22 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       }
       state.wbPluginsNotice = result?.ok ? `Plugin ${id} removed.` : "";
     } catch (err) {
-      state.wbPluginsNotice = describe(err) || String(err);
+      failed = true;
+      state.wbPluginsError = describe(err) || String(err);
     }
     state.wbPluginsBusy = false;
-    await loadPlugins();
+    await loadPlugins({ preserveError: failed });
   }
 
   /** Load connectors from the API. */
-  async function loadConnectors() {
+  async function loadConnectors({ preserveError = false } = {}) {
     state.wbConnectorsLoading = true;
-    state.wbConnectorsError = "";
+    if (!preserveError) state.wbConnectorsError = "";
     try {
       const connectors = await api.get("/connectors");
       state.wbConnectors = connectors;
     } catch (err) {
-      state.wbConnectorsError = describe(err) || String(err);
+      if (!preserveError) state.wbConnectorsError = describe(err) || String(err);
     }
     state.wbConnectorsLoading = false;
     render();
@@ -243,6 +255,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   }
 
   async function loadSkillDetail(agent, name) {
+    state.wbSkillsError = "";
     try {
       const skill = await api.get(`/workbench/customization/skills/${encodeURIComponent(agent)}/${encodeURIComponent(name)}`);
       state.wbSkill = skill;
@@ -250,6 +263,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     } catch (err) {
       state.wbSkill = null;
       state.wbSkillDraft = "";
+      state.wbSkillsError = describe(err) || String(err);
     }
     render();
   }
@@ -260,12 +274,15 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     const agent = state.wbSkill?.agent || (state.wbSkillSelected ? state.wbSkillSelected.split("/")[0] : "");
     const name = state.wbSkill?.name || (state.wbSkillSelected ? state.wbSkillSelected.split("/")[1] : "");
     state.wbSkillsBusy = true;
+    state.wbSkillsError = "";
+    state.wbSkillsNotice = "";
     state.wbSkillDraft = text;
     try {
       const preview = await api.post("/workbench/customization/skills/preview", { agent, name, text }, { timeoutMs: 30000 });
       state.wbSkillPreview = preview;
     } catch (err) {
       state.wbSkillPreview = null;
+      state.wbSkillsError = describe(err) || String(err);
     }
     state.wbSkillsBusy = false;
     render();
@@ -273,6 +290,8 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Apply a skill edit. */
   async function applySkillEdit(previewId, confirm) {
+    state.wbSkillsError = "";
+    state.wbSkillsNotice = "";
     try {
       await api.post("/workbench/customization/skills/apply", { preview_id: previewId, confirm }, { timeoutMs: 30000 });
       state.wbSkillPreview = null;
@@ -283,7 +302,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         await loadSkillDetail(agent, name);
       }
     } catch (err) {
-      state.wbSkillsNotice = describe(err) || String(err);
+      state.wbSkillsError = describe(err) || String(err);
     }
     render();
   }
@@ -299,12 +318,14 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   async function revertCustomization(revisionId) {
     const value = prompt("Type REVERT CUSTOMIZATION to restore this saved file:", "");
     if (value.trim() !== "REVERT CUSTOMIZATION") return;
+    state.wbSkillsError = "";
+    state.wbSkillsNotice = "";
     try {
       await api.post("/workbench/customization/revert", { revision: revisionId, confirm: "REVERT CUSTOMIZATION" }, { timeoutMs: 30000 });
       state.wbSkillsNotice = "Revision reverted.";
       await loadSkills();
     } catch (err) {
-      state.wbSkillsNotice = describe(err) || String(err);
+      state.wbSkillsError = describe(err) || String(err);
     }
     render();
   }
@@ -312,14 +333,18 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   /** Install a connector by id. */
   async function installConnector(id) {
     state.wbConnectorsBusy = id;
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    let failed = false;
     try {
       const result = await api.post("/connectors/install", { id }, { timeoutMs: 30000 });
       state.wbConnectorsNotice = result?.ok ? `Connector ${id} installed.` : "";
     } catch (err) {
-      state.wbConnectorsNotice = describe(err) || String(err);
+      failed = true;
+      state.wbConnectorsError = describe(err) || String(err);
     }
-    await loadConnectors();
     state.wbConnectorsBusy = "";
+    await loadConnectors({ preserveError: failed });
   }
 
   /** Save a connector secret environment variable. */
@@ -329,13 +354,17 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       render();
       return;
     }
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    let failed = false;
     try {
-      const result = await api.post("/workbench/connectors/secret", { env, value }, { timeoutMs: 30000 });
+      await api.post("/workbench/connectors/secret", { env, value }, { timeoutMs: 30000 });
       state.wbConnectorsNotice = `Saved ${env}.`;
     } catch (err) {
+      failed = true;
       state.wbConnectorsError = describe(err) || String(err);
     }
-    await loadConnectors();
+    await loadConnectors({ preserveError: failed });
   }
 
   /** Load workbench layout preferences from the API. */
