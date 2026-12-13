@@ -194,3 +194,103 @@ def listing(
         "changed": _list(found.get("changed")),
         "problems": problems,
     }
+
+
+def counts(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return total, by_kind, and by_state counts for normalized add-on items."""
+    by_kind: dict[str, int] = {}
+    by_state: dict[str, int] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind = _text(item.get("kind")) or "unknown"
+        state = _text(item.get("state")) or "unknown"
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+        by_state[state] = by_state.get(state, 0) + 1
+    return {"total": len(items), "by_kind": by_kind, "by_state": by_state}
+
+
+def _default_connectors() -> dict[str, Any]:
+    from . import connectors as connectors_mod
+
+    return {
+        "rows": connectors_mod.rows(),
+        "gone": connectors_mod.gone(),
+        "changed": connectors_mod.changed(),
+        "problem": connectors_mod.owner_file_error(),
+    }
+
+
+def _default_skills() -> list[dict[str, Any]]:
+    from . import market as market_mod
+
+    return market_mod.installed()
+
+
+def _default_found_skills() -> int:
+    from .control import api
+
+    return api.found_skills()
+
+
+def _default_plugins(workbench: Any = None) -> list[dict[str, Any]]:
+    service = getattr(workbench, "plugin_registry", None) if workbench is not None else None
+    if service is None:
+        from .workbench.plugins import PluginRegistry
+
+        service = PluginRegistry()
+    result = service.list()
+    return list(result.get("plugins") or []) if isinstance(result, dict) else []
+
+
+def _default_accounts() -> Any:
+    from . import accounts as accounts_mod
+
+    return accounts_mod.store.scan()
+
+
+def _default_shared() -> dict[str, list[str]]:
+    from . import everywhere as everywhere_mod
+
+    tools_map = everywhere_mod.TOOLS
+    return {
+        item_id: [tools_map[tid].name if tid in tools_map else str(tid) for tid in tool_ids]
+        for item_id, tool_ids in everywhere_mod.shared().items()
+    }
+
+
+def catalog(
+    cfg: dict[str, Any] | None = None,
+    *,
+    workbench: Any = None,
+    include_shared: bool = True,
+    include_tools: bool = False,
+    connectors_fn: Any = None,
+    skills_fn: Any = None,
+    found_skills_fn: Any = None,
+    plugins_fn: Any = None,
+    accounts_fn: Any = None,
+    shared_fn: Any = None,
+    tools_fn: Any = None,
+) -> dict[str, Any]:
+    """Return the normalized integration catalog across connectors, skills, plugins, and accounts."""
+    del cfg  # Reserved for caller config overrides; underlying stores resolve lazily.
+    result = listing(
+        connectors=connectors_fn or _default_connectors,
+        skills=skills_fn or _default_skills,
+        found_skills=found_skills_fn or _default_found_skills,
+        plugins=plugins_fn or (lambda: _default_plugins(workbench)),
+        accounts=accounts_fn or _default_accounts,
+        shared=(shared_fn or _default_shared) if include_shared else None,
+    )
+    result["counts"] = counts(result["items"])
+    if include_tools:
+        if tools_fn is None:
+            from . import tool_addons as tool_addons_mod
+
+            tools_fn = tool_addons_mod.installed
+        tools_rows, problem = _safe("tool_addons", tools_fn, [])
+        if problem:
+            result["problems"].append(problem)
+        result["tool_addons"] = list(tools_rows) if isinstance(tools_rows, (list, tuple)) else []
+    return result
