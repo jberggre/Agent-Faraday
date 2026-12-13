@@ -1,6 +1,16 @@
 """Faraday Box: sandboxed file review and policy enforcement."""
 from __future__ import annotations
 
+from .commands import (
+    SNIPPET_TOOLS,
+    dispatch_user_command,
+    handle_faraday,
+    handle_fbox,
+    is_allowed,
+    parse_command,
+    record_allow,
+    render_snippet,
+)
 from .config import (
     DEFAULT_BOX_PATHS,
     DEFAULTS,
@@ -25,15 +35,23 @@ __all__ = [
     "PlaceholderSession",
     "SchemaError",
     "ScrubResult",
+    "SNIPPET_TOOLS",
+    "dispatch_user_command",
     "extract_pdf_text",
+    "handle_faraday",
+    "handle_fbox",
     "inspect_image",
+    "is_allowed",
     "load_box_config",
     "ocr_capabilities",
     "ocr_image",
+    "parse_command",
     "parse_findings_json",
     "parse_summary_json",
     "prepare_safe_image",
+    "record_allow",
     "render_pdf_page_png",
+    "render_snippet",
     "scrub_findings",
     "scrub_summary",
     "scrub_text",

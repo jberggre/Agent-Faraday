@@ -40,3 +40,7 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
     show.add_argument("id", help="receipt ID to show")
     show.add_argument("--json", action="store_true", help="output as JSON")
     show.add_argument("--pasted", action="store_true", help="show safe-to-paste section")
+
+    snippet = box_sub.add_parser("snippet", help="render tool integration snippet")
+    snippet.add_argument("tool", choices=["cursor", "windsurf", "cline", "kilo"], help="target tool")
+    snippet.add_argument("--json", action="store_true", help="output as JSON")

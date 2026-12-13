@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .commands import render_snippet
 from .config import BoxConfigError, load_box_config
 from .index import scan_workspace
 from .classify import classify_file
@@ -33,6 +34,8 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return _cmd_hook(cfg, args)
     if action == "show":
         return _cmd_show(cfg, args)
+    if action == "snippet":
+        return _cmd_snippet(cfg, args)
     print("[faraday] unknown box action", file=sys.stderr)
     return 1
 
@@ -257,5 +260,32 @@ def _cmd_show(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         if show_pasted:
             print("\nSafe to paste:")
             print("  [Content would be shown here if available]")
+
+    return 0
+
+
+def _cmd_snippet(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Render tool integration snippet."""
+    tool = getattr(args, "tool", None)
+    if not tool:
+        print("[faraday] snippet requires a tool argument", file=sys.stderr)
+        return 1
+
+    as_json = getattr(args, "json", False)
+
+    try:
+        result = render_snippet(tool)
+    except ValueError as exc:
+        print(f"[faraday] {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"Tool: {result['tool']}")
+        print(f"Rung: {result['rung']}")
+        print(f"\nMCP config:\n{result['mcp_config']}")
+        print(f"\nInstructions:\n{result['instructions']}")
+        print(f"\nText:\n{result['text']}")
 
     return 0

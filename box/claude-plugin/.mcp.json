@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "faraday-box": {
+      "command": "python",
+      "args": ["-m", "faraday_ops.box.hooks"],
+      "env": {}
+    }
+  }
+}
