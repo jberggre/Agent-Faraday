@@ -290,8 +290,8 @@ test("the status and action columns do not wrap and the last column has a headin
 test("on a phone each key becomes a stacked card: cells carry their column names", async () => {
   const html = renderApiKeys({ keys: [{ name: "K", used_by: ["A"], set: true, changed_at: null, last_used_ok: null }] });
   for (const label of ["Key", "Used by", "Status", "Last changed", "Last worked"]) assert.match(html, new RegExp(`<td[^>]*data-label="${label}"`));
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const { readCss } = await import("./_css.mjs");
+  const css = readCss("app.css");
   const block = css.slice(css.indexOf("/* ── API keys panel"));
   assert.match(block, /max-width: 720px\) \{[\s\S]*\.fa-keys-table tr \{\s*display: grid/);
   assert.match(block, /attr\(data-label\)/);

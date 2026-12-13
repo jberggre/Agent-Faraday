@@ -62,7 +62,8 @@ def test_every_app_css_class_is_used():
     ALLOWED = {"fa-app-needs--strip"}  # pinned by the grid-row test in app-chat.test.mjs, no element carries it
 
     unused: list[str] = []
-    for css_file in ("app.css",):
+    css_files = ["app.css", *(f"styles/{p.name}" for p in sorted((ROOT / "styles").glob("*.css")))]
+    for css_file in css_files:
         css_path = ROOT / css_file
         if not css_path.exists():
             continue

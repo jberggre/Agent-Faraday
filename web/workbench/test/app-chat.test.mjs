@@ -725,8 +725,8 @@ test("turnFromRun replays a failed run with its plain-words reason", () => {
 });
 
 test("the main column grid gives topbar, error, needs strip, trust and body dedicated rows", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../app.css", import.meta.url), "utf8");
+  const { readCss } = await import("./_css.mjs");
+  const css = readCss("app.css");
   const mainMatch = css.match(/\.fa-main-col\s*\{[^}]*\}/);
   assert.ok(mainMatch, "expected .fa-main-col rule");
   assert.match(mainMatch[0], /grid-template-rows:\s*auto auto auto auto minmax\(0,\s*1fr\)/, "five children need five rows");

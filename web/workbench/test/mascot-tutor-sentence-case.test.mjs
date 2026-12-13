@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { readCss } from "./_css.mjs";
 import { SETTINGS_TABS } from "../components/settings-modal.js";
 
 test("the Settings tab label for the mascot tutor uses sentence case", () => {
@@ -21,6 +22,6 @@ test("the mascot-tutor tip body uses sentence case for the settings tab name", (
 });
 
 test("the app.css comment uses sentence case for Mascot tutor", () => {
-  const source = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const source = readCss("app.css");
   assert.ok(source.includes("Mascot tutor"), "css comment should use sentence case");
 });

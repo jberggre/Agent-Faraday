@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { readCss } from "./_css.mjs";
 import { renderModelPickerPopover } from "../components/model-picker.js";
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
@@ -130,7 +131,7 @@ test("there is one list of routes: app-chat.js reads it from the model picker", 
 });
 
 test("the mascot tip is placed by script in free space, not pinned to a corner over the buttons", async () => {
-  const css = read("app.css");
+  const css = readCss("app.css");
   const rule = css.match(/\.fa-tutor\s*\{[^}]*\}/)?.[0] || "";
   // The old rule pinned the tip bottom-right, where it covered Send; the tip now takes left/top from the placement code.
   assert.match(rule, /position:\s*fixed/);
@@ -141,6 +142,6 @@ test("the mascot tip is placed by script in free space, not pinned to a corner o
 });
 
 test("on a phone the composer menus stay inside the screen", () => {
-  const css = read("app.css");
+  const css = readCss("app.css");
   assert.match(css, /@media \(max-width: 720px\)\s*\{[\s\S]*?\.fa-mp-popover\s*\{[^}]*position:\s*fixed[^}]*left:\s*8px[^}]*right:\s*8px/);
 });

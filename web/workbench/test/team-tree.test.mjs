@@ -271,8 +271,8 @@ test("active route button has is-active class and aria-pressed", () => {
 // ── CSS checks (unchanged) ────────────────────────────────
 
 test("app.css contains a min-width: 721px media block that mentions .fa-team-children and flex", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const { readCss } = await import("./_css.mjs");
+  const css = readCss("app.css");
   assert.match(css, /@media.*min-width:\s*721px/);
   assert.match(css, /\.fa-team-children/);
   assert.match(css, /flex/);
@@ -295,8 +295,8 @@ test("the Team section renders through the shell, with the tree, the page title 
 // ── Compact card at narrow width ──────────────────────────
 
 test("compact cards fit without horizontal page scroll at 390px", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const { readCss } = await import("./_css.mjs");
+  const css = readCss("app.css");
   // The card should not have a fixed width that exceeds 390px
   assert.doesNotMatch(css, /\.fa-team-card.*width:\s*\d+px/);
 });
@@ -381,8 +381,8 @@ test("applying a change to an empty draft gives a draft with exactly that change
 });
 
 test("the team page CSS uses the app's tokens only, keeps a visible focus and draws connectors", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const { readCss } = await import("./_css.mjs");
+  const css = readCss("app.css");
   const start = css.indexOf("/* ── Team page");
   const end = css.indexOf("/* ── API keys panel");
   const team = css.slice(start, end);

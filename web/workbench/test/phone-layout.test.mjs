@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-
+import { readCss } from "./_css.mjs";
 import { renderShell } from "../app-shell.js";
 
-const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+const css = readCss("app.css");
 
 function phoneBlocks() {
   return [...css.matchAll(/@media \(max-width: 720px\) \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n");

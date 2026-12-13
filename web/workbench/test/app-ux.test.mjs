@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { renderBuildPanel } from "../app-chat.js";
 import { readFileSync } from "node:fs";
+import { readCss } from "./_css.mjs";
 import { renderShell } from "../app-shell.js";
 
 test("empty build panel offers clickable starter prompt chips", () => {
@@ -134,7 +135,7 @@ test("landing context entry preserves links/notes, shell applies wallpaper and m
 });
 
 test("theme cards carry their own text color and app-main guards races, popovers, and clipboard", () => {
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const css = readCss("app.css");
   assert.match(css, /\.fa-theme-card\s*\{[^}]*background:\s*var\(--fa-surface\);\s*color:\s*var\(--fa-text\);/);
 
   const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");

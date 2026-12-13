@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { readCss } from "./_css.mjs";
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 const main = read("app-main.js");
 
@@ -34,7 +35,7 @@ test("the old source drop-down and the old Show more skills button are gone", ()
 });
 
 test("every new skills class has a style, and the old row styles are gone", () => {
-  const css = read("app.css");
+  const css = readCss("app.css");
   for (const name of ["fa-market-layout", "fa-market-chip", "fa-market-group", "fa-market-items", "fa-market-item", "fa-market-item-name", "fa-market-item-desc", "fa-market-detail"]) {
     assert.ok(css.includes(`.${name}`), `.${name} has no style`);
   }
@@ -44,6 +45,6 @@ test("every new skills class has a style, and the old row styles are gone", () =
 });
 
 test("a long skill folder wraps inside the detail panel instead of running past it", () => {
-  const css = read("app.css");
+  const css = readCss("app.css");
   assert.match(css, /\.fa-market-facts dd[^{]*\{[^}]*overflow-wrap:\s*anywhere/);
 });

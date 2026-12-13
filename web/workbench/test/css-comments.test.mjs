@@ -1,10 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readCss } from "./_css.mjs";
 
 // A comment closer with no opener turns the text before it into a selector, and the
 // browser silently drops the whole rule that follows (it hid the new pages' padding).
-for (const name of ["app.css", "app-tokens.css", "live.css", "workbench.css"]) {
+for (const name of [
+  "app.css",
+  "styles/layout.css",
+  "styles/modals.css",
+  "styles/dashboard.css",
+  "styles/team.css",
+  "styles/controls.css",
+  "app-tokens.css",
+  "live.css",
+  "workbench.css",
+]) {
   test(`${name} has no stray comment closer`, () => {
     const css = readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
     const stray = [];
@@ -21,7 +32,7 @@ for (const name of ["app.css", "app-tokens.css", "live.css", "workbench.css"]) {
 }
 
 test("the App frame gives its one row the whole height, so a short page keeps a full sidebar", () => {
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const css = readCss("app.css");
   const rule = css.match(/\n\.fa-app-shell \{([^}]*)\}/)?.[1] || "";
   assert.match(rule, /grid-template-rows:\s*minmax\(0,\s*1fr\)/);
 });

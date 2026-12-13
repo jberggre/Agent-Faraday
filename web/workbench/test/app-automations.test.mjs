@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { readCss } from "./_css.mjs";
 import { renderAppAutomations, formatAutomationSchedule } from "../views/app-automations.js";
 
 const row = (over = {}) => ({
@@ -237,7 +238,7 @@ test("the app sends the model change as a preview, from a change event, and appl
 });
 
 test("the automation model controls use tokens only and show a visible focus", () => {
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+  const css = readCss("app.css");
   const block = css.slice(css.indexOf("/* ── Automations: model dropdown"));
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,6}\b|rgba?\(/);
   assert.match(block, /\.fa-auto-model:focus-visible/);
