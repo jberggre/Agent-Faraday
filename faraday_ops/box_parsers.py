@@ -32,3 +32,11 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
     snapshot = box_sub.add_parser("snapshot", help="generate policy.json snapshot for shim")
     snapshot.add_argument("--json", action="store_true", help="output as JSON")
     snapshot.add_argument("--workspace", default=None, help="workspace directory for path classification")
+
+    hook = box_sub.add_parser("hook", help="run hook handler for claude or agy")
+    hook.add_argument("tool", choices=["claude", "agy"], help="hook tool to run")
+
+    show = box_sub.add_parser("show", help="show receipt and local answer for a review")
+    show.add_argument("id", help="receipt ID to show")
+    show.add_argument("--json", action="store_true", help="output as JSON")
+    show.add_argument("--pasted", action="store_true", help="show safe-to-paste section")

@@ -12,6 +12,7 @@ from .config import BoxConfigError, load_box_config
 from .index import scan_workspace
 from .classify import classify_file
 from .policy import classify
+from .receipts import read_local_answer, read_receipt
 from .snapshot import write_policy_snapshot
 
 
@@ -28,6 +29,10 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return _cmd_scan(cfg, args)
     if action == "snapshot":
         return _cmd_snapshot(cfg, args)
+    if action == "hook":
+        return _cmd_hook(cfg, args)
+    if action == "show":
+        return _cmd_show(cfg, args)
     print("[faraday] unknown box action", file=sys.stderr)
     return 1
 
@@ -179,5 +184,78 @@ def _cmd_snapshot(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         print(f"policy snapshot written: {policy_path}")
         print(f"enabled: {snapshot['box']['enabled']}")
         print(f"workspaces: {len(snapshot['workspace_paths'])}")
+
+    return 0
+
+
+def _cmd_hook(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Run hook handler for claude or agy."""
+    from .hooks import run_hook_stdio
+
+    tool = getattr(args, "tool", None)
+    if not tool:
+        print("[faraday] hook requires a tool argument (claude or agy)", file=sys.stderr)
+        return 1
+
+    raw_stdin = sys.stdin.buffer.read()
+    exit_code, stdout, stderr = run_hook_stdio(tool, raw_stdin=raw_stdin, cfg=cfg)
+
+    if stdout:
+        print(stdout)
+    if stderr:
+        print(stderr, file=sys.stderr)
+
+    return exit_code
+
+
+def _cmd_show(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Show receipt and local answer for a review."""
+    receipt_id = getattr(args, "id", None)
+    if not receipt_id:
+        print("[faraday] show requires a receipt ID", file=sys.stderr)
+        return 1
+
+    as_json = getattr(args, "json", False)
+    show_pasted = getattr(args, "pasted", False)
+    home = getattr(args, "home", None)
+
+    try:
+        receipt = read_receipt(receipt_id, home=home)
+    except FileNotFoundError:
+        print(f"[faraday] no receipt named {receipt_id!r}", file=sys.stderr)
+        return 1
+
+    try:
+        local_answer = read_local_answer(receipt_id, home=home)
+    except FileNotFoundError:
+        local_answer = None
+
+    if as_json:
+        output = {"receipt": receipt}
+        if local_answer:
+            output["local_answer"] = local_answer
+        print(json.dumps(output, indent=2))
+    else:
+        print(f"Receipt: {receipt_id}")
+        print(f"  Tool: {receipt.get('tool', 'unknown')}")
+        print(f"  Event: {receipt.get('event', 'unknown')}")
+        print(f"  Workspace: {receipt.get('workspace', 'unknown')}")
+        print(f"  Question: {receipt.get('question_redacted', 'unknown')}")
+        print(f"  Items: {len(receipt.get('items', []))}")
+        print(f"  Seat: {receipt.get('seat', 'unknown')}")
+        print(f"  Model: {receipt.get('model', 'unknown')}")
+        print(f"  Took: {receipt.get('took_s', 0):.2f}s")
+
+        if local_answer:
+            print("\nLocal answer:")
+            if isinstance(local_answer, dict):
+                for key, value in local_answer.items():
+                    print(f"  {key}: {value}")
+            else:
+                print(f"  {local_answer}")
+
+        if show_pasted:
+            print("\nSafe to paste:")
+            print("  [Content would be shown here if available]")
 
     return 0
