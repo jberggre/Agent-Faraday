@@ -75,7 +75,7 @@ export function renderModelPickerPopover({
     : selectedModel
       ? describeModel(selectedModel).text || selectedModel
       : "Select model";
-  const triggerSub = selectedModel ? "chosen for this project" : "the front desk picks";
+  const triggerSub = selectedModel ? "chosen for this project" : "Automatic (best match)";
 
   const q = String(search || "").trim().toLowerCase();
   const visibleModels = flatModels.filter((m) => {
@@ -107,8 +107,16 @@ export function renderModelPickerPopover({
       ? `<section class="fa-mp-group"><h3 class="fa-mp-group-title">${escapeHtml(title)}</h3>${note ? `<p class="fa-mp-group-note">${escapeHtml(note)}</p>` : ""}${rows.join("")}</section>`
       : "";
 
+    const rail = ["all", "favorites", "local", "cloud"].includes(String(activeRail || "").toLowerCase())
+      ? String(activeRail).toLowerCase()
+      : "all";
+    const showLocal = rail === "all" || rail === "favorites" || rail === "local";
+    const showCloud = rail === "all" || rail === "favorites" || rail === "cloud";
+
     const searching = Boolean(q);
-    const favoriteRows = searching ? [] : flatModels.filter((m) => favSet.has(m.id));
+    const favoriteRows = searching
+      ? []
+      : flatModels.filter((m) => favSet.has(m.id) && (rail === "local" ? !m.hosted : rail === "cloud" ? m.hosted : true));
     let favIndex = 0;
     const favoriteHtml = favoriteRows.map((m) => {
       favIndex += 1;
@@ -116,14 +124,16 @@ export function renderModelPickerPopover({
     });
     const shown = new Set(favoriteRows.map((m) => m.id));
     const rest = visibleModels.filter((m) => !shown.has(m.id));
-    const localRows = rest.filter((m) => !m.hosted).map((m) => rowHtml(m));
-    const cloudGroups = railProviders
-      .filter((p) => p.hosted)
-      .map((p) => {
-        const rows = rest.filter((m) => m.providerId === p.id);
-        return group(p.label, rows.map((m) => rowHtml(m)), p.available ? "" : p.reason || "Unavailable");
-      })
-      .join("");
+    const localRows = showLocal ? rest.filter((m) => !m.hosted).map((m) => rowHtml(m)) : [];
+    const cloudGroups = showCloud
+      ? railProviders
+          .filter((p) => p.hosted)
+          .map((p) => {
+            const rows = rest.filter((m) => m.providerId === p.id);
+            return group(p.label, rows.map((m) => rowHtml(m)), p.available ? "" : p.reason || "Unavailable");
+          })
+          .join("")
+      : "";
 
     const providerToggles = railProviders.length
       ? `<details class="fa-mp-providers"><summary>Providers to use</summary><div class="fa-app-model-providers">${railProviders.map((p) =>
@@ -139,8 +149,8 @@ export function renderModelPickerPopover({
 
     const body = [
       group("Favorites", favoriteHtml),
-      group("On this computer", localRows),
-      cloudGroups,
+      showLocal ? group("On this computer", localRows) : "",
+      showCloud ? cloudGroups : "",
     ].join("");
     const empty = body
       ? ""

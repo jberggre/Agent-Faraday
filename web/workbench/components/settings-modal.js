@@ -2,7 +2,6 @@ import { escapeAttr, escapeHtml, fmtTime, icon } from "../ui.js";
 import { renderMascotPreview } from "./mascot-tutor.js";
 import { renderThemeBuilder } from "./theme-builder-ui.js";
 import { sanitizeCustom } from "./theme-builder.js";
-import { renderMiniTeamTree } from "../views/team-tree.js";
 import { renderUsageHub } from "../views/usage-hub.js";
 import { renderStandingGrants } from "./approval.js";
 
@@ -368,13 +367,14 @@ export function renderUsageTab(state) {
   const runRows = recentRuns.slice(0, 8).map((run) => {
     const st = String(run?.status || "unknown");
     const tone = st === "succeeded" ? "ok" : st === "failed" ? "bad" : st === "waiting" ? "warn" : "muted";
+    const statusLabel = st === "succeeded" ? "Finished" : st === "waiting" ? "Waiting" : st;
     const label = String(run?.prompt || run?.workspace || run?.id || "Run").slice(0, 56);
     const ws = String(run?.workspace || "");
     const openBtn = ws
       ? `<button type="button" class="fa-app-dash-open" data-project-path="${escapeAttr(ws)}">Open</button>`
       : "";
     return `<div class="fa-app-dash-run">
-      <span class="fa-app-pill fa-app-pill--${escapeAttr(tone)}">${escapeHtml(st)}</span>
+      <span class="fa-app-pill fa-app-pill--${escapeAttr(tone)}">${escapeHtml(statusLabel)}</span>
       <span class="fa-app-dash-run-text">${escapeHtml(label)}</span>
       ${openBtn}
     </div>`;
@@ -403,108 +403,93 @@ export function renderUsageTab(state) {
   </div>`;
 }
 
-function teamModelOptions(models, agent) {
-  const catalogue = Array.isArray(models) ? models : [];
-  const groups = catalogue
-    .map((provider) => {
-      const rows = (Array.isArray(provider?.models) ? provider.models : [])
-        .filter((model) => model?.id)
-        .map((model) => {
-          const usable = provider.available !== false && model.available !== false;
-          const current = String(model.id) === String(agent.model);
-          return `<option value="${escapeAttr(String(model.id))}"${current ? " selected" : ""}${usable || current ? "" : " disabled"}>${escapeHtml(
-            String(model.label || model.model || model.id),
-          )}${usable ? "" : ` — ${escapeHtml(String(model.reason || "not available right now"))}`}</option>`;
-        })
-        .join("");
-      if (!rows) return "";
-      return `<optgroup label="${escapeAttr(String(provider.label || provider.id || "Models"))}">${rows}</optgroup>`;
-    })
-    .join("");
-  return `<option value="">Keep ${escapeHtml(String(agent.model || "the current model"))}</option>${groups}`;
+function renderUsageSummaryTab(state) {
+  const quotaBars = renderQuotaRows(state.quotas);
+  const quotasHtml = quotaBars.length
+    ? `<div class="fa-quota-list">${quotaBars.join("")}</div>`
+    : '<p class="fa-app-dash-empty">No measured quotas yet.</p>';
+
+  const counts = state.dashboardData?.bootstrap?.counts || state.counts || {};
+  const runsCount = Number(counts.runs) || 0;
+  const convCount = Number(counts.conversations) || 0;
+
+  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Usage and Activity">
+    <section class="fa-settings-group">
+      <div class="fa-settings-group-head">
+        <h3>Quotas &amp; computer time</h3>
+        <button type="button" class="fa-app-secondary" data-action="build-extend">Add 30 min</button>
+      </div>
+      ${quotasHtml}
+    </section>
+    <section class="fa-settings-group">
+      <h3>Activity &amp; Full Quotas</h3>
+      <p class="fa-settings-summary">${escapeHtml(runsCount)} runs · ${escapeHtml(convCount)} conversations</p>
+      <p class="fa-settings-help">Inspect per-provider usage checks, recent runs, and learning lessons in the Usage dashboard.</p>
+      <div class="fa-form-actions">
+        <button type="button" class="fa-app-primary" data-action="dashboard-section" data-section="usage">Open full Usage &amp; Quotas →</button>
+      </div>
+    </section>
+  </div>`;
 }
 
-function renderRosterPreview(preview, busy) {
-  if (!preview) return "";
-  const changes = preview.changes && typeof preview.changes === "object" ? preview.changes : {};
-  const rows = ["added", "removed", "changed"].flatMap((kind) =>
-    (Array.isArray(changes[kind]) ? changes[kind] : []).map(
-      (name) => `<li><strong>${escapeHtml(kind)}</strong> ${escapeHtml(String(name))}</li>`,
-    ),
-  );
-  const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
-  return `<section class="fa-settings-group fa-team-review">
-    <div class="fa-settings-group-head">
-      <h3>Review this change</h3>
-      <span class="fa-team-meta">nothing is saved yet</span>
-    </div>
-    ${rows.length ? `<ul class="fa-team-changes">${rows.join("")}</ul>` : ""}
-    ${warnings.length ? `<ul class="fa-team-warnings">${warnings.map((item) => `<li>${escapeHtml(String(item))}</li>`).join("")}</ul>` : ""}
-    <pre class="fa-team-diff">${escapeHtml(String(preview.diff || "No rendered diff."))}</pre>
-    <div class="fa-form-actions">
-      <button type="button" class="fa-app-primary" data-action="team-apply"${busy ? " disabled" : ""}>Apply these changes</button>
-      <button type="button" class="fa-app-secondary" data-action="team-discard"${busy ? " disabled" : ""}>Discard</button>
-    </div>
-  </section>`;
+function teamPrimaryStatus(treeHelpers, rosterAgents) {
+  if (treeHelpers.length) {
+    const ready = treeHelpers.filter((h) => h?.state === "ready").length;
+    if (ready === treeHelpers.length) return "All helpers ready";
+    if (ready > 0) return `${ready} of ${treeHelpers.length} helpers ready`;
+    if (treeHelpers.some((h) => h?.state === "needs_sign_in")) return "Needs sign-in";
+    if (treeHelpers.some((h) => h?.state === "resting")) return "Paused";
+    return "Not ready";
+  }
+  if (rosterAgents.length) {
+    const active = rosterAgents.filter((a) => ["ready", "resident", "active"].includes(String(a?.status || "").toLowerCase())).length;
+    if (active === rosterAgents.length) return "All roles ready";
+    if (active > 0) return `${active} of ${rosterAgents.length} roles ready`;
+    const first = String(rosterAgents[0]?.status || "").trim();
+    if (first.toLowerCase() === "resting") return "Paused";
+    return first ? first[0].toUpperCase() + first.slice(1) : "Configured";
+  }
+  return "Not loaded yet";
 }
 
 function renderTeamTab(state) {
   const roster = state.roster && typeof state.roster === "object" ? state.roster : null;
+  const tree = state.teamTree && typeof state.teamTree === "object" ? state.teamTree : null;
   const busy = Boolean(state.rosterBusy);
-  const error = state.rosterError
-    ? `<p class="fa-form-error" role="alert">${escapeHtml(String(state.rosterError))}</p>`
+  const errorText = String(state.rosterError || state.teamError || "").trim();
+  const error = errorText
+    ? `<p class="fa-form-error" role="alert">${escapeHtml(errorText)}</p>`
     : "";
-  const notice = state.rosterNotice
-    ? `<p class="fa-team-notice" role="status">${escapeHtml(String(state.rosterNotice))}</p>`
-    : "";
-  if (!roster) {
-    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Team">
-      <section class="fa-settings-group">
-        <h3>The team that answers for you</h3>
-        <p class="fa-settings-summary">Each position owns one kind of job. The front desk picks who handles a request; a pinned model always answers with that model.</p>
-        ${error}
-        ${busy ? '<p class="fa-settings-summary">Reading the team…</p>' : '<div class="fa-form-actions"><button type="button" class="fa-app-secondary" data-action="team-reload">Read the team list</button></div>'}
-      </section>
-    </div>`;
+  const treeHelpers = Array.isArray(tree?.helpers) ? tree.helpers : [];
+  const treePositions = Array.isArray(tree?.positions) ? tree.positions : [];
+  const rosterAgents = Array.isArray(roster?.agents) ? roster.agents : [];
+  const helperCount = treeHelpers.length || rosterAgents.length;
+  const roleCount = treePositions.length || rosterAgents.length;
+  const loaded = Boolean(tree || roster);
+
+  let summaryLine = "Team details have not loaded yet.";
+  if (busy && !loaded) {
+    summaryLine = "Reading the team…";
+  } else if (loaded) {
+    const countLabel = treeHelpers.length
+      ? `${treeHelpers.length} helper${treeHelpers.length === 1 ? "" : "s"} configured`
+      : `${helperCount} helper${helperCount === 1 ? "" : "s"} configured`;
+    const roleLabel = roleCount && treeHelpers.length ? ` across ${roleCount} role${roleCount === 1 ? "" : "s"}` : "";
+    const statusLabel = teamPrimaryStatus(treeHelpers, rosterAgents);
+    summaryLine = `${countLabel}${roleLabel} · Status: ${statusLabel}`;
   }
-  const agents = Array.isArray(roster.agents) ? roster.agents : [];
-  const lint = Array.isArray(roster.lint) ? roster.lint : [];
-  const hasTree = Boolean(state.teamTree && Array.isArray(state.teamTree.positions));
-  const picked = hasTree ? String(state.teamPick || "") : "";
-  const shownAgents = hasTree ? agents.filter((agent) => agent.name === picked) : agents;
-  const cards = shownAgents.map((agent) => {
-    const tasks = Array.isArray(agent.tasks) ? agent.tasks : [];
-    const skills = Array.isArray(agent.skills) ? agent.skills : [];
-    return `<article class="fa-team-card" aria-label="${escapeAttr(String(agent.display_name || agent.name))}">
-      <header class="fa-team-card-head">
-        <div><h4>${escapeHtml(String(agent.display_name || agent.name))}</h4><p class="fa-team-role">${escapeHtml(String(agent.kind || "model"))} · ${escapeHtml(String(agent.status || "status unknown"))}</p></div>
-        <span class="fa-team-model-chip">${escapeHtml(String(agent.model || "no model"))}</span>
-      </header>
-      <p class="fa-team-mandate">${escapeHtml(String(agent.mandate || "No mandate written yet."))}</p>
-      <label class="fa-team-pick">Answers with
-        <select data-roster-model data-agent="${escapeAttr(String(agent.name))}"${state.rosterPreview ? " disabled" : ""}>${teamModelOptions(state.models, agent)}</select>
-      </label>
-      <p class="fa-team-meta">${tasks.length} job${tasks.length === 1 ? "" : "s"} · ${skills.length} procedure${skills.length === 1 ? "" : "s"}</p>
-    </article>`;
-  }).join("");
+
   return `<div class="fa-settings-panel" role="tabpanel" aria-label="Team">
     <section class="fa-settings-group">
-      <div class="fa-settings-group-head">
-        <h3>The team that answers for you</h3>
-        <button type="button" class="fa-app-secondary" data-action="team-reload"${busy ? " disabled" : ""}>Read again</button>
-      </div>
-      <p class="fa-settings-summary">Each position owns one kind of job. The front desk picks who handles a request; a pinned model always answers with that model. A change here sets the default for every project that has not pinned its own model.</p>
-      ${error}${notice}
-      ${lint.length ? `<ul class="fa-team-warnings" role="alert">${lint.map((item) => `<li>${escapeHtml(String(item))}</li>`).join("")}</ul>` : ""}
-      ${hasTree ? renderMiniTeamTree({ tree: state.teamTree, selected: picked }) : ""}
-      ${hasTree && !cards ? '<p class="fa-settings-summary">Pick someone in the tree to choose the model that answers for them. Nodes marked i are run by the background workers.</p>' : ""}
-      ${cards ? `<div class="fa-team-grid">${cards}</div>` : hasTree ? "" : '<p class="fa-settings-summary">No positions are declared yet.</p>'}
+      <h3>Team Summary</h3>
+      <p class="fa-settings-help">Manage which AI model answers for each role, reporting lines, and helper fallbacks in the Team Editor.</p>
+      <p class="fa-settings-summary">${escapeHtml(summaryLine)}</p>
+      ${error}
       <div class="fa-form-actions">
-        <button type="button" class="fa-app-primary" data-action="team-preview"${busy ? " disabled" : ""}>Review change</button>
+        <button type="button" class="fa-app-primary" data-action="dashboard-section" data-section="team">Open Team Editor →</button>
+        ${error || !loaded ? `<button type="button" class="fa-app-secondary" data-action="team-reload"${busy ? " disabled" : ""}>${error ? "Retry" : "Refresh summary"}</button>` : ""}
       </div>
-      <p class="fa-team-meta">To add a new position, ask Faraday in chat to create the position and its how-to file, then choose <strong>Read again</strong>. By hand, it means <code>config/agents.yaml</code> plus <code>skills/&lt;position&gt;/</code>.</p>
     </section>
-    ${renderRosterPreview(state.rosterPreview, busy)}
   </div>`;
 }
 
@@ -824,7 +809,7 @@ export function renderSettingsModal(state = {}) {
   else if (activeTab === "team") panel = renderTeamTab(state);
   else if (activeTab === "appearance") panel = renderAppearanceTab(state);
   else if (activeTab === "tutor") panel = renderTutorTab(state);
-  else if (activeTab === "usage") panel = renderUsageTab(state);
+  else if (activeTab === "usage") panel = renderUsageSummaryTab(state);
   else panel = renderSafetyTab(state);
 
   return `<div class="fa-modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">

@@ -483,7 +483,7 @@ export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
       <p class="fa-app-approval-question">Screen action needs your one-time approval</p>
       <p class="fa-app-approval-target">${escapeHtml(String(value.target || ""))}</p>
       ${picture}
-      <p class="fa-app-approval-target">${value.whole_window === true ? "Whole window shown." : "Target crop shown."}</p>
+      <p class="fa-app-approval-target">${value.whole_window === true ? "Full window" : "Zoomed target area"}</p>
       ${value.text_so_far ? `<p class="fa-app-approval-target">Text typed so far: <q>${escapeHtml(String(value.text_so_far))}</q></p>` : ""}
       ${value.screen_text ? `<p class="fa-app-approval-target">Text to type: <q>${escapeHtml(String(value.screen_text))}</q></p>` : ""}
       ${value.reason ? `<p class="fa-app-approval-target">Why: <q>${escapeHtml(String(value.reason))}</q></p>` : ""}
@@ -566,8 +566,8 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
     const seat = String(routed.seat || "").trim();
     const fellBackTo = String(routed.fellBackTo || "").trim();
     const answerParts = model
-      ? `Answered by ${escapeHtml(modelText(model))}${seat ? ` (${escapeHtml(seat)})` : ""}`
-      : seat
+      ? `Answered by ${escapeHtml(modelText(model))}${seat && !simpleLabels ? ` (${escapeHtml(seat)})` : ""}`
+      : seat && !simpleLabels
         ? `Answered by ${escapeHtml(seat)}`
         : "";
     const text = [
@@ -602,7 +602,7 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
     : "";
   const changed = Array.isArray(value.files) ? value.files.filter(Boolean) : [];
   const revert = ["done", "failed", "cancelled"].includes(status) && changed.length && !value.reverted
-    ? `<button type="button" class="fa-app-quiet-btn" data-action="revert-turn" data-run-id="${escapeAttr(runId)}">${icon("undo")} Revert this turn (${escapeHtml(String(changed.length))} file${changed.length === 1 ? "" : "s"})</button>`
+    ? `<button type="button" class="fa-app-quiet-btn" data-action="revert-turn" data-run-id="${escapeAttr(runId)}">${icon("undo")} Undo this turn (${escapeHtml(String(changed.length))} file${changed.length === 1 ? "" : "s"})</button>`
     : "";
   const review = ["done", "failed", "cancelled"].includes(status) && showTraces
     ? renderReviewButton(runId)
@@ -749,7 +749,7 @@ export function renderComposerBox({
     ? "chosen for this project"
     : offCount
       ? `${offCount} provider${offCount === 1 ? "" : "s"} off for this project`
-      : "the front desk picks";
+      : "Automatic (best match)";
   const modelPicker = renderModelPickerPopover({
     models: catalogue,
     modelsError,
@@ -944,7 +944,9 @@ export function friendlyRunError(error) {
   if (lowered.includes("outside the configured roots")) {
     return "Faraday is not allowed to open this folder. Add it under Projects (Add project) first.";
   }
-  if (lowered.includes("bubblewrap")) return text;
+  if (lowered.includes("bubblewrap")) {
+    return "The private safety container needs setup on this computer. Try switching or running setup.";
+  }
   if (lowered.includes("too hot") || lowered.includes("thermal")) {
     return "The computer is running hot, so Faraday paused. Try again in a few minutes.";
   }

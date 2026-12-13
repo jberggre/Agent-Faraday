@@ -257,7 +257,7 @@ export function renderWebsite({ snapshot = null, loading = false, error = "", su
     isStore ? "Store" : "Website",
     shop?.WEBSITE_DETAIL || "The live site process and the unit declaration, read from the host.",
     data ? sourceMeta(data.site) : ""
-  )}<nav class="fw-inline-actions" aria-label="Website views"><button type="button" class="fw-btn fw-btn--small${!isStore ? " is-active" : ""}" data-action="navigate" data-hash="#/website"${!isStore ? ' aria-current="page"' : ""}>Website</button><button type="button" class="fw-btn fw-btn--small${isStore ? " is-active" : ""}" data-action="navigate" data-hash="#/website/store"${isStore ? ' aria-current="page"' : ""}>Store</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/website/knowledge">Knowledge</button></nav>${fallbackState({
+  )}${fallbackState({
     title: isStore ? "Store" : "Website",
     detail: "The control service did not return a site section. Nothing is being invented.",
     snapshot: data,
@@ -530,7 +530,7 @@ export function renderSettings({ preferences = null, error = "" }) {
   const prefs = object(preferences);
   return `<div class="fw-page">${pageHeader(
     "Settings",
-    "The preferences this owner already saved. Editing remains in Customize."
+    "Your saved workbench preferences."
   )}${alertBox(error)}${sectionCard(
     "Workbench preferences",
     preferences
@@ -539,7 +539,7 @@ export function renderSettings({ preferences = null, error = "" }) {
           ["Reduced motion", prefs.reduced_motion ? "on" : "off"],
           ["Sidebar sections", Array.isArray(prefs.sidebar) ? prefs.sidebar.length : null],
           ["Home widgets", Array.isArray(prefs.home_widgets) ? prefs.home_widgets.length : null],
-        ])}<p class="fw-muted">These values come from the same saved preference document the Customize page edits.</p><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/customize">Open Customize</button>`
+        ])}<p class="fw-muted">These values come from your saved workbench preferences.</p>`
       : `<p class="fw-empty-inline">Preferences have not loaded yet.</p>`
   )}</div>`;
 }

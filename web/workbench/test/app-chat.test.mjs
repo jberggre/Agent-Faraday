@@ -291,7 +291,7 @@ const catalogue = [
 test("the model picker offers Auto and greys out what cannot answer", () => {
   const html = panel({ modelCatalogue: catalogue, modelBoxOpen: true });
   assert.match(html, /data-action="model-box"/);
-  assert.match(html, /the front desk picks/);
+  assert.match(html, /Automatic \(best match\)/);
   // Auto is a row of its own, selected while no model is chosen.
   assert.match(html, /fa-mp-row fa-mp-auto is-selected[\s\S]*?data-action="pick-composer-model" data-model=""/);
   assert.match(html, /data-action="toggle-provider" data-provider="ollama" checked/);
@@ -441,6 +441,17 @@ test("the routed badge omits missing friendly details and escapes hostile model 
   assert.doesNotMatch(hostile, /<img src=x|<script>/);
   assert.match(hostile, /&lt;img src=x onerror=&quot;bad&quot;&gt;/);
   assert.match(hostile, /&lt;script&gt;bad&lt;\/script&gt;/);
+
+  const simple = panel({
+    experienceLevel: "never_coded",
+    turns: [turn({
+      status: "done",
+      text: "Finished",
+      routed: { model: "Gemma 4", seat: "Builder" },
+    })],
+  });
+  assert.match(simple, /Answered by Gemma 4/);
+  assert.doesNotMatch(simple, /\(Builder\)/);
 });
 
 test("turns without routing data keep their existing reply and show no routed badge", () => {
@@ -820,9 +831,28 @@ test("the Add time button needs a failed turn and an offer, and escapes its valu
   assert.doesNotMatch(panel({ turns: [turn({ status: "failed", extend: { minutes: 0 } })] }), /build-extend/);
 });
 
-test("a missing sandbox is explained in the server's own plain words", () => {
+test("a missing sandbox is explained in plain words without CLI jargon", () => {
   const text = "Faraday keeps commands in a sandbox, and bubblewrap is not usable here. Install it and try again.";
-  assert.equal(friendlyRunError(new Error(text)), text);
+  const friendly = friendlyRunError(new Error(text));
+  assert.equal(friendly, "The private safety container needs setup on this computer. Try switching or running setup.");
+  assert.doesNotMatch(friendly, /bubblewrap/i);
+});
+
+test("plain-English copy updates for Undo this turn and screen approval labels", () => {
+  const html = panel({
+    turns: [
+      turn({
+        status: "done",
+        text: "Updated",
+        files: ["index.html"],
+        approvals: [{ id: "ap-s", run_id: "run-1", kind: "screen", target: "Save button", whole_window: true, status: "pending" }],
+      }),
+    ],
+  });
+  assert.match(html, /Undo this turn \(1 file\)/);
+  assert.doesNotMatch(html, /Revert this turn/);
+  assert.match(html, /Full window/);
+  assert.doesNotMatch(html, /Whole window shown\./);
 });
 
 test("the Add time button carries no state that a second click could reuse", () => {

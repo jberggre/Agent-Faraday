@@ -112,7 +112,7 @@ export const CONNECTIONS_TABS = Object.freeze([
 const STATUS_TONES = Object.freeze({
   Connected: "ok",
   Ready: "ok",
-  Resting: "warn",
+  Paused: "warn",
   "Needs sign-in": "warn",
   "Not installed": "muted",
   "Not running": "muted",
@@ -126,7 +126,7 @@ const STATUS_TONES = Object.freeze({
 const HELPER_ORDER = ["ready", "resting", "needs_sign_in", "not_installed", "not_scriptable", "blocked"];
 const HELPER_STATUS = Object.freeze({
   ready: "Ready",
-  resting: "Resting",
+  resting: "Paused",
   needs_sign_in: "Needs sign-in",
   not_installed: "Not installed",
   not_scriptable: "Unavailable",
@@ -416,7 +416,7 @@ export function renderConnectionsHub(state = {}) {
     <header class="fa-connections-header">
       <div class="fa-connections-heading">
         <h1>Connections</h1>
-        <p class="fa-connections-subtitle">Connect your AI assistants, free models, and personal tools in one place.</p>
+        <p class="fa-connections-subtitle">Connect AI assistants, external apps, and API keys in one place.</p>
       </div>
       <button type="button" class="fa-connections-back" data-action="close-connections">Back to Build</button>
     </header>

@@ -44,25 +44,33 @@ test("a worker-managed node shows the info badge", () => {
   assert.equal((html.match(/fa-mini-managed/g) || []).length, 1);
 });
 
-test("Settings Team shows the tree instead of a flat list of cards", () => {
+test("Settings Team shows a concise Team Summary card and Open Team Editor button instead of the duplicate tree/editor", () => {
   const html = renderSettingsModal({ settingsTab: "team", roster, teamTree: tree });
-  assert.match(html, /fa-mini-tree/);
+  assert.match(html, /Team Summary/);
+  assert.match(html, /2 helpers configured/);
+  assert.match(html, /All roles ready/);
+  assert.match(html, /data-action="dashboard-section" data-section="team"/);
+  assert.match(html, /Open Team Editor/);
+  assert.doesNotMatch(html, /fa-mini-tree/);
   assert.doesNotMatch(html, /fa-team-grid/);
+  assert.doesNotMatch(html, /data-roster-model/);
 });
 
-test("picking a node shows that node's own model setting", () => {
-  const html = renderSettingsModal({ settingsTab: "team", roster, teamTree: tree, teamPick: "builder" });
-  assert.match(html, /data-roster-model data-agent="builder"/);
-  assert.doesNotMatch(html, /data-roster-model data-agent="architect"/);
+test("Settings Team reflects helper counts and status from teamTree when helpers are present", () => {
+  const treeWithHelpers = {
+    ...tree,
+    helpers: [
+      { name: "claude", state: "ready" },
+      { name: "copilot", state: "resting" },
+    ],
+  };
+  const html = renderSettingsModal({ settingsTab: "team", teamTree: treeWithHelpers });
+  assert.match(html, /2 helpers configured across 3 roles/);
+  assert.match(html, /1 of 2 helpers ready/);
 });
 
-test("without a tree Settings Team falls back to the plain list", () => {
-  const html = renderSettingsModal({ settingsTab: "team", roster });
-  assert.match(html, /fa-team-grid/);
-});
-
-test("the app loads the tree for the tab and handles the pick", () => {
+test("the app loads the team tree when opening Settings Team and routes to Dashboard Team", () => {
   const main = read("app-main.js");
-  assert.match(main, /settings-team-pick/);
   assert.match(main, /state\.settingsTab === "team"[^\n]*loadTeam\(\)/);
+  assert.match(main, /target\.dataset\.action === "dashboard-section"/);
 });

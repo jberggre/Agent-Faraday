@@ -48,50 +48,37 @@ const models = [
   },
 ];
 
-test("the team tab lists positions with a model dropdown, not a text box", () => {
+test("Settings Team renders a summary card and redirects to the Dashboard Team Editor instead of duplicating the roster editor", () => {
   const html = renderSettingsModal({ settingsTab: "team", roster, models });
 
-  assert.match(html, /Front Desk/);
-  assert.match(html, /data-roster-model data-agent="dispatcher"/);
-  assert.match(html, /Qwen 3 8B/);
-  assert.match(html, /DeepSeek R1 14B/);
+  assert.match(html, /Team Summary/);
+  assert.match(html, /1 helper configured/);
+  assert.match(html, /All roles ready/);
+  assert.match(html, /data-action="dashboard-section" data-section="team"/);
+  assert.match(html, /Open Team Editor/);
+  assert.doesNotMatch(html, /data-roster-model/);
   assert.doesNotMatch(html, /<input[^>]*name="model"/);
-  assert.match(html, /<option value="qwen3:8b" selected>/);
+  assert.doesNotMatch(html, /Review this change/);
 });
 
-test("an unavailable model is offered disabled with its reason", () => {
-  const html = renderSettingsModal({ settingsTab: "team", roster, models });
+test("Settings Team translates resting status to Paused rather than raw technical text", () => {
+  const restingRoster = {
+    ok: true,
+    raw,
+    agents: [{ name: "dispatcher", display_name: "Front Desk", kind: "model", model: "qwen3:8b", status: "resting" }],
+    lint: [],
+  };
+  const html = renderSettingsModal({ settingsTab: "team", roster: restingRoster });
 
-  assert.match(html, /Claude Sonnet 4 — no key/);
-  assert.match(html, /<option[^>]*disabled>Claude Sonnet 4/);
+  assert.match(html, /Paused/);
+  assert.doesNotMatch(html, /Resting/);
 });
 
-test("a reviewed change shows the diff and asks before applying", () => {
-  const html = renderSettingsModal({
-    settingsTab: "team",
-    roster,
-    models,
-    rosterPreview: {
-      preview_id: "p1",
-      confirm: "APPLY ROSTER",
-      diff: "-    model: qwen3:8b\n+    model: deepseek-r1:14b",
-      changes: { added: [], removed: [], changed: ["dispatcher"] },
-      warnings: [],
-    },
-  });
-
-  assert.match(html, /Review this change/);
-  assert.match(html, /nothing is saved yet/);
-  assert.match(html, /changed<\/strong> dispatcher/);
-  assert.match(html, /\+    model: deepseek-r1:14b/);
-  assert.match(html, /data-action="team-apply"/);
-  assert.match(html, /data-action="team-discard"/);
-});
-
-test("a team that has not loaded offers a plain read action", () => {
+test("a team that has not loaded shows a calm summary and Open Team Editor plus refresh", () => {
   const html = renderSettingsModal({ settingsTab: "team" });
 
-  assert.match(html, /Read the team list/);
+  assert.match(html, /Team details have not loaded yet/);
+  assert.match(html, /data-action="dashboard-section" data-section="team"/);
   assert.match(html, /data-action="team-reload"/);
   assert.doesNotMatch(html, /data-roster-model/);
 });
@@ -101,4 +88,5 @@ test("a reading error is shown with a retry instead of a blank panel", () => {
 
   assert.match(html, /Connection refused/);
   assert.match(html, /data-action="team-reload"/);
+  assert.match(html, /data-action="dashboard-section" data-section="team"/);
 });

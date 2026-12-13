@@ -101,7 +101,7 @@ test("the owner card shows the owner and opens its own panel", () => {
   const tree = makeTree();
   const html = renderTeamTree({ tree });
   assert.match(html, /<button[^>]*data-position="owner"/);
-  assert.match(html, />owner</);
+  assert.match(html, />You</);
 });
 
 // ── Panel tests ───────────────────────────────────────────
@@ -504,7 +504,7 @@ test("the owner node is a button that opens its own panel", () => {
   assert.match(closed, /<button type="button" class="fa-team-card fa-team-owner"[^>]*data-action="tt-open"[^>]*data-position="owner"/);
   const open = renderTeamTree({ tree, selected: "owner" });
   assert.match(open, /<aside class="fa-team-panel" aria-label="The owner">/);
-  assert.match(open, /sits at the top of the team/);
+  assert.match(open, /You sit at the top of the team/);
   assert.doesNotMatch(open, /<select/);
 });
 

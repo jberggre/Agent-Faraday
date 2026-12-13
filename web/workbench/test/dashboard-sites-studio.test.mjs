@@ -76,6 +76,7 @@ test("Nebula, Sparky, and Vesper popup avatars use high-density particle grids w
 
 test("Dashboard Overview renders Websites & Apps with GitHub links, live serves, orders, and VPN telemetry", () => {
   const html = renderDashboardOverview({
+    showDevTools: true,
     snapshot: {
       units: { runtime: [{ name: "site", active: "active", pid: 99 }] },
       site: { http: { ok: true, status: 200, ms: 4.1 }, public_http: { ok: true, status: 200, ms: 52.0 } },
@@ -131,6 +132,14 @@ test("Dashboard Overview renders Websites & Apps with GitHub links, live serves,
   assert.match(html, /Cloudflare Tunnel/);
   assert.match(html, /1 interface\(s\)/);
   assert.match(html, /ready on :8123/);
+
+  const calmHtml = renderDashboardOverview({
+    showDevTools: false,
+    sitesData: { sites: [], telemetry: { orders: { available: true, counts: {}, recent: [] } } },
+  });
+  assert.doesNotMatch(calmHtml, /VPN &amp; Network/);
+  assert.doesNotMatch(calmHtml, /<h2>Orders<\/h2>/);
+  assert.doesNotMatch(calmHtml, /Morning brief runs on schedule/);
 });
 
 test("Site Studio builds drag-and-drop canvas markup, strips transient hooks on save, and renders inspector & prompt controls", () => {

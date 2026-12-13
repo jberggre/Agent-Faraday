@@ -108,6 +108,7 @@ function renderCompactCard(pos, routeSet, routeIds, helpers, catalogue = [], sel
     : "";
 
   const deskTitle = pos.front_desk ? ` title="${escapeAttr(FRONT_DESK_TIP)}"` : "";
+  const dotTitle = dotCls === "ready" ? "Ready" : dotCls === "warn" ? "Needs attention" : "Not assigned";
 
   return `<button type="button" class="${cardClass}" data-action="tt-open" data-position="${escapeAttr(pos.id)}"${deskTitle} aria-label="Open settings for ${escapeHtml(pos.name)}">
   ${managed}<span class="fa-team-avatar is-${dotCls}" aria-hidden="true">${initials}</span>
@@ -115,7 +116,7 @@ function renderCompactCard(pos, routeSet, routeIds, helpers, catalogue = [], sel
   ${badgeMarkup}
   <p>${modelLine}</p>
   <span class="fa-team-card-meta">
-    <span class="fa-team-dot is-${dotCls}" title="${dotCls}"></span>
+    <span class="fa-team-dot is-${dotCls}" title="${escapeAttr(dotTitle)}"></span>
     ${helperPill}
     ${countBadge}
   </span>
@@ -202,7 +203,7 @@ function reportsToSelect(tree, positionId) {
   const options = opts.map((o) => {
     const current = (tree.positions.find((p) => p.id === positionId) || {}).reports_to || "owner";
     const selected = o === current ? ' selected' : '';
-    const label = o === "owner" ? "Owner" : (() => {
+    const label = o === "owner" ? "You" : (() => {
       const pos = tree.positions.find((p) => p.id === o);
       return pos ? pos.name : o;
     })();
@@ -275,7 +276,7 @@ function addRoleFormHTML(positionId, providers) {
   <label>Name: <input type="text" name="name"></label>
   <label>ID: <input type="text" name="id"></label>
   <label>Model: ${modelDropdown}</label>
-  <label>Mandate: <input type="text" name="mandate"></label>
+  <label>Role description: <input type="text" name="mandate"></label>
   <label>Task ID: <input type="text" name="task_id"></label>
   <label>Task text: <textarea name="task_text"></textarea></label>
   <button type="submit">Add role</button>
@@ -436,13 +437,14 @@ function renderTeamTreeInner({ tree = null, selected = "", error = "", route = "
   // ── Panel for selected position ────────────────────────────
   let panelHtml = "";
   if (selected && selected === root && !posMap.has(selected)) {
+    const ownerLabel = root === "owner" ? "You" : root;
     panelHtml = `
 <aside class="fa-team-panel" aria-label="The ${escapeAttr(root)}">
   <div class="fa-team-panel-head">
-    <h2>${escapeHtml(root)}</h2>
+    <h2>${escapeHtml(ownerLabel)}</h2>
     <button type="button" data-action="tt-close">Close</button>
   </div>
-  <div class="fa-team-panel-section"><p>The ${escapeHtml(root)} sits at the top of the team. Every position reports up to you, and nothing here is changed without your say-so.</p></div>
+  <div class="fa-team-panel-section"><p>${root === "owner" ? "You sit at the top of the team. Every position reports up to you, and nothing here is changed without your say-so." : `The ${escapeHtml(root)} sits at the top of the team. Every position reports up to you, and nothing here is changed without your say-so.`}</p></div>
 </aside>`;
   } else if (selected) {
     const pos = posMap.get(selected);
@@ -489,7 +491,7 @@ function renderTeamTreeInner({ tree = null, selected = "", error = "", route = "
       if (isImages && !(epos.hands_to || []).length) {
         fallbacksHtml = `<div class="fa-team-panel-section">Images: no provider is switched on</div>`;
       } else if (fallbacks) {
-        const label = isImages ? "Image providers, in the order tried" : "Fallbacks";
+        const label = isImages ? "Image providers, in the order tried" : "Backup models";
         fallbacksHtml = `<div class="fa-team-panel-section"><strong>${label}</strong>${fallbacks}</div>`;
       }
 
@@ -561,16 +563,17 @@ function renderTeamTreeInner({ tree = null, selected = "", error = "", route = "
 
   // ── Tree (always rendered) ─────────────────────────────────
   const readyHelpers = helpers.filter((h) => h.state === "ready").length;
+  const ownerLabel = root === "owner" ? "You" : root;
   const orgHeader = `<div class="fa-team-org-header">
   <div class="fa-team-org-title">
     <strong>Organization Directory</strong>
-    <span>${positions.length} roles · ${readyHelpers}/${helpers.length} helpers ready · Click any card to inspect reporting line &amp; fallbacks</span>
+    <span>${positions.length} roles · ${readyHelpers}/${helpers.length} helpers ready · Click any card to inspect reporting line &amp; backup models</span>
   </div>
 </div>`;
 
   const ownerCard = `<button type="button" class="fa-team-card fa-team-owner${selected === root ? " is-selected" : ""}" data-action="tt-open" data-position="${escapeAttr(root)}" aria-label="Open the ${escapeAttr(root)} panel">
   <span class="fa-team-avatar is-ready" aria-hidden="true">${escapeHtml(roleInitials(root, root))}</span>
-  <h3>${escapeHtml(root)}</h3>
+  <h3>${escapeHtml(ownerLabel)}</h3>
   <span class="fa-team-dept">Executive</span>
 </button>`;
 
@@ -661,7 +664,8 @@ export function renderMiniTeamTree({ tree = null, selected = "" } = {}) {
   const root = tree.root || "owner";
   const helpers = tree.helpers || [];
   const kids = shownChildren(tree, root);
-  const rootNode = `<li class="fa-mini-node"><span class="fa-mini-card fa-mini-owner"><span class="fa-mini-avatar is-ready" aria-hidden="true">${escapeHtml(roleInitials(root, root))}</span><span class="fa-mini-role">${escapeHtml(root)}</span></span>${
+  const ownerLabel = root === "owner" ? "You" : root;
+  const rootNode = `<li class="fa-mini-node"><span class="fa-mini-card fa-mini-owner"><span class="fa-mini-avatar is-ready" aria-hidden="true">${escapeHtml(roleInitials(root, root))}</span><span class="fa-mini-role">${escapeHtml(ownerLabel)}</span></span>${
     kids.length ? `<ul class="fa-mini-children">${kids.map((kid) => renderMiniNode(tree, kid, selected, helpers)).join("")}</ul>` : ""
   }</li>`;
   return `<div class="fa-mini-tree" role="group" aria-label="Team hierarchy"><ul class="fa-mini-root">${rootNode}</ul></div>`;

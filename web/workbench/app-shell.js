@@ -186,7 +186,7 @@ export function renderPreview(preview, hasProject, { viewport = "desktop" } = {}
   if (previewError) {
     const devServer = preview.dev_server;
     const devNote = devServer
-      ? `<span class="fa-app-preview-dev-badge">Dev server detected: ${escapeHtml(devServer.kind === "node" ? "package.json" : String(devServer.entry || "Python entrypoint"))}</span>`
+      ? `<span class="fa-app-preview-dev-badge">App server found: ${escapeHtml(devServer.kind === "node" ? "package.json" : String(devServer.entry || "Python entrypoint"))}</span>`
       : "";
     return `${devNote}<p class="fa-app-preview-note">${escapeHtml(previewError)}</p>
       <div><button type="button" class="fa-app-secondary" data-action="fix-preview-error">Ask Faraday to fix this</button></div>`;
@@ -196,8 +196,8 @@ export function renderPreview(preview, hasProject, { viewport = "desktop" } = {}
     if (devServer) {
       const source = devServer.kind === "node" ? "package.json" : String(devServer.entry || "Python entrypoint");
       const command = String(devServer.command || "");
-      const note = preview.note || `Detected ${source}. Run ${command} to start the dev server.`;
-      return `<span class="fa-app-preview-dev-badge">Dev server detected: ${escapeHtml(source)}</span>
+      const note = preview.note || `Detected ${source}. Run ${command} to start the app server.`;
+      return `<span class="fa-app-preview-dev-badge">App server found: ${escapeHtml(source)}</span>
         <p class="fa-app-preview-note">${escapeHtml(note)}</p>`;
     }
     return '<p class="fa-app-preview-note">No web page yet. Ask Faraday to build one and it will appear right here.</p>';
@@ -211,7 +211,8 @@ export function renderPreview(preview, hasProject, { viewport = "desktop" } = {}
     <div class="fa-app-preview-frame" data-viewport="${size}"><iframe class="fa-app-preview" title="Preview of ${escapeAttr(preview.entry)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeAttr(preview.html)}"></iframe></div>${skipped}`;
 }
 
-function renderSetupNeedsBanner(setup) {
+function renderSetupNeedsBanner(setup, { tab = "" } = {}) {
+  if (tab === "connections") return "";
   const needs = Array.isArray(setup?.needs) ? setup.needs : [];
   if (!needs.length) return "";
   const first = needs[0];
@@ -352,13 +353,6 @@ function renderLandingStage({
       modelPickerRail,
       modelFavorites,
       attachedImages,
-      modelChoice,
-      providerChoice,
-      modelBoxOpen,
-      routeMenuOpen,
-      modelPickerSearch,
-      modelPickerRail,
-      modelFavorites,
       contextItems,
       contextMenuOpen,
       contextEntryMode,
@@ -397,17 +391,17 @@ function renderContextOverview({
         ${icon("folder")} <span>Files</span>
         ${fileCount ? `<span class="fa-ctx-badge">${fileCount}</span>` : ""}
       </button>
-      <button type="button" class="fa-ctx-row" data-action="open-connections">
+      <button type="button" class="fa-ctx-row" data-action="dashboard-section" data-section="plugins">
         ${icon("plug")} <span>Plugins</span>
       </button>
       <div class="fa-ctx-divider"></div>
       <div class="fa-ctx-row is-static">
-        <span>Subagents</span>
-        <span class="fa-ctx-badge">${busy ? "1" : "0"}</span>
+        <span>Assistant</span>
+        <span class="fa-ctx-badge">${busy ? "Working" : "Idle"}</span>
       </div>
       <div class="fa-ctx-row is-static">
-        <span>Background Tasks</span>
-        <span class="fa-ctx-badge">${busy ? "1" : "0"}</span>
+        <span>Preview</span>
+        <span class="fa-ctx-badge">${preview?.found ? "Ready" : preview?.dev_server ? "Server" : "None"}</span>
       </div>
       <div class="fa-ctx-divider"></div>
       <div class="fa-ctx-head">Artifacts <span class="fa-ctx-badge">${ctxCount}</span></div>
@@ -689,14 +683,11 @@ export function renderShell({
         providerChoice,
         modelBoxOpen,
         attachedImages,
-        modelChoice,
-      providerChoice,
-      modelBoxOpen,
-      routeMenuOpen,
-      modelPickerSearch,
-      modelPickerRail,
-      modelFavorites,
-      contextItems,
+        routeMenuOpen,
+        modelPickerSearch,
+        modelPickerRail,
+        modelFavorites,
+        contextItems,
         contextMenuOpen,
         contextEntryMode,
         contextEntryValue,
@@ -726,13 +717,7 @@ export function renderShell({
         modelPickerRail,
         modelFavorites,
         attachedImages,
-        modelChoice,
-      providerChoice,
-      modelBoxOpen,
-      modelPickerSearch,
-      modelPickerRail,
-      modelFavorites,
-      contextItems,
+        contextItems,
         contextMenuOpen,
         contextEntryMode,
         contextEntryValue,
@@ -747,7 +732,7 @@ export function renderShell({
     ? `<aside class="fa-app-changes" aria-label="Context overview and changes">
         <div class="fa-drawer-head">
           <div class="fa-app-side-tabs" role="tablist">
-            <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${effectiveSideTab === "preview"}">Overview</button>
+            <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${effectiveSideTab === "preview"}">Preview</button>
             <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${effectiveSideTab === "changes"}">${flags.simpleLabels ? "Files" : "Changes"}</button>
           </div>
           <button type="button" class="fa-icon-btn" data-action="close-drawer" aria-label="Close panel">${icon("xmark")}</button>
@@ -827,7 +812,7 @@ export function renderShell({
     if (section === "screen") {
       return renderDashboardScreen({ status: wbScreen, frame: wbScreenFrame, watching: wbScreenWatching, loading: wbScreenLoading, error: wbScreenError, busy: wbScreenBusy, transport: wbScreenTransport, retries: wbScreenRetries });
     }
-    return renderDashboardOverview({ snapshot, snapshotError, setup, setupError: resolvedSetupError, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename });
+    return renderDashboardOverview({ snapshot, snapshotError, setup, setupError: resolvedSetupError, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename, showDevTools: Boolean(flags.showDevTools) });
   };
 
   const body = tab === "dashboard"
@@ -849,13 +834,6 @@ export function renderShell({
         keyEditing,
         keyConfirmRemove,
         keysNotice,
-        devices,
-        devicesBusy,
-        devicesError,
-        devicesNotice,
-        deviceJoin,
-        deviceSites,
-        projects,
       })
     : `<div class="fa-app-build${showDrawer ? " has-drawer" : ""}">
         <main class="fa-app-workspace">
@@ -952,7 +930,7 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
         <button type="button" class="fa-new-chat-btn" data-action="go-home">${icon("chevron-left")} Back to the App</button>
       </div>
       <div class="fa-sidebar-section-label"><span>Dashboard</span></div>
-      <nav class="fa-dash-nav" aria-label="Dashboard menu">${renderDashboardNav(section, icon)}</nav>
+      <nav class="fa-dash-nav" aria-label="Dashboard menu">${renderDashboardNav(section, icon, { showDevTools: Boolean(flags.showDevTools) })}</nav>
       <nav class="fa-sidebar-foot" aria-label="Workspace menu">
         <button type="button" class="fa-sidebar-nav-btn" data-action="open-connections">${icon("plug")} <span>Connections</span></button>
         <a class="fa-sidebar-nav-btn" href="/faraday/live.html">${icon("mic")} <span>Live Voice</span></a>
@@ -992,17 +970,18 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
             scriptOpen: projectScriptOpen,
             busy: workspaceBarBusy,
             notice: workspaceBarNotice,
+            showDevTools: Boolean(flags.showDevTools),
           }) : ""}
           <button type="button" class="fa-mascot-toggle${mascotVisible ? " is-active" : ""}" data-action="toggle-mascot" aria-pressed="${mascotVisible}" title="${mascotVisible ? "Hide floating mascot" : "Show floating mascot"}">
             <span class="fa-mascot-toggle-dot" aria-hidden="true"></span>
             <span>Mascot</span>
           </button>
           <button type="button" class="fa-status-dot ${statusTone}" data-action="open-usage" title="View usage & computer time">${escapeHtml(statusLabel)}</button>
-          ${tab === "build" && projectPath && (!onChat || workspacePath) ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Context${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
+          ${tab === "build" && projectPath && (!onChat || workspacePath) ? `<button type="button" class="fa-drawer-toggle${showDrawer ? " is-active" : ""}" data-action="toggle-drawer">${icon("eye")} Preview &amp; files${previewReady && !showDrawer ? '<span class="fa-drawer-badge">Ready</span>' : ""}</button>` : ""}
         </div>
       </header>
       <p class="fa-app-error" id="app-error" role="alert"${error ? `>${escapeHtml(error)}` : " hidden"}></p>
-      ${renderSetupNeedsBanner(setup)}
+      ${renderSetupNeedsBanner(setup, { tab })}
       <div id="fa-app-trust"></div>
       <section class="fa-app-body">${body}</section>
     </div>

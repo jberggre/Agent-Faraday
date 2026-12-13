@@ -45,7 +45,7 @@ test("detected dev servers are shown without a static page", () => {
     dev_server: { kind: "node", command: "npm run dev", entry: "package.json" },
     note: "Run `npm run dev` to start the preview.",
   }, true);
-  assert.match(node, /Dev server detected/);
+  assert.match(node, /App server found/);
   assert.match(node, /package\.json/);
   assert.match(node, /npm run dev/);
   assert.doesNotMatch(node, /<iframe/);

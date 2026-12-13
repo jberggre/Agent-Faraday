@@ -5,7 +5,7 @@ function object(value) {
 }
 
 function pageHeader(title, detail, meta = "") {
-  return `<header class="fw-page-head"><div><p class="fw-eyebrow">Owner MCP registry</p><h1>${escapeHtml(
+  return `<header class="fw-page-head"><div><p class="fw-eyebrow">Model Context Protocol</p><h1>${escapeHtml(
     title
   )}</h1><p class="fw-muted">${escapeHtml(detail)}</p></div><div class="fw-page-actions">${
     meta ? `<span class="fw-card-meta">${escapeHtml(meta)}</span>` : ""
@@ -129,7 +129,7 @@ export function renderMcp({
   }
   return `<div class="fw-page">${pageHeader(
     "MCP registry",
-    "Local stdio servers, their tool lists and the one owner-facing read-only test path.",
+    "Local tool servers, their available tools, and a read-only test runner.",
     mcp?.at ? `read ${fmtTime(mcp.at)}` : ""
-  )}<nav class="fw-inline-actions" aria-label="Agent views"><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents">Roster</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents/work">Coding runs</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents/mcp">MCP registry</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents/plugins">Plugins</button></nav>${content}</div>`;
+  )}${content}</div>`;
 }

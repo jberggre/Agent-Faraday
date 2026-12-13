@@ -127,5 +127,5 @@ export function renderPlugins({ plugins = null, selected = "", loading = false, 
     "Plugins",
     "Local plugin manifests, their permissions and health. Installation, enablement and removal are owner actions.",
     plugins?.at ? `read ${fmtTime(plugins.at)}` : ""
-  )}<nav class="fw-inline-actions" aria-label="Agent views"><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents">Roster</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents/work">Coding runs</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents/mcp">MCP registry</button><button type="button" class="fw-btn fw-btn--small" data-action="navigate" data-hash="#/agents/plugins">Plugins</button></nav>${content}</div>`;
+  )}${content}</div>`;
 }

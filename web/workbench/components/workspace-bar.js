@@ -11,8 +11,24 @@ export function renderWorkspaceBar({
   scriptOpen = false,
   busy = false,
   notice = "",
+  showDevTools = true,
 } = {}) {
   if (!projectPath) return "";
+  const scriptPills = (Array.isArray(scripts) ? scripts : []).map((sc) => {
+    const name = typeof sc === "string" ? sc : String(sc?.name || "");
+    if (!name) return "";
+    const cmd = typeof sc === "string" ? "" : String(sc?.cmd || "");
+    return `<button type="button" class="fa-wb-script-pill" data-action="run-project-script" data-script="${escapeAttr(name)}" data-cmd="${escapeAttr(cmd)}" title="Run ${escapeAttr(name)}"${busy ? " disabled" : ""}>▶ ${escapeHtml(name)}</button>`;
+  }).filter(Boolean).join("");
+
+  if (!showDevTools) {
+    if (!scriptPills && !notice) return "";
+    return `<div class="fa-workspace-bar" data-project-path="${escapeAttr(projectPath)}">
+      ${scriptPills}
+      ${notice ? `<span class="fa-wb-notice">${escapeHtml(notice)}</span>` : ""}
+    </div>`;
+  }
+
   const hasGit = Boolean(
     gitStatus
     && gitStatus.is_git !== false
@@ -26,13 +42,6 @@ export function renderWorkspaceBar({
   const changesText = hasGit
     ? (changed > 0 || ins > 0 || del > 0 ? `+${ins} -${del} (${changed})` : "clean")
     : "";
-
-  const scriptPills = (Array.isArray(scripts) ? scripts : []).map((sc) => {
-    const name = typeof sc === "string" ? sc : String(sc?.name || "");
-    if (!name) return "";
-    const cmd = typeof sc === "string" ? "" : String(sc?.cmd || "");
-    return `<button type="button" class="fa-wb-script-pill" data-action="run-project-script" data-script="${escapeAttr(name)}" data-cmd="${escapeAttr(cmd)}" title="Run ${escapeAttr(name)}"${busy ? " disabled" : ""}>▶ ${escapeHtml(name)}</button>`;
-  }).filter(Boolean).join("");
 
   const scriptForm = scriptOpen
     ? `<form class="fa-wb-script-form" data-action="add-project-script">

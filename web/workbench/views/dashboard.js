@@ -19,8 +19,8 @@ export const DASHBOARD_SECTIONS = Object.freeze([
   ["deploy", "Deploy", "globe"],
   ["automations", "Jobs", "clock"],
   ["team", "Team", "network-wired"],
-  ["system", "System", "server"],
   ["usage", "Usage", "gauge-high"],
+  ["system", "System", "server"],
   ["mcp", "MCP", "terminal"],
   ["plugins", "Plugins", "plug"],
   ["connectors", "Connectors", "plug-circle-plus"],
@@ -96,17 +96,19 @@ function safeHref(url) {
 }
 
 function _renderMorningBriefCard(morningBrief) {
-  if (!morningBrief) {
-    return `<section class="fa-dash-card">
-      <h2>Morning Brief</h2>
-      <p class="fa-dash-quiet">Morning brief runs on schedule at 07:00.</p>
-    </section>`;
+  if (!morningBrief || typeof morningBrief !== "object") {
+    return "";
   }
+  const text = String(morningBrief.text || "").trim();
+  const status = String(morningBrief.status || "").trim();
   const draftCount = morningBrief.counts?.drafts ?? 0;
+  if (!text && !status && !(draftCount > 0)) {
+    return "";
+  }
   const draftLabel = draftCount > 0
     ? `Drafts prepared: ${escapeHtml(String(draftCount))} (unsent until approved)`
     : "No drafts generated";
-  const summaryHtml = String(morningBrief.text || "")
+  const summaryHtml = (text || status)
     .split("\n")
     .slice(0, 4)
     .map((line) => escapeHtml(line))
@@ -137,7 +139,7 @@ function renderSiteCard(site, rename = null) {
     : site.dev_server
       ? "Dev App"
       : site.designable
-        ? "Static Ready"
+        ? "Ready to preview"
         : "Workspace";
   const statusTone = serve.live ? "ok" : site.designable ? "warn" : "muted";
   const latency = serve.latency_ms !== null && serve.latency_ms !== undefined ? `${serve.latency_ms} ms` : "";
@@ -165,8 +167,8 @@ function renderSiteCard(site, rename = null) {
     </div>
     <p class="fa-site-path" title="${escapeAttr(site.path || "")}">${escapeHtml(site.path || "")}${site.label && site.folder ? ` <span class="fa-dash-quiet">(folder ${escapeHtml(site.folder)})</span>` : ""}</p>
     <div class="fa-site-meta-grid">
-      <span class="fa-site-meta-item"><strong>Serve:</strong> ${escapeHtml(unitInfo || (site.dev_server?.command || "Static HTML preview"))}</span>
-      <span class="fa-site-meta-item"><strong>Repo:</strong> ${escapeHtml(repoInfo)}</span>
+      <span class="fa-site-meta-item"><strong>Live address:</strong> ${escapeHtml(unitInfo || (site.dev_server?.command || "Static HTML preview"))}</span>
+      <span class="fa-site-meta-item"><strong>Version:</strong> ${escapeHtml(repoInfo)}</span>
     </div>
     <div class="fa-site-card-actions">
       <button type="button" class="fa-app-primary fa-site-edit-btn" data-action="open-site-studio" data-site-path="${escapeAttr(site.path || "")}">Design &amp; Prompt</button>
@@ -201,7 +203,7 @@ function renderOrdersCard(ordersData) {
   </section>`;
 }
 
-function renderActivityCard(activity, snapshot) {
+function renderActivityCard(activity, snapshot, showDevTools = false) {
   const http = activity?.http || snapshot?.site?.http || {};
   const pubHttp = activity?.public_http || snapshot?.site?.public_http || {};
   const unit = activity?.unit || snapshot?.site?.unit || {};
@@ -209,6 +211,13 @@ function renderActivityCard(activity, snapshot) {
     .filter((i) => i?.name && i.name !== "lo")
     .slice(0, 4);
   const logs = rows(activity?.recent_logs).slice(-5);
+  const trafficHtml = showDevTools
+    ? (ifaces.length
+      ? `<table class="fa-dash-table"><thead><tr><th>Interface</th><th>Downloaded</th><th>Uploaded</th></tr></thead><tbody>${ifaces.map((ifc) =>
+          `<tr><td>${escapeHtml(ifc.name)}</td><td>${escapeHtml(formatBytes(ifc.rx_bytes))}</td><td>${escapeHtml(formatBytes(ifc.tx_bytes))}</td></tr>`,
+        ).join("")}</tbody></table>`
+      : '<p class="fa-dash-quiet">Waiting for interface traffic counters…</p>')
+    : "";
   return `<section class="fa-dash-card">
     <h2>Site Activity &amp; Serves</h2>
     <div class="fa-site-pill-row">
@@ -216,11 +225,7 @@ function renderActivityCard(activity, snapshot) {
       <span class="fa-site-pill"><strong>Public:</strong> ${escapeHtml(pubHttp.ok ? `HTTPS ${pubHttp.status} (${pubHttp.ms} ms)` : pubHttp.error || "not verified")}</span>
       <span class="fa-site-pill"><strong>Unit:</strong> ${escapeHtml(unit.active || "—")}${unit.pid ? ` · pid ${unit.pid}` : ""}</span>
     </div>
-    ${ifaces.length
-      ? `<table class="fa-dash-table"><thead><tr><th>Interface</th><th>RX</th><th>TX</th></tr></thead><tbody>${ifaces.map((ifc) =>
-          `<tr><td>${escapeHtml(ifc.name)}</td><td>${escapeHtml(formatBytes(ifc.rx_bytes))}</td><td>${escapeHtml(formatBytes(ifc.tx_bytes))}</td></tr>`,
-        ).join("")}</tbody></table>`
-      : '<p class="fa-dash-quiet">Waiting for interface traffic counters…</p>'}
+    ${trafficHtml}
     ${logs.length ? `<pre class="fa-site-log-tail">${escapeHtml(logs.join("\n"))}</pre>` : ""}
   </section>`;
 }
@@ -241,12 +246,12 @@ function renderVpnNetworkCard(network, snapshot) {
       <div><strong>WireGuard:</strong> ${escapeHtml(wg.available ? `${rows(wg.interfaces).length} interface(s)` : wg.detail || "Not installed")}</div>
     </div>
     ${listeners.length
-      ? `<p class="fa-dash-quiet"><strong>Listening ports:</strong> ${escapeHtml(listeners.map((l) => `${l.port}${l.process ? ` (${l.process})` : ""}`).join(" · "))}</p>`
+      ? `<p class="fa-dash-quiet"><strong>Open ports:</strong> ${escapeHtml(listeners.map((l) => `${l.port}${l.process ? ` (${l.process})` : ""}`).join(" · "))}</p>`
       : ""}
   </section>`;
 }
 
-export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, setupError = "", errors = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null, morningBrief = null } = {}) {
+export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, setupError = "", errors = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null, morningBrief = null, showDevTools = false } = {}) {
   const effectiveSetupError = String(setupError || errors?.setup || "");
   const units = services(snapshot);
   const running = units.filter((row) => row?.active === "active").length;
@@ -274,6 +279,14 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
 
   const sites = rows(sitesData?.sites);
   const telemetry = sitesData?.telemetry || {};
+  const orders = telemetry.orders;
+  const hasOrders = Boolean(
+    orders?.available &&
+      (rows(orders.recent).length ||
+        Object.values(orders.counts || {}).some((n) => Number(n) > 0)),
+  );
+  const showOrders = showDevTools === true || hasOrders;
+  const showNetwork = showDevTools === true;
   const websitesHtml = sites.length
     ? `<div class="fa-sites-grid">${sites.map((site) => renderSiteCard(site, siteRename)).join("")}</div>`
     : sitesData
@@ -281,7 +294,7 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
       : '<p class="fa-dash-quiet">Discovering websites, git repos, and live serves…</p>';
 
   return `<section class="fa-dash-page fa-dash-overview" aria-label="Dashboard overview">
-    ${header("Dashboard", "Websites & apps, live serves, orders, VPN/network health, jobs and helpers.",
+    ${header("Dashboard", "Websites & apps, live serves, jobs and helpers.",
       '<button type="button" class="fa-dash-btn" data-action="dashboard-refresh">Refresh</button>')}
     ${snapshotError ? `<p class="fa-dash-error" role="alert">${escapeHtml(snapshotError)}</p>` : ""}
     ${sitesError ? `<p class="fa-dash-error" role="alert">${escapeHtml(sitesError)}</p>` : ""}
@@ -294,9 +307,9 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
       ${websitesHtml}
     </section>
     <div class="fa-dash-telemetry-grid">
-      ${renderActivityCard(telemetry.activity, snapshot)}
-      ${renderOrdersCard(telemetry.orders)}
-      ${renderVpnNetworkCard(telemetry.network, snapshot)}
+      ${renderActivityCard(telemetry.activity, snapshot, showNetwork)}
+      ${showOrders ? renderOrdersCard(orders) : ""}
+      ${showNetwork ? renderVpnNetworkCard(telemetry.network, snapshot) : ""}
     </div>
     <section class="fa-dash-card">
       <h2>Needs attention</h2>
@@ -481,7 +494,7 @@ export function renderDashboardSystem({
 }
 
 export function renderDashboardDeploy(devicesPanel, remotePanel = "") {
-  return `<section class="fa-dash-page fa-dash-deploy" aria-label="Deploy">
+  return `<section class="fa-dash-page fa-dash-deploy fa-dash-workbench" aria-label="Deploy">
     ${header("Deploy", "Put a project on another device as a website or app, and see what each device is hosting.")}
     ${devicesPanel}
     ${remotePanel}
@@ -502,9 +515,22 @@ export function renderDashboardTeam(treeMarkup) {
   </section>`;
 }
 
-export function renderDashboardNav(section, icon) {
+const ADVANCED_SECTION_IDS = new Set(["mcp", "plugins", "connectors", "skills", "autonomy", "screen"]);
+
+export function renderDashboardNav(section, icon, showDevTools = false) {
   const current = dashboardSection(section);
-  return DASHBOARD_SECTIONS.map(([id, label, glyph]) =>
-    `<button type="button" class="fa-sidebar-nav-btn${id === current ? " is-active" : ""}" data-action="dashboard-section" data-section="${id}">${icon(glyph)} <span>${escapeHtml(label)}</span></button>`,
-  ).join("");
+  const devTools = typeof showDevTools === "object" && showDevTools !== null
+    ? Boolean(showDevTools.showDevTools)
+    : Boolean(showDevTools);
+  const renderBtn = ([id, label, glyph]) =>
+    `<button type="button" class="fa-sidebar-nav-btn${id === current ? " is-active" : ""}" data-action="dashboard-section" data-section="${id}">${icon(glyph)} <span>${escapeHtml(label)}</span></button>`;
+  const primary = DASHBOARD_SECTIONS.filter(([id]) => !ADVANCED_SECTION_IDS.has(id));
+  const advanced = DASHBOARD_SECTIONS.filter(([id]) => ADVANCED_SECTION_IDS.has(id));
+  const showAdvanced = devTools || ADVANCED_SECTION_IDS.has(current);
+  const toggleBtn = `<button type="button" class="fa-sidebar-import-link" data-action="toggle-dev-tools" aria-expanded="${showAdvanced ? "true" : "false"}">${devTools ? "Hide" : "Show"}</button>`;
+  const advancedGroup = `<div class="fa-dash-nav-group" data-dash-nav-group="advanced">
+    <div class="fa-sidebar-section-label"><span>Advanced</span>${toggleBtn}</div>
+    ${showAdvanced ? advanced.map(renderBtn).join("") : ""}
+  </div>`;
+  return `${primary.map(renderBtn).join("")}${advancedGroup}`;
 }

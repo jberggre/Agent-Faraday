@@ -23,8 +23,8 @@ function grantPanel(status, watching) {
   }
   const grant = status.grant;
   if (!grant) {
-    return `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>No grant — capture is refused.</strong> <span>The panel cannot take a frame until you issue one:
-      <code>faraday desktop grant --minutes 10 --reason "watch Faraday work"</code></span></div>`;
+    return `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>No grant — capture is refused.</strong> <span>The panel cannot take a frame until you issue one in your terminal:
+      <span class="fw-inline-actions"><code>faraday desktop grant --minutes 10 --reason "watch Faraday work"</code><button type="button" class="fw-btn fw-btn--small" data-action="copy-code">Copy grant command</button></span></span></div>`;
   }
   const expired = !(Number(grant.remaining_s) > 0);
   return `<div class="fw-inline-alert fw-inline-alert--${expired ? "warn" : "ok"}" role="status"><strong>${
@@ -138,9 +138,10 @@ export function renderScreen({
     ${sectionCard("Recent grants", recentGrants(status?.recent_grants), { wide: true, meta: "last five" })}`;
   return `<div class="fw-page">
     <header class="fw-page-head">
-      <div><p class="fw-eyebrow">Owner's hands</p><h1>Screen</h1><p class="fw-muted">Faraday can only see or drive this desktop inside a grant you issue, and this panel shows exactly what it sees.</p></div>
+      <div><p class="fw-eyebrow">Screen access &amp; live view</p><h1>Screen</h1><p class="fw-muted">Faraday can only see or drive this desktop inside a time-limited grant you issue, and this panel shows exactly what it sees.</p></div>
       <div class="fw-page-actions"><span class="fw-card-meta">${hasGrant ? "grant active" : "no grant"}</span></div>
     </header>
+    <p class="fw-muted">Screen watching is locked off by default. To let Faraday inspect or interact with your desktop, issue a temporary grant from your terminal and click Start watching below.</p>
     ${content}
   </div>`;
 }

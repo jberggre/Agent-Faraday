@@ -24,9 +24,16 @@ function renderRow(row, busy) {
     : "";
   const reset = row.resets_at ? `resets ${escapeHtml(when(row.resets_at) || row.resets_at)}` : "";
   const detail = row.detail && !(paid && row.state !== "problem") ? `<small class="fa-app-dash-empty">${escapeHtml(row.detail)}</small>` : "";
+  const paidState = row.state === "ready"
+    ? "Ready"
+    : row.state === "problem"
+      ? "Needs attention"
+      : row.state === "unknown"
+        ? "Not checked"
+        : row.state || "Not checked";
   return `<tr data-usage-id="${escapeAttr(id)}">
     <td><strong>${escapeHtml(row.label || id)}</strong>${row.window ? ` <small>${escapeHtml(row.window)}</small>` : ""}</td>
-    <td>${escapeHtml(paid ? (row.state === "ready" ? "ready" : row.state || "unknown") : remaining(row))}</td>
+    <td>${escapeHtml(paid ? paidState : remaining(row))}</td>
     <td>${reset}</td>
     <td><small>${how}</small>${detail}</td>
     <td>${button}</td>
@@ -82,10 +89,10 @@ export function renderUsageHub(hub, { busy = "", error = "" } = {}) {
   }
   const rows = Array.isArray(hub.rows) ? hub.rows : [];
   const widget = hub.codemode && hub.codemode.ok === false && hub.codemode.reason && hub.codemode.reason !== "off"
-    ? `<p class="fa-app-dash-error" role="status"><strong>CodeMode:</strong> ${escapeHtml(hub.codemode.reason)}. ${escapeHtml(hub.codemode.how_to || "")}</p>`
+    ? `<p class="fa-app-dash-error" role="status"><strong>CodeMode monitor:</strong> ${escapeHtml(hub.codemode.reason)}. ${escapeHtml(hub.codemode.how_to || "")}</p>`
     : "";
   const table = rows.length
-    ? `<div class="fa-table-wrap"><table class="fa-dash-table"><thead><tr><th scope="col">Provider</th><th scope="col">Left</th><th scope="col">Reset</th><th scope="col">How it is kept fresh</th><th scope="col"><span class="fa-sr-only">Action</span></th></tr></thead><tbody>${rows.map((row) => renderRow(row, busy)).join("")}</tbody></table></div>`
+    ? `<div class="fa-table-wrap"><table class="fa-dash-table"><thead><tr><th scope="col">Provider</th><th scope="col">Remaining</th><th scope="col">Resets</th><th scope="col">Status &amp; updates</th><th scope="col"><span class="fa-sr-only">Action</span></th></tr></thead><tbody>${rows.map((row) => renderRow(row, busy)).join("")}</tbody></table></div>`
     : '<p class="fa-app-dash-empty">No providers are connected yet.</p>';
   return `${error ? `<p class="fa-app-dash-error" role="alert">${escapeHtml(error)}</p>` : ""}${renderMonitor(hub.monitor, busy)}${widget}${table}`;
 }

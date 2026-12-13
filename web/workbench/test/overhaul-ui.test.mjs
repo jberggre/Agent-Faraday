@@ -51,7 +51,7 @@ test("buildDesignerSrcdoc injects inlinedCss and stripDesignerHtml removes tempo
   assert.doesNotMatch(cleaned, /__fa_designer_bridge__/);
 });
 
-test("renderAppAutomations renders Jobs with Automations, Side Jobs, Day Jobs, Job Builder, and GPU toggle", () => {
+test("renderAppAutomations renders Jobs with Automations, Quick Tasks, Supervised Tasks, collapsible New Job builder, and daily-limit toggle", () => {
   const html = renderAppAutomations({
     jobsSubtab: "side",
     jobsData: {
@@ -63,6 +63,10 @@ test("renderAppAutomations renders Jobs with Automations, Side Jobs, Day Jobs, J
   assert.match(html, /data-subtab="automations"/);
   assert.match(html, /data-subtab="side"/);
   assert.match(html, /data-subtab="day"/);
+  assert.match(html, /Quick Tasks/);
+  assert.match(html, /Supervised Tasks/);
+  assert.match(html, /fa-jobs-builder-toggle/);
+  assert.match(html, /Count toward daily limit/);
   assert.match(html, /data-action="jobs-build-prompt"/);
   assert.match(html, /data-action="jobs-toggle-gpu"/);
 });
@@ -79,8 +83,9 @@ test("renderShell includes Connections & Live Voice on Dashboard and Context Ove
     sideTab: "preview",
   });
   assert.match(app, /fa-ctx-overview/);
-  assert.match(app, /Subagents/);
-  assert.match(app, /Background Tasks/);
+  assert.match(app, /Preview &(?:amp;)? files/);
+  assert.doesNotMatch(app, /Subagents/);
+  assert.doesNotMatch(app, /Background Tasks/);
 });
 
 test("renderSettingsModal renders model picklists, Browse button, and info icons", () => {

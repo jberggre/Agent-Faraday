@@ -100,7 +100,7 @@ test("the three owner tools have routes and labels", () => {
 test("the old Connectors page says where add-ons moved and links there", () => {
   const html = renderConnectors({});
   assert.match(html, /Add-ons have moved to the App\./);
-  assert.match(html, /href="\/faraday\/app\.html#\/addons"/);
+  assert.match(html, /data-action="open-connections"/);
 });
 
 test("connectors list install state, one-click install and the env names", () => {

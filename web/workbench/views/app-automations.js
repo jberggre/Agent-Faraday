@@ -128,9 +128,9 @@ export function renderRowWithModel(row, busyName, historyName, catalogue = [], g
       ${nextRun}
     </div>
     <div class="fa-auto-card-actions">
-      <label class="fa-job-gpu-toggle" title="Toggle whether this job counts against your daily GPU time budget">
+      <label class="fa-job-gpu-toggle" title="Toggle whether this job counts toward your daily computer time limit">
         <input type="checkbox" data-action="jobs-toggle-gpu" data-job-id="${escapeAttr(name)}"${countsGpu ? " checked" : ""}>
-        <span>Count GPU</span>
+        <span>Count toward daily limit</span>
       </label>
       ${modelMarkup}
       ${runnable
@@ -174,9 +174,9 @@ function renderCustomJobCard(job, jobRuns = []) {
   const countsGpu = job?.count_gpu !== false;
   const metaParts = [String(job?.schedule || "on_demand")];
   if (job?.website_url) metaParts.push(job.website_url);
-  if (job?.drive_enabled) metaParts.push("/drive");
+  if (job?.drive_enabled) metaParts.push("Browser control");
   if (job?.walkthrough_mode) metaParts.push("Walkthrough recording");
-  if (job?.observer_model) metaParts.push(`Observer: ${job.observer_model} (${job.gate_mode || "shadow"})`);
+  if (job?.observer_model) metaParts.push(`Reviewer: ${job.observer_model} (${job.gate_mode || "shadow"})`);
 
   const jobRunsList = Array.isArray(jobRuns) ? jobRuns : [];
   const runsForJob = jobRunsList.filter((r) => r && r.job_id === id);
@@ -195,8 +195,9 @@ function renderCustomJobCard(job, jobRuns = []) {
       if (run.status === "awaiting_owner_done") {
         actions = `<button type="button" class="fa-cmd-btn" data-action="job-mark-done" data-run-id="${escapeAttr(run.run_id)}">Mark done</button>`;
       }
+      const statusLabel = run.status === "awaiting_owner_done" ? "Waiting for your sign-off" : (run.status || "");
       return `<div class="fa-auto-run-row">
-          <span class="${statusClass}">${escapeHtml(run.status || "")}</span>
+          <span class="${statusClass}">${escapeHtml(statusLabel)}</span>
           <span>${escapeHtml(run.summary || run.detail || "")}</span>
           ${actions ? `<span class="fa-auto-run-actions">${actions}</span>` : ""}
         </div>`;
@@ -210,16 +211,16 @@ function renderCustomJobCard(job, jobRuns = []) {
         <div class="fa-auto-title-wrap">
           <span class="fa-cmd-status-dot is-running" aria-hidden="true"></span>
           <h3>${escapeHtml(job?.title || "Job")}</h3>
-          <span class="fa-cmd-kind-badge">${escapeHtml(job?.kind === "day" ? "Day Job" : "Side Job")}</span>
+          <span class="fa-cmd-kind-badge">${escapeHtml(job?.kind === "day" ? "Supervised Task" : "Quick Task")}</span>
         </div>
       </div>
       <p class="fa-auto-desc">${escapeHtml(job?.prompt || "")}</p>
       <span class="fa-auto-muted">${escapeHtml(metaParts.join(" · "))}</span>
     </div>
     <div class="fa-auto-card-actions">
-      <label class="fa-job-gpu-toggle" title="Toggle whether this job counts against GPU usage">
+      <label class="fa-job-gpu-toggle" title="Toggle whether this job counts toward your daily computer time limit">
         <input type="checkbox" data-action="jobs-toggle-gpu" data-job-id="${escapeAttr(id)}"${countsGpu ? " checked" : ""}>
-        <span>Count GPU</span>
+        <span>Count toward daily limit</span>
       </label>
       <button type="button" class="fa-cmd-btn fa-cmd-btn--primary" data-action="job-run-now" data-job-id="${escapeAttr(id)}">Run</button>
     </div>
@@ -267,13 +268,13 @@ export function renderAppAutomations({
       ? `<div class="fa-auto-list">${sideJobs.map((j) => renderCustomJobCard(j, jobRuns)).join("")}</div>`
       : !jobsData && jobsError
         ? `<p class="fa-cmd-error" role="alert">${escapeHtml(jobsError)}</p>`
-        : `<div class="fa-cmd-empty"><h3>No Side Jobs yet</h3><p>Use the Job Builder above to map out a smaller multi-agent task with a target website, /drive instructions, or a live walkthrough session.</p></div>`;
+        : `<div class="fa-cmd-empty"><h3>No Quick Tasks yet</h3><p>Use + New Job below to set up a quick task with a target website, browser control, or a live walkthrough session.</p></div>`;
   } else {
     list = dayJobs.length
       ? `<div class="fa-auto-list">${dayJobs.map((j) => renderCustomJobCard(j, jobRuns)).join("")}</div>`
       : !jobsData && jobsError
         ? `<p class="fa-cmd-error" role="alert">${escapeHtml(jobsError)}</p>`
-        : `<div class="fa-cmd-empty"><h3>No Day Jobs yet</h3><p>Use the Job Builder above to map complex long-form multi-agent workflows shadowed or gated by a larger reasoning model.</p></div>`;
+        : `<div class="fa-cmd-empty"><h3>No Supervised Tasks yet</h3><p>Use + New Job below to map out longer multi-step work checked or approved by a reviewer model.</p></div>`;
   }
 
   const kpis = failed
@@ -282,14 +283,14 @@ export function renderAppAutomations({
       <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Total</span><strong class="fa-cmd-kpi-value">${rows.length}</strong></div>
       <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Active</span><strong class="fa-cmd-kpi-value">${enabledCount}</strong></div>
       <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Paused</span><strong class="fa-cmd-kpi-value">${rows.length - enabledCount}</strong></div>
-      <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Side Jobs</span><strong class="fa-cmd-kpi-value">${sideJobs.length}</strong></div>
-      <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Day Jobs</span><strong class="fa-cmd-kpi-value">${dayJobs.length}</strong></div>
+      <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Quick Tasks</span><strong class="fa-cmd-kpi-value">${sideJobs.length}</strong></div>
+      <div class="fa-cmd-kpi"><span class="fa-cmd-kpi-label">Supervised Tasks</span><strong class="fa-cmd-kpi-value">${dayJobs.length}</strong></div>
     </div>`;
 
   const subtabsHtml = `<div class="fa-jobs-subtabs" role="tablist" aria-label="Job types">
     <button type="button" role="tab" class="fa-connections-tab${subtab === "automations" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="automations" aria-selected="${subtab === "automations"}">Automations</button>
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "side" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="side" aria-selected="${subtab === "side"}">Side Jobs</button>
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "day" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="day" aria-selected="${subtab === "day"}">Day Jobs</button>
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "side" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="side" aria-selected="${subtab === "side"}">Quick Tasks</button>
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "day" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="day" aria-selected="${subtab === "day"}">Supervised Tasks</button>
   </div>`;
 
   const observerOpts = (Array.isArray(catalogue) ? catalogue : []).flatMap((p) =>
@@ -298,15 +299,15 @@ export function renderAppAutomations({
 
   const builderHtml = `<form class="fa-jobs-builder" data-action="jobs-build-prompt">
     <div class="fa-jobs-builder-head">
-      <strong>Job Builder</strong>
-      <span>Describe what agents should do, pick a job type, and toggle GPU budget tracking.</span>
+      <strong>Create a job</strong>
+      <span>Describe what you want done, pick a task type, and choose whether it counts toward your daily limit.</span>
     </div>
-    <textarea name="prompt" rows="2" placeholder="${subtab === "side" ? "e.g. Open supplier portal with /drive, export today's orders CSV, and summarize changes..." : subtab === "day" ? "e.g. Audit the codebase, run tests on a branch, and have Architect gate any deploys..." : "e.g. Every weekday at 8am, check my inbox and summarize urgent items..."}" required></textarea>
+    <textarea name="prompt" rows="2" placeholder="${subtab === "side" ? "e.g. Open supplier portal with browser control, export today's orders CSV, and summarize changes..." : subtab === "day" ? "e.g. Audit the codebase, run tests on a branch, and have a reviewer approve any deploys..." : "e.g. Every weekday at 8am, check my inbox and summarize urgent items..."}" required></textarea>
     <div class="fa-jobs-builder-row">
       <select name="kind" aria-label="Job type">
         <option value="automation"${subtab === "automations" ? " selected" : ""}>Automation (single agent, scheduled)</option>
-        <option value="side"${subtab === "side" ? " selected" : ""}>Side Job (websites / /drive / walkthrough)</option>
-        <option value="day"${subtab === "day" ? " selected" : ""}>Day Job (long-form, reasoning observer)</option>
+        <option value="side"${subtab === "side" ? " selected" : ""}>Quick Task (websites / browser / walkthrough)</option>
+        <option value="day"${subtab === "day" ? " selected" : ""}>Supervised Task (long-form, reviewer approval)</option>
       </select>
       <select name="schedule" aria-label="Schedule">
         <option value="daily">Daily</option>
@@ -315,11 +316,11 @@ export function renderAppAutomations({
         <option value="on_demand">On demand</option>
       </select>
       ${subtab === "side" ? `<input type="url" name="website_url" placeholder="Target website URL (optional)">
-      <label class="fa-job-gpu-toggle"><input type="checkbox" name="drive_enabled"> <span>Allow /drive</span></label>
+      <label class="fa-job-gpu-toggle"><input type="checkbox" name="drive_enabled"> <span>Allow browser control</span></label>
       <label class="fa-job-gpu-toggle" title="Sit with the agent and perform steps together to train it"><input type="checkbox" name="walkthrough_mode"> <span>Train together</span></label>` : ""}
-      ${subtab === "day" ? `<select name="observer_model" aria-label="Observer reasoning model"><option value="">Observer: Architect (default)</option>${observerOpts}</select>
-      <select name="gate_mode" aria-label="Gate mode"><option value="shadow">Shadow</option><option value="gate">Gate (ask before applying)</option><option value="observe">Observe only</option></select>` : ""}
-      <label class="fa-job-gpu-toggle"><input type="checkbox" name="count_gpu" checked> <span>Count GPU usage</span></label>
+      ${subtab === "day" ? `<select name="observer_model" aria-label="Reviewer model"><option value="">Reviewer: Architect (default)</option>${observerOpts}</select>
+      <select name="gate_mode" aria-label="Approval mode"><option value="shadow">Shadow</option><option value="gate">Approve before applying</option><option value="observe">Observe only</option></select>` : ""}
+      <label class="fa-job-gpu-toggle"><input type="checkbox" name="count_gpu" checked> <span>Count toward daily limit</span></label>
       <button type="submit" class="fa-app-primary">Create Job</button>
     </div>
   </form>`;
@@ -328,7 +329,7 @@ export function renderAppAutomations({
     <header class="fa-cmd-header">
       <div class="fa-cmd-heading">
         <h1>Jobs</h1>
-        <p class="fa-cmd-subtitle">Automations, Side Jobs, and Day Jobs — schedule, train, and gate multi-agent work.</p>
+        <p class="fa-cmd-subtitle">Automations, Quick Tasks, and Supervised Tasks — schedule, train, and review work.</p>
       </div>
       <div class="fa-cmd-header-actions">
         <button type="button" class="fa-app-secondary" data-action="app-automation-refresh"${loading ? " disabled" : ""}>${icon("rotate")} Refresh</button>
@@ -337,10 +338,10 @@ export function renderAppAutomations({
     ${notice ? `<p class="fa-cmd-notice" role="status">${escapeHtml(notice)}</p>` : ""}
     ${error ? `<p class="fa-cmd-error" role="alert">${escapeHtml(error)}</p>` : ""}
     ${subtabsHtml}
-    ${builderHtml}
     ${kpis}
     ${renderModelPreview(modelPreview)}
     ${list}
+    <details class="fa-jobs-builder-toggle"><summary class="fa-app-primary">+ New Job</summary>${builderHtml}</details>
     ${renderHistory(history)}
   </section>`;
 }

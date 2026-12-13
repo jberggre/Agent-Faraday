@@ -80,7 +80,7 @@ test("Settings modal opens natively with no iframe for usage and safety", () => 
   const html = renderShell({ activeModal: "settings", settingsTab: "usage" });
   assert.match(html, /fa-settings-modal/);
   assert.ok(!html.includes("<iframe"));
-  assert.match(html, /id="fa-app-lessons"/);
+  assert.match(html, /Quotas &amp; computer time/);
 });
 
 test("Settings modal renders Usage stats, allowances, and redacts secret keys in Safety", () => {
@@ -384,4 +384,23 @@ test("each Dashboard section shows its own page", () => {
   assert.match(shell("overview"), /fa-dash-overview/);
   assert.match(shell("system"), /fa-dash-system/);
   assert.doesNotMatch(shell("overview"), /fa-settings-modal/);
+});
+
+test("Preview & files drawer uses plain labels, routes Plugins to Dashboard, and hides setup banner on Connections", () => {
+  const app = renderShell({
+    route: { tab: "build", project: projectPath },
+    projects: [{ path: projectPath, name: "Example", exists: true }],
+    drawerOpen: true,
+    sideTab: "preview",
+  });
+  assert.match(app, />[^<]*Preview &amp; files/);
+  assert.match(app, /data-side="preview"[^>]*>Preview<\/button>/);
+  assert.match(app, /data-action="dashboard-section" data-section="plugins"/);
+  assert.doesNotMatch(app, /Subagents|Background Tasks/);
+
+  const connections = renderShell({
+    route: { tab: "connections", project: "" },
+    setup: { needs: [{ id: "signin:copilot", label: "Copilot needs you", how: "Sign in." }] },
+  });
+  assert.doesNotMatch(connections, /Copilot needs you/);
 });

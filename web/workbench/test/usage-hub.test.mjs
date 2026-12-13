@@ -48,6 +48,7 @@ test("a paid check is never polled: it shows the cached value, its time and a Re
 test("when the CodeMode widget is down the page says so and how to start it", () => {
   const html = renderUsageHub(hub);
   assert.match(html, /CodeMode/);
+  assert.match(html, /CodeMode monitor:/);
   assert.match(html, /not answering/);
   assert.match(html, /Start the CodeMode widget/);
 });

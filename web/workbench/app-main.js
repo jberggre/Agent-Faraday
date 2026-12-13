@@ -719,6 +719,8 @@ function resetModalTransientState(modal = state.activeModal) {
     state.errors.found = "";
   } else if (modal === "signin") {
     state.signin = null;
+  } else if (modal === "settings") {
+    state.modelShopTarget = "";
   }
 }
 
@@ -1790,7 +1792,7 @@ function applyLegacyRouteRedirect(route) {
 }
 
 function openDashboard(section) {
-  state.activeModal = "";
+  if (state.activeModal && !closeActiveModal()) return;
   // A new address loads through the hashchange handler; the same one reloads here.
   if (!navigate({ tab: "dashboard", project: "", section })) loadDashboardSection(section);
   if (section === "automations" && state.modelCatalogue.length === 0) void loadModels();
@@ -2512,6 +2514,9 @@ function loadModelPrefs() {
     if (saved && typeof saved === "object") {
       if (saved.models && typeof saved.models === "object") state.modelByProject = saved.models;
       if (saved.providers && typeof saved.providers === "object") state.providersByProject = saved.providers;
+      if (Array.isArray(saved.favorites)) {
+        state.modelFavorites = saved.favorites.map((id) => String(id || "")).filter(Boolean);
+      }
     }
   } catch {
     // A broken preference is no reason not to start; Auto still works.
@@ -2522,11 +2527,44 @@ function saveModelPrefs() {
   try {
     localStorage.setItem(
       MODEL_PREFS_KEY,
-      JSON.stringify({ models: state.modelByProject, providers: state.providersByProject })
+      JSON.stringify({
+        models: state.modelByProject,
+        providers: state.providersByProject,
+        favorites: Array.isArray(state.modelFavorites) ? state.modelFavorites : [],
+      })
     );
   } catch {
     // Storage may be full or refused; the choice still applies to this page.
   }
+}
+
+function pickFavoriteModelByIndex(index) {
+  const favIds = Array.isArray(state.modelFavorites) ? state.modelFavorites : [];
+  if (!favIds.length || index < 0 || index > 3) return false;
+  const favSet = new Set(favIds);
+  const path = String(state.route.project || "");
+  const allowedProviders = new Set(Array.isArray(state.providersByProject?.[path]) ? state.providersByProject[path].map(String) : []);
+  const providerOn = (pid) => allowedProviders.size === 0 || allowedProviders.has(pid);
+  const orderedFavs = [];
+  for (const p of Array.isArray(state.modelCatalogue) ? state.modelCatalogue : []) {
+    const pid = String(p?.id || "local");
+    const pAvail = p?.available !== false;
+    for (const m of Array.isArray(p?.models) ? p.models : []) {
+      const mid = String(m?.id || m?.model || "");
+      if (!mid || !favSet.has(mid)) continue;
+      orderedFavs.push({ id: mid, providerId: pid, available: pAvail && m?.available !== false && providerOn(pid) });
+    }
+  }
+  const picked = orderedFavs[index] || (favIds[index]
+    ? { id: String(favIds[index]), providerId: String(favIds[index]).split(":")[0], available: true }
+    : null);
+  if (!picked || !picked.available) return false;
+  state.modelByProject[path] = picked.id;
+  if (picked.providerId) state.providersByProject[path] = [picked.providerId];
+  state.modelBoxOpen = false;
+  saveModelPrefs();
+  render();
+  return true;
 }
 
 async function loadModels() {
@@ -3920,7 +3958,6 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "connections-tab") {
     state.connectionsTab = target.dataset.connectionsTab || "assistants";
     if (state.connectionsTab === "developer") void loadMarket();
-    if (state.connectionsTab === "devices") void loadDevices();
     render();
     return;
   }
@@ -4202,7 +4239,7 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "settings-tab") {
     state.settingsTab = target.dataset.settingsTab || "general";
     if (["usage", "safety"].includes(state.settingsTab)) void loadDashboard();
-    if (state.settingsTab === "usage") void loadUsageHub();
+    if (state.settingsTab === "usage") void loadQuotas();
     if (state.settingsTab === "team" && !state.roster) void loadRoster();
     if (state.settingsTab === "team" && !state.teamTree) void loadTeam();
     render();
@@ -4630,6 +4667,7 @@ root?.addEventListener("click", (event) => {
     if (favs.has(id)) favs.delete(id);
     else favs.add(id);
     state.modelFavorites = [...favs];
+    saveModelPrefs();
     render();
     return;
   }
@@ -5040,6 +5078,15 @@ async function removeProject(path) {
 }
 
 globalThis.addEventListener?.("resize", () => fitPreviewFrames(root));
+
+globalThis.addEventListener?.("keydown", (event) => {
+  if (state.route.tab !== "build" || state.activeModal) return;
+  if (!event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (!["1", "2", "3", "4"].includes(event.key)) return;
+  if (pickFavoriteModelByIndex(Number(event.key) - 1)) {
+    event.preventDefault();
+  }
+});
 
 globalThis.addEventListener?.("hashchange", () => {
   state.route = parseAppRoute(globalThis.location?.hash || "");

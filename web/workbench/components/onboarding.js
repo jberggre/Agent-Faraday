@@ -16,7 +16,7 @@ export const ONBOARDING_ASSISTANTS = [
   {
     id: "antigravity",
     name: "Antigravity",
-    subtitle: "Antigravity / agy agent CLI (replaces Gemini CLI)",
+    subtitle: "Antigravity (Google AI)",
     aliases: ["antigravity", "agy"],
   },
   {
@@ -47,7 +47,7 @@ export const ONBOARDING_ASSISTANTS = [
   {
     id: "ollama",
     name: "Local Ollama",
-    subtitle: "Runs privately on your GPU",
+    subtitle: "Runs privately on this computer",
     local: true,
     aliases: ["ollama"],
   },
@@ -106,7 +106,7 @@ export const GUIDED_GOALS = [
 const EXPERIENCE_CHOICES = [
   {
     id: "never_coded",
-    label: "Never coded",
+    label: "Just starting out",
     description: "Plain English, step-by-step guidance, and zero jargon.",
   },
   {
@@ -301,8 +301,8 @@ function renderStepTwo(state) {
     <label class="fa-wizard-check">
       <input type="checkbox" data-action="wizard-toggle-memory-sync"${memorySync ? " checked" : ""}>
       <span>
-        <strong>Learn my style &amp; sync memory across connected tools</strong>
-        <small>Keeps your preferences and project context aligned across assistants you connect.</small>
+        <strong>Remember my style preferences on this computer</strong>
+        <small>Saves your preferred style and project notes locally on this computer.</small>
       </span>
     </label>
   </section>

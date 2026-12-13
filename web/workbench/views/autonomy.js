@@ -114,9 +114,10 @@ export function renderAutonomy({ status = null, loading = false, error = "", bus
 
   return `<div class="fw-page">
     <header class="fw-page-head">
-      <div><p class="fw-eyebrow">Bounded autonomy</p><h1>Autonomy</h1><p class="fw-muted">The planning cadence, the logic-gated break and which shelf of the business gets the next round.</p></div>
+      <div><p class="fw-eyebrow">Scheduled background work</p><h1>Autonomy</h1><p class="fw-muted">Control how often Faraday runs background planning rounds, when it pauses to save budget or cool down, and which area it focuses on next.</p></div>
       <div class="fw-page-actions"><button type="button" class="fw-btn fw-btn--small" data-action="refresh">${icon("rotate")} Refresh</button></div>
     </header>
+    <p class="fw-muted">Faraday can check in on your goals on a schedule without prompting. Safety gates pause background runs during quiet hours, when your GPU gets warm, or when a run goes over budget.</p>
     ${content}
   </div>`;
 }

@@ -18,20 +18,20 @@ export function renderRemoteControlPanel(remote = {}) {
   const statusText = running ? "Open" : "Closed";
   const statusClass = running ? "fa-dash-badge--ok" : "fa-dash-badge--bad";
 
-  // Tailscale readout
+  // Remote network readout
   let tsReadout = "";
   if (ts.magicdns) {
-    tsReadout = esc(ts.magicdns);
+    tsReadout = `Remote network: Connected (${esc(ts.magicdns)})`;
   } else if (ts.ip) {
-    tsReadout = esc(ts.ip);
+    tsReadout = `Remote network: Connected (${esc(ts.ip)})`;
   } else {
-    tsReadout = "Not on Tailscale";
+    tsReadout = "Remote network: Off";
   }
 
   // QR section — rendered strictly via <img> data URI so inline SVG scripts can never execute
   let qrHtml = "";
   if (qr) {
-    const expiresAt = qr.expires_at || "";
+    const expiresAt = formatTimestamp(qr.expires_at);
     const svgUri = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(String(qr.qr_svg || ""));
     qrHtml = `
       <div class="fa-dash-card">
@@ -47,10 +47,7 @@ export function renderRemoteControlPanel(remote = {}) {
   // Pending confirmation section
   let pendingHtml = "";
   if (pending) {
-    const attFmt = String(pending.passkey_attestation_fmt || "none");
-    const attNote = attFmt === "none"
-      ? "Passkey: enrolled (platform/synced passkey; hardware attestation not verified)"
-      : `Passkey: enrolled (claimed ${esc(attFmt)}; hardware attestation not verified)`;
+    const attNote = "Device passkey saved";
     pendingHtml = `
       <div class="fa-dash-card">
         <div class="fw-card-head"><h3>Confirm pairing</h3></div>
@@ -59,7 +56,7 @@ export function renderRemoteControlPanel(remote = {}) {
           <p class="fw-footnote">${attNote}</p>
           <p class="fw-footnote">Digits: <code>${esc(pending.confirm_digits)}</code></p>
           <div class="fw-form-actions">
-            <button class="fa-btn fw-choice" data-action="remote-pair-confirm"
+            <button type="button" class="fa-btn fw-choice" data-action="remote-pair-confirm"
                     data-attempt-id="${esc(pending.attempt_id)}"
                     data-digits="${esc(pending.confirm_digits)}">Confirm</button>
           </div>
@@ -72,8 +69,8 @@ export function renderRemoteControlPanel(remote = {}) {
   if (devices.length > 0) {
     const rows = devices.map(function (d) {
       const name = esc(d.device_name || "");
-      const created = esc(d.created_at || "");
-      const lastSeen = esc(d.last_seen || "");
+      const created = esc(formatTimestamp(d.created_at));
+      const lastSeen = esc(formatTimestamp(d.last_seen));
       const lastAddr = esc(d.last_address || "");
       const did = esc(d.device_id || "");
       return `
@@ -82,7 +79,7 @@ export function renderRemoteControlPanel(remote = {}) {
           <td>${created}</td>
           <td>${lastSeen}</td>
           <td>${lastAddr}</td>
-          <td><button class="fa-btn fw-choice" data-action="remote-revoke" data-device-id="${did}">Revoke</button></td>
+          <td><button type="button" class="fa-btn fw-choice" data-action="remote-revoke" data-device-id="${did}">Revoke</button></td>
         </tr>`;
     }).join("");
 
@@ -97,7 +94,7 @@ export function renderRemoteControlPanel(remote = {}) {
             </table>
           </div>
           <div class="fw-form-actions">
-            <button class="fa-btn fw-choice fw-btn--danger" data-action="remote-revoke-all">Revoke all</button>
+            <button type="button" class="fa-btn fw-choice fw-btn--danger" data-action="remote-revoke-all">Remove all phones</button>
           </div>
         </div>
       </div>`;
@@ -108,7 +105,7 @@ export function renderRemoteControlPanel(remote = {}) {
   if (!running) {
     actionButtons = `
       <div class="fw-form-actions">
-        <button class="fa-btn fw-choice fw-btn--primary" data-action="remote-open">Open for phones</button>
+        <button type="button" class="fa-btn fw-choice fw-btn--primary" data-action="remote-open">Open for phones</button>
       </div>`;
   } else {
     let browserLink = "";
@@ -119,8 +116,8 @@ export function renderRemoteControlPanel(remote = {}) {
     actionButtons = `
       <div class="fw-form-actions">
         ${browserLink}
-        <button class="fa-btn fw-choice" data-action="remote-close">Close gateway</button>
-        <button class="fa-btn fw-choice" data-action="remote-pair-qr">New QR code</button>
+        <button type="button" class="fa-btn fw-choice" data-action="remote-close">Turn off phone access</button>
+        <button type="button" class="fa-btn fw-choice" data-action="remote-pair-qr">New QR code</button>
       </div>`;
   }
 
@@ -131,13 +128,33 @@ export function renderRemoteControlPanel(remote = {}) {
     <span class="fa-dash-badge ${statusClass}">${statusText}</span>
   </div>
   <div class="fw-card-body">
-    <p class="fw-footnote">Tailscale: ${tsReadout}</p>
+    <p class="fw-footnote">${tsReadout}</p>
     ${actionButtons}
     ${qrHtml}
     ${pendingHtml}
     ${devicesHtml}
   </div>
 </div>`;
+}
+
+/**
+ * Format an ISO timestamp into a friendly local date/time string, with safe fallback.
+ */
+function formatTimestamp(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return raw;
+  try {
+    return new Date(parsed).toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return raw;
+  }
 }
 
 /**

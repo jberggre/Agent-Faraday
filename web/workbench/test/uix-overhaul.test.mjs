@@ -170,7 +170,7 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
     local_models: 0,
   };
   assert.deepEqual(summarizeAssistantStatus("opencode", [], [], setup), { badge: "Ready", tone: "ok" });
-  assert.deepEqual(summarizeAssistantStatus("copilot", [], [], setup), { badge: "Resting", tone: "warn" });
+  assert.deepEqual(summarizeAssistantStatus("copilot", [], [], setup), { badge: "Paused", tone: "warn" });
   assert.deepEqual(summarizeAssistantStatus("ollama", [], [], setup), { badge: "Not running", tone: "muted" });
   // A Google add-on that is on no longer makes the Antigravity card "Connected".
   assert.deepEqual(

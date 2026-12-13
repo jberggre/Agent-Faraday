@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { renderBuildPanel } from "../app-chat.js";
+import { renderUsageTab } from "../components/settings-modal.js";
 import { readFileSync } from "node:fs";
 import { readCss } from "./_css.mjs";
 import { renderShell } from "../app-shell.js";
@@ -13,7 +14,7 @@ test("empty build panel offers clickable starter prompt chips", () => {
   assert.match(html, /Polish the look &amp; feel/);
 });
 
-test("settings usage modal and connections hub offer actions and free assistants", () => {
+test("settings usage modal renders compact summary + redirect and connections hub offers actions and free assistants", () => {
   const usageHtml = renderShell({
     activeModal: "settings",
     settingsTab: "usage",
@@ -28,12 +29,33 @@ test("settings usage modal and connections hub offer actions and free assistants
   assert.match(usageHtml, /data-action="build-extend"/);
   assert.match(usageHtml, /2 runs · 1 conversations/);
   assert.match(usageHtml, /42 min left today/);
+  assert.match(usageHtml, /data-action="dashboard-section" data-section="usage"/);
+  assert.match(usageHtml, /Open full Usage &amp; Quotas/);
+  assert.doesNotMatch(usageHtml, /id="fa-app-lessons"/);
+
+  const dashUsageHtml = renderUsageTab({
+    quotas: { ok: true, gpu: { remaining_minutes: 42 } },
+    dashboardData: {
+      bootstrap: {
+        counts: { runs: 2, conversations: 1 },
+        recent_runs: [
+          { id: "r1", status: "succeeded", prompt: "Build page" },
+          { id: "r2", status: "waiting", prompt: "Check deploy" },
+        ],
+      },
+    },
+  });
+  assert.match(dashUsageHtml, />Finished</);
+  assert.match(dashUsageHtml, />Waiting</);
+  assert.doesNotMatch(dashUsageHtml, />succeeded</);
+  assert.doesNotMatch(dashUsageHtml, />waiting</);
 
   const connectionsHtml = renderShell({
     route: { tab: "connections", project: "" },
     addonsItems: [],
   });
   assert.match(connectionsHtml, /Connections/);
+  assert.match(connectionsHtml, /Connect AI assistants, external apps, and API keys in one place\./);
   assert.match(connectionsHtml, /Claude/);
   assert.match(connectionsHtml, /Gemini/);
   assert.match(connectionsHtml, /OpenCode Free/);
@@ -146,4 +168,9 @@ test("theme cards carry their own text color and app-main guards races, popovers
   assert.match(main, /sameJson\(state\.setup, nextSetup\)/);
   assert.match(main, /Type a project name first\./);
   assert.match(main, /execCommand\?\.\("copy"\)/);
+  assert.match(main, /favorites:\s*Array\.isArray\(state\.modelFavorites\)/);
+  assert.match(main, /pickFavoriteModelByIndex/);
+  assert.match(main, /state\.settingsTab === "usage"[^\n]*loadQuotas\(\)/);
+  assert.match(main, /function openDashboard\(section\)[\s\S]*closeActiveModal\(\)/);
+  assert.doesNotMatch(main, /state\.connectionsTab === "devices"/);
 });

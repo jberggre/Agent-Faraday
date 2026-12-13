@@ -22,7 +22,7 @@ const helpers = [
 test("each assistant card shows its helper's real state, not a guess", () => {
   const html = renderConnectionsHub({ setup: { steps: [], needs: [], helpers, local_models: 2 } });
   assert.equal(html.includes('data-assistant-id="gemini"'), false);
-  assert.match(card(html, "copilot"), /Resting/);
+  assert.match(card(html, "copilot"), /Paused/);
   assert.match(card(html, "copilot"), /resting until Thu 00:27/);
   assert.match(card(html, "opencode"), />Ready</);
   assert.match(card(html, "claude"), />Ready</);
