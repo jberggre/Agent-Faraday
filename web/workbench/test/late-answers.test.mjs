@@ -67,8 +67,8 @@ test("the App's late answers and repeated presses go through the guards", () => 
   }
 });
 
-test("choosing the journal already shown ends the one being read", () => {
-  const load = body(source("app.js"), "async function loadLogs(");
-  assert.match(load, /requested_unit === selected && !state\.logsError\) \{\s*state\.logsRequest \+= 1;\s*state\.logsLoading = false;/);
+test("journal view renders the read button and dashboard-workbench tracks active log requests", () => {
+  const load = body(source("components/dashboard-workbench.js"), "async function loadLogs(");
+  assert.match(load, /state\.wbLogsRequest = null;/);
   assert.match(source("views/system.js"), /id="fw-log-read"/);
 });

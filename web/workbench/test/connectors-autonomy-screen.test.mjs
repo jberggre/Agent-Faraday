@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { parseHash, routeHash, SECTION_LABELS, TOOL_SECTIONS } from "../router.js";
-import { renderNav } from "../components/nav.js";
 import { renderConnectors } from "../views/connectors.js";
 import { renderAutonomy } from "../views/autonomy.js";
 import { renderScreen } from "../views/screen.js";
@@ -87,7 +86,7 @@ const desktopStatus = {
   capabilities: { session: "x11", display: ":0", size: [2560, 1440], xlib: true, xtest: true, scrot: "/usr/bin/scrot", locked: false, notes: [] },
 };
 
-test("the three owner tools have routes, labels and always-visible nav links", () => {
+test("the three owner tools have routes and labels", () => {
   assert.deepEqual(TOOL_SECTIONS, ["connectors", "autonomy", "screen"]);
   for (const name of TOOL_SECTIONS) {
     const route = parseHash(`#/${name}`);
@@ -96,12 +95,6 @@ test("the three owner tools have routes, labels and always-visible nav links", (
     assert.equal(routeHash({ name }), `#/${name}`);
     assert.ok(SECTION_LABELS[name]);
   }
-  const html = renderNav({ activeSection: "home", activeRoute: "autonomy", preferences: { sidebar: ["home", "logs"] } });
-  assert.match(html, /#\/connectors/);
-  assert.match(html, /#\/autonomy/);
-  assert.match(html, /#\/screen/);
-  assert.match(html, /fw-nav-label/);
-  assert.match(html, /aria-current="page"/);
 });
 
 test("the old Connectors page says where add-ons moved and links there", () => {

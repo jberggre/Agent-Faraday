@@ -53,6 +53,59 @@ test("list setting renders a bound textarea holding newline-joined values", () =
   );
 });
 
+test("Safety tab redacts secret keys and renders read-only raw config, revisions, and preview confirmation", () => {
+  const html = renderSettingsModal({
+    settingsTab: "safety",
+    dashboardData: {
+      settings: {
+        values: { "worker.max_gpu_c": 78, "offload.enabled": true, "offload.secrets_file": "top-secret-path" },
+        raw: 'worker:\n  max_gpu_c: 78\nsecrets_file: "<redacted>"\n',
+      },
+      settingsSchema: {
+        sections: [
+          {
+            id: "daemons",
+            title: "Daemons",
+            fields: [
+              { path: "worker.max_gpu_c", label: "GPU ceiling", kind: "integer", min: 0, max: 100 },
+              { path: "offload.enabled", label: "Offload enabled", kind: "boolean" },
+              { path: "offload.secrets_file", label: "Secrets file", kind: "string" },
+            ],
+          },
+        ],
+      },
+      settingsRevisions: {
+        confirm: "REVERT SETTINGS",
+        revisions: [{ id: "rev-1", section: "config", created_at: "2026-11-24T12:00:00+00:00", applied: true }],
+      },
+    },
+  });
+  assert.match(html, /GPU ceiling/);
+  assert.match(html, /data-dash-setting="worker\.max_gpu_c"/);
+  assert.match(html, /data-dash-setting="offload\.enabled"/);
+  assert.doesNotMatch(html, /top-secret-path/);
+  assert.match(html, /Read-only config\.yaml \(redacted\)/);
+  assert.match(html, /rev-1/);
+  assert.match(html, /REVERT SETTINGS/);
+
+  const previewHtml = renderSettingsModal({
+    settingsTab: "safety",
+    dashboardData: {
+      settings: {},
+      settingsSchema: schema,
+      settingsPreview: {
+        preview_id: "p1",
+        confirm: "APPLY SETTINGS",
+        diff: "-  max_gpu_c: 78\n+  max_gpu_c: 70",
+        warnings: [],
+      },
+    },
+  });
+  assert.match(previewHtml, /data-action="dash-apply-settings"/);
+  assert.match(previewHtml, /APPLY SETTINGS/);
+  assert.match(previewHtml, /max_gpu_c: 70/);
+});
+
 test("the Safety form saves what changed: booleans, integers, decimals, and lists each keep their type", () => {
   const handler = main.slice(main.indexOf('form?.dataset.action === "dash-save-settings"'));
   const body = handler.slice(0, 1600);

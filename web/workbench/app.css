@@ -5276,8 +5276,7 @@ button.fa-mini-card:hover { background: var(--fa-surface-hover); }
 @media (prefers-reduced-motion: reduce) { .fa-spinner { animation: none; } }
 
 /* Dashboard -> Workbench-migrated screens (scoped to .fa-dash-workbench) */
-.fa-dash-workbench .fw-page,
-.fa-dash-workbench .fw-customize { max-width: 100%; display: flex; flex-direction: column; gap: 16px; }
+.fa-dash-workbench .fw-page { max-width: 100%; display: flex; flex-direction: column; gap: 16px; }
 .fa-dash-workbench .fw-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .fa-dash-workbench .fw-page-head h1 { margin: 0 0 4px; font-size: var(--fa-text-3xl); font-weight: 600; letter-spacing: -0.01em; color: var(--fa-text); }
 .fa-dash-workbench .fw-eyebrow { margin: 0 0 4px; font-size: var(--fa-text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fa-text-secondary); }
@@ -5291,9 +5290,7 @@ button.fa-mini-card:hover { background: var(--fa-surface-hover); }
 .fa-dash-workbench .fw-footnote { margin: 0; font-size: var(--fa-text-sm); color: var(--fa-text-secondary); line-height: 1.5; }
 .fa-dash-workbench .fw-log-toolbar,
 .fa-dash-workbench .fw-inline-actions,
-.fa-dash-workbench .fw-form-actions,
-.fa-dash-workbench .fw-choice-row,
-.fa-dash-workbench .fw-chip-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fa-dash-workbench .fw-form-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fa-dash-workbench select,
 .fa-dash-workbench input[type="text"],
 .fa-dash-workbench input[type="number"],
@@ -5303,11 +5300,9 @@ button.fa-mini-card:hover { background: var(--fa-surface-hover); }
 .fa-dash-workbench textarea { width: 100%; font-family: var(--fa-mono, ui-monospace, monospace); }
 .fa-dash-workbench .fw-btn,
 .fa-dash-workbench .fw-choice,
-.fa-dash-workbench .fw-chip,
 .fa-dash-workbench .fw-icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 14px; border-radius: var(--fa-radius-md); border: 1px solid var(--fa-border-strong); background: var(--fa-surface); color: var(--fa-text); font-size: var(--fa-text-sm); font-weight: 500; cursor: pointer; }
 .fa-dash-workbench .fw-btn:hover:not(:disabled),
 .fa-dash-workbench .fw-choice:hover:not(.is-active),
-.fa-dash-workbench .fw-chip:hover,
 .fa-dash-workbench .fw-icon-btn:hover:not(:disabled) { background: var(--fa-surface-hover); border-color: var(--fa-accent); }
 .fa-dash-workbench .fw-btn--primary,
 .fa-dash-workbench .fw-choice.is-active { background: var(--fa-accent); border-color: var(--fa-accent); color: var(--fa-accent-ink); font-weight: 600; }
@@ -5340,15 +5335,7 @@ button.fa-mini-card:hover { background: var(--fa-surface-hover); }
 .fa-dash-workbench .fw-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .fa-dash-workbench .fw-stat { padding: 10px 12px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); background: var(--fa-bg); display: flex; flex-direction: column; gap: 4px; }
 .fa-dash-workbench .fw-stat span { font-size: var(--fa-text-xs); color: var(--fa-text-secondary); }
-.fa-dash-workbench .fw-customize-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-.fa-dash-workbench .fw-order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.fa-dash-workbench .fw-order-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); }
-.fa-dash-workbench .fw-order-name { flex: 1; font-size: var(--fa-text-sm); }
-.fa-dash-workbench .fw-order-kind { font-size: var(--fa-text-xs); color: var(--fa-text-secondary); }
-.fa-dash-workbench .fw-check-list { display: flex; flex-wrap: wrap; gap: 10px 16px; }
 .fa-dash-workbench .fw-check { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; font-size: var(--fa-text-sm); color: var(--fa-text); }
-.fa-dash-workbench .fw-settings-section { border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); padding: 12px; margin: 0 0 12px; }
-.fa-dash-workbench .fw-settings-section legend { padding: 0 6px; font-weight: 600; font-size: var(--fa-text-sm); color: var(--fa-text); }
 .fa-dash-workbench .fw-screen-stage { position: relative; min-height: 180px; border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); background: var(--fa-bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .fa-dash-workbench .fw-screen-frame { max-width: 100%; height: auto; display: block; }
 .fa-dash-workbench .fw-screen-empty { padding: 24px; text-align: center; color: var(--fa-text-secondary); }

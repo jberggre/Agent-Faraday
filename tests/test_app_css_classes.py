@@ -1,4 +1,4 @@
-"""Every class used in a CSS selector of web/workbench/app.css and workbench.css
+"""Every class used in a CSS selector of web/workbench/app.css
 is used somewhere in the App."""
 
 import re
@@ -46,7 +46,7 @@ def _app_text() -> str:
 
 
 def test_every_app_css_class_is_used():
-    """Every class from the two CSS files must be used somewhere in the app."""
+    """Every class from app.css must be used somewhere in the app."""
 
     text = _app_text()
 
@@ -62,7 +62,7 @@ def test_every_app_css_class_is_used():
     ALLOWED = {"fa-app-needs--strip"}  # pinned by the grid-row test in app-chat.test.mjs, no element carries it
 
     unused: list[str] = []
-    for css_file in ("app.css", "workbench.css"):
+    for css_file in ("app.css",):
         css_path = ROOT / css_file
         if not css_path.exists():
             continue

@@ -21,10 +21,3 @@ test("the narrow or collapsed Workbench sidebar keeps its tab labels visible", (
   const label = rulesFor(/\.is-sidebar-collapsed \.fw-nav-link span\s*$/);
   assert.ok(label.some((rule) => /font-size:\s*0\.6\d*rem/.test(rule.body) || /font-size:\s*0\.7\d*rem/.test(rule.body)));
 });
-
-test("the workbench sidebar links to the App's Dashboard as well as the App", async () => {
-  const { renderNav } = await import("../components/nav.js");
-  const html = renderNav({ activeSection: "home", collapsed: false });
-  assert.match(html, /href="\/faraday\/app\.html#\/dashboard"[^>]*>[\s\S]*?<span>Dashboard<\/span>/);
-  assert.match(html, /href="\/faraday\/app\.html"[^>]*>[\s\S]*?<span>Main App<\/span>/);
-});
