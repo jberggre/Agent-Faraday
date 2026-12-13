@@ -26,13 +26,13 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
 def _cmd_check(cfg: dict[str, Any], args: argparse.Namespace) -> int:
     """Classify paths or stdin text against box policy."""
     try:
-        box_cfg = load_box_config(cfg.get("box"))
+        load_box_config(cfg.get("box"))
     except BoxConfigError as exc:
         print(f"[faraday] box config error: {exc}", file=sys.stderr)
         return 1
 
     workspace = getattr(args, "workspace", None)
-    targets = getattr(args, "targets", [])
+    targets = getattr(args, "targets", []) or ["."]
     as_json = getattr(args, "json", False)
     results: list[dict[str, Any]] = []
     exit_code = 0
@@ -40,10 +40,10 @@ def _cmd_check(cfg: dict[str, Any], args: argparse.Namespace) -> int:
     for target in targets:
         if target == "-":
             text = sys.stdin.read()
-            verdict = classify(text=text, workspace=workspace, cfg=box_cfg)
+            verdict = classify(text=text, workspace=workspace, cfg=cfg)
             results.append({"target": "<stdin>", "boxed": verdict.boxed, "confidence": verdict.confidence, "reason": verdict.reason})
         else:
-            verdict = classify(path=target, workspace=workspace, cfg=box_cfg)
+            verdict = classify(path=target, workspace=workspace, cfg=cfg)
             results.append({"target": target, "boxed": verdict.boxed, "confidence": verdict.confidence, "reason": verdict.reason})
 
     if as_json:
@@ -59,7 +59,7 @@ def _cmd_check(cfg: dict[str, Any], args: argparse.Namespace) -> int:
 def _cmd_explain(cfg: dict[str, Any], args: argparse.Namespace) -> int:
     """Explain which rule applies to a path."""
     try:
-        box_cfg = load_box_config(cfg.get("box"))
+        load_box_config(cfg.get("box"))
     except BoxConfigError as exc:
         print(f"[faraday] box config error: {exc}", file=sys.stderr)
         return 1
@@ -71,7 +71,7 @@ def _cmd_explain(cfg: dict[str, Any], args: argparse.Namespace) -> int:
 
     workspace = getattr(args, "workspace", None)
     as_json = getattr(args, "json", False)
-    verdict = classify(path=path, workspace=workspace, cfg=box_cfg)
+    verdict = classify(path=path, workspace=workspace, cfg=cfg)
 
     if as_json:
         print(json.dumps({"path": path, "boxed": verdict.boxed, "confidence": verdict.confidence, "reason": verdict.reason, "pattern": verdict.pattern}, indent=2))

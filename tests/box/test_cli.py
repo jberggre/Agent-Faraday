@@ -120,6 +120,33 @@ class TestBoxCheck:
         assert exit_code == 1
         assert "config error" in captured.err.lower()
 
+    def test_check_full_cfg_honors_private_projects_and_keywords(self, tmp_path: Path, capsys, monkeypatch):
+        import argparse
+        import sys
+        from io import StringIO
+
+        proj = tmp_path / "client-x"
+        proj.mkdir()
+        target = proj / "notes.txt"
+        target.write_text("plain", encoding="utf-8")
+        full_cfg = {
+            "box": {"enabled": True, "paths": []},
+            "improve": {"private_projects": [str(proj)]},
+            "seats": {"private_keywords": ["TopSecretProject"]},
+        }
+        args = argparse.Namespace(action="check", targets=[str(target)], workspace=str(tmp_path), json=True)
+        assert cmd_box(full_cfg, args) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out[0]["boxed"] is True
+        assert out[0]["reason"] == "private project"
+
+        monkeypatch.setattr(sys, "stdin", StringIO("Discuss TopSecretProject rollout"))
+        args_kw = argparse.Namespace(action="check", targets=["-"], workspace=None, json=True)
+        assert cmd_box(full_cfg, args_kw) == 0
+        out_kw = json.loads(capsys.readouterr().out)
+        assert out_kw[0]["boxed"] is True
+        assert out_kw[0]["reason"] == "private keyword"
+
     def test_check_disabled_box(self, tmp_workspace: Path, disabled_cfg: dict, capsys):
         """Check with box disabled returns disabled reason."""
         import argparse

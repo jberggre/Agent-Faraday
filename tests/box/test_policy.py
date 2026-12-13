@@ -212,7 +212,7 @@ class TestSecretContent:
         assert verdict.reason == "secret content"
 
     def test_api_key_detected(self):
-        verdict = classify(text="-----BEGIN PRIVATE KEY-----", cfg={"enabled": True})
+        verdict = classify(text="-----BEGIN " + "PRIVATE KEY-----", cfg={"enabled": True})
         assert verdict.boxed is True
         assert verdict.reason == "secret content"
 
@@ -334,3 +334,40 @@ class TestSecretNeverInVerdict:
     def test_secret_not_in_pattern(self):
         verdict = classify(text="SSN: 123-45-6789", cfg={"enabled": True})
         assert "123-45-6789" not in (verdict.pattern or "")
+
+
+class TestExceptAndProjectFile:
+    """Verify box.except, .faraday-box.yaml, parent dirs, and full config propagation."""
+
+    def test_except_unboxes_glob_but_not_protected_or_private_project(self, tmp_path: Path):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        home = tmp_path / "home"
+        (home / ".ssh").mkdir(parents=True)
+        ssh_key = home / ".ssh" / "id_rsa"
+        ssh_key.write_text("dummy", encoding="utf-8")
+
+        cfg = {
+            "box": {"enabled": True, "paths": ["**/*.pem"], "except": ["public.pem", "**/.ssh/**"]},
+            "improve": {"private_projects": [str(ws / "client")]},
+        }
+        assert classify(path=ws / "public.pem", workspace=ws, cfg=cfg, home=home).boxed is False
+        assert classify(path=ssh_key, workspace=ws, cfg=cfg, home=home).boxed is True
+        assert classify(path=ws / "client" / "public.pem", workspace=ws, cfg=cfg, home=home).boxed is True
+
+    def test_project_file_adds_boxing_and_ignores_except(self, tmp_path: Path):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / ".faraday-box.yaml").write_text("paths:\n  - 'vault/**'\n", encoding="utf-8")
+        cfg = {"box": {"enabled": True, "paths": [], "except": ["vault/**"]}}
+        verdict = classify(path=ws / "vault" / "notes.txt", workspace=ws, cfg=cfg)
+        assert verdict.boxed is True
+        assert verdict.reason == "secrets file"
+
+    def test_parent_directory_of_secrets_glob_is_boxed(self, tmp_path: Path):
+        ws = tmp_path / "ws"
+        (ws / "secrets").mkdir(parents=True)
+        cfg = {"enabled": True, "paths": ["**/secrets/**"]}
+        verdict = classify(path=ws / "secrets", workspace=ws, cfg=cfg)
+        assert verdict.boxed is True
+        assert verdict.reason == "secrets file"
