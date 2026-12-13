@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from .patterns import _HARD_PATTERNS, _SENSITIVE_PATTERNS, luhn_valid
 
 
 class OutboundBlockedError(ValueError):
@@ -27,91 +28,15 @@ class OutboundScanResult:
     reason: str = ""
 
 
-# ------------------------------------------------------------------ Luhn
-
-def luhn_valid(digits: str) -> bool:
-    """Return True when *digits* is a valid credit-card number per the Luhn algorithm."""
-    cleaned = digits.replace(" ", "").replace("-", "")
-    if len(cleaned) < 13 or len(cleaned) > 19:
-        return False
-    if not cleaned.isdigit():
-        return False
-    if all(c == "0" for c in cleaned):
-        return False
-    # Luhn checksum
-    total = 0
-    reverse = cleaned[::-1]
-    for i, ch in enumerate(reverse):
-        n = int(ch)
-        if i % 2 == 1:
-            n *= 2
-            if n > 9:
-                n -= 9
-        total += n
-    return total % 10 == 0
-
-
-# ------------------------------------------------------------------ Patterns
-
-_HARD_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    (
-        "luhn_card",
-        re.compile(
-            r"(?<!\d)"                          # not preceded by a digit
-            r"(\d(?:[\s-]?\d){11,18})"         # 13–19 digits with optional single sep
-            r"(?!\d)"                            # not followed by a digit
-        ),
-    ),
-    (
-        "us_ssn",
-        re.compile(
-            r"\b"
-            r"(?!000|666|9\d\d)"               # area: not 000, 666, 9xx
-            r"(\d{3})"
-            r"-("
-            r"(?!00)"                            # group: not 00
-            r"\d{2}"
-            r")-"
-            r"("
-            r"(?!0000)"                          # serial: not 0000
-            r"\d{4}"
-            r")"
-            r"\b",
-        ),
-    ),
-    (
-        "passport_id",
-        re.compile(
-            r"passport\s*(?:#|no\.?|number)?\s*[:=]?\s*[A-Z0-9]{6,12}"
-            r"|driver'?s?\s+licen[cs]e\s*(?:#|no\.?|number)?\s*[:=]?\s*[A-Z0-9\-]{6,15}",
-            re.IGNORECASE,
-        ),
-    ),
-]
-
-_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    (
-        "health_details",
-        re.compile(
-            r"\b(?:medical\s+diagnosis|prescription|patient\s+record|lab\s+result"
-            r"|dosage\s+\d+(?:\s*mg)?"
-            r"|HIPAA"
-            r"|hypertension|diabetes|cancer|HIV|AIDS|depression|anxiety"
-            r"|chemotherapy|antibiotic|insulin|antidepressant)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "financial_details",
-        re.compile(
-            r"(?:bank\s+routing\s+number|bank\s+account\s+number|routing\s+number)"
-            r"|tax\s+return"
-            r"|\bW[-–]?2\b|\b1099(?:-[A-Z]+)?\b|\bEIN\b"
-            r"|brokerage\s+balance"
-            r"|credit\s+score",
-            re.IGNORECASE,
-        ),
-    ),
+# Re-exported from .patterns for backward compatibility
+__all__ = [
+    "OutboundBlockedError",
+    "OutboundScanResult",
+    "_HARD_PATTERNS",
+    "_SENSITIVE_PATTERNS",
+    "enforce_outbound_guard",
+    "luhn_valid",
+    "scan_outbound",
 ]
 
 
