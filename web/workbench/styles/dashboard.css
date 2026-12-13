@@ -343,6 +343,22 @@
   font-weight: 600;
 }
 
+.fa-jobs-builder-toggle {
+  display: grid;
+  justify-items: start;
+  gap: var(--fa-space-3);
+}
+.fa-jobs-builder-toggle > summary {
+  list-style: none;
+}
+.fa-jobs-builder-toggle > summary::-webkit-details-marker {
+  display: none;
+}
+.fa-jobs-builder-toggle[open] > .fa-jobs-builder {
+  width: 100%;
+  margin-bottom: 0;
+}
+
 @media (max-width: 900px) {
   .fa-auto-page {
     padding: 18px 16px 36px;
@@ -352,11 +368,6 @@
   }
 }
 
-/* Command Center */
-
-@media (max-width: 900px) {
-  }
-
 /* Dashboard: deploying, scheduled jobs, services, helpers and usage */
 .fa-dash-nav {
   display: flex;
@@ -364,6 +375,22 @@
   gap: 2px;
   padding: 4px 8px;
   flex: 1 1 auto;
+}
+
+.fa-dash-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--fa-space-2);
+  padding-top: var(--fa-space-2);
+  border-top: 1px solid var(--fa-border);
+}
+
+.fa-dash-nav-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .fa-dash-page {
@@ -576,6 +603,8 @@
 .fa-btn:disabled { opacity: 0.5; cursor: default; }
 .fa-btn--quiet { border-color: transparent; background: transparent; color: var(--fa-text-secondary); }
 .fa-btn--quiet:hover:not(:disabled) { color: var(--fa-text); background: var(--fa-surface-hover); border-color: transparent; }
+.fa-btn--danger { background: var(--fa-bad-soft); border-color: var(--fa-bad); color: var(--fa-bad); }
+.fa-btn--danger:hover:not(:disabled) { background: var(--fa-bad-soft); border-color: var(--fa-bad); filter: brightness(1.06); }
 .fa-btn--icon { width: 32px; min-height: 32px; padding: 0; border-radius: var(--fa-radius-sm); font-size: var(--fa-text-md); }
 
 .fa-status {
@@ -851,6 +880,29 @@
 }
 .fa-site-card-title { display: grid; gap: 2px; min-width: 0; }
 .fa-site-card-title strong { font-size: var(--fa-text-base); color: var(--fa-text); }
+.fa-site-title-btn {
+  display: inline-block;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.fa-site-title-btn:hover,
+.fa-site-title-btn:hover strong {
+  color: var(--fa-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fa-site-title-btn:focus-visible {
+  outline: 2px solid var(--fa-border-focus);
+  outline-offset: 2px;
+}
 .fa-site-kind { font-size: var(--fa-text-xs); color: var(--fa-accent); text-transform: uppercase; letter-spacing: 0.04em; }
 .fa-site-path {
   margin: 0;

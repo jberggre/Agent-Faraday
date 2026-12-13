@@ -334,7 +334,7 @@ function draftBarHTML(changeCount, previewMode, previewData, previewError, confi
       : `<p class="fa-team-restart-note">Takes effect without a restart</p>`;
 
     // Confirm input and apply button
-    const confirmInput = `<input id="tt-confirm"${confirmAttr} placeholder="Type APPLY TEAM">`;
+    const confirmInput = `<input id="tt-confirm"${confirmAttr} placeholder="Type APPLY TEAM" aria-label="Type confirmation phrase">`;
     const applyBtn = `<button type="submit" data-action="tt-apply"${applyDisabled}>Apply</button>`;
 
     previewContent = `

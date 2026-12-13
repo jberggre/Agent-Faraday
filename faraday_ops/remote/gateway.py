@@ -458,7 +458,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
     # ---- shared helpers --------------------------------------------------
 
-    def _send_security_headers(self, *, no_store: bool = True) -> None:
+    def _send_security_headers(
+        self, *, no_store: bool = True, cache_control: str | None = None
+    ) -> None:
         self.send_header("Content-Security-Policy", CSP_HEADER)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -466,7 +468,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if self._gw().scheme == "https":
             self.send_header("Strict-Transport-Security", "max-age=31536000")
-        if no_store:
+        if cache_control:
+            self.send_header("Cache-Control", cache_control)
+        elif no_store:
             self.send_header("Cache-Control", "no-store")
 
     def _respond(
@@ -565,7 +569,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
-        self._send_security_headers(no_store=False)
+        self._send_security_headers(no_store=False, cache_control="no-cache")
         self.end_headers()
         self.wfile.write(content)
 

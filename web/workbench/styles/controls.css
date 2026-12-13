@@ -255,6 +255,7 @@
   gap: 4px;
 }
 .fa-setting-label-row {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -280,10 +281,10 @@
 .fa-info-bubble {
   display: none;
   position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: 240px;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  max-width: min(240px, 72vw);
   padding: 8px 10px;
   border-radius: var(--fa-radius-sm);
   border: 1px solid var(--fa-border-strong);
@@ -292,8 +293,15 @@
   font-size: var(--fa-text-xs);
   font-weight: 400;
   line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
   box-shadow: var(--fa-shadow-md);
+  pointer-events: none;
   z-index: 90;
+}
+@media (max-width: 720px) {
+  .fa-setting-label-row .fa-info-tip { position: static; }
 }
 .fa-info-tip:hover .fa-info-bubble,
 .fa-info-tip:focus-visible .fa-info-bubble { display: block; }
@@ -863,18 +871,41 @@ button.fa-mini-card:hover { background: var(--fa-surface-hover); }
 .fa-dash-workbench input[type="password"],
 .fa-dash-workbench input[type="search"],
 .fa-dash-workbench textarea { background: var(--fa-bg); color: var(--fa-text); border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); padding: 7px 10px; font-size: var(--fa-text-sm); max-width: 100%; box-sizing: border-box; }
-.fa-dash-workbench textarea { width: 100%; font-family: var(--fa-mono, ui-monospace, monospace); }
+.fa-dash-workbench textarea { width: 100%; font-family: var(--fa-font-mono, ui-monospace, monospace); }
 .fa-dash-workbench .fw-btn,
 .fa-dash-workbench .fw-choice,
-.fa-dash-workbench .fw-icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 14px; border-radius: var(--fa-radius-md); border: 1px solid var(--fa-border-strong); background: var(--fa-surface); color: var(--fa-text); font-size: var(--fa-text-sm); font-weight: 500; cursor: pointer; }
+.fa-dash-workbench .fw-icon-btn,
+.fa-settings-group .fw-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 14px; border-radius: var(--fa-radius-md); border: 1px solid var(--fa-border-strong); background: var(--fa-surface); color: var(--fa-text); font-size: var(--fa-text-sm); font-weight: 500; cursor: pointer; }
+.fa-dash-workbench .fw-btn--small,
+.fa-settings-group .fw-btn--small { min-height: 28px; padding: 4px 10px; border-radius: var(--fa-radius-sm); font-size: var(--fa-text-xs); }
 .fa-dash-workbench .fw-btn:hover:not(:disabled),
 .fa-dash-workbench .fw-choice:hover:not(.is-active),
-.fa-dash-workbench .fw-icon-btn:hover:not(:disabled) { background: var(--fa-surface-hover); border-color: var(--fa-accent); }
+.fa-dash-workbench .fw-icon-btn:hover:not(:disabled),
+.fa-settings-group .fw-btn:hover:not(:disabled) { background: var(--fa-surface-hover); border-color: var(--fa-accent); }
 .fa-dash-workbench .fw-btn--primary,
-.fa-dash-workbench .fw-choice.is-active { background: var(--fa-accent); border-color: var(--fa-accent); color: var(--fa-accent-ink); font-weight: 600; }
-.fa-dash-workbench .fw-btn--danger { background: var(--fa-bad-soft); border-color: var(--fa-bad); color: var(--fa-bad); }
+.fa-dash-workbench .fw-choice.is-active,
+.fa-settings-group .fw-btn--primary { background: var(--fa-accent); border-color: var(--fa-accent); color: var(--fa-accent-ink); font-weight: 600; }
+.fa-dash-workbench .fw-btn--danger,
+.fa-settings-group .fw-btn--danger { background: var(--fa-bad-soft); border-color: var(--fa-bad); color: var(--fa-bad); }
 .fa-dash-workbench .fw-btn:disabled,
-.fa-dash-workbench .fw-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.fa-dash-workbench .fw-icon-btn:disabled,
+.fa-settings-group .fw-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.fa-standing-grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--fa-border);
+  border-radius: var(--fa-radius-sm);
+  background: var(--fa-surface);
+  font-size: var(--fa-text-sm);
+}
+.fa-standing-grant-row small {
+  color: var(--fa-text-secondary);
+  font-size: var(--fa-text-xs);
+  margin-right: auto;
+}
 .fa-dash-workbench .fw-code { background: var(--fa-bg); color: var(--fa-text); border: 1px solid var(--fa-border); border-radius: var(--fa-radius-sm); padding: 12px 14px; font-size: var(--fa-text-xs); line-height: 1.5; overflow-x: auto; white-space: pre; max-width: 100%; max-height: 460px; margin: 0; }
 .fa-dash-workbench .fw-inline-alert { padding: 10px 12px; border-radius: var(--fa-radius-sm); font-size: var(--fa-text-sm); border: 1px solid var(--fa-border); background: var(--fa-surface-hover); color: var(--fa-text); }
 .fa-dash-workbench .fw-inline-alert--ok { border-color: var(--fa-ok); background: var(--fa-ok-soft); }

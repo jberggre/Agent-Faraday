@@ -99,6 +99,11 @@ export function readableOn(hex) {
   return contrast(NEAR_WHITE, hex) >= contrast(NEAR_BLACK, hex) ? NEAR_WHITE : NEAR_BLACK;
 }
 
+/** Whether a colour is light enough to prefer dark ink. */
+export function isLight(hex) {
+  return readableOn(hex) === NEAR_BLACK;
+}
+
 /** Move a colour toward `target` until it reaches `min` contrast on every background given. */
 function reach(start, target, backgrounds, min = MIN_CONTRAST) {
   let color = start;
@@ -121,16 +126,22 @@ export function sanitizeCustom(value) {
 /** The CSS custom properties the App's tokens expect, derived from the three colours. */
 export function buildCustomVars(input) {
   const { primary, secondary, tertiary } = sanitizeCustom(input);
-  const text = readableOn(primary);
-  const dark = text === NEAR_WHITE;
+  const light = isLight(primary);
+  const dark = !light;
+  const text = light ? NEAR_BLACK : NEAR_WHITE;
+  const elevated = mix(primary, text, 0.035);
   const surface = mix(primary, text, 0.06);
   const hover = mix(primary, text, 0.11);
   const secondaryText = reach(mix(text, primary, 0.2), text, [primary, hover]);
   const muted = reach(mix(text, primary, 0.4), text, [primary, surface]);
+  const statusBackgrounds = [primary, elevated, surface, hover];
+  const ok = reach(light ? "#047857" : "#5be09d", text, statusBackgrounds);
+  const warn = reach(light ? "#b45309" : "#f6c453", text, statusBackgrounds);
+  const bad = reach(light ? "#dc2626" : "#ff7a8a", text, statusBackgrounds);
   return {
     "color-scheme": dark ? "dark" : "light",
     "--fa-bg": primary,
-    "--fa-bg-elevated": mix(primary, text, 0.035),
+    "--fa-bg-elevated": elevated,
     "--fa-surface": surface,
     "--fa-surface-hover": hover,
     "--fa-surface-user": mix(primary, secondary, 0.1),
@@ -148,27 +159,76 @@ export function buildCustomVars(input) {
     "--fa-accent-ink": readableOn(secondary),
     "--fa-ember": tertiary,
     "--fa-ember-soft": rgba(tertiary, 0.13),
+    "--fa-ok": ok,
+    "--fa-ok-soft": rgba(ok, dark ? 0.12 : 0.1),
+    "--fa-warn": warn,
+    "--fa-warn-soft": rgba(warn, dark ? 0.12 : 0.1),
+    "--fa-bad": bad,
+    "--fa-bad-soft": rgba(bad, dark ? 0.12 : 0.09),
   };
+}
+
+function worstContrast(fg, backgrounds) {
+  let bg = backgrounds[0];
+  let ratio = contrast(fg, bg);
+  for (let i = 1; i < backgrounds.length; i += 1) {
+    const next = contrast(fg, backgrounds[i]);
+    if (next < ratio) {
+      ratio = next;
+      bg = backgrounds[i];
+    }
+  }
+  return { bg, ratio };
 }
 
 /** Every pairing a choice affects, with its measured ratio. */
 export function contrastReport(input) {
   const colors = sanitizeCustom(input);
   const vars = buildCustomVars(colors);
+  const surfaceBackgrounds = [colors.primary, vars["--fa-bg-elevated"], vars["--fa-surface"]];
+  const secondaryWorst = worstContrast(colors.secondary, surfaceBackgrounds);
+  const tertiaryWorst = worstContrast(colors.tertiary, surfaceBackgrounds);
+  const textWorst = worstContrast(vars["--fa-text"], surfaceBackgrounds);
   const rows = [
-    { id: "secondary", label: "Secondary on Primary", fg: colors.secondary, bg: colors.primary, fix: "Pick a Secondary that is lighter or darker than Primary." },
-    { id: "tertiary", label: "Tertiary on Primary", fg: colors.tertiary, bg: colors.primary, fix: "Pick a Tertiary that is lighter or darker than Primary." },
-    { id: "text", label: "Text on Primary", fg: vars["--fa-text"], bg: colors.primary, fix: "" },
-    { id: "button", label: "Button label on Secondary", fg: vars["--fa-accent-ink"], bg: colors.secondary, fix: "" },
+    {
+      id: "secondary",
+      label: secondaryWorst.bg === colors.primary ? "Secondary on Primary" : "Secondary on Surface",
+      fg: colors.secondary,
+      bg: secondaryWorst.bg,
+      ratio: secondaryWorst.ratio,
+      fix: "Pick a Secondary that is lighter or darker than Primary.",
+    },
+    {
+      id: "tertiary",
+      label: tertiaryWorst.bg === colors.primary ? "Tertiary on Primary" : "Tertiary on Surface",
+      fg: colors.tertiary,
+      bg: tertiaryWorst.bg,
+      ratio: tertiaryWorst.ratio,
+      fix: "Pick a Tertiary that is lighter or darker than Primary.",
+    },
+    {
+      id: "text",
+      label: textWorst.bg === colors.primary ? "Text on Primary" : "Text on Surface",
+      fg: vars["--fa-text"],
+      bg: textWorst.bg,
+      ratio: textWorst.ratio,
+      fix: "",
+    },
+    {
+      id: "button",
+      label: "Button label on Secondary",
+      fg: vars["--fa-accent-ink"],
+      bg: colors.secondary,
+      ratio: contrast(vars["--fa-accent-ink"], colors.secondary),
+      fix: "",
+    },
   ];
   return rows.map((row) => {
-    const ratio = contrast(row.fg, row.bg);
-    const ok = ratio >= MIN_CONTRAST;
+    const ok = row.ratio >= MIN_CONTRAST;
     return {
       ...row,
-      ratio,
       ok,
-      message: ok ? "" : `${row.label} is ${ratio.toFixed(1)}:1, below the ${MIN_CONTRAST}:1 minimum for readable text. ${row.fix}`.trim(),
+      message: ok ? "" : `${row.label} is ${row.ratio.toFixed(1)}:1, below the ${MIN_CONTRAST}:1 minimum for readable text. ${row.fix}`.trim(),
     };
   });
 }

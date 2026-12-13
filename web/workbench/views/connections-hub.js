@@ -329,6 +329,7 @@ function renderToolsPanel(addonsItems = [], marketFilter = "catalog") {
     state: "off",
   };
   const isInstalled = featured.state === "on" || featured.state === "built_in";
+  const activeFilter = marketFilter === "installed" ? "installed" : "catalog";
   return `<div class="fa-connections-tools">
     <div class="fa-market-hero-head">
       <div>
@@ -336,11 +337,12 @@ function renderToolsPanel(addonsItems = [], marketFilter = "catalog") {
         <p>Browse apps, connectors, MCP servers, and local skills in one place. Faraday asks before taking action.</p>
       </div>
       <div class="fa-market-seg" role="tablist" aria-label="Catalog view">
-        <button type="button" role="tab" class="fa-market-seg-btn${marketFilter !== "installed" ? " is-active" : ""}" data-action="market-view-filter" data-filter="catalog" aria-selected="${marketFilter !== "installed"}">Catalog</button>
-        <button type="button" role="tab" class="fa-market-seg-btn${marketFilter === "installed" ? " is-active" : ""}" data-action="market-view-filter" data-filter="installed" aria-selected="${marketFilter === "installed"}">Installed</button>
+        <button type="button" role="tab" id="fa-market-tab-catalog" class="fa-market-seg-btn${activeFilter !== "installed" ? " is-active" : ""}" data-action="market-view-filter" data-filter="catalog" aria-selected="${activeFilter !== "installed"}" aria-controls="fa-market-panel-catalog">Catalog</button>
+        <button type="button" role="tab" id="fa-market-tab-installed" class="fa-market-seg-btn${activeFilter === "installed" ? " is-active" : ""}" data-action="market-view-filter" data-filter="installed" aria-selected="${activeFilter === "installed"}" aria-controls="fa-market-panel-installed">Installed</button>
       </div>
     </div>
-    ${marketFilter === "installed" && !isInstalled ? "" : `<div class="fa-market-featured">
+    <div id="fa-market-panel-${activeFilter}" role="tabpanel" aria-labelledby="fa-market-tab-${activeFilter}">
+    ${activeFilter === "installed" && !isInstalled ? "" : `<div class="fa-market-featured">
       <div class="fa-market-featured-art" aria-hidden="true">
         <span class="fa-market-art-tile">✦</span>
         <span class="fa-market-art-tile">⌘</span>
@@ -359,6 +361,7 @@ function renderToolsPanel(addonsItems = [], marketFilter = "catalog") {
       </div>
     </div>`}
     <div id="fa-app-addons"></div>
+    </div>
   </div>`;
 }
 
@@ -374,7 +377,7 @@ function renderTabBar(activeTab, showDevTools, isBeginner) {
   const visibleTabs = CONNECTIONS_TABS.filter(([id]) => id !== "developer" || showDevTools);
   const tabButtons = visibleTabs.map(([id, label]) => {
     const selected = id === activeTab;
-    return `<button type="button" role="tab" class="fa-connections-tab${selected ? " is-active" : ""}" data-action="connections-tab" data-connections-tab="${escapeAttr(id)}" aria-selected="${selected ? "true" : "false"}">${escapeHtml(label)}</button>`;
+    return `<button type="button" role="tab" id="fa-connections-tab-${escapeAttr(id)}" class="fa-connections-tab${selected ? " is-active" : ""}" data-action="connections-tab" data-connections-tab="${escapeAttr(id)}" aria-selected="${selected ? "true" : "false"}" aria-controls="fa-connections-panel-${escapeAttr(id)}">${escapeHtml(label)}</button>`;
   }).join("");
 
   const devToggle = isBeginner
@@ -421,7 +424,7 @@ export function renderConnectionsHub(state = {}) {
       <button type="button" class="fa-connections-back" data-action="close-connections">Back to Build</button>
     </header>
     ${renderTabBar(activeTab, showDevTools, isBeginner)}
-    <div class="fa-connections-body">${panel}</div>
+    <div id="fa-connections-panel-${escapeAttr(activeTab)}" class="fa-connections-body" role="tabpanel" aria-labelledby="fa-connections-tab-${escapeAttr(activeTab)}">${panel}</div>
     ${activeTab === "assistants" || activeTab === "tools" ? renderApiKeys({ keys: s.apiKeys?.keys ?? [], log: s.apiKeys?.log ?? [], error: s.keysError, editing: s.keyEditing, confirmRemove: s.keyConfirmRemove, notice: s.keysNotice, loaded: s.apiKeys !== null }) : ""}
   </section>`;
 }

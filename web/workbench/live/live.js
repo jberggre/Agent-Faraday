@@ -1,4 +1,5 @@
 import { WorkbenchApi } from "../api.js";
+import { applyCustomTheme } from "../components/theme-builder.js";
 import { approvalWarnings, applyRunEvent, buildRunRequest, mergeRunApprovals, pickActiveRun, turnFromRun } from "../app-chat.js";
 import { isActiveRunStatus } from "../state.js";
 import { openMicrophoneStream, pickRecorderMimeType } from "./ambient.js";
@@ -1194,7 +1195,13 @@ export class LiveApp {
 if (typeof document !== "undefined") {
   try {
     const ui = JSON.parse(globalThis.localStorage?.getItem("faraday.app.ui.v1") || "{}");
-    if (ui?.theme) document.documentElement.dataset.theme = String(ui.theme);
+    const root = document.documentElement;
+    if (ui?.theme) {
+      const theme = String(ui.theme);
+      root.dataset.theme = theme;
+      applyCustomTheme(root, theme, ui.customTheme);
+    }
+    root.dataset.reducedMotion = ui?.reducedMotion ? "true" : "false";
   } catch {
     // Default nebula-dark theme stays active when storage is unavailable.
   }

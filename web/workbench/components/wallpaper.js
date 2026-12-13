@@ -56,7 +56,7 @@ export class Wallpaper {
     this.canvas.height = Math.max(1, Math.floor(this.height * scale));
     this.context = this.canvas.getContext?.("2d");
     this.context?.setTransform(scale, 0, 0, scale, 0, 0);
-    this.canvas.style.opacity = "1";
+    if (this.canvas.style) this.canvas.style.opacity = "";
   }
 
   loadNebula() {
@@ -126,6 +126,20 @@ export class Wallpaper {
     this.drawNebulaFallback(context, time);
   }
 
+  resolveThemeCanvas() {
+    const root = globalThis.document?.documentElement;
+    if (!root) return { fill: "#040810", light: false };
+    const theme = root.getAttribute?.("data-theme") || "";
+    const computed = globalThis.getComputedStyle?.(root);
+    const cssBg = (computed?.getPropertyValue?.("--fa-bg") || root.style?.getPropertyValue?.("--fa-bg") || "").trim();
+    const scheme = computed?.colorScheme || root.style?.colorScheme || "";
+    const light = theme === "nebula-light" || scheme === "light";
+    return {
+      fill: cssBg || (light ? "#f5f7fb" : "#040810"),
+      light,
+    };
+  }
+
   drawNebulaImage(context, time, image) {
     const width = this.width;
     const height = this.height;
@@ -136,9 +150,10 @@ export class Wallpaper {
     const drawHeight = image.naturalHeight * scale;
     const x = (width - drawWidth) / 2 + Math.sin(motion * 0.028) * 7;
     const y = (height - drawHeight) / 2 + Math.cos(motion * 0.023) * 4;
+    const { fill, light } = this.resolveThemeCanvas();
 
     context.save();
-    context.fillStyle = "#040810";
+    context.fillStyle = fill;
     context.fillRect(0, 0, width, height);
     try {
       context.drawImage(image, x, y, drawWidth, drawHeight);
@@ -151,9 +166,10 @@ export class Wallpaper {
 
     const radius = Math.max(width, height) * 0.7;
     const vignette = context.createRadialGradient(width * 0.52, height * 0.44, Math.min(width, height) * 0.2, width * 0.52, height * 0.44, radius);
-    vignette.addColorStop(0, "rgba(4, 8, 16, 0)");
-    vignette.addColorStop(0.7, "rgba(4, 8, 16, 0.08)");
-    vignette.addColorStop(1, "rgba(4, 8, 16, 0.62)");
+    const edgeRgb = light ? "245, 247, 251" : "4, 8, 16";
+    vignette.addColorStop(0, `rgba(${edgeRgb}, 0)`);
+    vignette.addColorStop(0.7, `rgba(${edgeRgb}, 0.08)`);
+    vignette.addColorStop(1, `rgba(${edgeRgb}, 0.62)`);
     context.fillStyle = vignette;
     context.fillRect(0, 0, width, height);
   }

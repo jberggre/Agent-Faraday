@@ -174,16 +174,25 @@ test("Talk works by pointer and by Space, and one pointer at a time", async () =
   await h.fire("node-text", "keydown", { code: "Space", key: " ", repeat: false });
   assert.equal(named(h.calls, "start").length, 3, "Space in a text box types a space");
 });
-test("a finger sliding off or a cancelled touch stops recording and sends nothing", async () => {
-  for (const type of ["pointercancel", "pointerleave"]) {
+test("a cancelled touch stops recording while sliding off with captured pointer keeps recording", async () => {
+  {
     const h = harness();
     h.view.enter();
     await h.fire("node-talk", "pointerdown", { pointerId: 5, button: 0 });
-    await h.fire("node-talk", type, { pointerId: 5 });
-    assert.equal(named(h.calls, "stop").length, 1, type);
+    await h.fire("node-talk", "pointercancel", { pointerId: 5 });
+    assert.equal(named(h.calls, "stop").length, 1, "pointercancel");
     h.view.handle("transcript", "late words");
     assert.equal(h.el["node-heard"].textContent, "");
     assert.equal(h.el["node-send"].hidden, true);
+  }
+  {
+    const h = harness();
+    h.view.enter();
+    await h.fire("node-talk", "pointerdown", { pointerId: 6, button: 0 });
+    await h.fire("node-talk", "pointerleave", { pointerId: 6 });
+    assert.equal(named(h.calls, "stop").length, 0, "pointerleave keeps recording");
+    await h.fire("node-talk", "pointerup", { pointerId: 6, button: 0 });
+    assert.equal(named(h.calls, "stop").length, 1, "pointerup stops cleanly");
   }
   const h = harness();
   h.view.enter();

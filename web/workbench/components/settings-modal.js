@@ -133,7 +133,7 @@ function renderGeneralTab(state) {
     </button>`;
   }).join("");
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="General">
+  return `<div id="fa-settings-panel-general" class="fa-settings-panel" role="tabpanel" aria-label="General" aria-labelledby="fa-settings-tab-general">
     <section class="fa-settings-group">
       <h3>Experience level</h3>
       <p class="fa-settings-help">Choose how much technical detail Faraday shows while you build.</p>
@@ -191,7 +191,7 @@ function renderAppearanceTab(state) {
     </button>`;
   }).join("");
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Appearance">
+  return `<div id="fa-settings-panel-appearance" class="fa-settings-panel" role="tabpanel" aria-label="Appearance" aria-labelledby="fa-settings-tab-appearance">
     <section class="fa-settings-group">
       <h3>Color theme</h3>
       <div class="fa-theme-grid">${themeCards}</div>
@@ -232,7 +232,7 @@ function renderTutorTab(state) {
     </button>`;
   }).join("");
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Mascot tutor">
+  return `<div id="fa-settings-panel-tutor" class="fa-settings-panel" role="tabpanel" aria-label="Mascot tutor" aria-labelledby="fa-settings-tab-tutor">
     <section class="fa-settings-group">
       <h3>Floating mascot &amp; tips</h3>
       ${renderToggleRow({
@@ -413,7 +413,7 @@ function renderUsageSummaryTab(state) {
   const runsCount = Number(counts.runs) || 0;
   const convCount = Number(counts.conversations) || 0;
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Usage and Activity">
+  return `<div id="fa-settings-panel-usage" class="fa-settings-panel" role="tabpanel" aria-label="Usage and Activity" aria-labelledby="fa-settings-tab-usage">
     <section class="fa-settings-group">
       <div class="fa-settings-group-head">
         <h3>Quotas &amp; computer time</h3>
@@ -479,7 +479,7 @@ function renderTeamTab(state) {
     summaryLine = `${countLabel}${roleLabel} · Status: ${statusLabel}`;
   }
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Team">
+  return `<div id="fa-settings-panel-team" class="fa-settings-panel" role="tabpanel" aria-label="Team" aria-labelledby="fa-settings-tab-team">
     <section class="fa-settings-group">
       <h3>Team Summary</h3>
       <p class="fa-settings-help">Manage which AI model answers for each role, reporting lines, and helper fallbacks in the Team Editor.</p>
@@ -679,7 +679,7 @@ function renderRawConfigDetails(settingsObj) {
 function renderSafetyTab(state) {
   const d = state.dashboardData && typeof state.dashboardData === "object" ? state.dashboardData : null;
   if (!d) {
-    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+    return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
       <p class="fa-app-dash-empty">Loading system settings…</p>
     </div>`;
   }
@@ -706,7 +706,7 @@ function renderSafetyTab(state) {
     const warnings = (Array.isArray(d.settingsPreview.warnings) ? d.settingsPreview.warnings : [])
       .map((text) => `<p class="fa-app-dash-error" role="alert">${escapeHtml(String(text))}</p>`)
       .join("");
-    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+    return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
       <section class="fa-settings-group">
         <h3>Review settings changes</h3>
         ${notice}${error}${warnings}
@@ -731,7 +731,7 @@ function renderSafetyTab(state) {
       .slice(0, 40)
       .map(([key, value]) => `<li>${escapeHtml(key)} <small>${escapeHtml(String(value))}</small></li>`)
       .join("");
-    return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+    return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
       <section class="fa-settings-group">
         <h3>Safety &amp; System</h3>
         ${notice}${error}
@@ -767,7 +767,7 @@ function renderSafetyTab(state) {
 
   const standingGrantsHtml = renderStandingGrants(d.standingGrants || []);
 
-  return `<div class="fa-settings-panel" role="tabpanel" aria-label="Safety and System">
+  return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
     <section class="fa-settings-group">
       <h3>Safety &amp; System</h3>
       ${notice}${error}
@@ -801,7 +801,7 @@ export function renderSettingsModal(state = {}) {
 
   const navButtons = SETTINGS_TABS.map(([id, label]) => {
     const active = id === activeTab;
-    return `<button type="button" role="tab" aria-selected="${active}" class="fa-settings-tab${active ? " is-active" : ""}" data-action="settings-tab" data-settings-tab="${escapeAttr(id)}">${escapeHtml(label)}</button>`;
+    return `<button type="button" role="tab" id="fa-settings-tab-${escapeAttr(id)}" aria-selected="${active}" aria-controls="fa-settings-panel-${escapeAttr(id)}" class="fa-settings-tab${active ? " is-active" : ""}" data-action="settings-tab" data-settings-tab="${escapeAttr(id)}">${escapeHtml(label)}</button>`;
   }).join("");
 
   let panel = "";

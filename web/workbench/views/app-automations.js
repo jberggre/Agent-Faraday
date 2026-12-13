@@ -74,7 +74,7 @@ function modelDropdown(providers, currentValue, name = "") {
     ? `<option value="" selected>Default (routing decides)</option>`
     : `<option value="">Default (routing decides)</option>`;
 
-  return `<select class="fa-auto-model" data-action="app-automation-model" data-name="${escapeAttr(name)}" aria-label="Model for ${escapeAttr(name)}">
+  return `<select id="auto-model-${escapeAttr(name)}" class="fa-auto-model" data-action="app-automation-model" data-name="${escapeAttr(name)}" aria-label="Model for ${escapeAttr(name)}">
 ${firstOption}
   <optgroup label="This computer">
 ${thisComputerOpts}
@@ -108,7 +108,7 @@ export function renderRowWithModel(row, busyName, historyName, catalogue = [], g
   let modelMarkup = "";
   if (runnable) {
     modelMarkup = `<div class="fa-auto-model-wrap">
-      <label>Model</label>
+      <label for="auto-model-${escapeAttr(name)}">Model</label>
       ${modelDropdown(catalogue, model, name)}
     </div>`;
   }
@@ -288,9 +288,9 @@ export function renderAppAutomations({
     </div>`;
 
   const subtabsHtml = `<div class="fa-jobs-subtabs" role="tablist" aria-label="Job types">
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "automations" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="automations" aria-selected="${subtab === "automations"}">Automations</button>
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "side" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="side" aria-selected="${subtab === "side"}">Quick Tasks</button>
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "day" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="day" aria-selected="${subtab === "day"}">Supervised Tasks</button>
+    <button type="button" role="tab" id="fa-jobs-tab-automations" class="fa-connections-tab${subtab === "automations" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="automations" aria-selected="${subtab === "automations"}" aria-controls="fa-jobs-panel-automations">Automations</button>
+    <button type="button" role="tab" id="fa-jobs-tab-side" class="fa-connections-tab${subtab === "side" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="side" aria-selected="${subtab === "side"}" aria-controls="fa-jobs-panel-side">Quick Tasks</button>
+    <button type="button" role="tab" id="fa-jobs-tab-day" class="fa-connections-tab${subtab === "day" ? " is-active" : ""}" data-action="jobs-subtab" data-subtab="day" aria-selected="${subtab === "day"}" aria-controls="fa-jobs-panel-day">Supervised Tasks</button>
   </div>`;
 
   const observerOpts = (Array.isArray(catalogue) ? catalogue : []).flatMap((p) =>
@@ -340,7 +340,7 @@ export function renderAppAutomations({
     ${subtabsHtml}
     ${kpis}
     ${renderModelPreview(modelPreview)}
-    ${list}
+    <div id="fa-jobs-panel-${escapeAttr(subtab)}" role="tabpanel" aria-labelledby="fa-jobs-tab-${escapeAttr(subtab)}">${list}</div>
     <details class="fa-jobs-builder-toggle"><summary class="fa-app-primary">+ New Job</summary>${builderHtml}</details>
     ${renderHistory(history)}
   </section>`;

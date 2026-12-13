@@ -728,18 +728,21 @@ export function renderShell({
         error: "",
       });
 
+  const activeSide = effectiveSideTab === "preview" ? "preview" : "changes";
   const drawerHtml = showDrawer
     ? `<aside class="fa-app-changes" aria-label="Context overview and changes">
         <div class="fa-drawer-head">
-          <div class="fa-app-side-tabs" role="tablist">
-            <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${effectiveSideTab === "preview"}">Preview</button>
-            <button type="button" role="tab" class="fa-app-side-tab${effectiveSideTab === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${effectiveSideTab === "changes"}">${flags.simpleLabels ? "Files" : "Changes"}</button>
+          <div class="fa-app-side-tabs" role="tablist" aria-label="Context panels">
+            <button type="button" role="tab" id="fa-side-tab-preview" class="fa-app-side-tab${activeSide === "preview" ? " is-active" : ""}" data-action="side-tab" data-side="preview" aria-selected="${activeSide === "preview"}" aria-controls="fa-side-panel-preview">Preview</button>
+            <button type="button" role="tab" id="fa-side-tab-changes" class="fa-app-side-tab${activeSide === "changes" ? " is-active" : ""}" data-action="side-tab" data-side="changes" aria-selected="${activeSide === "changes"}" aria-controls="fa-side-panel-changes">${flags.simpleLabels ? "Files" : "Changes"}</button>
           </div>
           <button type="button" class="fa-icon-btn" data-action="close-drawer" aria-label="Close panel">${icon("xmark")}</button>
         </div>
-        ${effectiveSideTab === "preview"
+        <div id="fa-side-panel-${activeSide}" class="fa-app-side-panel" role="tabpanel" aria-labelledby="fa-side-tab-${activeSide}">
+        ${activeSide === "preview"
           ? renderContextOverview({ projectPath, changedFiles, preview, contextItems, busy, previewViewport })
           : `${changeList}${diffPanel}${copyPanel}${renderReviewPanel(activeReview)}`}
+        </div>
       </aside>`
     : "";
 
@@ -771,8 +774,10 @@ export function renderShell({
     if (section === "deploy") return renderDashboardDeploy(renderDevicesPanel(devicesProps), renderRemoteControlPanel(remoteStatus || {}));
     if (section === "team") {
       const teamTab = helperJobs?.tab === "jobs" ? "jobs" : "positions";
-      if (teamTab === "jobs") return renderDashboardTeam(renderTeamTabs(teamTab) + renderHelpersByJob(helperJobs || {}));
-      return renderDashboardTeam(renderTeamTabs(teamTab) + renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
+      const teamPanel = teamTab === "jobs"
+        ? renderHelpersByJob(helperJobs || {})
+        : renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll });
+      return renderDashboardTeam(`${renderTeamTabs(teamTab)}<div id="fa-team-panel-${teamTab}" role="tabpanel" aria-labelledby="fa-team-tab-${teamTab}">${teamPanel}</div>`);
     }
     if (section === "system") {
       return renderDashboardSystem({

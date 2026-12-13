@@ -129,6 +129,7 @@ body.node-mode .live-device-indicator {
   padding: 0.45rem 0.75rem;
   border-radius: 0.6rem;
   background: rgb(7 11 22 / 72%);
+  color: #f1f7ff;
   font-size: clamp(1rem, 2.4vw, 1.25rem);
   font-weight: 650;
   line-height: 1.35;
@@ -298,6 +299,11 @@ body.node-mode .live-device-indicator {
 #node-picture-ask {
   border-color: #b7d0ff;
   background: #25457a;
+  color: #f1f7ff;
+}
+
+#node-picture-ask:disabled {
+  color: #dce7fa;
 }
 
 .node-controls {
@@ -318,6 +324,16 @@ body.node-mode .live-device-indicator {
   border-radius: 0.65rem;
   padding: 0.65rem 0.8rem;
   background: #0c1527;
+  color: #f1f7ff;
+}
+
+.node-text::placeholder {
+  color: #b8c9e8;
+  opacity: 1;
+}
+
+.node-text:disabled {
+  color: #c5d4f0;
 }
 
 .node-actions {
@@ -340,7 +356,12 @@ body.node-mode .live-device-indicator {
   min-width: 7rem;
   border-color: #b7d0ff;
   background: #25457a;
+  color: #f1f7ff;
   font-weight: 700;
+}
+
+#node-send:disabled {
+  color: #dce7fa;
 }
 
 #node-stop {
@@ -348,7 +369,12 @@ body.node-mode .live-device-indicator {
   min-width: 7rem;
   border-color: #ff9c9c;
   background: #5a1c24;
+  color: #f1f7ff;
   font-weight: 700;
+}
+
+#node-stop:disabled {
+  color: #ffd6d6;
 }
 
 #node-hush {

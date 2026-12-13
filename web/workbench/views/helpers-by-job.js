@@ -15,7 +15,7 @@ const rows = (value) => (Array.isArray(value) ? value : []);
 export function renderTeamTabs(tab = "positions") {
   const current = tab === "jobs" ? "jobs" : "positions";
   const button = (id, label) =>
-    `<button type="button" role="tab" class="fa-connections-tab${current === id ? " is-active" : ""}" data-action="hj-tab" data-hj-tab="${id}" aria-selected="${current === id}">${escapeHtml(label)}</button>`;
+    `<button type="button" role="tab" id="fa-team-tab-${id}" class="fa-connections-tab${current === id ? " is-active" : ""}" data-action="hj-tab" data-hj-tab="${id}" aria-selected="${current === id}" aria-controls="fa-team-panel-${id}">${escapeHtml(label)}</button>`;
   return `<div class="fa-jobs-subtabs" role="tablist" aria-label="Team views">${button("positions", "Positions")}${button("jobs", "Helpers by job")}</div>`;
 }
 

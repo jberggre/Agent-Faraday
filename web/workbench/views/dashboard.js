@@ -420,8 +420,8 @@ export function renderDashboardSystem({
   const effectiveSetupError = String(setupError || errors?.setup || "");
   const subtab = systemSubtab === "logs" ? "logs" : "status";
   const subtabsHtml = `<div class="fa-jobs-subtabs" role="tablist" aria-label="System views">
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "status" ? " is-active" : ""}" data-action="system-subtab" data-subtab="status" aria-selected="${subtab === "status"}">Services &amp; Checks</button>
-    <button type="button" role="tab" class="fa-connections-tab${subtab === "logs" ? " is-active" : ""}" data-action="system-subtab" data-subtab="logs" aria-selected="${subtab === "logs"}">Logs</button>
+    <button type="button" role="tab" id="fa-system-tab-status" class="fa-connections-tab${subtab === "status" ? " is-active" : ""}" data-action="system-subtab" data-subtab="status" aria-selected="${subtab === "status"}" aria-controls="fa-system-panel-status">Services &amp; Checks</button>
+    <button type="button" role="tab" id="fa-system-tab-logs" class="fa-connections-tab${subtab === "logs" ? " is-active" : ""}" data-action="system-subtab" data-subtab="logs" aria-selected="${subtab === "logs"}" aria-controls="fa-system-panel-logs">Logs</button>
   </div>`;
   if (subtab === "logs") {
     const logsMarkup = renderLogs({
@@ -436,7 +436,7 @@ export function renderDashboardSystem({
       ${header("System", "Faraday's services, helpers, and unit journal logs.",
         `<button type="button" class="fa-dash-btn" data-action="dashboard-refresh"${logsLoading ? " disabled" : ""}>${logsLoading ? "Reading" : "Refresh"}</button>`)}
       ${subtabsHtml}
-      <div class="fa-dash-workbench">${logsMarkup}</div>
+      <div id="fa-system-panel-logs" class="fa-dash-workbench" role="tabpanel" aria-labelledby="fa-system-tab-logs">${logsMarkup}</div>
     </section>`;
   }
   const units = services(snapshot);
@@ -469,6 +469,7 @@ export function renderDashboardSystem({
     ${header("System", "Faraday's services and the helpers it hands work to, as they are right now.",
       `<button type="button" class="fa-dash-btn" data-action="dashboard-refresh"${checksBusy ? " disabled" : ""}>${checksBusy ? "Checking" : "Refresh"}</button>`)}
     ${subtabsHtml}
+    <div id="fa-system-panel-status" role="tabpanel" aria-labelledby="fa-system-tab-status">
     ${snapshotError ? `<p class="fa-dash-error" role="alert">${escapeHtml(snapshotError)}</p>` : ""}
     ${renderChecksCard(checks, fixPlan, checksBusy, checksError, fixBusyId)}
     <section class="fa-dash-card">
@@ -490,6 +491,7 @@ export function renderDashboardSystem({
           ? `<p class="fa-dash-error" role="alert">${escapeHtml(effectiveSetupError)}</p><div class="fa-dash-actions"><button type="button" class="fa-dash-btn" data-action="dashboard-refresh">Retry</button></div>`
           : '<p class="fa-dash-quiet">Checking helpers…</p>'}
     </section>
+    </div>
   </section>`;
 }
 

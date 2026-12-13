@@ -200,6 +200,36 @@
     return bytesToB64(spki);
   }
 
+  function ensureAppErrorEl() {
+    let elNode = document.getElementById("rc-app-error");
+    if (elNode) return elNode;
+    const appView = document.getElementById("rc-app-view");
+    if (!appView) return null;
+    elNode = el("p", { id: "rc-app-error", className: "rc-error rc-app-error", role: "alert" });
+    elNode.hidden = true;
+    const tabs = document.getElementById("rc-tabs");
+    if (tabs && tabs.parentNode === appView) {
+      tabs.insertAdjacentElement("afterend", elNode);
+    } else {
+      appView.insertBefore(elNode, appView.firstChild);
+    }
+    return elNode;
+  }
+
+  function showAppError(msg) {
+    const elNode = ensureAppErrorEl();
+    if (!elNode) return;
+    elNode.textContent = msg || "Request failed.";
+    elNode.hidden = false;
+  }
+
+  function clearAppError() {
+    const elNode = document.getElementById("rc-app-error");
+    if (!elNode) return;
+    elNode.textContent = "";
+    elNode.hidden = true;
+  }
+
   async function signedPost(path, payload) {
     const replay = nextReplay();
     await saveSessionState({ deviceId, deviceToken, counter });
@@ -216,18 +246,28 @@
       },
       body: raw,
     });
-    if (res.status === 403) {
-      try {
-        const errBody = await res.clone().json();
-        if (errBody && errBody.error === "unlock_required") {
-          const banner = document.getElementById("rc-unlock-banner");
-          if (banner) banner.hidden = false;
-        }
-      } catch (_) {
-        /* ignore */
-      }
+    let body = null;
+    try {
+      body = await res.clone().json();
+    } catch (_) {
+      body = null;
     }
-    return res;
+    if (res.status === 403 && body && body.error === "unlock_required") {
+      const banner = document.getElementById("rc-unlock-banner");
+      if (banner) banner.hidden = false;
+      const err = new Error("Session locked — unlock with your passkey to continue.");
+      err.code = "unlock_required";
+      err.status = 403;
+      throw err;
+    }
+    if (!res.ok) {
+      const code = body && body.error ? String(body.error) : "request_failed";
+      const err = new Error(code);
+      err.code = code;
+      err.status = res.status;
+      throw err;
+    }
+    return body || {};
   }
 
   async function fetchSignedSessions() {
@@ -327,9 +367,15 @@
 
   // Pairing flow
   async function startPairing() {
+    const pairBtnEl = document.getElementById("rc-pair-btn");
+    if (pairBtnEl && pairBtnEl.disabled) return;
+    if (pairBtnEl) pairBtnEl.disabled = true;
+
     const nameInput = document.getElementById("rc-device-name");
     const deviceName = (nameInput && nameInput.value.trim()) || "My phone";
     const errorEl = document.getElementById("rc-pair-error");
+    const confirmBox = document.getElementById("rc-confirm-display");
+    const digitsEl = document.getElementById("rc-confirm-digits");
     const showPairError = (msg) => {
       if (errorEl) {
         errorEl.textContent = msg;
@@ -340,127 +386,171 @@
       errorEl.textContent = "";
       errorEl.hidden = true;
     }
+    if (confirmBox) confirmBox.hidden = true;
+    if (digitsEl) digitsEl.textContent = "";
 
-    // Enroll a platform passkey via WebAuthn bound to the host pairing token challenge (required; no fallback)
-    let passkeyCredentialId = "";
-    let passkeyPublicKey = "";
-    let passkeyAttestationObject = "";
-    let passkeyClientDataJson = "";
-    if (!pairingToken) {
-      showPairError("Missing pairing token. Scan a fresh QR code from Dashboard -> Deploy.");
-      return;
-    }
-    if (!navigator.credentials || typeof navigator.credentials.create !== "function" || !window.PublicKeyCredential || !crypto.subtle) {
-      showPairError("This browser or device cannot enroll a platform passkey. Pairing requires HTTPS and device screen lock or biometrics.");
-      return;
-    }
     try {
-      const challengeDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pairingToken));
-      const challengeBytes = new Uint8Array(challengeDigest);
-      const userIdBytes = new Uint8Array(16);
-      crypto.getRandomValues(userIdBytes);
-      const cred = await navigator.credentials.create({
-        publicKey: {
-          rp: { name: "Faraday Remote", id: window.location.hostname },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          challenge: challengeBytes,
-          user: { id: userIdBytes, name: deviceName, displayName: deviceName },
-          authenticatorSelection: {
-            authenticatorAttachment: "platform",
-            userVerification: "required",
-          },
-          attestation: "none",
-          timeout: 120000,
-        },
-      });
-      if (
-        !cred
-        || !cred.rawId
-        || !cred.response
-        || !cred.response.attestationObject
-        || !cred.response.clientDataJSON
-        || typeof cred.response.getPublicKey !== "function"
-      ) {
-        showPairError("This browser did not return a complete platform passkey registration proof. Pairing cannot continue without a passkey.");
+      // Enroll a platform passkey via WebAuthn bound to the host pairing token challenge (required; no fallback)
+      let passkeyCredentialId = "";
+      let passkeyPublicKey = "";
+      let passkeyAttestationObject = "";
+      let passkeyClientDataJson = "";
+      if (!pairingToken) {
+        showPairError("Missing pairing token. Scan a fresh QR code from Dashboard -> Deploy.");
         return;
       }
-      const spkiBuf = cred.response.getPublicKey();
-      if (!spkiBuf) {
-        showPairError("This device did not expose an ES256 passkey public key. Pairing cannot continue without a passkey.");
+      if (!navigator.credentials || typeof navigator.credentials.create !== "function" || !window.PublicKeyCredential || !crypto.subtle) {
+        showPairError("This browser or device cannot enroll a platform passkey. Pairing requires HTTPS and device screen lock or biometrics.");
         return;
       }
-      passkeyCredentialId = bytesToB64Url(cred.rawId);
-      passkeyPublicKey = bytesToB64(spkiBuf);
-      passkeyAttestationObject = bytesToB64(cred.response.attestationObject);
-      passkeyClientDataJson = bytesToB64(cred.response.clientDataJSON);
-    } catch (err) {
-      showPairError("Platform passkey enrollment failed: " + (err && err.message ? err.message : "passkeys not supported"));
-      return;
-    }
-
-    let publicKey = "";
-    try {
-      publicKey = await generateAndStoreKeyPair();
-    } catch (err) {
-      showPairError(err && err.message ? err.message : "Failed to create device signing key.");
-      return;
-    }
-
-    const res = await fetch("/pair/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pairing_token: pairingToken,
-        device_name: deviceName,
-        public_key: publicKey,
-        passkey_credential_id: passkeyCredentialId,
-        passkey_public_key: passkeyPublicKey,
-        passkey_attestation_object: passkeyAttestationObject,
-        passkey_client_data_json: passkeyClientDataJson,
-      }),
-    });
-    if (!res.ok) {
-      let detail = "Pairing was refused by the host.";
       try {
-        const errData = await res.json();
-        if (errData && errData.error) detail = String(errData.error);
-      } catch (_) {
-        /* ignore */
+        const challengeDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pairingToken));
+        const challengeBytes = new Uint8Array(challengeDigest);
+        const userIdBytes = new Uint8Array(16);
+        crypto.getRandomValues(userIdBytes);
+        const cred = await navigator.credentials.create({
+          publicKey: {
+            rp: { name: "Faraday Remote", id: window.location.hostname },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            challenge: challengeBytes,
+            user: { id: userIdBytes, name: deviceName, displayName: deviceName },
+            authenticatorSelection: {
+              authenticatorAttachment: "platform",
+              userVerification: "required",
+            },
+            attestation: "none",
+            timeout: 120000,
+          },
+        });
+        if (
+          !cred
+          || !cred.rawId
+          || !cred.response
+          || !cred.response.attestationObject
+          || !cred.response.clientDataJSON
+          || typeof cred.response.getPublicKey !== "function"
+        ) {
+          showPairError("This browser did not return a complete platform passkey registration proof. Pairing cannot continue without a passkey.");
+          return;
+        }
+        const spkiBuf = cred.response.getPublicKey();
+        if (!spkiBuf) {
+          showPairError("This device did not expose an ES256 passkey public key. Pairing cannot continue without a passkey.");
+          return;
+        }
+        passkeyCredentialId = bytesToB64Url(cred.rawId);
+        passkeyPublicKey = bytesToB64(spkiBuf);
+        passkeyAttestationObject = bytesToB64(cred.response.attestationObject);
+        passkeyClientDataJson = bytesToB64(cred.response.clientDataJSON);
+      } catch (err) {
+        showPairError("Platform passkey enrollment failed: " + (err && err.message ? err.message : "passkeys not supported"));
+        return;
       }
-      showPairError(detail);
-      return;
+
+      let publicKey = "";
+      try {
+        publicKey = await generateAndStoreKeyPair();
+      } catch (err) {
+        showPairError(err && err.message ? err.message : "Failed to create device signing key.");
+        return;
+      }
+
+      let res;
+      let data;
+      try {
+        res = await fetch("/pair/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pairing_token: pairingToken,
+            device_name: deviceName,
+            public_key: publicKey,
+            passkey_credential_id: passkeyCredentialId,
+            passkey_public_key: passkeyPublicKey,
+            passkey_attestation_object: passkeyAttestationObject,
+            passkey_client_data_json: passkeyClientDataJson,
+          }),
+        });
+        if (!res.ok) {
+          let detail = "Pairing was refused by the host.";
+          try {
+            const errData = await res.json();
+            if (errData && errData.error) detail = String(errData.error);
+          } catch (_) {
+            /* ignore */
+          }
+          showPairError(detail);
+          return;
+        }
+        data = await res.json();
+      } catch (err) {
+        showPairError("Could not contact host to start pairing: " + (err && err.message ? err.message : "network error") + ". Please try again.");
+        return;
+      }
+      pairingToken = "";
+      if (confirmBox) confirmBox.hidden = false;
+      if (digitsEl) digitsEl.textContent = data.confirm_digits || "";
+      await pollPairing(data.attempt_id);
+    } finally {
+      if (pairBtnEl) pairBtnEl.disabled = false;
     }
-    const data = await res.json();
-    pairingToken = "";
-    const confirmBox = document.getElementById("rc-confirm-display");
-    const digitsEl = document.getElementById("rc-confirm-digits");
-    if (confirmBox) confirmBox.hidden = false;
-    if (digitsEl) digitsEl.textContent = data.confirm_digits || "";
-    pollPairing(data.attempt_id);
   }
 
   async function pollPairing(attemptId) {
+    const confirmBox = document.getElementById("rc-confirm-display");
+    const digitsEl = document.getElementById("rc-confirm-digits");
+    const errorEl = document.getElementById("rc-pair-error");
+    const hideConfirmAndShowError = (msg) => {
+      if (confirmBox) confirmBox.hidden = true;
+      if (digitsEl) digitsEl.textContent = "";
+      if (errorEl) {
+        errorEl.textContent = msg;
+        errorEl.hidden = false;
+      }
+    };
+
     for (let i = 0; i < 300; i += 1) {
       await new Promise((r) => setTimeout(r, 1000));
-      const res = await fetch("/pair/status", {
-        headers: { "X-Pairing-Attempt": attemptId },
-      });
-      if (!res.ok) break;
-      const data = await res.json();
+      let res;
+      try {
+        res = await fetch("/pair/status", {
+          headers: { "X-Pairing-Attempt": attemptId },
+        });
+      } catch (_) {
+        hideConfirmAndShowError("Lost connection while waiting for host confirmation. Please try pairing again.");
+        return;
+      }
+      if (!res.ok) {
+        hideConfirmAndShowError("Pairing status check failed. Scan a fresh QR code and try again.");
+        return;
+      }
+      let data;
+      try {
+        data = await res.json();
+      } catch (_) {
+        hideConfirmAndShowError("Invalid pairing response from host. Please try pairing again.");
+        return;
+      }
       if (data.status === "confirmed" && data.device_token) {
         deviceId = data.device_id || "";
         deviceToken = data.device_token;
         // Persist session metadata alongside keypair
         await saveSessionState({ deviceId, deviceToken, counter });
+        if (confirmBox) confirmBox.hidden = true;
+        if (digitsEl) digitsEl.textContent = "";
         const pairView = document.getElementById("rc-pair-view");
         const appView = document.getElementById("rc-app-view");
         if (pairView) pairView.hidden = true;
         if (appView) appView.hidden = false;
         connectStream();
-        break;
+        return;
       }
-      if (data.status === "expired") break;
+      if (data.status === "expired") {
+        hideConfirmAndShowError("Pairing attempt expired. Scan a fresh QR code and try again.");
+        return;
+      }
     }
+    hideConfirmAndShowError("Timed out waiting for host confirmation. Scan a fresh QR code and try again.");
   }
 
   const pairBtn = document.getElementById("rc-pair-btn");
@@ -567,11 +657,12 @@
   }
 
   function renderSessions(sessions) {
-    const container = document.getElementById("rc-sessions");
-    if (!container) return;
-    container.textContent = "";
+    const list = document.getElementById("rc-session-list");
+    if (!list) return;
+    list.textContent = "";
     sessions.forEach((s) => {
       if (!activeSessionId && s.id) activeSessionId = s.id;
+      const item = el("li");
       const btn = el("button", {
         className: "rc-session-tab" + (s.id === activeSessionId ? " is-active" : ""),
         textContent: s.title || s.id || "Session",
@@ -583,10 +674,12 @@
         const msgBox = document.getElementById("rc-messages");
         if (msgBox) {
           msgBox.textContent = "";
+          streamingTextEl = null;
           (s.messages || []).forEach(appendMessage);
         }
       });
-      container.appendChild(btn);
+      item.appendChild(btn);
+      list.appendChild(item);
     });
   }
 
@@ -636,6 +729,35 @@
     };
   }
 
+  async function readErrorDetail(res, fallback) {
+    try {
+      const errData = await res.json();
+      if (errData && errData.error) return String(errData.error);
+    } catch (_) {
+      /* ignore */
+    }
+    return fallback;
+  }
+
+  async function requestUnlockAssertion() {
+    const chRes = await fetch("/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
+      body: JSON.stringify({ request_challenge: true }),
+    });
+    if (!chRes.ok) {
+      const reason = await readErrorDetail(chRes, "");
+      throw new Error(reason ? "Unlock failed: " + reason : "Could not start unlock challenge.");
+    }
+    const chData = await chRes.json();
+    const ch = chData.challenge;
+    if (!ch || !ch.challenge_id) {
+      throw new Error("Host did not return a valid unlock challenge.");
+    }
+    const assertion = await buildUnlockProof(ch);
+    return { challengeId: ch.challenge_id, assertion };
+  }
+
   function renderApprovals(cards) {
     const container = document.getElementById("rc-approvals");
     if (!container) return;
@@ -677,31 +799,44 @@
       }
 
       approveBtn.addEventListener("click", async () => {
+        if (approveBtn.disabled) return;
         if (!window.confirm("Unlock device and approve: " + (card.title || card.card_id) + "?")) return;
-        const chRes = await fetch("/unlock", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
-          body: JSON.stringify({ request_challenge: true }),
-        });
-        if (!chRes.ok) return;
-        const chData = await chRes.json();
-        const ch = chData.challenge;
-        if (!ch || !ch.challenge_id) return;
-        const assertion = await buildUnlockProof(ch);
-        const approvePayload = {
-          card_id: card.card_id,
-          unlock_challenge_id: ch.challenge_id,
-          unlock_assertion: assertion,
-        };
-        // Pass grant_standing when "Don't ask again" is checked
-        if (dontAskCheckbox && dontAskCheckbox.checked) {
-          approvePayload.grant_standing = true;
+        clearAppError();
+        approveBtn.disabled = true;
+        denyBtn.disabled = true;
+        try {
+          const { challengeId, assertion } = await requestUnlockAssertion();
+          const approvePayload = {
+            card_id: card.card_id,
+            unlock_challenge_id: challengeId,
+            unlock_assertion: assertion,
+          };
+          // Pass grant_standing when "Don't ask again" is checked
+          if (dontAskCheckbox && dontAskCheckbox.checked) {
+            approvePayload.grant_standing = true;
+          }
+          await signedPost("/approve", approvePayload);
+        } catch (err) {
+          showAppError(err && err.message ? err.message : "Approval failed.");
+        } finally {
+          approveBtn.disabled = false;
+          denyBtn.disabled = false;
         }
-        await signedPost("/approve", approvePayload);
       });
 
       denyBtn.addEventListener("click", async () => {
-        await signedPost("/deny", { card_id: card.card_id });
+        if (denyBtn.disabled) return;
+        clearAppError();
+        approveBtn.disabled = true;
+        denyBtn.disabled = true;
+        try {
+          await signedPost("/deny", { card_id: card.card_id });
+        } catch (err) {
+          showAppError(err && err.message ? err.message : "Deny failed.");
+        } finally {
+          approveBtn.disabled = false;
+          denyBtn.disabled = false;
+        }
       });
 
       row.appendChild(approveBtn);
@@ -715,18 +850,35 @@
     promptForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("rc-prompt-input");
+      const sendBtn = document.getElementById("rc-send-btn");
       const prompt = input ? input.value.trim() : "";
-      if (!prompt || !deviceToken) return;
-      await signedPost("/send", { session_id: activeSessionId, prompt });
-      if (input) input.value = "";
+      if (!prompt || !deviceToken || (sendBtn && sendBtn.disabled)) return;
+      clearAppError();
+      if (sendBtn) sendBtn.disabled = true;
+      try {
+        await signedPost("/send", { session_id: activeSessionId, prompt });
+        if (input) input.value = "";
+      } catch (err) {
+        showAppError(err && err.message ? err.message : "Failed to send prompt.");
+      } finally {
+        if (sendBtn) sendBtn.disabled = false;
+      }
     });
   }
 
   const stopBtn = document.getElementById("rc-stop-btn");
   if (stopBtn) {
     stopBtn.addEventListener("click", async () => {
-      if (!deviceToken) return;
-      await signedPost("/stop", { session_id: activeSessionId });
+      if (!deviceToken || stopBtn.disabled) return;
+      clearAppError();
+      stopBtn.disabled = true;
+      try {
+        await signedPost("/stop", { session_id: activeSessionId });
+      } catch (err) {
+        showAppError(err && err.message ? err.message : "Failed to stop run.");
+      } finally {
+        stopBtn.disabled = false;
+      }
     });
   }
 
@@ -735,29 +887,31 @@
   const unlockBtn = document.getElementById("rc-unlock-btn");
   if (unlockBtn) {
     unlockBtn.addEventListener("click", async () => {
-      // Request challenge
-      const chRes = await fetch("/unlock", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
-        body: JSON.stringify({ request_challenge: true }),
-      });
-      if (!chRes.ok) return;
-      const chData = await chRes.json();
-      const ch = chData.challenge;
-      if (!ch || !ch.challenge_id) return;
-      // Build passkey proof
-      const assertion = await buildUnlockProof(ch);
-      // Submit unlock
-      const submitRes = await fetch("/unlock", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
-        body: JSON.stringify({ challenge_id: ch.challenge_id, assertion }),
-      });
-      if (!submitRes.ok) return;
-      // Hide banner, reload sessions with signed PoP, reconnect SSE
-      if (unlockBanner) unlockBanner.hidden = true;
-      await fetchSignedSessions();
-      connectStream();
+      if (unlockBtn.disabled) return;
+      clearAppError();
+      unlockBtn.disabled = true;
+      try {
+        const { challengeId, assertion } = await requestUnlockAssertion();
+        // Submit unlock
+        const submitRes = await fetch("/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + deviceToken },
+          body: JSON.stringify({ challenge_id: challengeId, assertion }),
+        });
+        if (!submitRes.ok) {
+          const reason = await readErrorDetail(submitRes, "");
+          showAppError(reason ? "Unlock failed: " + reason : "Passkey unlock was rejected by the host.");
+          return;
+        }
+        // Hide banner, reload sessions with signed PoP, reconnect SSE
+        if (unlockBanner) unlockBanner.hidden = true;
+        await fetchSignedSessions();
+        connectStream();
+      } catch (err) {
+        showAppError(err && err.message ? err.message : "Unlock failed.");
+      } finally {
+        unlockBtn.disabled = false;
+      }
     });
   }
 
@@ -784,8 +938,9 @@
     } catch (_) {
       /* ignore */
     }
+    clearAppError();
     // Wipe rendered conversation & approval DOM nodes immediately on sign-out
-    for (const id of ["rc-messages", "rc-approvals", "rc-sessions"]) {
+    for (const id of ["rc-messages", "rc-approvals", "rc-session-list"]) {
       const node = document.getElementById(id);
       if (node) node.textContent = "";
     }

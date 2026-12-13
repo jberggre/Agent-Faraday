@@ -39,10 +39,11 @@ export class Sight {
     this.onPicture = onPicture;
     this.activeStream = null;
     this.onPageHide = () => this.stopTracks();
+    this._onVisibilityChange = () => {
+      if (globalThis.document?.hidden) this.stopTracks();
+    };
     globalThis.addEventListener?.("pagehide", this.onPageHide);
-    globalThis.document?.addEventListener?.("visibilitychange", () => {
-      if (globalThis.document.hidden) this.stopTracks();
-    });
+    globalThis.document?.addEventListener?.("visibilitychange", this._onVisibilityChange);
   }
 
   async take(kind) {
@@ -83,5 +84,6 @@ export class Sight {
   destroy() {
     this.stopTracks();
     globalThis.removeEventListener?.("pagehide", this.onPageHide);
+    globalThis.document?.removeEventListener?.("visibilitychange", this._onVisibilityChange);
   }
 }

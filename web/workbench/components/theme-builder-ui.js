@@ -154,10 +154,23 @@ export function bindThemeBuilder({ root, state, render, save }) {
       const base = state.customHsv && state.customHsvSlot === slot ? state.customHsv : hexToHsv(draft[slot]);
       setSlotHsv({ h: Number(target.value) || 0, s: base.s || 0.6, v: base.v || 0.8 });
     } else if (target?.matches?.("[data-cb-hex]")) {
-      const hex = normalizeHex(target.value);
-      if (hex) setSlotHsv(hexToHsv(hex));
+      const raw = String(target.value ?? "").trim().toLowerCase();
+      if (/^#?[0-9a-f]{6}$/.test(raw)) {
+        const hex = raw.startsWith("#") ? raw : `#${raw}`;
+        setSlotHsv(hexToHsv(hex));
+      }
     }
   });
+
+  function commitHexInput(target) {
+    if (!target?.matches?.("[data-cb-hex]")) return;
+    const hex = normalizeHex(target.value);
+    if (!hex) return;
+    target.value = hex;
+    setSlotHsv(hexToHsv(hex));
+  }
+  root.addEventListener("change", (event) => commitHexInput(event.target));
+  root.addEventListener("blur", (event) => commitHexInput(event.target), true);
 
   root.addEventListener("click", (event) => {
     const slotButton = event.target?.closest?.(".fa-cb-slot");

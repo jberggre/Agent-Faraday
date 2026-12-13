@@ -711,6 +711,74 @@ async function resolveProjectWorkspace(key) {
   return (await chatCtl.workspaceOf(key)) || chatCtl.projectOf(key) || "";
 }
 
+let lastModalTrigger = null;
+let lastModalTriggerMark = null;
+
+const MODAL_DIALOG_SELECTOR = ".fa-modal-backdrop .fa-modal, .fa-modal-backdrop .fa-modal-card, .fa-modal-backdrop .fa-wizard-card, .fa-modal-backdrop .fa-studio-modal";
+const MODAL_FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type=\"hidden\"])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]:not([tabindex=\"-1\"])",
+].join(", ");
+
+function activeModalDialog() {
+  return root?.querySelector?.(MODAL_DIALOG_SELECTOR) || null;
+}
+
+function modalFocusableElements(dialog) {
+  if (!dialog?.querySelectorAll) return [];
+  return Array.from(dialog.querySelectorAll(MODAL_FOCUSABLE_SELECTOR)).filter((el) => {
+    if (!el || el.disabled || el.hasAttribute?.("hidden") || el.closest?.("[hidden]")) return false;
+    if (el.getAttribute?.("aria-hidden") === "true") return false;
+    const style = globalThis.getComputedStyle?.(el);
+    if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+    return true;
+  });
+}
+
+function focusActiveModal() {
+  const dialog = activeModalDialog();
+  if (!dialog) return;
+  const doc = root?.ownerDocument || globalThis.document;
+  if (doc?.activeElement && dialog.contains?.(doc.activeElement) && doc.activeElement !== dialog) {
+    return;
+  }
+  const focusables = modalFocusableElements(dialog);
+  const target = focusables[0] || dialog.querySelector?.("h1, h2, h3, [data-action=\"close-modal\"]") || dialog;
+  if (target === dialog && !dialog.hasAttribute?.("tabindex")) {
+    dialog.setAttribute?.("tabindex", "-1");
+  } else if (
+    target?.tagName
+    && !["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"].includes(target.tagName.toUpperCase())
+    && !target.hasAttribute?.("tabindex")
+  ) {
+    target.setAttribute?.("tabindex", "-1");
+  }
+  target?.focus?.({ preventScroll: true });
+}
+
+function openModal(name, triggerEl = null) {
+  const doc = root?.ownerDocument || globalThis.document;
+  const candidate = triggerEl || doc?.activeElement || null;
+  if (!state.activeModal || !candidate?.closest?.(".fa-modal-backdrop")) {
+    lastModalTrigger = candidate;
+    lastModalTriggerMark = candidate && root?.contains?.(candidate) ? focusMark(root, candidate) : null;
+  }
+  state.activeModal = name;
+  render();
+  if (root?.querySelector) {
+    const schedule = typeof globalThis.requestAnimationFrame === "function"
+      ? globalThis.requestAnimationFrame.bind(globalThis)
+      : (fn) => Promise.resolve().then(fn);
+    schedule(() => {
+      if (state.activeModal === name) focusActiveModal();
+    });
+  }
+}
+
 function resetModalTransientState(modal = state.activeModal) {
   if (modal === "import") {
     state.errors.create = "";
@@ -734,7 +802,17 @@ function closeActiveModal() {
     resetModalTransientState(state.activeModal);
   }
   state.activeModal = "";
+  const trigger = lastModalTrigger;
+  const triggerMark = lastModalTriggerMark;
+  lastModalTrigger = null;
+  lastModalTriggerMark = null;
   render();
+  if (trigger?.isConnected && typeof trigger.focus === "function") {
+    trigger.focus({ preventScroll: true });
+  } else if (triggerMark && root) {
+    const restored = findMark(root, triggerMark, (value) => (globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value));
+    if (restored && !restored.disabled) restored.focus?.({ preventScroll: true });
+  }
   return true;
 }
 
@@ -817,8 +895,9 @@ async function loadProjects() {
     state.projectsLoaded = true;
     state.errors.projects = "";
     if (!state.onboardingDone && state.projects.length === 0 && !state.route.project && !state.activeModal) {
-      state.activeModal = "wizard";
       void loadAddonsSummary();
+      openModal("wizard");
+      return;
     } else if (state.projects.length > 0 && !state.onboardingDone) {
       state.onboardingDone = true;
       saveUiPrefs(state);
@@ -1443,7 +1522,7 @@ function syncStudioInspectorDom() {
   }).catch(() => {});
 }
 
-async function openSiteStudio(sitePath) {
+async function openSiteStudio(sitePath, triggerEl = null) {
   const card = (state.sitesData?.sites || []).find((s) => s.path === sitePath) || { path: sitePath, name: sitePath.split("/").pop() || "Site" };
   state.siteStudio = {
     project: sitePath,
@@ -1474,8 +1553,7 @@ async function openSiteStudio(sitePath) {
     live: null,
     stage: null,
   };
-  state.activeModal = "site-studio";
-  render();
+  openModal("site-studio", triggerEl);
   try {
     let stage = null;
     try {
@@ -2970,10 +3048,9 @@ async function touchProject(path) {
   render();
 }
 
-function focusNewProject() {
-  state.activeModal = "import";
+function focusNewProject(triggerEl = null) {
   state.pendingFocusNewProject = true;
-  render();
+  openModal("import", triggerEl);
 }
 
 async function findProjects() {
@@ -3285,12 +3362,28 @@ root?.addEventListener("keydown", (event) => {
     render();
     return;
   }
-  if (event.key === "Escape" && state.activeModal) {
-    closeActiveModal();
+  if (event.key === "Escape" && state.teamSelected) {
+    if (!state.activeModal) closeTeamPanel();
     return;
   }
-  if (event.key === "Escape" && state.teamSelected) {
-    closeTeamPanel();
+  const tabEl = input?.closest?.('[role="tab"]');
+  const tablistEl = tabEl?.closest?.('[role="tablist"]');
+  if (tabEl && tablistEl && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    const tabs = Array.from(tablistEl.querySelectorAll?.('[role="tab"]:not([disabled])') || []);
+    const index = tabs.indexOf(tabEl);
+    if (index >= 0 && tabs.length > 0) {
+      event.preventDefault();
+      let nextIndex = index;
+      if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = tabs.length - 1;
+      const nextTab = tabs[nextIndex];
+      if (nextTab && nextTab !== tabEl) {
+        nextTab.focus?.();
+        nextTab.click?.();
+      }
+    }
     return;
   }
   if (input?.id === "context-entry-value" && event.key === "Enter" && !event.shiftKey) {
@@ -3668,8 +3761,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "open-import-modal") {
-    state.activeModal = "import";
-    render();
+    openModal("import", target);
     return;
   }
   if (target.dataset.action === "open-automations") {
@@ -3818,7 +3910,7 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "open-site-studio") {
     if (event.target?.closest?.('input, button:not([data-action="open-site-studio"]), a, label, form')) return;
     const sitePath = String(target.dataset.sitePath || "");
-    if (sitePath) void openSiteStudio(sitePath);
+    if (sitePath) void openSiteStudio(sitePath, target);
     return;
   }
   if (target.dataset.action === "site-rename") {
@@ -4185,9 +4277,8 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "signin-open") {
     const id = target.dataset.assistant || "";
     state.signin = { step: id ? 2 : 1, id, opened: null, result: null, busy: false, error: "" };
-    state.activeModal = "signin";
     void loadSetup();
-    render();
+    openModal("signin", target);
     return;
   }
   if (target.dataset.action === "signin-pick") {
@@ -4230,10 +4321,9 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "open-settings") {
     state.settingsTab = "general";
-    state.activeModal = "settings";
     void loadDashboard();
     void loadQuotas();
-    render();
+    openModal("settings", target);
     return;
   }
   if (target.dataset.action === "settings-tab") {
@@ -4535,9 +4625,8 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "wizard-reopen") {
     state.wizardStep = 1;
-    state.activeModal = "wizard";
     void loadAddonsSummary();
-    render();
+    openModal("wizard", target);
     return;
   }
   if (target.dataset.action === "wizard-open-connections") {
@@ -5011,7 +5100,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "focus-new-project") {
-    focusNewProject();
+    focusNewProject(target);
     return;
   }
   if (target.dataset.tab) {
@@ -5078,6 +5167,38 @@ async function removeProject(path) {
 }
 
 globalThis.addEventListener?.("resize", () => fitPreviewFrames(root));
+
+globalThis.document?.addEventListener?.("keydown", (event) => {
+  if (!state.activeModal) return;
+  if (event.key === "Escape") {
+    event.preventDefault?.();
+    closeActiveModal();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const dialog = activeModalDialog();
+  if (!dialog) return;
+  const focusables = modalFocusableElements(dialog);
+  if (!focusables.length) {
+    event.preventDefault?.();
+    if (!dialog.hasAttribute?.("tabindex")) dialog.setAttribute?.("tabindex", "-1");
+    dialog.focus?.({ preventScroll: true });
+    return;
+  }
+  const doc = root?.ownerDocument || globalThis.document;
+  const active = doc?.activeElement;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey) {
+    if (!dialog.contains?.(active) || active === first || active === dialog) {
+      event.preventDefault?.();
+      last.focus?.({ preventScroll: true });
+    }
+  } else if (!dialog.contains?.(active) || active === last) {
+    event.preventDefault?.();
+    first.focus?.({ preventScroll: true });
+  }
+});
 
 globalThis.addEventListener?.("keydown", (event) => {
   if (state.route.tab !== "build" || state.activeModal) return;

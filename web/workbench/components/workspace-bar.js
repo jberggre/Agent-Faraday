@@ -45,8 +45,8 @@ export function renderWorkspaceBar({
 
   const scriptForm = scriptOpen
     ? `<form class="fa-wb-script-form" data-action="add-project-script">
-        <input type="text" name="name" placeholder="name (e.g. test)" autocomplete="off" required>
-        <input type="text" name="cmd" placeholder="command (e.g. npm test)" autocomplete="off" required>
+        <input type="text" name="name" placeholder="name (e.g. test)" aria-label="Script name" autocomplete="off" required>
+        <input type="text" name="cmd" placeholder="command (e.g. npm test)" aria-label="Script command" autocomplete="off" required>
         <button type="submit" class="fa-app-primary">Add</button>
       </form>`
     : "";

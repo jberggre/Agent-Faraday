@@ -155,7 +155,6 @@ export class NodeView {
 
   bind() {
     this.talkButton?.addEventListener("pointerdown", (event) => this.onTalkPointerDown(event));
-    this.talkButton?.addEventListener("pointerleave", (event) => this.onTalkPointerAbort(event));
 
     this.sendButton?.addEventListener("click", () => void this.onSendClick());
     this.againButton?.addEventListener("click", () => {
@@ -697,7 +696,11 @@ export class NodeView {
     if (!describe(this.state).talk || !this.hasMicrophone() || this.needsProject()) return;
     event.preventDefault?.();
     this.activePointerId = pointerId;
-    if (!this.startTalk()) this.activePointerId = null;
+    if (!this.startTalk()) {
+      this.activePointerId = null;
+      return;
+    }
+    attempt(() => (event.currentTarget ?? this.talkButton)?.setPointerCapture?.(event.pointerId));
   }
 
   onTalkPointerUp(event) {
