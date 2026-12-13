@@ -57,3 +57,19 @@ servers:
       - disk_usage
     timeout_s: 10
     tool_timeout_s: 30
+
+  faraday_box:
+    command: ["{python}", "mcp_servers/faraday_box.py"]
+    cwd: "."
+    prefix: "faraday_box."
+    enabled: true
+    share: true
+    agents: ["dispatcher", "builder", "architect"]
+    read_only:
+      - box_status
+      - box_check
+      - box_review
+      - box_result
+      - box_receipt
+    timeout_s: 10
+    tool_timeout_s: 180
