@@ -11,8 +11,6 @@ import { renderMcp } from "./mcp.js";
 import { renderPlugins } from "./plugins.js";
 import { renderConnectors } from "./connectors.js";
 import { renderKnowledge } from "./knowledge.js";
-import { renderCustomize } from "./customize.js";
-import { renderSettings } from "./settings.js";
 import { renderAutonomy } from "./autonomy.js";
 import { renderScreen } from "./screen.js";
 
@@ -28,8 +26,6 @@ export const DASHBOARD_SECTIONS = Object.freeze([
   ["plugins", "Plugins", "plug"],
   ["connectors", "Connectors", "plug-circle-plus"],
   ["skills", "Skills", "code"],
-  ["customize", "Customize", "palette"],
-  ["config", "Config", "gear"],
   ["autonomy", "Autonomy", "bolt"],
   ["screen", "Screen", "eye"],
 ]);
@@ -323,14 +319,6 @@ export function renderDashboardConnectors(props = {}) {
 
 export function renderDashboardSkills(props = {}) {
   return `<section class="fa-dash-page fa-dash-skills fa-dash-workbench" aria-label="Skills">${renderKnowledge(props)}</section>`;
-}
-
-export function renderDashboardCustomize(props = {}) {
-  return `<section class="fa-dash-page fa-dash-customize fa-dash-workbench" aria-label="Customize">${renderCustomize(props)}</section>`;
-}
-
-export function renderDashboardConfig(props = {}) {
-  return `<section class="fa-dash-page fa-dash-config fa-dash-workbench" aria-label="Config">${renderSettings(props)}</section>`;
 }
 
 export function renderDashboardAutonomy(props = {}) {

@@ -1,125 +1,126 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { appRouteHash, parseAppRoute, renderShell } from "../app-shell.js";
-import { DASHBOARD_SECTIONS, dashboardSection, renderDashboardConfig } from "../views/dashboard.js";
+import { renderSettingsModal } from "../components/settings-modal.js";
+import { DASHBOARD_SECTIONS, dashboardSection } from "../views/dashboard.js";
 import { createDashboardWorkbenchController } from "../components/dashboard-workbench.js";
 
-test("dashboard routes recognize #/dashboard/config", () => {
-  assert.equal(dashboardSection("config"), "config");
-  assert.deepEqual(parseAppRoute("#/dashboard/config"), { tab: "dashboard", project: "", section: "config" });
-  assert.equal(appRouteHash({ tab: "dashboard", section: "config" }), "#/dashboard/config");
-  assert.ok(DASHBOARD_SECTIONS.some(([id]) => id === "config"));
+test("dashboard removes config section and redirects #/dashboard/config to Settings Safety & System", () => {
+  assert.equal(DASHBOARD_SECTIONS.some(([id]) => id === "config"), false);
+  assert.equal(dashboardSection("config"), "overview");
+  assert.deepEqual(parseAppRoute("#/dashboard/config"), {
+    tab: "dashboard",
+    project: "",
+    section: "overview",
+    settingsTab: "safety",
+  });
+  assert.equal(appRouteHash({ tab: "dashboard", section: "config" }), "#/dashboard");
+
+  const ctl = createDashboardWorkbenchController({ state: {}, api: {}, render: () => {} });
+  assert.equal(ctl.handles("config"), false);
+  assert.equal(ctl.loadConfig, undefined);
 });
 
-test("renderDashboardConfig renders editable settings, diff preview, and revisions inside renderShell", () => {
+test("Settings Safety & System renders list textareas, revisions & revert, redacted config.yaml, and collapsed advanced sections", () => {
   const settings = {
     at: "2026-12-04T19:00:00Z",
-    sections: [{ id: "thermal", title: "Thermal", fields: [{ path: "thermal.throttle_at_c", label: "Throttle C", type: "integer", value: 90 }] }],
-    secrets: [{ name: "GEMINI_API_KEY", present: true }],
-    raw: "thermal:\n  throttle_at_c: 90\n",
+    values: {
+      "offload.enabled": true,
+      "offload.chain": ["gemini", "qwen"],
+      "offload.cwd_roots": ["/work/app", "/work/docs"],
+      "models.local_ollama_host": "http://127.0.0.1:11434",
+      "hud_evolution.surfaces.workstation": "compact",
+      "safety.outbound_guard.enabled": true,
+    },
+    raw: "offload:\n  chain:\n    - gemini\n    - qwen\napi_key: <redacted>\n",
   };
-  const preview = { preview_id: "cfg-1", changes: [{ path: "thermal.throttle_at_c", old: 90, new: 85 }], diff: "-90\n+85", confirm: "APPLY SETTINGS" };
-  const revisions = { confirm: "REVERT SETTINGS", revisions: [{ id: "r-1", section: "thermal", applied: true }] };
-  const html = renderDashboardConfig({ settings, preview, revisions });
-  assert.match(html, /fa-dash-workbench/);
-  assert.match(html, /id="fw-settings-form"/);
-  assert.match(html, /id="fw-settings-apply"/);
-  assert.match(html, /APPLY SETTINGS/);
+  const settingsSchema = {
+    sections: [
+      {
+        id: "models",
+        title: "Models",
+        fields: [{ path: "models.local_ollama_host", label: "Ollama host", kind: "url" }],
+      },
+      {
+        id: "routing",
+        title: "Routing",
+        fields: [
+          { path: "offload.enabled", label: "Offload enabled", kind: "boolean" },
+          { path: "offload.chain", label: "Provider order", kind: "list" },
+        ],
+      },
+      {
+        id: "hud",
+        title: "HUD / Nebula",
+        fields: [{ path: "hud_evolution.surfaces.workstation", label: "Workstation surface", kind: "string" }],
+      },
+      {
+        id: "workspaces",
+        title: "Workspaces",
+        fields: [{ path: "offload.cwd_roots", label: "Coding roots", kind: "list" }],
+      },
+      {
+        id: "safety",
+        title: "Safety & Purchases",
+        fields: [{ path: "safety.outbound_guard.enabled", label: "Outgoing content guard", kind: "boolean" }],
+      },
+    ],
+  };
+  const settingsRevisions = {
+    confirm: "REVERT SETTINGS",
+    revisions: [{ id: "rev-1", section: "config", created_at: "2026-12-04T19:00:00Z", applied: true }],
+  };
+
+  const html = renderShell({
+    activeModal: "settings",
+    settingsTab: "safety",
+    dashboardData: { settings, settingsSchema, settingsRevisions },
+  });
+
+  // List fields render as bound textareas.
+  assert.match(html, /<textarea[^>]*data-dash-setting="offload\.chain"[^>]*data-dash-kind="list"[^>]*data-dash-was="gemini\nqwen"[^>]*>gemini\nqwen<\/textarea>/);
+  assert.match(html, /<textarea[^>]*data-dash-setting="offload\.cwd_roots"[^>]*data-dash-kind="list"[^>]*>\/work\/app\n\/work\/docs<\/textarea>/);
+
+  // Revisions & Revert and Read-only config.yaml appear in collapsible <details> blocks.
+  assert.match(html, /<details[^>]*>\s*<summary>Config Revisions &amp; Revert<\/summary>/);
+  assert.match(html, /data-action="dash-revert-settings" data-revision="rev-1"/);
   assert.match(html, /REVERT SETTINGS/);
+  assert.match(html, /<details[^>]*>\s*<summary>Read-only config\.yaml \(redacted\)<\/summary>/);
+  assert.match(html, /api_key: &lt;redacted&gt;/);
 
-  const shellHtml = renderShell({
-    route: { tab: "dashboard", project: "", section: "config" },
-    wbSettings: settings,
-    wbSettingsPreview: preview,
-    wbSettingsRevisions: revisions,
+  // Redundant models & hud sections collapse under Advanced config sections while primary sections stay visible.
+  const advStart = html.indexOf("<summary>Advanced config sections</summary>");
+  assert.ok(advStart > -1);
+  const beforeAdv = html.slice(0, advStart);
+  const insideAdv = html.slice(advStart, html.indexOf("</details>", advStart));
+  assert.match(beforeAdv, /<legend>Routing/);
+  assert.match(beforeAdv, /<legend>Workspaces/);
+  assert.match(beforeAdv, /<legend>Safety &amp; Purchases/);
+  assert.doesNotMatch(beforeAdv, /<legend>Models/);
+  assert.doesNotMatch(beforeAdv, /<legend>HUD \/ Nebula/);
+  assert.match(insideAdv, /<legend>Models/);
+  assert.match(insideAdv, /<legend>HUD \/ Nebula/);
+
+  // Preview still renders cleanly when settingsPreview is active.
+  const previewHtml = renderSettingsModal({
+    settingsTab: "safety",
+    dashboardData: {
+      settings,
+      settingsSchema,
+      settingsRevisions,
+      settingsPreview: { preview_id: "cfg-1", diff: "-gemini\n+qwen", confirm: "APPLY SETTINGS" },
+    },
   });
-  assert.match(shellHtml, /aria-label="Config"/);
-  assert.match(shellHtml, /APPLY SETTINGS/);
+  assert.match(previewHtml, /data-action="dash-apply-settings" data-preview-id="cfg-1"/);
+  assert.match(previewHtml, /APPLY SETTINGS/);
 });
 
-test("controller loads settings/revisions, previews patch, applies with confirmation, and reverts", async () => {
-  const calls = [];
-  const state = { route: { tab: "dashboard", project: "", section: "config" } };
-  const api = {
-    async get(path) {
-      calls.push({ method: "GET", path });
-      if (path === "/workbench/settings") {
-        return { sections: [{ id: "thermal", fields: [{ path: "thermal.throttle_at_c", type: "integer", value: 90 }] }] };
-      }
-      if (path === "/workbench/settings/revisions") {
-        return { confirm: "REVERT SETTINGS", revisions: [{ id: "rev-7", section: "thermal", applied: true }] };
-      }
-      return {};
-    },
-    async post(path, body) {
-      calls.push({ method: "POST", path, body });
-      if (path === "/workbench/settings/preview") {
-        return { preview_id: "prev-7", diff: "+85", confirm: "APPLY SETTINGS", changes: [{ path: "thermal.throttle_at_c", old: 90, new: 85 }] };
-      }
-      return { ok: true };
-    },
-  };
-  const ctl = createDashboardWorkbenchController({
-    state,
-    api,
-    render: () => {},
-    prompt: () => "REVERT SETTINGS",
-  });
-
-  assert.equal(ctl.handles("config"), true);
-
-  await ctl.loadSection("config");
-  assert.equal(state.wbSettings.sections.length, 1);
-  assert.equal(state.wbSettingsRevisions.revisions.length, 1);
-
-  await ctl.previewSettings({ "thermal.throttle_at_c": 85 });
-  assert.equal(state.wbSettingsPreview.preview_id, "prev-7");
-
-  await ctl.applySettings("prev-7", "APPLY SETTINGS");
-  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/settings/apply" && c.body.preview_id === "prev-7"));
-  assert.equal(state.wbSettingsPreview, null);
-
-  await ctl.revertSettings("rev-7");
-  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/workbench/settings/revert" && c.body.revision === "rev-7"));
-});
-
-test("clicking an input inside #fw-settings-form does not trigger previewSettings; submitting does", async () => {
-  const calls = [];
-  const listeners = {};
-  const fakeRoot = {
-    addEventListener(type, fn) {
-      (listeners[type] ||= []).push(fn);
-    },
-    querySelector() { return null; },
-  };
-  const state = {
-    route: { tab: "dashboard", project: "", section: "config" },
-    wbSettings: { sections: [{ id: "thermal", fields: [{ path: "thermal.throttle_at_c", type: "integer", value: 90 }] }] },
-  };
-  const api = {
-    async post(path, body) {
-      calls.push({ path, body });
-      return { preview_id: "p1", diff: "+85", confirm: "APPLY SETTINGS" };
-    },
-  };
-  createDashboardWorkbenchController({ root: fakeRoot, state, api, render: () => {} });
-
-  const formNode = {
-    closest: (sel) => (sel === "#fw-settings-form" ? formNode : null),
-    querySelectorAll: () => [{ dataset: { settingPath: "thermal.throttle_at_c", settingKind: "integer" }, value: "85" }],
-  };
-  let prevented = false;
-  for (const fn of listeners.click || []) {
-    fn({ target: formNode, preventDefault() { prevented = true; } });
-  }
-  assert.equal(prevented, false);
-  assert.equal(calls.length, 0);
-
-  for (const fn of listeners.submit || []) {
-    fn({ target: formNode, preventDefault() { prevented = true; } });
-  }
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(prevented, true);
-  assert.ok(calls.some((c) => c.path === "/workbench/settings/preview"));
+test("app-main loads settings revisions, handles dash-revert-settings, and redirects legacy config hash", () => {
+  const main = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  assert.match(main, /api\.get\("\/workbench\/settings\/revisions"\)/);
+  assert.match(main, /target\.dataset\.action === "dash-revert-settings"/);
+  assert.match(main, /\/workbench\/settings\/revert/);
+  assert.match(main, /applyLegacyRouteRedirect/);
 });

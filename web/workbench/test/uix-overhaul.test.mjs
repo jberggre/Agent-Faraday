@@ -236,6 +236,22 @@ test("Settings modal covers all 6 tabs, 5 themes, secret redaction, and typed sa
   assert.match(safety, /id="dash-settings-confirm"/);
   assert.match(safety, /Careful &lt;tag&gt;/);
   assert.doesNotMatch(safety, /topsecret/);
+
+  const safetyForm = renderSettingsModal({
+    settingsTab: "safety",
+    dashboardData: {
+      settings: { values: { "offload.chain": ["gemini", "qwen"] }, raw: "offload:\n  chain: [gemini, qwen]\n" },
+      settingsSchema: {
+        sections: [
+          { id: "routing", title: "Routing", fields: [{ path: "offload.chain", label: "Provider order", kind: "list" }] },
+        ],
+      },
+      settingsRevisions: { confirm: "REVERT SETTINGS", revisions: [{ id: "rev-2", section: "config", applied: true }] },
+    },
+  });
+  assert.match(safetyForm, /data-dash-setting="offload\.chain"/);
+  assert.match(safetyForm, /Config Revisions &amp; Revert/);
+  assert.match(safetyForm, /Read-only config\.yaml \(redacted\)/);
 });
 
 test("Connections Hub surfaces free AI assistants cleanly and hides Developer tools for beginners unless toggled", () => {

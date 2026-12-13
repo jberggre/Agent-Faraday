@@ -6,7 +6,6 @@
  */
 
 import { logUnitNames, syncLogsSelection } from "../views/system.js";
-import { moveItem, normalizePreferences } from "../state.js";
 import { SCREEN_POLL_MS, isCaptureRefusal, retryDelay, transportMessage } from "../screen-poll.js";
 
 export function createDashboardWorkbenchController({ root, state, api, render, describe = String, loadSnapshot, confirm = (msg) => (globalThis.confirm ? globalThis.confirm(msg) : true), prompt = (msg, def = "") => (globalThis.prompt ? globalThis.prompt(msg, def) : "") }) {
@@ -60,21 +59,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   if (state.wbSkillDraft === undefined) state.wbSkillDraft = "";
   if (state.wbSkillPreview === undefined) state.wbSkillPreview = null;
   if (state.wbSkillRevisions === undefined) state.wbSkillRevisions = null;
-
-  // Customize / workbench preferences state fields.
-  if (state.wbPreferences === undefined) state.wbPreferences = normalizePreferences({});
-  if (state.wbPreferencesBusy === undefined) state.wbPreferencesBusy = false;
-  if (state.wbPreferencesError === undefined) state.wbPreferencesError = "";
-  if (state.wbPreferencesSaved === undefined) state.wbPreferencesSaved = "";
-
-  // Config state fields.
-  if (state.wbSettings === undefined) state.wbSettings = null;
-  if (state.wbSettingsRevisions === undefined) state.wbSettingsRevisions = null;
-  if (state.wbSettingsLoading === undefined) state.wbSettingsLoading = false;
-  if (state.wbSettingsError === undefined) state.wbSettingsError = "";
-  if (state.wbSettingsBusy === undefined) state.wbSettingsBusy = false;
-  if (state.wbSettingsNotice === undefined) state.wbSettingsNotice = "";
-  if (state.wbSettingsPreview === undefined) state.wbSettingsPreview = null;
 
   // Autonomy state fields.
   if (state.wbAutonomy === undefined) state.wbAutonomy = null;
@@ -367,121 +351,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     await loadConnectors({ preserveError: failed });
   }
 
-  /** Load workbench layout preferences from the API. */
-  async function loadPreferences() {
-    try {
-      const payload = await api.get("/workbench/preferences");
-      state.wbPreferences = normalizePreferences(payload?.preferences || payload || {});
-      state.wbPreferencesError = "";
-    } catch (err) {
-      state.wbPreferencesError = describe(err) || String(err);
-      state.wbPreferences = normalizePreferences({});
-    }
-    state.wbPreferencesSaved = "";
-    render();
-  }
-
-  /** Save a patch of workbench layout preferences. */
-  async function savePreferences(patch) {
-    state.wbPreferencesBusy = true;
-    state.wbPreferencesError = "";
-    state.wbPreferencesSaved = "";
-    try {
-      const payload = await api.post("/workbench/preferences", patch);
-      state.wbPreferences = normalizePreferences({ ...state.wbPreferences, ...(payload?.preferences || payload || {}) });
-      state.wbPreferencesSaved = "Saved.";
-    } catch (err) {
-      state.wbPreferencesError = describe(err) || String(err);
-    }
-    state.wbPreferencesBusy = false;
-    render();
-  }
-
-  /** Move an item in a preference array up or down. */
-  async function movePreferenceItem(field, key, delta) {
-    const arr = state.wbPreferences[field] || [];
-    const idx = arr.indexOf(key);
-    if (idx === -1) return;
-    const next = moveItem(arr, idx, idx + delta);
-    await savePreferences({ [field]: next });
-  }
-
-  /** Reset workbench preferences to defaults. */
-  async function resetPreferences() {
-    await savePreferences(normalizePreferences({}));
-  }
-
-  /** Collect a patch from the settings form, comparing against current state. */
-  function collectSettingsPatch(form) {
-    const inputs = Array.from(form.querySelectorAll('[data-setting-path]'));
-    const patch = {};
-    for (const el of inputs) {
-      const kind = String(el.dataset.settingKind || "string");
-      let value;
-      if (kind === "boolean") {
-        value = Boolean(el.checked);
-      } else if (kind === "integer") {
-        value = parseInt(el.value, 10);
-      } else if (kind === "number") {
-        value = parseFloat(el.value);
-      } else if (kind === "list") {
-        value = String(el.value)
-          .split("\n")
-          .map((l) => l.trim())
-          .filter(Boolean);
-      } else {
-        value = String(el.value);
-      }
-      const path = el.dataset.settingPath || "";
-      // Only include changed values compared to current state.wbSettings
-      if (state.wbSettings) {
-        let baseline = state.wbSettings;
-        const parts = path.split(".");
-        for (const p of parts) {
-          if (baseline && typeof baseline === "object") {
-            baseline = baseline[p];
-          }
-        }
-        // If no baseline found, include non-NaN values
-        if (baseline === undefined || baseline === null) {
-          if (kind === "integer" || kind === "number") {
-            if (!Number.isNaN(value)) patch[path] = value;
-          } else {
-            patch[path] = value;
-          }
-        } else if (JSON.stringify(value) !== JSON.stringify(baseline)) {
-          patch[path] = value;
-        }
-      } else {
-        // No baseline: include non-NaN values
-        if (kind === "integer" || kind === "number") {
-          if (!Number.isNaN(value)) patch[path] = value;
-        } else {
-          patch[path] = value;
-        }
-      }
-    }
-    return patch;
-  }
-
-  /** Load settings and revisions from the API. */
-  async function loadConfig() {
-    state.wbSettingsLoading = true;
-    state.wbSettingsError = "";
-    try {
-      const [settings, revisions] = await Promise.all([
-        api.get("/workbench/settings"),
-        api.get("/workbench/settings/revisions"),
-      ]);
-      state.wbSettings = settings;
-      state.wbSettingsRevisions = revisions;
-    } catch (err) {
-      state.wbSettingsError = describe(err) || String(err);
-    }
-    state.wbSettingsLoading = false;
-    render();
-  }
-
   /** Load autonomy status from the API. */
   async function loadAutonomy() {
     state.wbAutonomyLoading = true;
@@ -520,54 +389,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       state.wbAutonomyError = describe(err) || String(err);
     }
     state.wbAutonomyBusy = false;
-    render();
-  }
-
-  /** Preview a settings patch. */
-  async function previewSettings(patch) {
-    state.wbSettingsBusy = true;
-    state.wbSettingsError = "";
-    state.wbSettingsNotice = "";
-    try {
-      const preview = await api.post("/workbench/settings/preview", { patch }, { timeoutMs: 30000 });
-      state.wbSettingsPreview = preview;
-    } catch (err) {
-      state.wbSettingsPreview = null;
-    }
-    state.wbSettingsBusy = false;
-    render();
-  }
-
-  /** Apply a settings preview. */
-  async function applySettings(previewId, confirm) {
-    try {
-      await api.post("/workbench/settings/apply", { preview_id: previewId, confirm }, { timeoutMs: 30000 });
-      state.wbSettingsPreview = null;
-      state.wbSettingsNotice = "Settings applied.";
-      await loadConfig();
-    } catch (err) {
-      state.wbSettingsNotice = describe(err) || String(err);
-    }
-    render();
-  }
-
-  /** Discard the current settings preview. */
-  function discardSettingsPreview() {
-    state.wbSettingsPreview = null;
-    render();
-  }
-
-  /** Revert to a previous settings revision. */
-  async function revertSettings(revisionId) {
-    const value = prompt("Type REVERT SETTINGS to restore this backup:", "");
-    if (value.trim() !== "REVERT SETTINGS") return;
-    try {
-      await api.post("/workbench/settings/revert", { revision: revisionId, confirm: "REVERT SETTINGS" }, { timeoutMs: 30000 });
-      state.wbSettingsNotice = "Settings reverted.";
-      await loadConfig();
-    } catch (err) {
-      state.wbSettingsNotice = describe(err) || String(err);
-    }
     render();
   }
 
@@ -690,10 +511,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       await loadConnectors();
     } else if (section === "skills") {
       await loadSkills();
-    } else if (section === "customize") {
-      await loadPreferences();
-    } else if (section === "config") {
-      await loadConfig();
     } else if (section === "autonomy") {
       await loadAutonomy();
     } else if (section === "screen") {
@@ -768,7 +585,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Whether this controller handles a given dashboard section. */
   function handles(section) {
-    return ["logs", "mcp", "plugins", "connectors", "skills", "customize", "config", "autonomy", "screen"].includes(section);
+    return ["logs", "mcp", "plugins", "connectors", "skills", "autonomy", "screen"].includes(section);
   }
 
   /** Bind DOM events on the root element. */
@@ -913,25 +730,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         void loadSkills();
       }
 
-      // Settings discard button.
-      const discardBtn = target.closest('[data-action="settings-discard"]');
-      if (discardBtn) {
-        discardSettingsPreview();
-        return;
-      }
-
-      // Settings revert button.
-      const revertBtn2 = target.closest('[data-action="settings-revert"]');
-      if (revertBtn2) {
-        void revertSettings(revertBtn2.dataset.revision);
-        return;
-      }
-
-      // Refresh button on dashboard/config.
-      if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "config") {
-        void loadConfig();
-      }
-
       // Autonomy: focus facet.
       const focusBtn = target.closest('[data-action="autonomy-focus"]');
       if (focusBtn) {
@@ -966,37 +764,12 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "autonomy") {
         void loadAutonomy();
       }
-
-      // Navigate to customize from config section.
-      const navBtn = target.closest('[data-action="navigate"][data-hash="#/customize"]');
-      if (navBtn && target.closest('.fa-dash-workbench')) {
-        globalThis.location.hash = "#/dashboard/customize";
-        return;
-      }
     });
 
     // Stop screen watch when navigating away from dashboard/screen.
     globalThis.addEventListener?.("hashchange", () => {
       if (state.wbScreenWatching && !String(globalThis.location?.hash || "").startsWith("#/dashboard/screen")) {
         stopScreenWatch();
-      }
-    });
-
-    // Settings preview & apply form submits.
-    rootEl.addEventListener("submit", (evt) => {
-      const settingsForm = evt.target?.closest?.("#fw-settings-form");
-      if (settingsForm) {
-        evt.preventDefault();
-        const patch = collectSettingsPatch(settingsForm);
-        void previewSettings(patch);
-        return;
-      }
-      const applyForm = evt.target?.closest?.("#fw-settings-apply");
-      if (applyForm) {
-        evt.preventDefault();
-        const previewIdEl = applyForm.querySelector('input[name="preview_id"]');
-        const confirmEl = applyForm.querySelector('input[name="confirm"]');
-        void applySettings(previewIdEl?.value || "", confirmEl?.value || "");
       }
     });
 
@@ -1065,89 +838,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       }
     });
 
-    // Customize: section reorder.
-    rootEl.addEventListener("click", (evt) => {
-      const btn = evt.target.closest('[data-action="section-up"]');
-      if (btn) {
-        void movePreferenceItem("sidebar", btn.dataset.key, -1);
-        return;
-      }
-      const btnDown = evt.target.closest('[data-action="section-down"]');
-      if (btnDown) {
-        void movePreferenceItem("sidebar", btnDown.dataset.key, 1);
-        return;
-      }
-
-      // Customize: widget reorder.
-      const wUp = evt.target.closest('[data-action="widget-up"]');
-      if (wUp) {
-        void movePreferenceItem("home_widgets", wUp.dataset.key, -1);
-        return;
-      }
-      const wDown = evt.target.closest('[data-action="widget-down"]');
-      if (wDown) {
-        void movePreferenceItem("home_widgets", wDown.dataset.key, 1);
-        return;
-      }
-
-      // Customize: add section to sidebar.
-      const addSection = evt.target.closest('[data-action="add-section"]');
-      if (addSection) {
-        const key = addSection.dataset.key;
-        const sidebar = state.wbPreferences.sidebar || [];
-        if (!sidebar.includes(key)) {
-          void savePreferences({ sidebar: [...sidebar, key] });
-        }
-        return;
-      }
-
-      // Customize: add widget to home.
-      const addWidget = evt.target.closest('[data-action="add-widget"]');
-      if (addWidget) {
-        const key = addWidget.dataset.key;
-        const widgets = state.wbPreferences.home_widgets || [];
-        if (!widgets.includes(key)) {
-          void savePreferences({ home_widgets: [...widgets, key] });
-        }
-        return;
-      }
-
-      // Customize: set wallpaper.
-      const wallpaperBtn = evt.target.closest('[data-action="set-wallpaper"]');
-      if (wallpaperBtn) {
-        void savePreferences({ wallpaper: wallpaperBtn.dataset.mode });
-        return;
-      }
-
-      // Customize: reset preferences.
-      const resetBtn = evt.target.closest('[data-action="reset-preferences"]');
-      if (resetBtn) {
-        void resetPreferences();
-        return;
-      }
-    });
-
-    // Customize: toggle-reduced-motion — only inside .fa-dash-customize.
-    rootEl.addEventListener("change", (evt) => {
-      const target = evt.target;
-      if (target.dataset.action === "toggle-reduced-motion" && target.closest(".fa-dash-customize")) {
-        void savePreferences({ reduced_motion: Boolean(target.checked) });
-      }
-    });
-
-    // Customize: toggle-section-collapsed.
-    rootEl.addEventListener("change", (evt) => {
-      const target = evt.target;
-      if (target.dataset.action === "toggle-section-collapsed") {
-        const key = target.dataset.key;
-        const collapsed = state.wbPreferences.collapsed || [];
-        const next = target.checked
-          ? [...collapsed, key]
-          : collapsed.filter((s) => s !== key);
-        void savePreferences({ collapsed: next });
-      }
-    });
-
     rootEl.addEventListener("change", (evt) => {
       if (evt.target.id === "fw-mcp-tool") {
         state.wbMcpTool = evt.target.value;
@@ -1161,5 +851,5 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   // If a root was provided, bind immediately.
   if (root) bind(root);
 
-  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, selectPlugin, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadPreferences, savePreferences, movePreferenceItem, resetPreferences, loadConfig, previewSettings, applySettings, discardSettingsPreview, revertSettings, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
+  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, selectPlugin, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
 }

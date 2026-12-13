@@ -16,6 +16,7 @@ const schema = {
       { path: "offload.max_runs_per_day", label: "Offload hours per day", kind: "integer" },
       { path: "offload.parallel.max_parallel", label: "Parallel fan-out", kind: "integer" },
       { path: "models.roster.dispatcher.temperature", label: "Dispatcher temperature", kind: "number" },
+      { path: "offload.chain", label: "Provider order", kind: "list" },
     ],
   }],
 };
@@ -24,6 +25,7 @@ const settings = {
   "offload.max_runs_per_day": 3,
   "offload.parallel.max_parallel": 2,
   "models.roster.dispatcher.temperature": 0.3,
+  "offload.chain": ["gemini", "qwen"],
 };
 const safety = () => renderSettingsModal({ settingsTab: "safety", dashboardData: { settings, settingsSchema: schema } });
 
@@ -44,12 +46,20 @@ test("a decimal setting accepts any step, so the browser does not silently refus
   assert.doesNotMatch(safety(), /data-dash-kind="integer"[^>]* step=/);
 });
 
-test("the Safety form saves what changed: booleans, integers and decimals each keep their type", () => {
+test("list setting renders a bound textarea holding newline-joined values", () => {
+  assert.match(
+    safety(),
+    /<textarea data-dash-setting="offload\.chain" data-dash-kind="list" data-dash-was="gemini\nqwen" rows="3" spellcheck="false">gemini\nqwen<\/textarea>/,
+  );
+});
+
+test("the Safety form saves what changed: booleans, integers, decimals, and lists each keep their type", () => {
   const handler = main.slice(main.indexOf('form?.dataset.action === "dash-save-settings"'));
-  const body = handler.slice(0, 1400);
+  const body = handler.slice(0, 1600);
   assert.match(body, /kind === "boolean"\) patch\[path\] = Boolean\(el\.checked\)/);
   assert.match(body, /kind === "integer"[\s\S]*parseInt/);
   assert.match(body, /kind === "number"[\s\S]*parseFloat/);
+  assert.match(body, /kind === "list"[\s\S]*split\("\\n"\)/);
   assert.match(body, /dashWas/);
 });
 
@@ -70,7 +80,7 @@ for (const [tab] of SETTINGS_TABS) {
         `${tab}: data-action="${action}" is rendered but app-main never handles it`,
       );
     }
-    const inputs = [...body.matchAll(/<(?:input|select)\b[^>]*>/g)].map((m) => m[0]);
+    const inputs = [...body.matchAll(/<(?:input|select|textarea)\b[^>]*>/g)].map((m) => m[0]);
     for (const input of inputs) {
       assert.match(
         input,

@@ -1,4 +1,4 @@
-import { escapeAttr, escapeHtml, icon } from "../ui.js";
+import { escapeAttr, escapeHtml, fmtTime, icon } from "../ui.js";
 import { renderMascotPreview } from "./mascot-tutor.js";
 import { renderThemeBuilder } from "./theme-builder-ui.js";
 import { sanitizeCustom } from "./theme-builder.js";
@@ -621,7 +621,19 @@ function renderSettingControl(field, value, state = {}) {
       <select ${attrs}>${opts}</select>
     </label>`;
   }
-  if (kind === "list") return "";
+  if (kind === "list") {
+    const items = Array.isArray(value)
+      ? value.map((item) => String(item))
+      : typeof value === "string" && value.trim()
+        ? value.split("\n").map((item) => item.trim()).filter(Boolean)
+        : [];
+    const text = items.join("\n");
+    const listAttrs = `data-dash-setting="${escapeAttr(path)}" data-dash-kind="list" data-dash-was="${escapeAttr(text)}"`;
+    return `<label class="fa-app-dash-field">
+      <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
+      <textarea ${listAttrs} rows="3" spellcheck="false">${escapeHtml(text)}</textarea>
+    </label>`;
+  }
   if (path.endsWith(".model")) {
     return `<div class="fa-app-dash-field">
       <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
@@ -633,6 +645,50 @@ function renderSettingControl(field, value, state = {}) {
     <span class="fa-setting-copy"><span class="fa-setting-label-row"><strong>${label}</strong>${infoIcon}</span>${desc}</span>
     <input type="${escapeAttr(inputType)}" ${attrs}${kind === "number" ? ' step="any"' : ""} value="${escapeAttr(value ?? "")}">
   </label>`;
+}
+
+const ADVANCED_SCHEMA_SECTIONS = new Set(["models", "hud"]);
+
+function renderSettingsRevisionsDetails(revisions, busy) {
+  if (!revisions || typeof revisions !== "object") return "";
+  const list = Array.isArray(revisions.revisions) ? revisions.revisions : [];
+  const confirmWord = String(revisions.confirm || "REVERT SETTINGS");
+  const rows = list.map((rev) => {
+    const id = String(rev?.id || "");
+    return `<tr>
+      <td><code>${escapeHtml(id || "—")}</code></td>
+      <td>${escapeHtml(rev?.section || "—")}</td>
+      <td>${rev?.created_at ? escapeHtml(fmtTime(rev.created_at)) : "—"}</td>
+      <td>${rev?.applied ? "applied" : "not applied"}</td>
+      <td><button type="button" class="fa-app-secondary" data-action="dash-revert-settings" data-revision="${escapeAttr(id)}"${busy || !id ? " disabled" : ""}>Revert</button></td>
+    </tr>`;
+  }).join("");
+  const body = rows
+    ? `<table class="fa-dash-table"><thead><tr><th>Revision</th><th>Section</th><th>Created</th><th>State</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<p class="fa-app-dash-empty">No settings revisions yet. Every apply stores the previous config before writing.</p>';
+  return `<section class="fa-settings-group">
+    <details class="fa-settings-details">
+      <summary>Config Revisions &amp; Revert</summary>
+      <div class="fa-settings-details-body">
+        ${body}
+        <p class="fa-settings-desc">Reverting requires typing <code>${escapeHtml(confirmWord)}</code> and restores the backup atomically.</p>
+      </div>
+    </details>
+  </section>`;
+}
+
+function renderRawConfigDetails(settingsObj) {
+  const rawYaml = typeof settingsObj?.raw === "string" ? settingsObj.raw : "";
+  if (!rawYaml) return "";
+  return `<section class="fa-settings-group">
+    <details class="fa-settings-details">
+      <summary>Read-only config.yaml (redacted)</summary>
+      <div class="fa-settings-details-body">
+        <pre class="fa-app-diff">${escapeHtml(rawYaml)}</pre>
+        <p class="fa-settings-desc">Raw YAML is read-only. Use the form above so every change is validated, diffed, and revisioned.</p>
+      </div>
+    </details>
+  </section>`;
 }
 
 function renderSafetyTab(state) {
@@ -681,6 +737,9 @@ function renderSafetyTab(state) {
     </div>`;
   }
 
+  const revisionsHtml = renderSettingsRevisionsDetails(d.settingsRevisions, d.settingsBusy);
+  const rawConfigHtml = renderRawConfigDetails(d.settings);
+
   if (!sections.length) {
     const rows = Object.entries(raw || {})
       .filter(([key, value]) => !SECRET_KEY.test(key) && ["string", "number", "boolean"].includes(typeof value))
@@ -693,18 +752,31 @@ function renderSafetyTab(state) {
         ${notice}${error}
         ${rows ? `<ul class="fa-app-dash-list">${rows}</ul>` : '<p class="fa-app-dash-empty">No settings to show.</p>'}
       </section>
+      ${revisionsHtml}
+      ${rawConfigHtml}
     </div>`;
   }
 
-  const blocks = sections.map((sec) => {
+  const primaryBlocks = [];
+  const advancedBlocks = [];
+  for (const sec of sections) {
     const fields = (Array.isArray(sec?.fields) ? sec.fields : [])
       .map((f) => renderSettingControl(f, Object.hasOwn(raw || {}, String(f?.path || "")) ? raw[f.path] : readSettingPath(raw, f?.path), state))
       .filter(Boolean)
       .join("");
-    if (!fields) return "";
+    if (!fields) continue;
     const secTip = renderInfoIcon(sec?.description || "");
-    return `<fieldset class="fa-app-dash-fieldset"><legend>${escapeHtml(sec?.title || sec?.name || "General")} ${secTip}</legend>${fields}</fieldset>`;
-  }).filter(Boolean).join("");
+    const fieldset = `<fieldset class="fa-app-dash-fieldset"><legend>${escapeHtml(sec?.title || sec?.name || "General")} ${secTip}</legend>${fields}</fieldset>`;
+    const secId = String(sec?.id || "").toLowerCase();
+    const isAdvanced = ADVANCED_SCHEMA_SECTIONS.has(secId) || (!secId && /^(models|hud)/i.test(String(sec?.title || "")));
+    if (isAdvanced) advancedBlocks.push(fieldset);
+    else primaryBlocks.push(fieldset);
+  }
+  const blocks = `${primaryBlocks.join("")}${
+    advancedBlocks.length
+      ? `<details class="fa-settings-details"><summary>Advanced config sections</summary><div class="fa-settings-details-body">${advancedBlocks.join("")}</div></details>`
+      : ""
+  }`;
 
   const shopPanel = renderModelShopPanel(state, state.modelShopTarget || "");
 
@@ -721,6 +793,8 @@ function renderSafetyTab(state) {
         </div>
       </form>
     </section>
+    ${revisionsHtml}
+    ${rawConfigHtml}
     ${standingGrantsHtml}
     <section class="fa-settings-group">
       <h3>Memory</h3>

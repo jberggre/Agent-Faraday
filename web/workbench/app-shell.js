@@ -22,8 +22,6 @@ import {
   renderDashboardPlugins,
   renderDashboardConnectors,
   renderDashboardSkills,
-  renderDashboardCustomize,
-  renderDashboardConfig,
   renderDashboardAutonomy,
   renderDashboardScreen,
 } from "./views/dashboard.js";
@@ -48,6 +46,8 @@ export function parseAppRoute(hash = "") {
   if (raw === "/dashboard") return { tab: "dashboard", project: "", section: "overview" };
   // The old Automations link now lives inside the Dashboard.
   if (raw === "/automations") return { tab: "dashboard", project: "", section: "automations" };
+  if (raw === "/dashboard/config") return { tab: "dashboard", project: "", section: "overview", settingsTab: "safety" };
+  if (raw === "/dashboard/customize") return { tab: "dashboard", project: "", section: "overview", settingsTab: "appearance" };
   const dash = raw.match(/^\/dashboard\/([a-z]+)$/);
   if (dash && dashboardSectionId(dash[1]) === dash[1]) return { tab: "dashboard", project: "", section: dash[1] };
   if (raw.startsWith("/chat/")) {
@@ -117,17 +117,6 @@ export function shellProps(state = {}) {
     teamPreviewError: state.teamPreviewError || "",
     teamConfirm: state.teamConfirm || "",
     teamBusy: Boolean(state.teamBusy),
-    wbPreferences: state.wbPreferences || null,
-    wbPreferencesBusy: Boolean(state.wbPreferencesBusy),
-    wbPreferencesError: state.wbPreferencesError || "",
-    wbPreferencesSaved: state.wbPreferencesSaved || "",
-    wbSettings: state.wbSettings || null,
-    wbSettingsRevisions: state.wbSettingsRevisions || null,
-    wbSettingsLoading: Boolean(state.wbSettingsLoading),
-    wbSettingsError: state.wbSettingsError || "",
-    wbSettingsBusy: Boolean(state.wbSettingsBusy),
-    wbSettingsNotice: state.wbSettingsNotice || "",
-    wbSettingsPreview: state.wbSettingsPreview || null,
     wbAutonomy: state.wbAutonomy || null,
     wbAutonomyLoading: Boolean(state.wbAutonomyLoading),
     wbAutonomyError: state.wbAutonomyError || "",
@@ -489,8 +478,6 @@ export function renderShell({
   wbConnectors = null, wbConnectorsLoading = false, wbConnectorsError = "", wbConnectorsBusy = "", wbConnectorsNotice = "",
   wbSkills = null, wbSkillSelected = "", wbSkill = null, wbSkillsLoading = false, wbSkillsError = "", wbSkillsBusy = false, wbSkillsNotice = "", wbSkillDraft = "", wbSkillPreview = null, wbSkillRevisions = null,
   wbMcp = null, wbMcpSelected = "", wbMcpHealth = null, wbMcpTools = null, wbMcpToolsLoading = false, wbMcpToolsError = "", wbMcpHealthError = "", wbMcpTool = "", wbMcpArgumentsText = "{}", wbMcpCall = null, wbMcpCallLoading = false, wbMcpCallError = "", wbMcpLoading = false, wbMcpError = "", wbMcpBusy = false,
-  wbPreferences = null, wbPreferencesBusy = false, wbPreferencesError = "", wbPreferencesSaved = "",
-  wbSettings = null, wbSettingsRevisions = null, wbSettingsLoading = false, wbSettingsError = "", wbSettingsBusy = false, wbSettingsNotice = "", wbSettingsPreview = null,
   wbAutonomy = null, wbAutonomyLoading = false, wbAutonomyError = "", wbAutonomyBusy = false, wbAutonomyNotice = "",
   wbScreen = null, wbScreenFrame = null, wbScreenWatching = false, wbScreenLoading = false, wbScreenError = "", wbScreenBusy = false, wbScreenTransport = "", wbScreenRetries = 0,
   sitesError = "",
@@ -801,12 +788,6 @@ export function renderShell({
     }
     if (section === "skills") {
       return renderDashboardSkills({ skills: wbSkills, selected: wbSkillSelected, skill: wbSkill, loading: wbSkillsLoading, error: wbSkillsError, busy: wbSkillsBusy, notice: wbSkillsNotice, draft: wbSkillDraft, preview: wbSkillPreview, revisions: wbSkillRevisions });
-    }
-    if (section === "customize") {
-      return renderDashboardCustomize({ preferences: wbPreferences, busy: wbPreferencesBusy, error: wbPreferencesError, saved: wbPreferencesSaved });
-    }
-    if (section === "config") {
-      return renderDashboardConfig({ settings: wbSettings, revisions: wbSettingsRevisions, loading: wbSettingsLoading, error: wbSettingsError, busy: wbSettingsBusy, notice: wbSettingsNotice, preview: wbSettingsPreview, preferences: wbPreferences });
     }
     if (section === "autonomy") {
       return renderDashboardAutonomy({ status: wbAutonomy, loading: wbAutonomyLoading, error: wbAutonomyError, busy: wbAutonomyBusy, notice: wbAutonomyNotice });

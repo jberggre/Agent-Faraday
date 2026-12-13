@@ -1780,9 +1780,12 @@
 .fa-app-dash-fieldset legend { font-weight: 600; font-size: var(--fa-text-sm); color: var(--fa-accent); padding: 0 6px; }
 .fa-app-dash-field { display: grid; gap: 6px; font-size: var(--fa-text-sm); }
 .fa-app-dash-field small { color: var(--fa-muted); font-size: var(--fa-text-xs); }
-.fa-app-dash-field select, .fa-app-dash-field input[type="text"], .fa-app-dash-field input[type="number"], .fa-app-dash-confirm input {
+.fa-app-dash-field select, .fa-app-dash-field input[type="text"], .fa-app-dash-field input[type="number"], .fa-app-dash-field textarea, .fa-app-dash-confirm input {
   max-width: 360px; padding: 8px 10px; border: 1px solid var(--fa-border-strong); border-radius: var(--fa-radius-sm); background: var(--fa-bg); font-size: var(--fa-text-sm);
 }
+.fa-settings-details { border: 1px solid var(--fa-border); border-radius: var(--fa-radius-md); padding: 10px 14px; background: var(--fa-surface); }
+.fa-settings-details summary { cursor: pointer; font-weight: 600; font-size: var(--fa-text-sm); color: var(--fa-text); }
+.fa-settings-details-body { margin-top: 12px; display: grid; gap: 12px; }
 .fa-app-dash-check { grid-template-columns: auto 1fr; align-items: start; gap: 10px; cursor: pointer; }
 .fa-app-dash-check input[type="checkbox"] { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--fa-accent); }
 .fa-app-dash-notice { color: var(--fa-ok); font-weight: 500; font-size: var(--fa-text-sm); }
