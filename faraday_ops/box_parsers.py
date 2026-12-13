@@ -11,6 +11,7 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
 
     check = box_sub.add_parser("check", help="classify paths or stdin text against box policy")
     check.add_argument("--json", action="store_true", help="output as JSON")
+    check.add_argument("--content", action="store_true", help="scan file content, not just path")
     check.add_argument("--workspace", default=None, help="workspace directory for path classification")
     check.add_argument("targets", nargs="*", help="paths to classify, or '-' for stdin")
 
@@ -21,3 +22,9 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
 
     status = box_sub.add_parser("status", help="show current box configuration state")
     status.add_argument("--json", action="store_true", help="output as JSON")
+
+    scan = box_sub.add_parser("scan", help="scan workspace for boxed files")
+    scan.add_argument("--json", action="store_true", help="output as JSON")
+    scan.add_argument("--refresh", action="store_true", help="force re-scan, ignore cache")
+    scan.add_argument("--max-files", type=int, default=2000, help="maximum files to scan")
+    scan.add_argument("workspace", nargs="?", default=None, help="workspace directory to scan")
