@@ -50,6 +50,7 @@ def test_placeholder_comment_in_new_code_fails(tmp_path: Path):
     assert result.ok is False
     assert result.outcome == "hollow"
     assert "pkg/mod.py" in result.detail
+    assert "line 6" in result.detail
 
 
 def test_placeholder_already_in_base_is_not_judged(tmp_path: Path):
@@ -60,6 +61,18 @@ def test_placeholder_already_in_base_is_not_judged(tmp_path: Path):
     # The step changes another line of the same file; the placeholder line is untouched.
     (repo / "pkg" / "mod.py").write_text(
         "# For now, this is a placeholder\n\ndef add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n",
+        encoding="utf-8",
+    )
+    changed = _changed(repo, base) + ["pkg/mod.py"]
+    result = hollow_gate(repo, base, changed)
+    assert result.ok is True
+    assert result.outcome == "clean"
+
+
+def test_plural_domain_placeholders_comment_passes(tmp_path: Path):
+    repo, base = _init_repo(tmp_path, {"pkg/__init__.py": "", "pkg/mod.py": ""})
+    (repo / "pkg" / "mod.py").write_text(
+        "def scrub(item):\n    # Check placeholders list\n    return item\n",
         encoding="utf-8",
     )
     changed = _changed(repo, base) + ["pkg/mod.py"]
@@ -82,6 +95,7 @@ def test_pass_only_method_fails(tmp_path: Path):
     assert result.ok is False
     assert result.outcome == "hollow"
     assert "pkg/mod.py" in result.detail
+    assert "pass-only" in result.detail
 
 
 def test_protocol_and_abstract_stubs_pass(tmp_path: Path):

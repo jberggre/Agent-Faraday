@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .plan_gates import GateResult
 
-_PLACEHOLDER_RE = re.compile(r"\bfor now\b|placeholder|in a real implementation|not implemented yet", re.IGNORECASE)
+_PLACEHOLDER_RE = re.compile(r"\bfor now\b|\bplaceholder\b|in a real implementation|not implemented yet", re.IGNORECASE)
 
 
 def _git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -59,15 +59,21 @@ def _is_product_file(path: str) -> bool:
     return p.suffix == ".py" and not (len(p.parts) >= 1 and p.parts[0] == "tests")
 
 
-def _has_placeholder(source: str, added: set[int]) -> bool:
-    """True if a comment on an added line matches the placeholder pattern. Strings and code are never judged."""
+def _placeholder_lines(source: str, added: set[int]) -> list[int]:
+    """Line numbers where a comment on an added line matches the placeholder pattern."""
+    lines: list[int] = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(source).readline):
             if token.type == tokenize.COMMENT and token.start[0] in added and _PLACEHOLDER_RE.search(token.string):
-                return True
+                lines.append(token.start[0])
     except (tokenize.TokenError, IndentationError, SyntaxError):
-        return False
-    return False
+        return []
+    return lines
+
+
+def _has_placeholder(source: str, added: set[int]) -> bool:
+    """True if a comment on an added line matches the placeholder pattern. Strings and code are never judged."""
+    return bool(_placeholder_lines(source, added))
 
 
 def _is_pass_only_body(body: list[ast.stmt]) -> bool:
@@ -267,8 +273,10 @@ def hollow_gate(workspace: Path, base: str, changed: list[str]) -> "GateResult":
             continue
 
         if product:
-            if _has_placeholder(source, added):
-                problems.append(f"{file}: placeholder text in added lines")
+            ph_lines = _placeholder_lines(source, added)
+            if ph_lines:
+                line_str = ", ".join(str(n) for n in ph_lines[:5])
+                problems.append(f"{file}: placeholder text in added lines (line {line_str})")
             pass_only = _find_pass_only_functions(tree, added)
             if pass_only:
                 problems.append(f"{file}: pass-only function(s): {', '.join(pass_only[:5])}")
