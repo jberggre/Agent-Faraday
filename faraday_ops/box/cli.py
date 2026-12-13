@@ -1,0 +1,109 @@
+"""Faraday Box CLI entrypoint: check, explain, status."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from .config import BoxConfigError, load_box_config
+from .policy import classify
+
+
+def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Dispatch faraday box subcommands."""
+    action = getattr(args, "action", None)
+    if action == "check":
+        return _cmd_check(cfg, args)
+    if action == "explain":
+        return _cmd_explain(cfg, args)
+    if action == "status":
+        return _cmd_status(cfg, args)
+    print("[faraday] unknown box action", file=sys.stderr)
+    return 1
+
+
+def _cmd_check(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Classify paths or stdin text against box policy."""
+    try:
+        box_cfg = load_box_config(cfg.get("box"))
+    except BoxConfigError as exc:
+        print(f"[faraday] box config error: {exc}", file=sys.stderr)
+        return 1
+
+    workspace = getattr(args, "workspace", None)
+    targets = getattr(args, "targets", [])
+    as_json = getattr(args, "json", False)
+    results: list[dict[str, Any]] = []
+    exit_code = 0
+
+    for target in targets:
+        if target == "-":
+            text = sys.stdin.read()
+            verdict = classify(text=text, workspace=workspace, cfg=box_cfg)
+            results.append({"target": "<stdin>", "boxed": verdict.boxed, "confidence": verdict.confidence, "reason": verdict.reason})
+        else:
+            verdict = classify(path=target, workspace=workspace, cfg=box_cfg)
+            results.append({"target": target, "boxed": verdict.boxed, "confidence": verdict.confidence, "reason": verdict.reason})
+
+    if as_json:
+        print(json.dumps(results, indent=2))
+    else:
+        for r in results:
+            status = "boxed" if r["boxed"] else "not boxed"
+            print(f"{status} {r['target']}: {r['reason']} ({r['confidence']})")
+
+    return exit_code
+
+
+def _cmd_explain(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Explain which rule applies to a path."""
+    try:
+        box_cfg = load_box_config(cfg.get("box"))
+    except BoxConfigError as exc:
+        print(f"[faraday] box config error: {exc}", file=sys.stderr)
+        return 1
+
+    path = getattr(args, "path", None)
+    if not path:
+        print("[faraday] explain requires a path", file=sys.stderr)
+        return 1
+
+    workspace = getattr(args, "workspace", None)
+    as_json = getattr(args, "json", False)
+    verdict = classify(path=path, workspace=workspace, cfg=box_cfg)
+
+    if as_json:
+        print(json.dumps({"path": path, "boxed": verdict.boxed, "confidence": verdict.confidence, "reason": verdict.reason, "pattern": verdict.pattern}, indent=2))
+    else:
+        status = "boxed" if verdict.boxed else "not boxed"
+        print(f"{status}: {verdict.reason} ({verdict.confidence})")
+        if verdict.pattern:
+            print(f"  pattern: {verdict.pattern}")
+
+    return 0
+
+
+def _cmd_status(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Print current box configuration state."""
+    try:
+        box_cfg = load_box_config(cfg.get("box"))
+    except BoxConfigError as exc:
+        print(f"[faraday] box config error: {exc}", file=sys.stderr)
+        return 1
+
+    as_json = getattr(args, "json", False)
+    enabled = box_cfg.get("enabled", False)
+    paths_count = len(box_cfg.get("paths", []))
+    projects_from_improve = box_cfg.get("projects_from_improve", False)
+    keywords_from_seats = box_cfg.get("keywords_from_seats", False)
+
+    if as_json:
+        print(json.dumps({"enabled": enabled, "paths_count": paths_count, "projects_from_improve": projects_from_improve, "keywords_from_seats": keywords_from_seats}, indent=2))
+    else:
+        print(f"box enabled: {enabled}")
+        print(f"paths configured: {paths_count}")
+        print(f"projects from improve: {projects_from_improve}")
+        print(f"keywords from seats: {keywords_from_seats}")
+
+    return 0

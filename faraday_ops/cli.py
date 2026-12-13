@@ -68,6 +68,8 @@ from .cli_parsers import (
     add_system_parser,
     add_worker_parser,
 )
+from .box_parsers import add_box_parser
+from .box_entry import cmd_box_entry
 from .cli_roster import add_roster_parser, cmd_roster
 from .cli_upkeep import (
     cmd_agents,
@@ -696,6 +698,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_plan_parser(sub)
     add_roster_parser(sub)
     add_releases_parser(sub)
+    add_box_parser(sub)
 
     # One wiring pass, not a per-command copy: every registered command accepts
     # the verbosity flags and its colour flags after its own name as well as
@@ -1756,6 +1759,7 @@ _COMMANDS = {
     "completion": cmd_completion,
     "version": cmd_version,
     "help": cmd_help,
+    "box": cmd_box_entry,
 }
 _CORE_COMMANDS: frozenset[str] = frozenset(_COMMANDS)
 
