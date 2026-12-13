@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from faraday_ops.safety.provenance import ProvenanceRecord
 
 
 @dataclass(frozen=True)
@@ -11,7 +14,7 @@ class GateResult:
     """Immutable result of the full gate pipeline."""
     allowed: bool
     reason: str = ""
-    stage: str = ""  # "refusal", "protected_path", "outbound", "action_check", or "" when allowed
+    stage: str = ""  # "refusal", "protected_path", "outbound", "provenance", "action_check", or "" when allowed
     needs_approval: bool = False
 
 
@@ -25,6 +28,11 @@ def check_tool_call(
     primary_model: str = "",
     verifier_call=None,
     home=None,
+    provenance: ProvenanceRecord | None = None,
+    destination_boundary: str = "external_cloud",
+    destination_id: str = "",
+    explicit_approval_digest: str = "",
+    trusted_node_classifications: tuple[str, ...] = (),
 ) -> GateResult:
     """Run every guard in order and return a GateResult.
 
@@ -32,6 +40,7 @@ def check_tool_call(
     1. D1 — hard refusal via check_hard_refusal
     2. G4 — protected-path check for kind "write"
     3. D2 — outbound scan for kinds "network" and "delegate"
+    3b. Provenance cross-boundary transfer check when provenance is supplied
     4. D3 — outward action check for specific tools
 
     Parameters
@@ -113,6 +122,25 @@ def check_tool_call(
                 allowed=False,
                 reason=scan_result.reason,
                 stage="outbound",
+            )
+
+    # ---- Stage 3b: Provenance transfer policy (when provenance supplied) ----
+    if kind in ("network", "delegate") and provenance is not None:
+        from faraday_ops.safety.provenance import check_transfer_policy
+
+        decision = check_transfer_policy(
+            provenance,
+            destination_boundary,
+            destination_id=destination_id,
+            explicit_approval_digest=explicit_approval_digest,
+            trusted_node_classifications=trusted_node_classifications,
+        )
+        if not decision.allowed:
+            return GateResult(
+                allowed=False,
+                reason=decision.reason,
+                stage="provenance",
+                needs_approval=decision.requires_approval,
             )
 
     # ---- Stage 4: D3 outward action check ----

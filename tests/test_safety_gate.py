@@ -229,3 +229,113 @@ def test_delegate_gets_the_model_check(tmp_path: Path):
     )
     assert calls
     assert res.needs_approval is True
+
+
+def test_provenance_denies_corporate_external_cloud_without_approval(tmp_path: Path):
+    """Stage 3b must block classified data crossing external_cloud without digest approval."""
+    from faraday_ops.safety.provenance import ProvenanceRecord, SourceAttribution
+
+    cfg = _make_cfg(tmp_path)
+    prov = ProvenanceRecord(
+        item_id="doc-1",
+        classification="corporate",
+        trust="enterprise",
+        sources=(
+            SourceAttribution(
+                source_uri="https://tenant.example/doc/1",
+                display_name="Quarterly Plan",
+                source_system="sharepoint",
+            ),
+        ),
+        provider_id="m365_copilot",
+    )
+    res = check_tool_call(
+        cfg,
+        tool="web_fetch",
+        kind="network",
+        arguments={"url": "https://api.example.com/upload", "method": "GET"},
+        provenance=prov,
+        destination_boundary="external_cloud",
+    )
+    assert res.allowed is False
+    assert res.stage == "provenance"
+    assert res.needs_approval is True
+
+
+def test_provenance_allows_corporate_with_explicit_approval_and_local_boundary(tmp_path: Path):
+    """Explicit approval digest unlocks external_cloud; local boundary allows without approval."""
+    from faraday_ops.safety.provenance import ProvenanceRecord
+
+    cfg = _make_cfg(tmp_path)
+    prov = ProvenanceRecord(
+        item_id="doc-2",
+        classification="corporate",
+        trust="enterprise",
+        provider_id="m365_graph",
+    )
+    approved = check_tool_call(
+        cfg,
+        tool="mcp_call",
+        kind="network",
+        arguments={"content": "summarize quarterly plan"},
+        original_request="summarize quarterly plan",
+        primary_model="qwen3.6:35b-a3b",
+        verifier_call=lambda _m, _p: json.dumps({"match": True}),
+        provenance=prov,
+        destination_boundary="external_cloud",
+        explicit_approval_digest="digest-abc123",
+    )
+    assert approved.allowed is True
+    assert approved.needs_approval is False
+
+    local_ok = check_tool_call(
+        cfg,
+        tool="delegate",
+        kind="delegate",
+        arguments={"task": "summarize"},
+        original_request="summarize",
+        primary_model="qwen3.6:35b-a3b",
+        verifier_call=lambda _m, _p: json.dumps({"match": True}),
+        provenance=prov,
+        destination_boundary="local",
+    )
+    assert local_ok.allowed is True
+
+
+def test_provenance_remote_node_requires_node_trust_and_approval(tmp_path: Path):
+    """remote_node boundary must fail unless both trusted_node_classifications and approval match."""
+    from faraday_ops.safety.provenance import ProvenanceRecord
+
+    cfg = _make_cfg(tmp_path)
+    prov = ProvenanceRecord(item_id="doc-3", classification="corporate", trust="enterprise")
+
+    denied = check_tool_call(
+        cfg,
+        tool="delegate",
+        kind="delegate",
+        arguments={"task": "run remote"},
+        provenance=prov,
+        destination_boundary="remote_node",
+        destination_id="node-1",
+        explicit_approval_digest="digest-xyz",
+        trusted_node_classifications=("personal",),
+    )
+    assert denied.allowed is False
+    assert denied.stage == "provenance"
+    assert denied.needs_approval is True
+
+    allowed = check_tool_call(
+        cfg,
+        tool="delegate",
+        kind="delegate",
+        arguments={"task": "run remote"},
+        original_request="run remote",
+        primary_model="qwen3.6:35b-a3b",
+        verifier_call=lambda _m, _p: json.dumps({"match": True}),
+        provenance=prov,
+        destination_boundary="remote_node",
+        destination_id="node-1",
+        explicit_approval_digest="digest-xyz",
+        trusted_node_classifications=("personal", "corporate"),
+    )
+    assert allowed.allowed is True
