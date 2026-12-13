@@ -21,7 +21,6 @@ export const DASHBOARD_SECTIONS = Object.freeze([
   ["team", "Team", "network-wired"],
   ["system", "System", "server"],
   ["usage", "Usage", "gauge-high"],
-  ["logs", "Logs", "file-lines"],
   ["mcp", "MCP", "terminal"],
   ["plugins", "Plugins", "plug"],
   ["connectors", "Connectors", "plug-circle-plus"],
@@ -385,7 +384,42 @@ function renderChecksCard(checks, fixPlan, busy, error, fixBusyId) {
   </section>`;
 }
 
-export function renderDashboardSystem({ snapshot = null, snapshotError = "", setup = null, checks = null, checksBusy = false, checksError = "", fixPlan = null, fixBusyId = "" } = {}) {
+export function renderDashboardSystem({
+  snapshot = null,
+  snapshotError = "",
+  setup = null,
+  checks = null,
+  checksBusy = false,
+  checksError = "",
+  fixPlan = null,
+  fixBusyId = "",
+  systemSubtab = "status",
+  logs = null,
+  logsUnit = "",
+  logsLoading = false,
+  logsError = "",
+} = {}) {
+  const subtab = systemSubtab === "logs" ? "logs" : "status";
+  const subtabsHtml = `<div class="fa-jobs-subtabs" role="tablist" aria-label="System views">
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "status" ? " is-active" : ""}" data-action="system-subtab" data-subtab="status" aria-selected="${subtab === "status"}">Services &amp; Checks</button>
+    <button type="button" role="tab" class="fa-connections-tab${subtab === "logs" ? " is-active" : ""}" data-action="system-subtab" data-subtab="logs" aria-selected="${subtab === "logs"}">Logs</button>
+  </div>`;
+  if (subtab === "logs") {
+    const logsMarkup = renderLogs({
+      logs,
+      loading: logsLoading,
+      error: logsError,
+      unit: logsUnit,
+      units: logUnitNames(snapshot, logsUnit),
+      snapshotError,
+    });
+    return `<section class="fa-dash-page fa-dash-system" aria-label="System">
+      ${header("System", "Faraday's services, helpers, and unit journal logs.",
+        `<button type="button" class="fa-dash-btn" data-action="dashboard-refresh"${logsLoading ? " disabled" : ""}>${logsLoading ? "Reading" : "Refresh"}</button>`)}
+      ${subtabsHtml}
+      <div class="fa-dash-workbench">${logsMarkup}</div>
+    </section>`;
+  }
   const units = services(snapshot);
   const daemon = snapshot?.daemon && typeof snapshot.daemon === "object" ? snapshot.daemon : null;
   const serviceRows = units.map((row) => {
@@ -415,6 +449,7 @@ export function renderDashboardSystem({ snapshot = null, snapshotError = "", set
   return `<section class="fa-dash-page fa-dash-system" aria-label="System">
     ${header("System", "Faraday's services and the helpers it hands work to, as they are right now.",
       `<button type="button" class="fa-dash-btn" data-action="dashboard-refresh"${checksBusy ? " disabled" : ""}>${checksBusy ? "Checking" : "Refresh"}</button>`)}
+    ${subtabsHtml}
     ${snapshotError ? `<p class="fa-dash-error" role="alert">${escapeHtml(snapshotError)}</p>` : ""}
     ${renderChecksCard(checks, fixPlan, checksBusy, checksError, fixBusyId)}
     <section class="fa-dash-card">
@@ -464,10 +499,4 @@ export function renderDashboardNav(section, icon) {
   return DASHBOARD_SECTIONS.map(([id, label, glyph]) =>
     `<button type="button" class="fa-sidebar-nav-btn${id === current ? " is-active" : ""}" data-action="dashboard-section" data-section="${id}">${icon(glyph)} <span>${escapeHtml(label)}</span></button>`,
   ).join("");
-}
-
-export function renderDashboardLogs({ snapshot = null, snapshotLoading = false, snapshotError = "", logs = null, logsUnit = "", logsLoading = false, logsError = "" } = {}) {
-  return `<section class="fa-dash-page fa-dash-logs fa-dash-workbench" aria-label="Logs">
-    ${renderLogs({ logs, loading: logsLoading, error: logsError, unit: logsUnit, units: logUnitNames(snapshot, logsUnit), snapshotLoading, snapshotError })}
-  </section>`;
 }

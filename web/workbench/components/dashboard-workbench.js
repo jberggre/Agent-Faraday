@@ -81,6 +81,9 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   async function loadLogs(unit) {
     // Resolve the selected unit: prefer the passed unit, fall back to wbLogsUnit.
     let selected = unit || state.wbLogsUnit;
+    if (!selected && !state.snapshot && loadSnapshot) {
+      await loadSnapshot();
+    }
     if (selected) {
       const units = logUnitNames(state.snapshot);
       if (units.length && !units.includes(selected)) {
@@ -89,6 +92,9 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     } else if (state.snapshot) {
       const units = logUnitNames(state.snapshot);
       if (units.length) selected = units[0];
+    }
+    if (!selected) {
+      selected = syncLogsSelection({ ...state, logsUnit: state.wbLogsUnit });
     }
     if (!selected) return null;
     state.wbLogsUnit = selected;
@@ -488,22 +494,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     if (section !== "screen" && state.wbScreenWatching) {
       stopScreenWatch();
     }
-    if (section === "logs") {
-      if (!state.snapshot && loadSnapshot) {
-        await loadSnapshot();
-      }
-      // Sync wbLogsUnit from snapshot so syncLogsSelection works correctly.
-      const units = logUnitNames(state.snapshot);
-      if (units.length) {
-        if (!state.wbLogsUnit || !units.includes(state.wbLogsUnit)) {
-          state.wbLogsUnit = units[0];
-        }
-      }
-      const unit = syncLogsSelection({ ...state, logsUnit: state.wbLogsUnit });
-      if (unit) {
-        await loadLogs(unit);
-      }
-    } else if (section === "mcp") {
+    if (section === "mcp") {
       await loadMcp();
     } else if (section === "plugins") {
       await loadPlugins();
@@ -585,7 +576,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Whether this controller handles a given dashboard section. */
   function handles(section) {
-    return ["logs", "mcp", "plugins", "connectors", "skills", "autonomy", "screen"].includes(section);
+    return ["mcp", "plugins", "connectors", "skills", "autonomy", "screen"].includes(section);
   }
 
   /** Bind DOM events on the root element. */
@@ -619,8 +610,8 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         return;
       }
 
-      // Refresh button on dashboard/logs.
-      if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "logs") {
+      // Refresh button on dashboard/system (logs subtab).
+      if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "system" && state.systemSubtab === "logs") {
         void loadLogs(state.wbLogsUnit);
       }
 

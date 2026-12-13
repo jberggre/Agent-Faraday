@@ -17,7 +17,6 @@ import {
   renderDashboardSystem,
   renderDashboardTeam,
   renderDashboardUsage,
-  renderDashboardLogs,
   renderDashboardMcp,
   renderDashboardPlugins,
   renderDashboardConnectors,
@@ -46,6 +45,7 @@ export function parseAppRoute(hash = "") {
   if (raw === "/dashboard") return { tab: "dashboard", project: "", section: "overview" };
   // The old Automations link now lives inside the Dashboard.
   if (raw === "/automations") return { tab: "dashboard", project: "", section: "automations" };
+  if (raw === "/dashboard/logs") return { tab: "dashboard", project: "", section: "system", systemSubtab: "logs" };
   if (raw === "/dashboard/config") return { tab: "dashboard", project: "", section: "overview", settingsTab: "safety" };
   if (raw === "/dashboard/customize") return { tab: "dashboard", project: "", section: "overview", settingsTab: "appearance" };
   const dash = raw.match(/^\/dashboard\/([a-z]+)$/);
@@ -473,7 +473,8 @@ export function renderShell({
   usageHubError = "",
   siteRename = null,
   sitesData = null,
-  wbLogs = null, wbLogsUnit = "", wbLogsLoading = false, wbLogsError = "",
+    wbLogs = null, wbLogsUnit = "", wbLogsLoading = false, wbLogsError = "",
+  systemSubtab = "status",
   wbPlugins = null, wbPluginSelected = "", wbPluginsLoading = false, wbPluginsError = "", wbPluginsBusy = "", wbPluginsNotice = "",
   wbConnectors = null, wbConnectorsLoading = false, wbConnectorsError = "", wbConnectorsBusy = "", wbConnectorsNotice = "",
   wbSkills = null, wbSkillSelected = "", wbSkill = null, wbSkillsLoading = false, wbSkillsError = "", wbSkillsBusy = false, wbSkillsNotice = "", wbSkillDraft = "", wbSkillPreview = null, wbSkillRevisions = null,
@@ -773,9 +774,24 @@ export function renderShell({
       if (teamTab === "jobs") return renderDashboardTeam(renderTeamTabs(teamTab) + renderHelpersByJob(helperJobs || {}));
       return renderDashboardTeam(renderTeamTabs(teamTab) + renderTeamTree({ tree: teamTree, route: teamRoute, error: teamError, selected: teamSelected, draft: teamDraft, catalogue: modelCatalogue, chatProviders, preview: teamPreview, previewError: teamPreviewError, confirm: teamConfirm, busy: teamBusy, addRole: teamAddRole, notice: teamNotice, advice: teamAdvice, adviceAll: teamAdviceAll }));
     }
-    if (section === "system") return renderDashboardSystem({ snapshot, snapshotError, setup, checks: systemChecks, checksBusy: systemChecksBusy, checksError: systemChecksError, fixPlan: systemFixPlan, fixBusyId: systemFixBusyId });
+    if (section === "system") {
+      return renderDashboardSystem({
+        snapshot,
+        snapshotError,
+        setup,
+        checks: systemChecks,
+        checksBusy: systemChecksBusy,
+        checksError: systemChecksError,
+        fixPlan: systemFixPlan,
+        fixBusyId: systemFixBusyId,
+        systemSubtab,
+        logs: wbLogs,
+        logsUnit: wbLogsUnit,
+        logsLoading: wbLogsLoading,
+        logsError: wbLogsError,
+      });
+    }
     if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData, usageHub, usageHubBusy, usageHubError }));
-    if (section === "logs") return renderDashboardLogs({ snapshot, snapshotError, logs: wbLogs, logsUnit: wbLogsUnit, logsLoading: wbLogsLoading, logsError: wbLogsError });
     if (section === "mcp") {
       const server = (wbMcp?.servers || []).find((s) => s.id === wbMcpSelected) || null;
       return renderDashboardMcp({ mcp: wbMcp, selected: wbMcpSelected, server, health: wbMcpHealth, tools: wbMcpTools, toolsLoading: wbMcpToolsLoading, toolsError: wbMcpToolsError, healthError: wbMcpHealthError, tool: wbMcpTool, argumentsText: wbMcpArgumentsText, call: wbMcpCall, callLoading: wbMcpCallLoading, callError: wbMcpCallError, loading: wbMcpLoading, error: wbMcpError, busy: wbMcpBusy });
