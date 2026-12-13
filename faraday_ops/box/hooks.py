@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from faraday_ops.box.config import BoxConfigError, load_box_config
-from faraday_ops.box.policy import classify as policy_classify
+from faraday_ops.box.config import BoxConfigError
+from faraday_ops.box.policy import _extract_cfg_layers, classify as policy_classify
 
 # Maximum stdin size for hook payloads (1 MiB).
 MAX_STDIN_BYTES = 1_048_576
@@ -74,7 +74,7 @@ def handle_claude_event(
     """
     try:
         # Load and validate config
-        box_cfg = load_box_config(cfg.get("box") if cfg else None)
+        box_cfg, _, _, _ = _extract_cfg_layers(cfg, (), None, None)
 
         # Check if box is enabled
         if not box_cfg["enabled"]:
@@ -156,7 +156,7 @@ def _handle_pre_tool_use(
     tool_name = payload.get("tool_name", "")
     tool_input = payload.get("tool_input", {})
 
-    box_cfg = load_box_config(cfg.get("box") if cfg else None)
+    box_cfg, _, _, _ = _extract_cfg_layers(cfg, (), None, None)
 
     # Handle file tools: Read, Edit, Write, MultiEdit, NotebookEdit
     if tool_name in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
@@ -171,10 +171,17 @@ def _handle_pre_tool_use(
             policy_path = home / "box" / "policy.json"
             if policy_path.exists():
                 import time
-                from faraday_ops.box.shim import classify_path as shim_classify_path, log_shadow_comparison
+                from faraday_ops.box.shim import (
+                    classify_path as shim_classify_path,
+                    load_snapshot,
+                    log_shadow_comparison,
+                )
 
+                snapshot = load_snapshot(policy_path)
                 start = time.perf_counter()
-                shim_verdict = shim_classify_path(path, workspace=workspace, home=home)
+                shim_verdict = shim_classify_path(
+                    path, workspace=workspace, snapshot=snapshot, home=home
+                )
                 latency_ms = (time.perf_counter() - start) * 1000
 
                 agree = (verdict.boxed == shim_verdict.boxed and verdict.confidence == shim_verdict.confidence)
@@ -291,7 +298,7 @@ def _handle_session_start(
     home: Path | None,
 ) -> tuple[int, str, str]:
     """Handle SessionStart: emit additional context and watch paths."""
-    box_cfg = load_box_config(cfg.get("box") if cfg else None)
+    box_cfg, _, _, _ = _extract_cfg_layers(cfg, (), None, None)
 
     # Build watch paths from box config
     watch_paths = []
@@ -342,7 +349,7 @@ def handle_agy_event(
     """
     try:
         # Load and validate config
-        box_cfg = load_box_config(cfg.get("box") if cfg else None)
+        box_cfg, _, _, _ = _extract_cfg_layers(cfg, (), None, None)
 
         # Check if box is enabled
         if not box_cfg["enabled"]:

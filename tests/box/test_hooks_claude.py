@@ -384,11 +384,14 @@ class TestShadowLogging:
             payload, cfg=enabled_cfg, workspace=tmp_workspace, home=tmp_home
         )
 
-        # Check that shadow log was written
+        # Check that shadow log was written and snapshot agreed (not config error)
         shadow_log = tmp_home / "box" / "shadow.jsonl"
         assert shadow_log.exists()
         content = shadow_log.read_text()
         assert content != ""
+        row = json.loads(content.splitlines()[-1])
+        assert row["agree"] is True
+        assert row["shim_reason"] == "secrets file"
 
 
 class TestShowCommand:
