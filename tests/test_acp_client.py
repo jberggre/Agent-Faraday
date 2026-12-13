@@ -74,6 +74,12 @@ for line in sys.stdin:
               "result": {"protocolVersion": 1, "agentInfo": {"name": "fake"}}})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s1"}})
+    elif method == "session/load":
+        requested = (message.get("params") or {}).get("sessionId")
+        if requested == "missing":
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32001, "message": "unknown session"}})
+        else:
+            send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": requested}})
     elif method == "session/prompt":
         if mode == "basic":
             chunk("Hello ")
@@ -183,6 +189,50 @@ def test_reply_text_is_joined_and_thoughts_are_excluded(tmp_path):
     assert reply.agent == "fake"
     assert reply.tools == ("read: a.txt",)
     assert reply.refused == ()
+    assert reply.session_id == "s1"
+
+
+def test_session_load_resumes_or_errors_cleanly(tmp_path):
+    resumed = acp_client.ask(_argv(tmp_path, "basic"), "continue", tmp_path, session_id="prev-42")
+    assert resumed.text == "Hello world"
+    assert resumed.session_id == "prev-42"
+
+    with pytest.raises(AcpError, match="unknown session"):
+        acp_client.ask(_argv(tmp_path, "basic"), "continue", tmp_path, session_id="missing")
+
+
+def test_on_permission_callback_allows_valid_choice_and_fails_closed_otherwise(tmp_path):
+    # Valid callback choice approves the offered optionId without marking title refused.
+    reply_allow = acp_client.ask(
+        _argv(tmp_path, "permission"),
+        "go",
+        tmp_path,
+        on_permission=lambda params: params["options"][0]["optionId"],
+    )
+    first = json.loads(reply_allow.text.split("FIRST:", 1)[1].split("SECOND:", 1)[0])
+    second = json.loads(reply_allow.text.split("SECOND:", 1)[1])
+    assert first["result"]["outcome"] == {"outcome": "selected", "optionId": "yes"}
+    assert second["result"]["outcome"] == {"outcome": "selected", "optionId": "allow"}
+    assert reply_allow.refused == ()
+
+    # Unknown optionId or exception fails closed back to reject/cancelled.
+    reply_bad = acp_client.ask(
+        _argv(tmp_path, "permission"),
+        "go",
+        tmp_path,
+        on_permission=lambda _params: "forged-option",
+    )
+    first_bad = json.loads(reply_bad.text.split("FIRST:", 1)[1].split("SECOND:", 1)[0])
+    second_bad = json.loads(reply_bad.text.split("SECOND:", 1)[1])
+    assert first_bad["result"]["outcome"] == {"outcome": "cancelled"}
+    assert second_bad["result"]["outcome"] == {"outcome": "selected", "optionId": "no"}
+    assert reply_bad.refused == ("Run shell", "Delete file")
+
+    def boom(_params):
+        raise RuntimeError("bridge down")
+
+    reply_err = acp_client.ask(_argv(tmp_path, "permission"), "go", tmp_path, on_permission=boom)
+    assert reply_err.refused == ("Run shell", "Delete file")
 
 
 def test_permission_is_refused_even_when_only_allow_is_offered(tmp_path):

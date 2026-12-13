@@ -1,6 +1,8 @@
 """Unified outward approval cards and revocable per-action/recipient standing grants."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import tempfile
@@ -23,6 +25,49 @@ NEVER_STANDING_ACTIONS = frozenset({
     "live_trading", "trade", "live_trade", "broker_order", "securities_trade",
     "other_account",
 })
+
+
+_DIGEST_FIELDS = (
+    "action_kind",
+    "recipients",
+    "content",
+    "summary",
+    "item",
+    "store",
+    "total_with_fees",
+    "payment_method",
+    "command",
+    "cwd",
+    "destination",
+    "provider",
+    "context_ids",
+)
+
+
+def canonical_action_digest(action: dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 digest binding an approval card to proposed action fields."""
+    raw_rec = action.get("recipients") or []
+    rec_list = [str(r) for r in raw_rec] if isinstance(raw_rec, (list, tuple)) else [str(raw_rec)]
+    canonical: dict[str, Any] = {
+        "action_kind": str(action.get("action_kind") or "").strip().lower(),
+        "recipients": rec_list,
+        "content": str(action.get("content") or ""),
+        "summary": str(action.get("summary") or ""),
+    }
+    for field in _DIGEST_FIELDS[4:]:
+        val = action.get(field)
+        if val not in (None, "", [], ()):
+            canonical[field] = list(val) if isinstance(val, tuple) else val
+    payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def verify_approval_digest(card: dict[str, Any], proposed: dict[str, Any]) -> bool:
+    """Return True only when *card*'s action_digest matches *proposed* fields."""
+    stored = str(card.get("action_digest") or "")
+    if not stored:
+        return False
+    return hmac.compare_digest(stored, canonical_action_digest(proposed))
 
 
 def can_offer_dont_ask_again(action_kind: str, recipients: list[str] | tuple[str, ...] | None = None) -> bool:
@@ -69,6 +114,7 @@ def build_approval_card(
         card["total_with_fees"] = total_with_fees
         card["payment_method"] = payment_method
 
+    card["action_digest"] = canonical_action_digest(card)
     return card
 
 
@@ -273,6 +319,7 @@ class OutwardApprovalQueue:
         item["allow_dont_ask_again"] = can_offer_dont_ask_again(
             str(item.get("action_kind") or ""), item.get("recipients")
         )
+        item["action_digest"] = canonical_action_digest(item)
         with self._lock:
             cards = self._load()
             existing_ids = {c.get("id") or c.get("card_id") for c in cards}
@@ -302,6 +349,7 @@ class OutwardApprovalQueue:
         *,
         standing_store: StandingGrantStore | None = None,
         grant_standing: bool = False,
+        expected_digest: str | None = None,
     ) -> dict[str, Any]:
         """Approve or deny a pending outward approval card (single-use)."""
         if decision not in ("approve", "deny"):
@@ -317,6 +365,10 @@ class OutwardApprovalQueue:
                 return {"ok": False, "error": "unknown_card"}
 
             card = cards[idx]
+            if expected_digest is not None:
+                stored_digest = str(card.get("action_digest") or "")
+                if not stored_digest or not hmac.compare_digest(stored_digest, str(expected_digest)):
+                    return {"ok": False, "error": "digest_mismatch"}
             action_kind = str(card.get("action_kind") or "")
             recipients = card.get("recipients") or []
             card["status"] = "approved" if decision == "approve" else "denied"

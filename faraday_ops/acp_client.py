@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from . import childenv
 from .workbench.procs import stop_process_group
@@ -48,6 +49,7 @@ class AcpReply:
     agent: str
     refused: tuple[str, ...]
     tools: tuple[str, ...]
+    session_id: str = ""
 
 
 class _Tail:
@@ -112,6 +114,8 @@ def ask(
     cancel: threading.Event | None = None,
     on_text: Callable[[str], None] | None = None,
     env: dict[str, str] | None = None,
+    session_id: str | None = None,
+    on_permission: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> AcpReply:
     """Run one prompt through an ACP agent; the child is always gone on return."""
     command = [str(part) for part in argv]
@@ -158,7 +162,7 @@ def ask(
     total = 0
     refused: list[str] = []
     tools: list[str] = []
-    session_id = ""
+    active_session_id = ""
     finished = False
     next_id = 0
     deadline = time.monotonic() + max(float(timeout_s), 0.0)
@@ -229,18 +233,39 @@ def ask(
         if method == "session/request_permission":
             tool_call = params.get("toolCall")
             title = str(tool_call.get("title") or "") if isinstance(tool_call, dict) else ""
-            if title:
-                refused.append(title)
             options = params.get("options")
             options = options if isinstance(options, list) else []
+            valid_options = {
+                str(opt.get("optionId") or ""): str(opt.get("kind") or "")
+                for opt in options
+                if isinstance(opt, dict) and str(opt.get("optionId") or "")
+            }
+
             chosen = ""
-            for wanted in ("reject_once", "reject_always"):
-                for option in options:
-                    if isinstance(option, dict) and str(option.get("kind") or "") == wanted:
-                        chosen = str(option.get("optionId") or "")
+            chosen_kind = ""
+            if on_permission is not None:
+                try:
+                    picked = on_permission(params)
+                except Exception:  # noqa: BLE001 - fail closed on permission bridge error
+                    picked = None
+                if isinstance(picked, str) and picked in valid_options:
+                    chosen = picked
+                    chosen_kind = valid_options[picked]
+
+            if not chosen:
+                for wanted in ("reject_once", "reject_always"):
+                    for option in options:
+                        if isinstance(option, dict) and str(option.get("kind") or "") == wanted:
+                            chosen = str(option.get("optionId") or "")
+                            chosen_kind = wanted
+                            break
+                    if chosen:
                         break
-                if chosen:
-                    break
+                if title:
+                    refused.append(title)
+            elif chosen_kind.startswith("reject") and title:
+                refused.append(title)
+
             if chosen:
                 result = {"outcome": {"outcome": "selected", "optionId": chosen}}
             else:
@@ -316,17 +341,24 @@ def ask(
                 str(info.get("name")) if isinstance(info, dict) and info.get("name") else name
             )
 
-            result = wait_for(
-                request("session/new", {"cwd": str(cwd), "mcpServers": []})
-            )
-            session_id = str(result.get("sessionId") or "")
-            if not session_id:
+            requested_session = str(session_id or "").strip()
+            if requested_session:
+                result = wait_for(
+                    request("session/load", {"sessionId": requested_session, "cwd": str(cwd), "mcpServers": []})
+                )
+                active_session_id = str(result.get("sessionId") or requested_session)
+            else:
+                result = wait_for(
+                    request("session/new", {"cwd": str(cwd), "mcpServers": []})
+                )
+                active_session_id = str(result.get("sessionId") or "")
+            if not active_session_id:
                 raise AcpError(f"{name} did not open a session")
 
             result = wait_for(
                 request(
                     "session/prompt",
-                    {"sessionId": session_id, "prompt": [{"type": "text", "text": prompt}]},
+                    {"sessionId": active_session_id, "prompt": [{"type": "text", "text": prompt}]},
                 )
             )
             finished = True
@@ -337,14 +369,15 @@ def ask(
                 agent=agent_name,
                 refused=tuple(refused),
                 tools=tuple(tools),
+                session_id=active_session_id,
             )
         finally:
-            if session_id and not finished:
+            if active_session_id and not finished:
                 with contextlib.suppress(AcpError):
                     send({
                         "jsonrpc": "2.0",
                         "method": "session/cancel",
-                        "params": {"sessionId": session_id},
+                        "params": {"sessionId": active_session_id},
                     })
     finally:
         done.set()
