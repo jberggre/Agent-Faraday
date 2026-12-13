@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
-  MIN_CONTRAST, applyCustomTheme, buildCustomVars, contrast, contrastReport, hexToHsv, hsvToHex,
+  DEFAULT_CUSTOM, MIN_CONTRAST, applyCustomTheme, buildCustomVars, contrast, contrastReport, hexToHsv, hsvToHex,
   luminance, normalizeHex, normalizeTheme, readableOn,
 } from "../components/theme-builder.js";
 import { THEMES, renderSettingsModal } from "../components/settings-modal.js";
@@ -99,4 +100,14 @@ test("the shell passes the saved custom colours, draft and chosen slot to the bu
   assert.match(html, /fa-cb-slot is-active" data-slot="secondary"/);
   assert.match(html, /data-cb-hex value="#99ddff"/);
   assert.match(html, /data-cb-swatch="primary" style="background:#102030"/);
+});
+
+test("default Nebula Dark colors match the configured three-colour palette with accessible contrast", () => {
+  assert.deepEqual(DEFAULT_CUSTOM, { primary: "#000c23", secondary: "#e97425", tertiary: "#f0d23b" });
+  assert.ok(contrastReport(DEFAULT_CUSTOM).every((row) => row.ok));
+  assert.deepEqual(THEMES.find((t) => t.id === "nebula-dark").swatches, ["#000c23", "#e97425", "#f0d23b"]);
+  const appTokens = readFileSync(new URL("../app-tokens.css", import.meta.url), "utf8");
+  assert.match(appTokens, /--fa-bg:\s*#000c23\b/);
+  assert.match(appTokens, /--fa-accent:\s*#e97425\b/);
+  assert.match(appTokens, /--fa-ember:\s*#f0d23b\b/);
 });

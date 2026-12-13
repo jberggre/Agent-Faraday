@@ -11,8 +11,8 @@ export const THEMES = [
   {
     id: "nebula-dark",
     label: "Nebula Dark",
-    subtitle: "Cosmic slate with blue & ember orange",
-    swatches: ["#0b0e14", "#5cc8ff", "#ff8c42"],
+    subtitle: "Deep midnight navy with ember orange & gold",
+    swatches: ["#000c23", "#e97425", "#f0d23b"],
   },
   {
     id: "nebula-light",
@@ -36,7 +36,7 @@ export const THEMES = [
     id: "custom",
     label: "Custom",
     subtitle: "Your own three colours, set below",
-    swatches: ["#0b0e14", "#5cc8ff", "#ff8c42"],
+    swatches: ["#000c23", "#e97425", "#f0d23b"],
   },
 ];
 

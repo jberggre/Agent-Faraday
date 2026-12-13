@@ -62,30 +62,30 @@
   --fa-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --fa-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* God's Eye Nebula default: deep cosmic slate with calm nebula-blue + warm ember-orange */
-  --fa-bg: #0b0e14;
-  --fa-bg-elevated: #121620;
-  --fa-surface: #171c28;
-  --fa-surface-hover: #1e2536;
-  --fa-surface-user: #1b2232;
-  --fa-sidebar: #0e121a;
-  --fa-scrim: rgba(7, 10, 16, 0.72);
+  /* God's Eye Nebula default: deep midnight navy with ember orange + solar gold */
+  --fa-bg: #000c23;
+  --fa-bg-elevated: #09142b;
+  --fa-surface: #0f1a30;
+  --fa-surface-hover: #1b263b;
+  --fa-surface-user: #171623;
+  --fa-sidebar: #00091a;
+  --fa-scrim: rgba(0, 6, 18, 0.72);
 
-  --fa-border: rgba(255, 255, 255, 0.08);
-  --fa-border-strong: rgba(255, 255, 255, 0.14);
-  --fa-border-focus: rgba(92, 200, 255, 0.55);
+  --fa-border: rgba(245, 247, 250, 0.09);
+  --fa-border-strong: rgba(245, 247, 250, 0.16);
+  --fa-border-focus: rgba(233, 116, 37, 0.55);
 
-  --fa-text: #f3f5f8;
-  --fa-text-secondary: #c5cedd;
-  --fa-muted: #8b97ad;
+  --fa-text: #f5f7fa;
+  --fa-text-secondary: #c4c8cf;
+  --fa-muted: #9399a4;
 
-  --fa-accent: #5cc8ff;
-  --fa-accent-hover: #7fd4ff;
-  --fa-accent-soft: rgba(92, 200, 255, 0.12);
-  --fa-accent-ink: #07131d;
+  --fa-accent: #e97425;
+  --fa-accent-hover: #eb8c4b;
+  --fa-accent-soft: rgba(233, 116, 37, 0.14);
+  --fa-accent-ink: #10141c;
 
-  --fa-ember: #ff8c42;
-  --fa-ember-soft: rgba(255, 140, 66, 0.14);
+  --fa-ember: #f0d23b;
+  --fa-ember-soft: rgba(240, 210, 59, 0.13);
 
   --fa-ok: #5be09d;
   --fa-ok-soft: rgba(91, 224, 157, 0.12);

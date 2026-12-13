@@ -11,7 +11,7 @@ export const SLOTS = [
   { id: "secondary", label: "Secondary", hint: "Buttons, links and highlights" },
   { id: "tertiary", label: "Tertiary", hint: "A second highlight" },
 ];
-export const DEFAULT_CUSTOM = Object.freeze({ primary: "#0b0e14", secondary: "#5cc8ff", tertiary: "#ff8c42" });
+export const DEFAULT_CUSTOM = Object.freeze({ primary: "#000c23", secondary: "#e97425", tertiary: "#f0d23b" });
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
