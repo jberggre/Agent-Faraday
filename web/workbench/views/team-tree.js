@@ -137,7 +137,7 @@ function renderCompactSubtree(tree, parentId, routeSet, routeIds, helpers, catal
 // ── Panel helpers ────────────────────────────────────────────
 
 /** Build a model `<select>` from providers. */
-function modelSelect(providers, currentValue, positionId, selectClass = "fa-team-model") {
+function modelSelect(providers, currentValue, positionId, selectClass = "fa-team-model", { name = "", action = "tt-model" } = {}) {
   const thisComputer = [];
   const cloud = [];
 
@@ -166,7 +166,10 @@ function modelSelect(providers, currentValue, positionId, selectClass = "fa-team
   const isEmpty = !currentValue || currentValue === "none";
   const firstOption = isEmpty ? `<option value="" selected>No model</option>` : "";
 
-  return `<select class="${escapeAttr(selectClass)} tt-model" data-action="tt-model" data-position="${escapeAttr(positionId)}">
+  const nameAttr = name ? ` name="${escapeAttr(name)}"` : "";
+  const actionAttr = action ? ` data-action="${escapeAttr(action)}"` : "";
+
+  return `<select class="${escapeAttr(selectClass)} tt-model"${nameAttr}${actionAttr} data-position="${escapeAttr(positionId)}">
 ${firstOption}
   <optgroup label="This computer">
 ${thisComputerOpts}
@@ -266,7 +269,7 @@ function renderFallbacks(tree, draft, pos, providersOrCatalogue) {
 
 /** Build the add-role form HTML. */
 function addRoleFormHTML(positionId, providers) {
-  const modelDropdown = modelSelect(providers, "none", positionId, "fa-team-model");
+  const modelDropdown = modelSelect(providers, "none", positionId, "fa-team-model", { name: "model", action: "" });
   return `
 <form class="fa-team-addrole" data-action="tt-add-role-form" data-position="${escapeAttr(positionId)}">
   <label>Name: <input type="text" name="name"></label>

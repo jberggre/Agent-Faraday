@@ -151,8 +151,9 @@ export function createChatController({ state, api, render, navigate, describe = 
     try {
       const payload = await api.get("/workbench/chats");
       if (Array.isArray(payload?.chats)) state.chats = payload.chats;
-    } catch {
-      // The list is a convenience; the chat box still works without it.
+      if (state.errors) state.errors.chat = "";
+    } catch (error) {
+      (state.errors ??= {}).chat = describe(error);
     }
     render();
   }
@@ -221,18 +222,21 @@ export function createChatController({ state, api, render, navigate, describe = 
     const trimmed = String(title || "").trim();
     if (!trimmed) return;
     const chat = find(id);
+    let chatError = "";
     try {
       adopt(await api.post("/workbench/chats/update", { id, title: trimmed }));
-    } catch {
-      // Best effort.
+    } catch (error) {
+      chatError = describe(error);
     }
     if (chat?.session_id) {
       try {
         await api.post(`/workbench/conversations/${encodeURIComponent(chat.session_id)}/rename`, { title: trimmed });
-      } catch {
-        // Best effort.
+      } catch (error) {
+        if (!chatError) chatError = describe(error);
       }
     }
+    if (chatError) (state.errors ??= {}).chat = chatError;
+    else if (state.errors) state.errors.chat = "";
     state.chatRenameId = "";
     state.chatRenameValue = "";
     render();
@@ -243,15 +247,20 @@ export function createChatController({ state, api, render, navigate, describe = 
     const trimmed = String(state.chatQuery || "").trim();
     if (!trimmed) {
       state.chatSearchResults = [];
+      if (state.errors) state.errors.chat = "";
       render();
       return;
     }
     render();
     try {
       const payload = await api.get("/workbench/conversations", { q: trimmed, limit: 20 });
-      state.chatSearchResults = Array.isArray(payload?.conversations) ? payload.conversations : [];
-    } catch {
+      state.chatSearchResults = Array.isArray(payload?.rows)
+        ? payload.rows
+        : (Array.isArray(payload?.conversations) ? payload.conversations : []);
+      if (state.errors) state.errors.chat = "";
+    } catch (error) {
       state.chatSearchResults = [];
+      (state.errors ??= {}).chat = describe(error);
     }
     render();
   }
@@ -260,19 +269,22 @@ export function createChatController({ state, api, render, navigate, describe = 
     const chat = find(id);
     if (!confirm(`Move "${chatTitle(chat)}" to trash?`)) return;
     const sessionId = chat?.session_id;
+    let chatError = "";
     try {
       adopt(await api.post("/workbench/chats/remove", { id }));
     } catch (error) {
-      state.errors.chat = describe(error);
+      chatError = describe(error);
     }
     if (sessionId) {
       try {
-        await api.post(`/workbench/conversations/${encodeURIComponent(sessionId)}/trash`, { confirm: true });
-      } catch {
-        // Best effort.
+        await api.post(`/workbench/conversations/${encodeURIComponent(sessionId)}/trash`, { confirm: sessionId });
+      } catch (error) {
+        if (!chatError) chatError = describe(error);
       }
     }
-    if (state.route.project === chatKey(id)) navigate({ tab: "build", project: "" });
+    if (chatError) (state.errors ??= {}).chat = chatError;
+    else if (state.errors) state.errors.chat = "";
+    if (state.route?.project === chatKey(id)) navigate({ tab: "build", project: "" });
     else render();
   }
 

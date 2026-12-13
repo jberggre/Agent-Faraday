@@ -7,6 +7,7 @@
 
 import { logUnitNames, syncLogsSelection } from "../views/system.js";
 import { SCREEN_POLL_MS, isCaptureRefusal, retryDelay, transportMessage } from "../screen-poll.js";
+import { latest } from "../latest.js";
 
 export function createDashboardWorkbenchController({ root, state, api, render, describe = String, loadSnapshot, confirm = (msg) => (globalThis.confirm ? globalThis.confirm(msg) : true), prompt = (msg, def = "") => (globalThis.prompt ? globalThis.prompt(msg, def) : "") }) {
   // Initialize missing fields on state so the shell can pass them through safely.
@@ -77,12 +78,22 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   if (state.wbScreenTransport === undefined) state.wbScreenTransport = "";
   if (state.wbScreenRetries === undefined) state.wbScreenRetries = 0;
 
+  const logsTurn = latest();
+  const mcpTurn = latest();
+  const mcpToolsTurn = latest();
+  const pluginsTurn = latest();
+  const connectorsTurn = latest();
+  const skillsTurn = latest();
+  const skillDetailTurn = latest();
+
   /** Load journal lines for a given unit. */
   async function loadLogs(unit) {
+    const isLatest = logsTurn.begin();
     // Resolve the selected unit: prefer the passed unit, fall back to wbLogsUnit.
     let selected = unit || state.wbLogsUnit;
     if (!selected && !state.snapshot && loadSnapshot) {
       await loadSnapshot();
+      if (!isLatest()) return null;
     }
     if (selected) {
       const units = logUnitNames(state.snapshot);
@@ -105,41 +116,52 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
     try {
       const result = await api.get("/logs", { unit: selected, lines: 160 });
+      if (!isLatest()) return null;
       state.wbLogs = result;
     } catch (err) {
+      if (!isLatest()) return null;
       state.wbLogsError = describe(err) || String(err);
     } finally {
-      state.wbLogsLoading = false;
+      if (isLatest()) state.wbLogsLoading = false;
     }
 
+    if (!isLatest()) return null;
     render();
     return state.wbLogs;
   }
 
   /** Load the MCP registry. */
   async function loadMcp() {
+    const isLatest = mcpTurn.begin();
     state.wbMcpLoading = true;
     state.wbMcpError = "";
     try {
       const mcp = await api.get("/workbench/mcp");
+      if (!isLatest()) return;
       state.wbMcp = mcp;
     } catch (err) {
+      if (!isLatest()) return;
       state.wbMcpError = describe(err) || String(err);
     }
+    if (!isLatest()) return;
     state.wbMcpLoading = false;
     render();
   }
 
   /** Load plugins from the workbench API. */
   async function loadPlugins({ preserveError = false } = {}) {
+    const isLatest = pluginsTurn.begin();
     state.wbPluginsLoading = true;
     if (!preserveError) state.wbPluginsError = "";
     try {
       const plugins = await api.get("/workbench/plugins");
+      if (!isLatest()) return;
       state.wbPlugins = plugins;
     } catch (err) {
+      if (!isLatest()) return;
       if (!preserveError) state.wbPluginsError = describe(err) || String(err);
     }
+    if (!isLatest()) return;
     state.wbPluginsLoading = false;
     render();
   }
@@ -169,6 +191,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Enable or disable a plugin. */
   async function togglePlugin(id, action) {
+    if (state.wbPluginsBusy) return;
     state.wbPluginsBusy = true;
     state.wbPluginsError = "";
     state.wbPluginsNotice = "";
@@ -179,13 +202,15 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     } catch (err) {
       failed = true;
       state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsBusy = false;
     }
-    state.wbPluginsBusy = false;
     await loadPlugins({ preserveError: failed });
   }
 
   /** Remove a plugin to trash. */
   async function removePlugin(id) {
+    if (state.wbPluginsBusy) return;
     if (!confirm(`Remove plugin "${id}" to trash?`)) return;
     state.wbPluginsBusy = true;
     state.wbPluginsError = "";
@@ -200,27 +225,33 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     } catch (err) {
       failed = true;
       state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsBusy = false;
     }
-    state.wbPluginsBusy = false;
     await loadPlugins({ preserveError: failed });
   }
 
   /** Load connectors from the API. */
   async function loadConnectors({ preserveError = false } = {}) {
+    const isLatest = connectorsTurn.begin();
     state.wbConnectorsLoading = true;
     if (!preserveError) state.wbConnectorsError = "";
     try {
       const connectors = await api.get("/connectors");
+      if (!isLatest()) return;
       state.wbConnectors = connectors;
     } catch (err) {
+      if (!isLatest()) return;
       if (!preserveError) state.wbConnectorsError = describe(err) || String(err);
     }
+    if (!isLatest()) return;
     state.wbConnectorsLoading = false;
     render();
   }
 
   /** Load skills and revisions from the API. */
   async function loadSkills() {
+    const isLatest = skillsTurn.begin();
     state.wbSkillsLoading = true;
     state.wbSkillsError = "";
     try {
@@ -228,11 +259,14 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         api.get("/workbench/customization/skills"),
         api.get("/workbench/customization/revisions"),
       ]);
+      if (!isLatest()) return;
       state.wbSkills = skills;
       state.wbSkillRevisions = revisions;
     } catch (err) {
+      if (!isLatest()) return;
       state.wbSkillsError = describe(err) || String(err);
     }
+    if (!isLatest()) return;
     state.wbSkillsLoading = false;
     render();
   }
@@ -245,16 +279,20 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   }
 
   async function loadSkillDetail(agent, name) {
+    const isLatest = skillDetailTurn.begin();
     state.wbSkillsError = "";
     try {
       const skill = await api.get(`/workbench/customization/skills/${encodeURIComponent(agent)}/${encodeURIComponent(name)}`);
+      if (!isLatest()) return;
       state.wbSkill = skill;
       state.wbSkillDraft = String(skill?.text || "");
     } catch (err) {
+      if (!isLatest()) return;
       state.wbSkill = null;
       state.wbSkillDraft = "";
       state.wbSkillsError = describe(err) || String(err);
     }
+    if (!isLatest()) return;
     render();
   }
 
@@ -322,6 +360,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Install a connector by id. */
   async function installConnector(id) {
+    if (state.wbConnectorsBusy) return;
     state.wbConnectorsBusy = id;
     state.wbConnectorsError = "";
     state.wbConnectorsNotice = "";
@@ -332,18 +371,21 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     } catch (err) {
       failed = true;
       state.wbConnectorsError = describe(err) || String(err);
+    } finally {
+      state.wbConnectorsBusy = "";
     }
-    state.wbConnectorsBusy = "";
     await loadConnectors({ preserveError: failed });
   }
 
   /** Save a connector secret environment variable. */
   async function saveConnectorSecret(env, value) {
+    if (state.wbConnectorsBusy) return;
     if (!env || !value) {
       state.wbConnectorsError = "Environment name and value are required.";
       render();
       return;
     }
+    state.wbConnectorsBusy = true;
     state.wbConnectorsError = "";
     state.wbConnectorsNotice = "";
     let failed = false;
@@ -353,6 +395,8 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     } catch (err) {
       failed = true;
       state.wbConnectorsError = describe(err) || String(err);
+    } finally {
+      state.wbConnectorsBusy = "";
     }
     await loadConnectors({ preserveError: failed });
   }
@@ -399,6 +443,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   }
 
   let screenTimer = null;
+  let screenWatchGen = 0;
   let boundRoot = null;
 
   /** Load desktop status from the API. */
@@ -418,8 +463,11 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Stop the screen watch loop. */
   function stopScreenWatch() {
-    clearTimeout(screenTimer);
-    screenTimer = null;
+    screenWatchGen += 1;
+    if (screenTimer !== null) {
+      clearTimeout(screenTimer);
+      screenTimer = null;
+    }
     state.wbScreenWatching = false;
     state.wbScreenTransport = "";
     state.wbScreenRetries = 0;
@@ -439,8 +487,11 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       applyScreenFrame(boundRoot);
     } catch (err) {
       if (isCaptureRefusal(err)) {
-        clearTimeout(screenTimer);
-        screenTimer = null;
+        screenWatchGen += 1;
+        if (screenTimer !== null) {
+          clearTimeout(screenTimer);
+          screenTimer = null;
+        }
         state.wbScreenWatching = false;
         state.wbScreenTransport = "";
         state.wbScreenRetries = 0;
@@ -457,6 +508,11 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Start the screen watch polling loop. */
   function startScreenWatch() {
+    if (screenTimer !== null) {
+      clearTimeout(screenTimer);
+      screenTimer = null;
+    }
+    const gen = ++screenWatchGen;
     state.wbScreenWatching = true;
     state.wbScreenError = "";
     state.wbScreenTransport = "";
@@ -464,8 +520,9 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     render();
 
     async function tick() {
-      if (!state.wbScreenWatching || state.route?.tab !== "dashboard" || state.route?.section !== "screen") return;
+      if (!state.wbScreenWatching || gen !== screenWatchGen || state.route?.tab !== "dashboard" || state.route?.section !== "screen") return;
       await captureScreenFrame();
+      if (!state.wbScreenWatching || gen !== screenWatchGen || state.route?.tab !== "dashboard" || state.route?.section !== "screen") return;
       const delay = state.wbScreenRetries > 0 ? retryDelay(state.wbScreenRetries) : SCREEN_POLL_MS;
       screenTimer = setTimeout(tick, delay);
     }
@@ -525,6 +582,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Inspect tools for an MCP server. */
   async function inspectMcpServer(server, force = false) {
+    const isLatest = mcpToolsTurn.begin();
     state.wbMcpSelected = server;
     state.wbMcpToolsLoading = true;
     state.wbMcpToolsError = "";
@@ -532,6 +590,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     state.wbMcpCallError = "";
     try {
       const tools = await api.get(`/workbench/mcp/${encodeURIComponent(server)}/tools`, force ? { refresh: "1" } : null, { timeoutMs: 20000 });
+      if (!isLatest()) return;
       state.wbMcpTools = tools;
       // If tools list has read-only tools and current wbMcpTool is not among them, pick the first.
       const callable = (Array.isArray(tools?.tools) ? tools.tools : []).filter((entry) => entry.read_only);
@@ -539,8 +598,10 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         state.wbMcpTool = callable[0].name;
       }
     } catch (err) {
+      if (!isLatest()) return;
       state.wbMcpToolsError = describe(err) || String(err);
     }
+    if (!isLatest()) return;
     state.wbMcpToolsLoading = false;
     render();
   }
@@ -675,10 +736,17 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       }
 
       // Connector save secret.
-      const connectorSaveBtn = target.closest('[data-action="connector-save-secret"]');
+      const connectorSaveBtn = target.closest('[data-action="connector-save-secret"], [data-action="connector-secret"]');
       if (connectorSaveBtn) {
         const env = connectorSaveBtn.dataset.env || "";
-        const inputEl = rootEl.querySelector(`#fw-secret-${env}`) || rootEl.querySelector(`[data-env="${env}"]`);
+        const connectorId = connectorSaveBtn.dataset.connectorId || "";
+        const rowEl = connectorSaveBtn.closest(".fw-secret-row, .fw-secret-entry");
+        let inputEl = rowEl?.querySelector("input") || null;
+        if (!inputEl) {
+          inputEl = Array.from(rootEl.querySelectorAll("input[data-env]")).find(
+            (el) => (el.dataset.env || "") === env && (!connectorId || (el.dataset.connectorId || "") === connectorId)
+          ) || null;
+        }
         const value = inputEl?.value || "";
         if (inputEl) inputEl.value = "";
         void saveConnectorSecret(env, value);

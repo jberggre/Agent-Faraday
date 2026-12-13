@@ -108,7 +108,7 @@ test("chatController renames, trashes with confirmation, and searches past conve
   await ctl.remove("a1");
   assert.equal(state.chats.length, 0);
   assert.ok(posts.some((p) => p.path === "/workbench/chats/remove" && p.body.id === "a1"));
-  assert.ok(posts.some((p) => p.path === "/workbench/conversations/sess-1/trash" && p.body.confirm === true));
+  assert.ok(posts.some((p) => p.path === "/workbench/conversations/sess-1/trash" && p.body.confirm === "sess-1"));
   assert.deepEqual(navigated.at(-1), { tab: "build", project: "" });
   assert.ok(renders >= 3);
 });

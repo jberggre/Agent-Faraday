@@ -101,6 +101,11 @@ export function shellProps(state = {}) {
     until: state.untilByProject?.[project] || "",
     untilOpen: Boolean(state.untilOpen),
     error: state.errors?.chat || "",
+    setupError: state.errors?.setup || "",
+    jobsError: state.errors?.jobs || "",
+    dashboardError: state.errors?.dashboard || "",
+    quotasError: state.errors?.quotas || "",
+    keysBusy: Boolean(state.keysBusy),
     routeChoice: state.routeChoice || "auto",
     planFirst: state.planFirstByProject?.[project] === true,
     modelCatalogue: state.modelCatalogue || [],
@@ -417,7 +422,11 @@ export function renderShell({
   projects = [],
   status = null,
   setup = null,
+  setupError = "",
   quotas = null,
+  quotasError = "",
+  jobsError = "",
+  dashboardError = "",
   activeDiff = null,
   activeCopy = null,
   activeReview = null,
@@ -552,6 +561,7 @@ export function renderShell({
   memorySync = true,
   memorySyncNotice = "",
   apiKeys = null,
+  keysBusy = false,
   keysError = "",
   keyEditing = "",
   keyConfirmRemove = "",
@@ -570,6 +580,10 @@ export function renderShell({
   remoteStatus = null,
   errors = {},
 } = {}) {
+  const resolvedSetupError = setupError || errors?.setup || "";
+  const resolvedJobsError = jobsError || errors?.jobs || "";
+  const resolvedDashboardError = dashboardError || errors?.dashboard || "";
+  const resolvedQuotasError = quotasError || errors?.quotas || "";
   const experienceLevel = normalizeExperience(setup?.experience_level);
   const flags = uiLevelFlags(experienceLevel, showTechnical);
   const effectiveShowDevTools = showDevTools || flags.showDevTools;
@@ -759,6 +773,7 @@ export function renderShell({
         data: automationsData,
         loading: automationsLoading,
         error: automationsError,
+        jobsError: resolvedJobsError,
         busyName: automationsBusyName,
         notice: automationsNotice,
         history: automationsHistory,
@@ -779,6 +794,7 @@ export function renderShell({
         snapshot,
         snapshotError,
         setup,
+        setupError: resolvedSetupError,
         checks: systemChecks,
         checksBusy: systemChecksBusy,
         checksError: systemChecksError,
@@ -791,7 +807,7 @@ export function renderShell({
         logsError: wbLogsError,
       });
     }
-    if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, dashboardData, usageHub, usageHubBusy, usageHubError }));
+    if (section === "usage") return renderDashboardUsage(renderUsageTab({ quotas, quotasError: resolvedQuotasError, dashboardData, dashboardError: resolvedDashboardError, usageHub, usageHubBusy, usageHubError }));
     if (section === "mcp") {
       const server = (wbMcp?.servers || []).find((s) => s.id === wbMcpSelected) || null;
       return renderDashboardMcp({ mcp: wbMcp, selected: wbMcpSelected, server, health: wbMcpHealth, tools: wbMcpTools, toolsLoading: wbMcpToolsLoading, toolsError: wbMcpToolsError, healthError: wbMcpHealthError, tool: wbMcpTool, argumentsText: wbMcpArgumentsText, call: wbMcpCall, callLoading: wbMcpCallLoading, callError: wbMcpCallError, loading: wbMcpLoading, error: wbMcpError, busy: wbMcpBusy });
@@ -811,7 +827,7 @@ export function renderShell({
     if (section === "screen") {
       return renderDashboardScreen({ status: wbScreen, frame: wbScreenFrame, watching: wbScreenWatching, loading: wbScreenLoading, error: wbScreenError, busy: wbScreenBusy, transport: wbScreenTransport, retries: wbScreenRetries });
     }
-    return renderDashboardOverview({ snapshot, snapshotError, setup, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename });
+    return renderDashboardOverview({ snapshot, snapshotError, setup, setupError: resolvedSetupError, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename });
   };
 
   const body = tab === "dashboard"
@@ -823,10 +839,12 @@ export function renderShell({
         experienceLevel,
         addonsItems,
         setup,
+        setupError: resolvedSetupError,
         marketState,
         marketViewFilter,
         memorySyncNotice,
         apiKeys,
+        keysBusy,
         keysError,
         keyEditing,
         keyConfirmRemove,
@@ -859,6 +877,7 @@ export function renderShell({
       addonsItems,
       setupNeeds: setup?.needs,
       setup,
+      setupError: resolvedSetupError,
       memorySync,
       found,
       finding,
@@ -884,10 +903,12 @@ export function renderShell({
       tutorCodingTips,
       tutorMascot,
       quotas,
+      quotasError: resolvedQuotasError,
       usageHub,
       usageHubBusy,
       usageHubError,
       dashboardData,
+      dashboardError: resolvedDashboardError,
       roster,
       rosterPreview,
       rosterBusy,
@@ -899,7 +920,7 @@ export function renderShell({
       modelShopTarget,
     });
   } else if (activeModal === "signin") {
-    modalHtml = renderSigninModal({ signin, setup });
+    modalHtml = renderSigninModal({ signin, setup, setupError: resolvedSetupError });
   } else if (activeModal === "site-studio") {
     modalHtml = renderSiteStudioModal(siteStudio);
   } else if (activeModal === "import") {

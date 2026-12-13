@@ -269,7 +269,7 @@ export function renderMarket({
   const filtered = filterMarketRows(rows, { query, source, tool, category });
   const tools = [...new Set(array(shared).map((row) => String(row.tool || "")).filter(Boolean))].sort();
   const groups = groupMarketRows(filtered, { pageSize: PAGE_SIZE, limits: groupLimits });
-  const narrowed = String(query || "").trim() !== "" || source !== "all" || category !== "all";
+  const narrowed = String(query || "").trim() !== "" || source !== "all" || tool !== "all" || category !== "all";
   const isOpen = (group) =>
     groups.length === 1 || narrowed || array(openGroups).includes(group.id)
     || filtered.some((row) => rowKey(row) === selected && categoryOf(row) === group.id);
@@ -288,7 +288,7 @@ export function renderMarket({
     ${errorHtml}${noticeHtml}
     <div class="fa-market-filters">
       <label>Search <input id="fa-market-search" type="search" value="${escapeAttr(query)}" placeholder="Name or description" autocomplete="off"></label>
-      <label>Works with <select id="fa-market-tool"><option value="all">Any tool</option>${tools.map((item) => `<option value="${escapeAttr(item)}"${item === tool ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></label>
+      <label>Works with <select id="fa-market-tool"><option value="all">Any tool</option><option value="shared"${tool === "shared" ? " selected" : ""}>Shared</option><option value="not-checked"${tool === "not-checked" ? " selected" : ""}>Not checked</option>${tools.map((item) => `<option value="${escapeAttr(item)}"${item === tool ? " selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></label>
       <span class="fa-market-count">${filtered.length} of ${rows.length} skills · ${groups.length} ${groups.length === 1 ? "group" : "groups"}</span>
     </div>
     <div class="fa-market-chips">${chipGroup("Source", rows, "source", source)}${chipGroup("Category", rows, "category", category)}</div>

@@ -13,13 +13,19 @@ export function renderWorkspaceBar({
   notice = "",
 } = {}) {
   if (!projectPath) return "";
-  const branch = (gitStatus && gitStatus.branch) || "main";
+  const hasGit = Boolean(
+    gitStatus
+    && gitStatus.is_git !== false
+    && !gitStatus.error
+    && (gitStatus.is_git === true || gitStatus.branch),
+  );
+  const branch = hasGit ? (gitStatus.branch || "HEAD") : "";
   const ins = Number(gitStatus?.insertions || 0);
   const del = Number(gitStatus?.deletions || 0);
   const changed = Number(gitStatus?.changed || 0);
-  const changesText = gitStatus
+  const changesText = hasGit
     ? (changed > 0 || ins > 0 || del > 0 ? `+${ins} -${del} (${changed})` : "clean")
-    : "git";
+    : "";
 
   const scriptPills = (Array.isArray(scripts) ? scripts : []).map((sc) => {
     const name = typeof sc === "string" ? sc : String(sc?.name || "");
@@ -36,13 +42,17 @@ export function renderWorkspaceBar({
       </form>`
     : "";
 
+  const gitControls = hasGit
+    ? `<span class="fa-wb-git-pill" title="Current git branch">⎇ ${escapeHtml(branch)}</span>
+    <span class="fa-wb-changes" title="Uncommitted changes">${escapeHtml(changesText)}</span>
+    <button type="button" class="fa-wb-btn" data-action="git-commit-push"${busy ? " disabled" : ""} title="Stage, commit, and push changes in this project">Commit &amp; push</button>`
+    : "";
+
   return `<div class="fa-workspace-bar" data-project-path="${escapeAttr(projectPath)}">
     <button type="button" class="fa-wb-btn" data-action="open-in-vscode" title="Open this project folder in VS Code">Open in VS Code</button>
     <button type="button" class="fa-wb-btn" data-action="toggle-project-script" aria-expanded="${scriptOpen}">+ Add project script</button>
     ${scriptPills}
-    <span class="fa-wb-git-pill" title="Current git branch">⎇ ${escapeHtml(branch)}</span>
-    <span class="fa-wb-changes" title="Uncommitted changes">${escapeHtml(changesText)}</span>
-    <button type="button" class="fa-wb-btn" data-action="git-commit-push"${busy ? " disabled" : ""} title="Stage, commit, and push changes in this project">Commit &amp; push</button>
+    ${gitControls}
     ${notice ? `<span class="fa-wb-notice">${escapeHtml(notice)}</span>` : ""}
     ${scriptForm}
   </div>`;

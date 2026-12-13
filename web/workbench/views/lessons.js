@@ -41,6 +41,7 @@ export class LessonsView {
     this.api = api;
     this.clock = clock;
     this.lessons = [];
+    this.loadError = "";
     this.armed = null;
     this.armedButton = null;
     this.loadedAt = -Infinity;
@@ -71,10 +72,13 @@ export class LessonsView {
     try {
       const payload = await this.api.get("/improve/lessons");
       if (seq !== this.loadSeq) return;
+      if (payload?.ok === false) throw new Error(payload.reason || payload.error || "Could not read lessons.");
       this.lessons = Array.isArray(payload?.lessons) ? [...payload.lessons] : [];
-    } catch {
+      this.loadError = "";
+    } catch (error) {
       if (seq !== this.loadSeq) return;
       this.lessons = [];
+      this.loadError = error?.message || "Could not read lessons.";
     }
     this.show();
   }

@@ -303,7 +303,7 @@ export class AddonsView {
         .filter((entry) => this.setupById.get(String(entry.item?.id || ""))?.hasTypedValue())
         .map((entry) => [entry.item?.id, entry]),
     );
-    if (!typing.size) this.actionButtons = [];
+    this.actionButtons = [];
     this.renderNotices();
     this.entries = [];
 
@@ -320,7 +320,13 @@ export class AddonsView {
       if (typing.has(item?.id) || (isActionableConnector(item) && (item?.state === "needs_you" || item?.state === "off"))) {
         keep.add(itemId);
       }
-      this.entries.push(typing.get(item?.id) || this.createCardEntry(item));
+      const kept = typing.get(item?.id);
+      if (kept) {
+        this.actionButtons.push(...(kept.cardButtons || []), ...(kept.panelButtons || []), ...(kept.supportButtons || []));
+        this.entries.push(kept);
+      } else {
+        this.entries.push(this.createCardEntry(item));
+      }
     }
     for (const itemId of [...this.setupById.keys()]) {
       if (!keep.has(itemId)) this.setupById.delete(itemId);
@@ -477,7 +483,7 @@ export class AddonsView {
 
   createCardEntry(item) {
     const card = this.node("article", "fa-app-addon-card");
-    const entry = { item, card, detailsEl: null, errorLine: null, supportEl: null, supportButtons: [] };
+    const entry = { item, card, detailsEl: null, errorLine: null, supportEl: null, cardButtons: [], panelButtons: [], supportButtons: [] };
 
     const stateKey = STATE_INFO[item?.state] ? item.state : "off";
     const stateMeta = STATE_INFO[stateKey];
@@ -510,6 +516,7 @@ export class AddonsView {
       on.type = "button";
       on.setAttribute("aria-label", `${stateMeta.button} ${name}`);
       on.disabled = this.isBusy();
+      entry.cardButtons.push(on);
       this.actionButtons.push(on);
       on.addEventListener("click", () => void this.handleTurnOn(entry));
       actions.append(on);
@@ -527,6 +534,8 @@ export class AddonsView {
         this.populateOpenPanel(openPanel, entry);
       } else {
         entry.supportEl = null;
+        this.dropButtons(entry.panelButtons);
+        entry.panelButtons = [];
         this.dropButtons(entry.supportButtons);
         entry.supportButtons = [];
         openPanel.replaceChildren();
@@ -560,6 +569,7 @@ export class AddonsView {
       rmBtn.type = "button";
       rmBtn.setAttribute("aria-label", `Remove ${name} from other tools`);
       rmBtn.disabled = this.isBusy();
+      entry.cardButtons.push(rmBtn);
       this.actionButtons.push(rmBtn);
       rmBtn.addEventListener("click", () => void this.handleUnshare(itemId, name, stillSharedNames, entry));
       stillBox.append(rmBtn);
@@ -603,6 +613,8 @@ export class AddonsView {
   populateOpenPanel(panel, entry) {
     const item = entry.item;
     const itemId = String(item?.id || "");
+    this.dropButtons(entry.panelButtons);
+    entry.panelButtons = [];
     if (isActionableConnector(item) && (item?.state === "needs_you" || (item?.state === "off" && this.setupById.has(itemId)))) {
       entry.supportEl = null;
       this.dropButtons(entry.supportButtons);
@@ -670,6 +682,7 @@ export class AddonsView {
       offBtn.type = "button";
       offBtn.setAttribute("aria-label", `Turn off ${String(item?.name || connectorId(item))}`);
       offBtn.disabled = this.isBusy();
+      entry.panelButtons.push(offBtn);
       this.actionButtons.push(offBtn);
       offBtn.addEventListener("click", () => void this.handleTurnOff(entry));
       children.push(offBtn);

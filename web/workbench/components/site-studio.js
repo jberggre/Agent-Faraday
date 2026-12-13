@@ -89,9 +89,21 @@ export function stripDesignerHtml(rawHtml) {
   text = text
     .replace(/<style\b[^>]*\bid=["']__fa_designer_(?:style|css)__["'][^>]*>[\s\S]*?<\/style>/gi, "")
     .replace(/<script\b[^>]*\bid=["']__fa_designer_bridge__["'][^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<([a-zA-Z][\w:-]*)(\s+(?:[^>"']|"[^"]*"|'[^']*')*)>/g, (tag, name, attrs) => {
+      let next = attrs;
+      if (/\sdata-fa-designer-drag\b/i.test(next)) {
+        next = next
+          .replace(/\s+data-fa-designer-drag(?:=["'][^"']*["'])?/gi, "")
+          .replace(/\s+draggable=["']true["']/gi, "");
+      }
+      if (/\sdata-fa-designer-edit\b/i.test(next)) {
+        next = next
+          .replace(/\s+data-fa-designer-edit(?:=["'][^"']*["'])?/gi, "")
+          .replace(/\s+contenteditable=["'](?:true|plaintext-only)["']/gi, "");
+      }
+      return `<${name}${next}>`;
+    })
     .replace(/\s+data-fa-bid=["'][^"']*["']/gi, "")
-    .replace(/\s+draggable=["']true["']/gi, "")
-    .replace(/\s+contenteditable=["'](?:true|plaintext-only)["']/gi, "")
     .replace(/\s+class=(["'])([^"']*)\1/gi, (full, quote, cls) => {
       const cleaned = cls
         .split(/\s+/)
@@ -127,7 +139,10 @@ const DESIGNER_BRIDGE_SCRIPT = `<script id="__fa_designer_bridge__">
         el.setAttribute("data-fa-bid", "b" + (NEXT_ID++));
       }
       if (isBlockNode(el)) {
-        el.setAttribute("draggable", "true");
+        if (!el.hasAttribute("draggable")) {
+          el.setAttribute("draggable", "true");
+          el.setAttribute("data-fa-designer-drag", "1");
+        }
       }
     });
   }
@@ -196,10 +211,16 @@ const DESIGNER_BRIDGE_SCRIPT = `<script id="__fa_designer_bridge__">
       var n = clone.querySelector("#" + id);
       if (n && n.parentNode) n.parentNode.removeChild(n);
     });
-    clone.querySelectorAll("[data-fa-bid],[draggable],[contenteditable],.__fa_studio_hover__,.__fa_studio_selected__,.__fa_studio_drop_above__,.__fa_studio_drop_below__").forEach(function (n) {
+    clone.querySelectorAll("[data-fa-bid],[data-fa-designer-drag],[data-fa-designer-edit],.__fa_studio_hover__,.__fa_studio_selected__,.__fa_studio_drop_above__,.__fa_studio_drop_below__").forEach(function (n) {
       n.removeAttribute("data-fa-bid");
-      n.removeAttribute("draggable");
-      n.removeAttribute("contenteditable");
+      if (n.hasAttribute("data-fa-designer-drag")) {
+        n.removeAttribute("draggable");
+        n.removeAttribute("data-fa-designer-drag");
+      }
+      if (n.hasAttribute("data-fa-designer-edit")) {
+        n.removeAttribute("contenteditable");
+        n.removeAttribute("data-fa-designer-edit");
+      }
       n.classList.remove("__fa_studio_hover__", "__fa_studio_selected__", "__fa_studio_drop_above__", "__fa_studio_drop_below__");
       if (n.classList && n.classList.length === 0) n.removeAttribute("class");
     });
@@ -226,10 +247,16 @@ const DESIGNER_BRIDGE_SCRIPT = `<script id="__fa_designer_bridge__">
   document.addEventListener("dblclick", function (e) {
     var el = e.target && e.target.closest ? e.target.closest("h1,h2,h3,h4,h5,h6,p,a,button,li") : null;
     if (!el) return;
-    el.setAttribute("contenteditable", "true");
+    if (!el.hasAttribute("contenteditable")) {
+      el.setAttribute("contenteditable", "true");
+      el.setAttribute("data-fa-designer-edit", "1");
+    }
     el.focus();
     el.addEventListener("blur", function onBlur() {
-      el.removeAttribute("contenteditable");
+      if (el.getAttribute("data-fa-designer-edit") === "1") {
+        el.removeAttribute("contenteditable");
+        el.removeAttribute("data-fa-designer-edit");
+      }
       el.removeEventListener("blur", onBlur);
       reportSelection(el);
       exportCleanDoc();
@@ -375,7 +402,10 @@ const DESIGNER_BRIDGE_SCRIPT = `<script id="__fa_designer_bridge__">
 /** Wrap site HTML + optional local/inlined stylesheets with interactive click-and-drag instrumentation. */
 export function buildDesignerSrcdoc(html, css = "", inlinedCss = "") {
   const clean = stripDesignerHtml(html || "<!DOCTYPE html><html><head></head><body><main></main></body></html>");
-  const combinedCss = [String(inlinedCss || "").trim(), String(css || "").trim()].filter(Boolean).join("\n");
+  const combinedCss = [String(inlinedCss || "").trim(), String(css || "").trim()]
+    .filter(Boolean)
+    .join("\n")
+    .replace(/<\/style/gi, "<\\/style");
   const cssBlock = combinedCss ? `<style id="__fa_designer_css__">\n${combinedCss}\n</style>` : "";
   const headInject = `${cssBlock}\n${DESIGNER_CSS}`;
   let out = clean;
@@ -549,7 +579,7 @@ export function renderSiteStudioModal(studio = null) {
             </div>
             <aside class="fa-studio-inspector" aria-label="Inspector and prompt">
               <h3>Selected Element</h3>
-              ${inspectorHtml}
+              <div class="fa-studio-inspector-body">${inspectorHtml}</div>
               ${promptPanel}
             </aside>
           </div>`;
@@ -572,7 +602,7 @@ export function renderSiteStudioModal(studio = null) {
           </div>
           ${studio.found ? `<button type="button" class="fa-app-primary" data-action="studio-save" ${studio.saving ? "disabled" : ""}>${studio.saving ? "Saving…" : studio.dirty ? "Save Changes *" : "Save Changes"}</button>` : ""}
           <button type="button" class="fa-app-secondary" data-action="studio-open-builder">Open in Builder</button>
-          <button type="button" class="fa-icon-btn" data-action="close-modal" aria-label="Close Site Studio">${icon("x")}</button>
+          <button type="button" class="fa-icon-btn" data-action="close-modal" aria-label="Close Site Studio">${icon("xmark")}</button>
         </div>
       </header>
       ${studio.notice ? `<p class="fa-dash-line fa-studio-notice">${escapeHtml(studio.notice)}</p>` : ""}

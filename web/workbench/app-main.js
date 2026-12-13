@@ -263,6 +263,7 @@ const state = {
   showDevTools: false,
   connectionsTab: "assistants",
   apiKeys: null,
+  keysBusy: false,
   keysError: "",
   keyEditing: "",
   keyConfirmRemove: "",
@@ -278,7 +279,7 @@ const state = {
   memorySyncNotice: "",
   preview: null,
   previewRequest: 0,
-  errors: { projects: "", status: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
+  errors: { projects: "", status: "", setup: "", jobs: "", dashboard: "", quotas: "", touch: "", add: "", remove: "", create: "", find: "", found: "", chat: "" },
   turnsByProject: {},
   routeChoicesByProject: {},
   draftsByProject: {},
@@ -705,6 +706,36 @@ function selectedRoute(path = String(state.route.project || "")) {
   return state.routeChoicesByProject[path];
 }
 
+async function resolveProjectWorkspace(key) {
+  if (!isChatKey(key)) return String(key || "");
+  return (await chatCtl.workspaceOf(key)) || chatCtl.projectOf(key) || "";
+}
+
+function resetModalTransientState(modal = state.activeModal) {
+  if (modal === "import") {
+    state.errors.create = "";
+    state.errors.add = "";
+    state.errors.find = "";
+    state.errors.found = "";
+  } else if (modal === "signin") {
+    state.signin = null;
+  }
+}
+
+function closeActiveModal() {
+  if (state.activeModal === "site-studio") {
+    if (state.siteStudio?.dirty && !(globalThis.confirm?.("Discard unsaved Site Studio changes?") ?? true)) {
+      return false;
+    }
+    state.siteStudio = null;
+  } else {
+    resetModalTransientState(state.activeModal);
+  }
+  state.activeModal = "";
+  render();
+  return true;
+}
+
 function requestError(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -812,17 +843,20 @@ async function loadStatus() {
 
 async function loadSetup() {
   let nextSetup = null;
+  let nextError = "";
   try {
     const payload = await api.get("/workbench/setup");
     if (!Array.isArray(payload.steps) || !Array.isArray(payload.needs)) {
       throw new Error("The setup response was invalid.");
     }
     nextSetup = payload;
-  } catch {
+  } catch (error) {
     nextSetup = null;
+    nextError = `Setup status unavailable: ${requestError(error)}`;
   }
-  if (sameJson(state.setup, nextSetup)) return;
+  if (sameJson(state.setup, nextSetup) && state.errors.setup === nextError) return;
   state.setup = nextSetup;
+  state.errors.setup = nextError;
   render();
 }
 
@@ -885,7 +919,8 @@ async function copyStep(step, details) {
 }
 
 async function loadWorkspaceMeta(key) {
-  const project = isChatKey(key) ? chatCtl.projectOf(key) : key;
+  const project = await resolveProjectWorkspace(key).catch(() => chatCtl.projectOf(key) || "");
+  if (key !== String(state.route.project || "")) return;
   if (!project) {
     state.projectGitStatus = null;
     state.projectScripts = [];
@@ -897,18 +932,22 @@ async function loadWorkspaceMeta(key) {
       api.get("/workbench/projects/scripts", { project }).catch(() => null),
     ]);
     if (key !== String(state.route.project || "")) return;
-    if (gitRes && gitRes.ok !== false) state.projectGitStatus = gitRes;
-    if (scriptsRes && Array.isArray(scriptsRes.scripts)) state.projectScripts = scriptsRes.scripts;
+    state.projectGitStatus = gitRes && gitRes.ok !== false && gitRes.is_git !== false ? gitRes : null;
+    state.projectScripts = scriptsRes && Array.isArray(scriptsRes.scripts) ? scriptsRes.scripts : [];
     render();
   } catch {
-    // Non-fatal metadata load
+    if (key !== String(state.route.project || "")) return;
+    state.projectGitStatus = null;
+    state.projectScripts = [];
+    render();
   }
 }
 
 async function loadPreview(autoOpen = false) {
   const project = String(state.route.project || "");
   const request = ++state.previewRequest;
-  const target = isChatKey(project) ? chatCtl.projectOf(project) : project;
+  const target = await resolveProjectWorkspace(project).catch(() => chatCtl.projectOf(project) || "");
+  if (request !== state.previewRequest || project !== String(state.route.project || "")) return;
   if (!target) {
     state.preview = null;
     state.projectGitStatus = null;
@@ -937,20 +976,28 @@ async function loadQuotas() {
   try {
     const payload = await api.get("/workbench/quotas");
     state.quotas = payload && payload.ok ? payload : null;
-  } catch {
+    state.errors.quotas = "";
+  } catch (error) {
     state.quotas = null;
+    state.errors.quotas = `Quotas unavailable: ${requestError(error)}`;
   }
   render();
 }
 
 async function loadDashboard() {
+  const errors = [];
+  const capture = (promise) => promise.catch((error) => {
+    errors.push(requestError(error));
+    return null;
+  });
   const [bootstrap, plugins, settings, settingsSchema, settingsRevisions] = await Promise.all([
-    api.get("/workbench/bootstrap").catch(() => null),
-    api.get("/workbench/plugins").catch(() => null),
-    api.get("/workbench/settings").catch(() => null),
-    api.get("/workbench/settings/schema").catch(() => null),
-    api.get("/workbench/settings/revisions").catch(() => null),
+    capture(api.get("/workbench/bootstrap")),
+    capture(api.get("/workbench/plugins")),
+    capture(api.get("/workbench/settings")),
+    capture(api.get("/workbench/settings/schema")),
+    capture(api.get("/workbench/settings/revisions")),
   ]);
+  state.errors.dashboard = errors.length ? `Dashboard data unavailable: ${errors[0]}` : "";
   state.dashboardData = {
     bootstrap,
     plugins: Array.isArray(plugins?.plugins) ? plugins.plugins : [],
@@ -1375,13 +1422,19 @@ function syncStudioInspectorDom() {
   if (undoBtn) {
     undoBtn.disabled = !(state.siteStudio.history || []).length;
   }
+  const inspectorBody = root.querySelector?.(".fa-studio-inspector-body");
   const inspector = root.querySelector?.(".fa-studio-inspector");
-  if (!inspector) return;
+  if (!inspectorBody && !inspector) return;
   import("./components/site-studio.js").then(({ renderSiteStudioModal }) => {
     const html = renderSiteStudioModal(state.siteStudio);
     if (!html || typeof globalThis.DOMParser === "undefined") return;
     const parsed = new globalThis.DOMParser().parseFromString(html, "text/html");
-    const nextInspector = parsed.querySelector(".fa-studio-inspector");
+    const nextBody = inspectorBody ? parsed.querySelector(".fa-studio-inspector-body") : null;
+    if (nextBody && inspectorBody.isConnected) {
+      inspectorBody.innerHTML = nextBody.innerHTML;
+      return;
+    }
+    const nextInspector = inspector ? parsed.querySelector(".fa-studio-inspector") : null;
     if (nextInspector && inspector.isConnected) {
       inspector.innerHTML = nextInspector.innerHTML;
     }
@@ -1407,6 +1460,8 @@ async function openSiteStudio(sitePath) {
     selected: null,
     history: [],
     dirty: false,
+    dirtyColor: false,
+    dirtyBg: false,
     saving: false,
     saveError: "",
     notice: "",
@@ -1605,15 +1660,16 @@ async function submitStudioPrompt() {
       await new Promise((resolve) => globalThis.setTimeout(resolve, 900));
       if (state.activeModal !== "site-studio") return;
       const detail = await api.get(`/workbench/runs/${encodeURIComponent(runId)}`);
-      const status = String(detail?.status || "");
+      const run = detail?.run || detail;
+      const status = String(run?.status || "");
       studio.promptStatus = status === "done"
         ? "Finished! Reloading site preview…"
-        : status === "waiting_approval"
+        : status === "awaiting_approval"
           ? "Needs approval — click Open in Builder to review and allow."
           : `Working (${status || "running"})…`;
       if (!isActiveRunStatus(status)) {
         if (status === "failed" || status === "cancelled" || status === "rejected") {
-          studio.promptError = String(detail?.error || detail?.reason || `Run ended (${status}).`);
+          studio.promptError = String(run?.error || run?.reason || `Run ended (${status}).`);
         }
         break;
       }
@@ -1646,9 +1702,13 @@ globalThis.addEventListener?.("message", (event) => {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "fa-studio-select") {
     state.siteStudio.selected = msg;
+    state.siteStudio.dirtyColor = false;
+    state.siteStudio.dirtyBg = false;
     syncStudioInspectorDom();
   } else if (msg.type === "fa-studio-clear-select") {
     state.siteStudio.selected = null;
+    state.siteStudio.dirtyColor = false;
+    state.siteStudio.dirtyBg = false;
     syncStudioInspectorDom();
   } else if (msg.type === "fa-studio-sync" && typeof msg.html === "string") {
     const cleaned = stripDesignerHtml(msg.html);
@@ -1665,10 +1725,11 @@ async function loadJobs() {
   try {
     const res = await api.get("/workbench/jobs");
     state.jobsData = res;
-    render();
-  } catch {
-    // Non-fatal
+    state.errors.jobs = "";
+  } catch (error) {
+    state.errors.jobs = `Jobs unavailable: ${requestError(error)}`;
   }
+  render();
 }
 
 // Each Dashboard section loads only what it shows.
@@ -2106,7 +2167,7 @@ async function attachImageFiles(files) {
       return;
     }
   }
-  const attachTo = await chatCtl.workspaceOf(path);
+  const attachTo = await resolveProjectWorkspace(path);
   for (const file of Array.from(files)) {
     const name = String(file?.name || "");
     if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
@@ -2148,7 +2209,7 @@ async function attachContextFiles(files) {
       return;
     }
   }
-  const attachTo = await chatCtl.workspaceOf(path);
+  const attachTo = await resolveProjectWorkspace(path);
   for (const file of Array.from(files)) {
     const name = String(file?.name || "");
     if (/\.(png|jpe?g|webp)$/i.test(name)) {
@@ -2176,7 +2237,9 @@ async function attachContextFiles(files) {
 async function refreshProjectFiles(path, query) {
   const request = ++state.contextFileRequest;
   try {
-    const payload = await api.get("/workbench/projects/files", { project: path, q: query, limit: 50 });
+    const workspace = await resolveProjectWorkspace(path);
+    if (request !== state.contextFileRequest || path !== String(state.route.project || "")) return;
+    const payload = await api.get("/workbench/projects/files", { project: workspace, q: query, limit: 50 });
     if (request !== state.contextFileRequest || path !== String(state.route.project || "")) return;
     state.contextPickerFilesByProject[path] = Array.isArray(payload.files)
       ? payload.files.filter((file) => typeof file === "string")
@@ -2293,7 +2356,7 @@ async function sendBuildMessage(worktree = "") {
   state.activeCopy = null;
   render();
   try {
-    const workspace = await chatCtl.workspaceOf(path);
+    const workspace = await resolveProjectWorkspace(path);
     const payload = await api.post(
       "/workbench/runs",
       buildRunRequest({
@@ -2356,7 +2419,7 @@ async function extendAndRetry(runId) {
   const path = String(state.route.project || "");
   const turns = state.turnsByProject[path] || [];
   const failed = turns.find((item) => item?.runId === runId && item.extend);
-  if (isProjectBusy(path) || state.extending) return;
+  if (state.extending) return;
   state.extending = true;
   try {
     await api.post("/gpu/extend", {});
@@ -2369,7 +2432,7 @@ async function extendAndRetry(runId) {
     return;
   }
   state.extending = false;
-  if (failed) {
+  if (failed && !isProjectBusy(path)) {
     state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => (item === failed ? { ...item, extend: null } : item));
     setDraft(failed.prompt, path);
     await sendBuildMessage();
@@ -2838,7 +2901,8 @@ async function inspectDiff(project, file, run) {
   let found = null;
   let failed = "";
   try {
-    const payload = await api.get("/workbench/diff", { project, file, run });
+    const workspace = await resolveProjectWorkspace(project);
+    const payload = await api.get("/workbench/diff", { project: workspace, file, run });
     found = { file: String(payload.file || file), diff: String(payload.diff || "") };
   } catch (error) {
     failed = requestError(error);
@@ -3038,11 +3102,6 @@ root?.addEventListener("input", (event) => {
   if (input?.dataset?.siteRenameInput !== undefined && state.siteRename) {
     state.siteRename.value = input.value;
   }
-  if (state.siteStudio?.stage && input?.id === "fa-studio-merge-confirm") {
-    state.siteStudio.stage.confirm = input.value.trim();
-    const mergeBtn = root.querySelector('[data-action="studio-stage-merge"]');
-    if (mergeBtn) mergeBtn.disabled = state.siteStudio.stage.confirm !== "MERGE";
-  }
   if (state.siteStudio) {
     if (input?.id === "fa-studio-html-code") {
       state.siteStudio.html = input.value;
@@ -3052,12 +3111,26 @@ root?.addEventListener("input", (event) => {
       state.siteStudio.dirty = true;
     } else if (input?.id === "fa-studio-prompt") {
       state.siteStudio.prompt = input.value;
+    } else if (input?.id === "fa-studio-prop-color") {
+      state.siteStudio.dirtyColor = true;
+    } else if (input?.id === "fa-studio-prop-bg") {
+      state.siteStudio.dirtyBg = true;
     }
   }
 });
 
 root?.addEventListener("change", (event) => {
   const target = event.target;
+  if (state.siteStudio) {
+    if (target?.id === "fa-studio-prop-color") {
+      state.siteStudio.dirtyColor = true;
+      return;
+    }
+    if (target?.id === "fa-studio-prop-bg") {
+      state.siteStudio.dirtyBg = true;
+      return;
+    }
+  }
   if (target?.dataset?.action === "jobs-toggle-gpu") {
     void toggleJobGpu({
       state,
@@ -3129,7 +3202,7 @@ root?.addEventListener("change", (event) => {
   if (target?.id === "fa-market-tool") {
     state.marketTool = target.value || "all";
     state.marketGroupLimits = {};
-    void loadMarket(true);
+    render();
     return;
   }
   if (target?.matches?.("[data-market-send-along]")) {
@@ -3175,8 +3248,7 @@ root?.addEventListener("keydown", (event) => {
     return;
   }
   if (event.key === "Escape" && state.activeModal) {
-    state.activeModal = "";
-    render();
+    closeActiveModal();
     return;
   }
   if (event.key === "Escape" && state.teamSelected) {
@@ -3215,6 +3287,20 @@ root?.addEventListener("keydown", (event) => {
   if (input?.id === "build-prompt" && event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     input.form?.requestSubmit?.();
+    return;
+  }
+  if (event.key === "Enter" || event.key === " ") {
+    const roleBtn = input?.closest?.('[role="button"][data-action]');
+    const tag = String(input?.tagName || "").toUpperCase();
+    if (
+      roleBtn
+      && root.contains(roleBtn)
+      && !["BUTTON", "A", "INPUT", "TEXTAREA", "SELECT"].includes(tag)
+      && !input?.closest?.("button, a, input, textarea, select")
+    ) {
+      event.preventDefault();
+      roleBtn.click?.();
+    }
   }
 });
 
@@ -3376,7 +3462,9 @@ root?.addEventListener("submit", async (event) => {
     if (!position) return;
     const nameEl = form.elements.namedItem("name");
     const idEl = form.elements.namedItem("id");
-    const modelEl = form.elements.namedItem("model");
+    const modelEl = form.elements?.namedItem?.("model")
+      ?? form.elements?.model
+      ?? form.querySelector?.('select.tt-model, select[data-action="tt-model"]');
     const mandateEl = form.elements.namedItem("mandate");
     const taskIdEl = form.elements.namedItem("task_id");
     const taskTextEl = form.elements.namedItem("task_text");
@@ -3428,10 +3516,12 @@ root?.addEventListener("submit", async (event) => {
   if (form?.dataset.action === "key-save") {
     event.preventDefault();
     const keyName = String(form.dataset.key || "");
-    if (!keyName) return;
+    if (!keyName || state.keysBusy) return;
     const passwordEl = form.querySelector('input[type="password"]');
     const value = String(passwordEl?.value || "");
     state.keysBusy = true;
+    state.keysError = "";
+    state.keysNotice = "";
     render();
     api.post("/workbench/connectors/secret", { env: keyName, value }, { timeoutMs: 15000 })
       .then(() => {
@@ -3479,7 +3569,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="dash-revert-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="system-subtab"], [data-action="usage-refresh"], [data-action="usage-check"]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="dash-revert-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-toggle"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="system-subtab"], [data-action="usage-refresh"], [data-action="usage-check"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -3610,6 +3700,25 @@ root?.addEventListener("click", (event) => {
     void loadAutomations();
     return;
   }
+  if (target.dataset.action === "app-automation-toggle") {
+    const name = String(target.dataset.name || "");
+    const enabled = target.dataset.enabled === "true";
+    if (!name) return;
+    const actionLabel = enabled ? "Enable" : "Pause";
+    state.automationsNotice = "";
+    state.automationsError = "";
+    state.automationsModelPreview = { name, enabled, actionLabel, preview: null, confirm: "", error: "", busy: true };
+    render();
+    api.post("/workbench/automations/preview", { name, enabled }, { timeoutMs: 60000 })
+      .then((preview) => {
+        state.automationsModelPreview = { name, enabled, actionLabel, preview, confirm: "", error: "", busy: false };
+      })
+      .catch((error) => {
+        state.automationsModelPreview = { name, enabled, actionLabel, preview: null, confirm: "", error: `Could not preview the change: ${requestError(error)}`, busy: false };
+      })
+      .finally(() => render());
+    return;
+  }
   if (target.dataset.action === "app-automation-model-cancel") {
     state.automationsModelPreview = null;
     render();
@@ -3624,12 +3733,16 @@ root?.addEventListener("click", (event) => {
     render();
     api.post("/workbench/automations/apply", body, { timeoutMs: 120000 })
       .then(() => {
-        state.automationsNotice = `Model updated for ${mp.name}.`;
+        state.automationsNotice = mp.actionLabel
+          ? `${mp.actionLabel === "Enable" ? "Enabled" : "Paused"} ${mp.name}.`
+          : `Model updated for ${mp.name}.`;
         state.automationsModelPreview = null;
         void loadAutomations();
       })
       .catch((error) => {
-        mp.error = `Could not update the model: ${requestError(error)}`;
+        mp.error = mp.actionLabel
+          ? `Could not ${mp.actionLabel.toLowerCase()} ${mp.name}: ${requestError(error)}`
+          : `Could not update the model: ${requestError(error)}`;
         mp.busy = false;
       })
       .finally(() => render());
@@ -3665,6 +3778,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "open-site-studio") {
+    if (event.target?.closest?.('input, button:not([data-action="open-site-studio"]), a, label, form')) return;
     const sitePath = String(target.dataset.sitePath || "");
     if (sitePath) void openSiteStudio(sitePath);
     return;
@@ -3706,15 +3820,19 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "studio-open-builder" && state.siteStudio) {
+    if (state.siteStudio.dirty && !(globalThis.confirm?.("Discard unsaved Site Studio changes?") ?? true)) return;
     const path = state.siteStudio.project;
     const name = state.siteStudio.site?.name || state.siteStudio.name;
-    state.activeModal = "";
-    state.siteStudio = null;
     void api.post("/workbench/sites/open", { project: path, name }).then((opened) => {
       if (Array.isArray(opened?.projects)) state.projects = opened.projects;
+      state.activeModal = "";
+      state.siteStudio = null;
       navigate({ tab: "build", project: String(opened?.project || path) });
-    }).catch(() => {
-      navigate({ tab: "build", project: path });
+    }).catch((err) => {
+      const msg = `Could not open in Builder: ${requestError(err)}`;
+      if (state.siteStudio) state.siteStudio.saveError = msg;
+      else state.errors.chat = msg;
+      render();
     });
     return;
   }
@@ -3745,14 +3863,16 @@ root?.addEventListener("click", (event) => {
     const backgroundColor = root.querySelector("#fa-studio-prop-bg")?.value;
     const fontSize = root.querySelector("#fa-studio-prop-size")?.value;
     const padding = root.querySelector("#fa-studio-prop-pad")?.value;
+    const includeColor = Boolean(state.siteStudio.dirtyColor || sel.styles?.color);
+    const includeBg = Boolean(state.siteStudio.dirtyBg || sel.styles?.backgroundColor);
     sendStudioCommand({
       action: "patch",
       bid: sel.bid,
       ...(typeof text === "string" ? { text } : {}),
       ...(typeof href === "string" ? { href } : {}),
       styles: {
-        ...(color ? { color } : {}),
-        ...(backgroundColor ? { backgroundColor } : {}),
+        ...(includeColor && color ? { color } : {}),
+        ...(includeBg && backgroundColor ? { backgroundColor } : {}),
         ...(fontSize ? { fontSize } : {}),
         ...(padding !== undefined && padding !== "" ? { padding } : {}),
       },
@@ -3824,9 +3944,11 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "key-remove-yes") {
     const name = String(target.dataset.key || "");
-    if (!name) return;
+    if (!name || state.keysBusy) return;
     state.keyConfirmRemove = "";
     state.keysBusy = true;
+    state.keysError = "";
+    state.keysNotice = "";
     render();
     api.post("/workbench/keys/remove", { name }, { timeoutMs: 15000 })
       .then(() => {
@@ -4258,9 +4380,7 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "close-modal") {
-    if (state.activeModal === "site-studio") state.siteStudio = null;
-    state.activeModal = "";
-    render();
+    closeActiveModal();
     return;
   }
   if (target.dataset.action === "toggle-drawer") {
@@ -4964,14 +5084,17 @@ render();
 if (state.route.tab === "dashboard") loadDashboardSection(state.route.section);
 if (state.route.tab === "connections") void loadAddonsSummary();
 void loadProjects();
-void chatCtl.load();
+void chatCtl.load().finally(() => {
+  if (state.route.project) {
+    void loadPreview(false);
+    void reattachProjectRun(state.route.project);
+  }
+});
 void loadStatus();
 void loadSetup();
 void loadPreferences();
 void loadQuotas();
 void loadModels();
-if (state.route.project) void loadPreview(false);
-void reattachProjectRun(state.route.project);
 globalThis.setInterval(() => void loadStatus(), 30_000);
 globalThis.setInterval(() => void loadSetup(), 60_000);
 schedulePeriodicTutorTip(PERIODIC_TIP_INITIAL_MS);

@@ -147,7 +147,7 @@ function renderSiteCard(site, rename = null) {
     ? `${repo.branch || "HEAD"}${repo.dirty ? ` · ${repo.changes} changed` : " · clean"}`
     : "no git repo";
 
-  return `<article class="fa-site-card" data-action="open-site-studio" data-site-path="${escapeAttr(site.path || "")}" tabindex="0" role="button" aria-label="Open ${escapeAttr(site.name || "site")} studio">
+  return `<article class="fa-site-card" data-site-path="${escapeAttr(site.path || "")}">
     <div class="fa-site-card-head">
       <div class="fa-site-card-title">
         ${renaming
@@ -157,7 +157,7 @@ function renderSiteCard(site, rename = null) {
               <button type="button" class="fa-dash-btn" data-action="site-rename-cancel">Cancel</button>
               <small class="fa-dash-quiet">Only the name shown here changes. The folder is not renamed.</small>
             </span>`
-          : `<strong>${escapeHtml(site.name || "Untitled")}</strong>
+          : `<button type="button" class="fa-site-title-btn" data-action="open-site-studio" data-site-path="${escapeAttr(site.path || "")}"><strong>${escapeHtml(site.name || "Untitled")}</strong></button>
               <button type="button" class="fa-site-rename-btn" data-action="site-rename" data-site-path="${escapeAttr(site.path || "")}" aria-label="Rename ${escapeAttr(site.name || "site")}" title="Rename">Rename</button>`}
         <span class="fa-site-kind">${escapeHtml(site.kind === "hosted-site" ? "Hosted Site" : site.kind === "registered-site" ? "Registered Site" : "App / Site")}</span>
       </div>
@@ -246,7 +246,8 @@ function renderVpnNetworkCard(network, snapshot) {
   </section>`;
 }
 
-export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null, morningBrief = null } = {}) {
+export function renderDashboardOverview({ snapshot = null, snapshotError = "", setup = null, setupError = "", errors = null, automations = null, devices = null, sitesData = null, sitesError = "", timeLeftLabel = "", siteRename = null, morningBrief = null } = {}) {
+  const effectiveSetupError = String(setupError || errors?.setup || "");
   const units = services(snapshot);
   const running = units.filter((row) => row?.active === "active").length;
   const helperRows = helpers(setup);
@@ -257,7 +258,7 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
   const checking = "Checking";
   const kpis = [
     kpi("Services running", snapshot ? `${running} / ${units.length}` : checking),
-    kpi("Helpers ready", setup ? `${ready} / ${helperRows.length}` : checking),
+    kpi("Helpers ready", setup ? `${ready} / ${helperRows.length}` : effectiveSetupError ? "Unavailable" : checking, !setup && effectiveSetupError ? "Could not check" : ""),
     kpi("Scheduled jobs on", automations ? `${enabledJobs} / ${jobs.length}` : checking),
     kpi("Devices online", devices ? String(onlineDevices) : "Not checked", devices ? "" : "Open Deploy to check"),
     kpi("Computer time left", timeLeftLabel || checking),
@@ -267,7 +268,9 @@ export function renderDashboardOverview({ snapshot = null, snapshotError = "", s
     ? `<ul class="fa-dash-attention">${needs.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
     : snapshot && setup
       ? '<p class="fa-dash-quiet">Nothing needs you right now.</p>'
-      : '<p class="fa-dash-quiet">Checking services and helpers…</p>';
+      : !setup && effectiveSetupError
+        ? `<p class="fa-dash-error" role="alert">${escapeHtml(effectiveSetupError)}</p><div class="fa-dash-actions"><button type="button" class="fa-dash-btn" data-action="dashboard-refresh">Retry</button></div>`
+        : '<p class="fa-dash-quiet">Checking services and helpers…</p>';
 
   const sites = rows(sitesData?.sites);
   const telemetry = sitesData?.telemetry || {};
@@ -388,6 +391,8 @@ export function renderDashboardSystem({
   snapshot = null,
   snapshotError = "",
   setup = null,
+  setupError = "",
+  errors = null,
   checks = null,
   checksBusy = false,
   checksError = "",
@@ -399,6 +404,7 @@ export function renderDashboardSystem({
   logsLoading = false,
   logsError = "",
 } = {}) {
+  const effectiveSetupError = String(setupError || errors?.setup || "");
   const subtab = systemSubtab === "logs" ? "logs" : "status";
   const subtabsHtml = `<div class="fa-jobs-subtabs" role="tablist" aria-label="System views">
     <button type="button" role="tab" class="fa-connections-tab${subtab === "status" ? " is-active" : ""}" data-action="system-subtab" data-subtab="status" aria-selected="${subtab === "status"}">Services &amp; Checks</button>
@@ -467,7 +473,9 @@ export function renderDashboardSystem({
         ? helperRows
           ? `<table class="fa-dash-table"><thead><tr><th>Helper</th><th>State</th><th>Why</th></tr></thead><tbody>${helperRows}</tbody></table>`
           : '<p class="fa-dash-quiet">No helpers configured.</p>'
-        : '<p class="fa-dash-quiet">Checking helpers…</p>'}
+        : effectiveSetupError
+          ? `<p class="fa-dash-error" role="alert">${escapeHtml(effectiveSetupError)}</p><div class="fa-dash-actions"><button type="button" class="fa-dash-btn" data-action="dashboard-refresh">Retry</button></div>`
+          : '<p class="fa-dash-quiet">Checking helpers…</p>'}
     </section>
   </section>`;
 }

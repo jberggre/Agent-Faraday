@@ -176,6 +176,10 @@ export class OutboxView {
     this.onError(why);
     const article = Array.from(this.root.children).find((node) => node.dataset?.outboxDraft === String(id));
     if (!article) return;
+    for (const old of Array.from(article.children || []).filter((node) => Boolean(node.dataset?.outboxProblem))) {
+      if (typeof old.remove === "function") old.remove();
+      else article.removeChild?.(old);
+    }
     // The buttons stay last: they are found by their place.
     const actions = Array.from(article.children).at(-1);
     const line = textNode(this.document, "p", "live-warning", why);
@@ -193,14 +197,24 @@ export class OutboxView {
 
   onInput(event) {
     const field = event.target?.dataset?.outboxField;
-    const id = event.target?.parentNode?.parentNode?.dataset?.outboxDraft;
+    let article = event.target?.closest?.("[data-outbox-draft]") || null;
+    if (!article) {
+      let cur = event.target?.parentNode;
+      while (cur) {
+        if (cur.dataset?.outboxDraft !== undefined) {
+          article = cur;
+          break;
+        }
+        cur = cur.parentNode;
+      }
+    }
+    const id = article?.dataset?.outboxDraft;
     const card = this.cards.get(String(id || ""));
     if (!card || !field || !Object.hasOwn(card.fields, field)) return;
     card.values[field] = event.target.value;
     card.dirty = Object.keys(card.fields).some(
       (key) => card.values[key] !== valuesFor(card.draft)[key],
     );
-    const article = event.target.parentNode.parentNode;
     const actionRow = Array.from(article.children).at(-1);
     const send = actionRow?.children?.[0];
     const save = actionRow?.children?.[1];

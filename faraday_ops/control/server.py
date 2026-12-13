@@ -74,6 +74,9 @@ READ_ROUTES = {
     "/v1/desktop",
     "/v1/desktop/capture",
     "/v1/workbench/automations",
+    "/v1/workbench/bootstrap",
+    "/v1/workbench/conversations",
+    "/v1/workbench/events",
     "/v1/workbench/jobs",
     "/v1/workbench/workspaces",
     "/v1/workbench/projects",
@@ -1439,12 +1442,6 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
             raise BodyError(411, "Content-Length is required")
         try:
             length = int(raw_length)
-        except EverywhereError as exc:
-            self._json(
-                _everywhere_status(exc),
-                {"ok": False, "error": {"code": "sharing", "message": str(exc)}},
-            )
-            return
         except ValueError as exc:
             raise BodyError(400, "invalid Content-Length") from exc
         if length < 0:

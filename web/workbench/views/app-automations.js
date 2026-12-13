@@ -91,7 +91,7 @@ ${cloudOpts}
 export function renderRowWithModel(row, busyName, historyName, catalogue = [], gpuExempt = []) {
   const name = String(row?.name || "");
   const enabled = row?.enabled === true;
-  const tier = String(row?.cadence?.tier || "");
+  const tier = typeof row?.cadence === "string" ? row.cadence : String(row?.cadence?.tier || "");
   // A continuous service is never run from here: starting it again would restart the service the App talks through.
   const runnable = enabled && tier !== "continuous";
   const unit = String(row?.unit || "");
@@ -135,6 +135,9 @@ export function renderRowWithModel(row, busyName, historyName, catalogue = [], g
       ${modelMarkup}
       ${runnable
         ? `<button type="button" class="fa-cmd-btn fa-cmd-btn--primary" data-action="app-automation-run" data-name="${escapeAttr(name)}"${busy ? " disabled" : ""}>${icon("play")} ${running ? "Running…" : "Run now"}</button>`
+        : ""}
+      ${tier !== "continuous"
+        ? `<button type="button" class="fa-cmd-btn fa-cmd-btn--ghost" data-action="app-automation-toggle" data-name="${escapeAttr(name)}" data-enabled="${enabled ? "false" : "true"}"${busy ? " disabled" : ""}>${enabled ? "Pause" : "Enable"}</button>`
         : ""}
       <button type="button" class="fa-cmd-btn fa-cmd-btn--ghost${historyName === name ? " is-active" : ""}" data-action="app-automation-history" data-name="${escapeAttr(name)}">${icon("file-lines")} History</button>
     </div>
@@ -234,6 +237,7 @@ export function renderAppAutomations({
   catalogue = [],
   jobsSubtab = "automations",
   jobsData = null,
+  jobsError = "",
   modelPreview = null,
 } = {}) {
   const subtab = ["automations", "side", "day"].includes(jobsSubtab) ? jobsSubtab : "automations";
@@ -261,11 +265,15 @@ export function renderAppAutomations({
   } else if (subtab === "side") {
     list = sideJobs.length
       ? `<div class="fa-auto-list">${sideJobs.map((j) => renderCustomJobCard(j, jobRuns)).join("")}</div>`
-      : `<div class="fa-cmd-empty"><h3>No Side Jobs yet</h3><p>Use the Job Builder above to map out a smaller multi-agent task with a target website, /drive instructions, or a live walkthrough session.</p></div>`;
+      : !jobsData && jobsError
+        ? `<p class="fa-cmd-error" role="alert">${escapeHtml(jobsError)}</p>`
+        : `<div class="fa-cmd-empty"><h3>No Side Jobs yet</h3><p>Use the Job Builder above to map out a smaller multi-agent task with a target website, /drive instructions, or a live walkthrough session.</p></div>`;
   } else {
     list = dayJobs.length
       ? `<div class="fa-auto-list">${dayJobs.map((j) => renderCustomJobCard(j, jobRuns)).join("")}</div>`
-      : `<div class="fa-cmd-empty"><h3>No Day Jobs yet</h3><p>Use the Job Builder above to map complex long-form multi-agent workflows shadowed or gated by a larger reasoning model.</p></div>`;
+      : !jobsData && jobsError
+        ? `<p class="fa-cmd-error" role="alert">${escapeHtml(jobsError)}</p>`
+        : `<div class="fa-cmd-empty"><h3>No Day Jobs yet</h3><p>Use the Job Builder above to map complex long-form multi-agent workflows shadowed or gated by a larger reasoning model.</p></div>`;
   }
 
   const kpis = failed

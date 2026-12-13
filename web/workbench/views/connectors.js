@@ -132,17 +132,20 @@ function setupNote(row) {
   if (row.state !== "needs_setup") return "";
   const missing = Array.isArray(row.missing_env) ? row.missing_env : [];
   if (!missing.length) return "";
-  return `<br>${secretForms(missing)}`;
+  return `<br>${secretForms(missing, row.id || "")}`;
 }
 
-function secretForms(names) {
+function secretForms(names, id = "", scope = "") {
+  const connectorId = escapeAttr(id);
+  const scopePrefix = scope ? `${escapeAttr(scope)}-` : "";
   return names
     .map(
       (name) => {
         const env = escapeAttr(name);
-        return `<span class="fw-secret-entry"><label class="fw-muted" for="fw-secret-${env}">${escapeHtml(name)}</label>
-          <span class="fw-inline-actions"><input id="fw-secret-${env}" type="password" autocomplete="off" placeholder="Paste key" data-env="${env}">
-          <button type="button" class="fw-btn fw-btn--small fw-btn--primary" data-action="connector-save-secret" data-env="${env}">Save key</button></span></span>`;
+        const inputId = `fw-secret-${scopePrefix}${connectorId}-${env}`;
+        return `<span class="fw-secret-entry"><label class="fw-muted" for="${inputId}">${escapeHtml(name)}</label>
+          <span class="fw-inline-actions fw-secret-row"><input id="${inputId}" type="password" autocomplete="off" placeholder="Paste key" data-connector-id="${connectorId}" data-env="${env}">
+          <button type="button" class="fw-btn fw-btn--small fw-btn--primary" data-connector-id="${connectorId}" data-action="connector-save-secret" data-env="${env}">Save key</button></span></span>`;
       }
     )
     .join("<br>");
@@ -215,7 +218,7 @@ function resultCard(result) {
     </dl>
     ${
       missing.length
-        ? `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>Needs setup.</strong> ${secretForms(missing)}</div>`
+        ? `<div class="fw-inline-alert fw-inline-alert--warn" role="status"><strong>Needs setup.</strong> ${secretForms(missing, result.id || "", "result")}</div>`
         : ""
     }
     <p class="fw-muted">${escapeHtml(result.next || "The plugin is installed disabled; enable it when you want it to run.")}</p>`,

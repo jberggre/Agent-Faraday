@@ -14,7 +14,8 @@ import { escapeHtml as esc } from "../ui.js";
  *   editing?: string,
  *   confirmRemove?: string,
  *   notice?: string,
- *   loaded?: boolean
+ *   loaded?: boolean,
+ *   busy?: boolean
  * }} opts
  * @returns {string}
  */
@@ -37,8 +38,10 @@ export function renderApiKeys({
   confirmRemove = "",
   notice = "",
   loaded = true,
+  busy = false,
 } = {}) {
   // esc is the imported escapeHtml alias
+  const disabledAttr = busy ? " disabled" : "";
 
   let html = '<section class="fa-keys" aria-label="API keys">\n';
 
@@ -99,32 +102,32 @@ export function renderApiKeys({
     html += '<td>\n';
 
     // Edit button (always shown)
-    html += `<button data-action="key-edit" data-key="${name}">Add or replace</button>\n`;
+    html += `<button type="button" data-action="key-edit" data-key="${name}"${disabledAttr}>Add or replace</button>\n`;
 
     // Remove button (only when set)
     if (key.set) {
-      html += `<button data-action="key-remove" data-key="${name}">Remove</button>\n`;
+      html += `<button type="button" data-action="key-remove" data-key="${name}"${disabledAttr}>Remove</button>\n`;
     }
 
     html += "</td></tr>\n";
 
     // Edit form row
     if (isEditing) {
-      html += `<tr><td colspan="5">\n`;
+      html += `<tr><td colspan="6">\n`;
       html += `<form data-action="key-save" data-key="${name}">\n`;
-      html += `<input type="password" name="value" autocomplete="new-password" aria-label="Value for ${name}">\n`;
-      html += `<button type="submit">Save</button>\n`;
-      html += `<button data-action="key-cancel" type="button">Cancel</button>\n`;
+      html += `<input type="password" name="value" autocomplete="new-password" aria-label="Value for ${name}"${disabledAttr}>\n`;
+      html += `<button type="submit"${disabledAttr}>Save</button>\n`;
+      html += `<button data-action="key-cancel" type="button"${disabledAttr}>Cancel</button>\n`;
       html += `</form>\n`;
       html += `</td></tr>\n`;
     }
 
     // Remove confirmation row
     if (isConfirming) {
-      html += `<tr><td colspan="5">\n`;
+      html += `<tr><td colspan="6">\n`;
       html += `<p>Remove the ${name} key?</p>\n`;
-      html += `<button data-action="key-remove-yes" data-key="${name}">Remove</button>\n`;
-      html += `<button data-action="key-cancel" type="button">Keep</button>\n`;
+      html += `<button type="button" data-action="key-remove-yes" data-key="${name}"${disabledAttr}>Remove</button>\n`;
+      html += `<button data-action="key-cancel" type="button"${disabledAttr}>Keep</button>\n`;
       html += `</td></tr>\n`;
     }
   }

@@ -39,12 +39,12 @@ test("a continuous service is never offered Run now", () => {
   assert.doesNotMatch(disabled, /app-automation-run/);
 });
 
-test("pause and new automation are not offered", () => {
-  const html = renderAppAutomations({ data: { rows: [row()] } });
-  assert.doesNotMatch(html, /app-automation-toggle/);
+test("enable and pause toggle is offered while direct create uses job builder", () => {
+  const html = renderAppAutomations({ data: { rows: [row(), row({ name: "paused-one", enabled: false })] } });
+  assert.match(html, /data-action="app-automation-toggle"[^>]*data-enabled="false"[^>]*>Pause</);
+  assert.match(html, /data-action="app-automation-toggle"[^>]*data-enabled="true"[^>]*>Enable</);
   assert.doesNotMatch(html, /app-automation-create/);
   assert.doesNotMatch(html, /New automation/i);
-  assert.doesNotMatch(html, /Pause\b/);
 });
 
 test("a failed list shows the error and Refresh", () => {
