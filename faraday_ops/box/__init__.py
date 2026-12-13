@@ -20,6 +20,17 @@ from .config import (
 )
 from .findings import SchemaError, parse_findings_json, parse_summary_json
 from .images import IMAGE_EXTENSIONS, ImageInfo, inspect_image, prepare_safe_image
+from .install import (
+    InstallAction,
+    PROFILES,
+    get_profile,
+    install_box,
+    preview_install,
+    run_doctor,
+    set_profile,
+    tool_rungs,
+    uninstall_box,
+)
 from .ocr import OcrResult, PdfExtractResult, extract_pdf_text, ocr_capabilities, ocr_image, render_pdf_page_png
 from .placeholders import PlaceholderSession
 from .scrub import ScrubResult, scrub_findings, scrub_summary, scrub_text
@@ -30,17 +41,21 @@ __all__ = [
     "BoxConfigError",
     "IMAGE_EXTENSIONS",
     "ImageInfo",
+    "InstallAction",
     "OcrResult",
     "PdfExtractResult",
     "PlaceholderSession",
+    "PROFILES",
     "SchemaError",
     "ScrubResult",
     "SNIPPET_TOOLS",
     "dispatch_user_command",
     "extract_pdf_text",
+    "get_profile",
     "handle_faraday",
     "handle_fbox",
     "inspect_image",
+    "install_box",
     "is_allowed",
     "load_box_config",
     "ocr_capabilities",
@@ -48,12 +63,17 @@ __all__ = [
     "parse_command",
     "parse_findings_json",
     "parse_summary_json",
+    "preview_install",
     "prepare_safe_image",
     "record_allow",
     "render_pdf_page_png",
     "render_snippet",
+    "run_doctor",
     "scrub_findings",
     "scrub_summary",
     "scrub_text",
+    "set_profile",
+    "tool_rungs",
+    "uninstall_box",
     "validate_box_config",
 ]

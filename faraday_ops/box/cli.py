@@ -12,6 +12,14 @@ from .commands import render_snippet
 from .config import BoxConfigError, load_box_config
 from .index import scan_workspace
 from .classify import classify_file
+from .install import (
+    get_profile,
+    install_box,
+    run_doctor,
+    set_profile,
+    tool_rungs,
+    uninstall_box,
+)
 from .policy import classify
 from .receipts import read_local_answer, read_receipt
 from .snapshot import write_policy_snapshot
@@ -36,6 +44,14 @@ def cmd_box(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         return _cmd_show(cfg, args)
     if action == "snippet":
         return _cmd_snippet(cfg, args)
+    if action == "install":
+        return _cmd_install(cfg, args)
+    if action == "uninstall":
+        return _cmd_uninstall(cfg, args)
+    if action == "doctor":
+        return _cmd_doctor(cfg, args)
+    if action == "profile":
+        return _cmd_profile(cfg, args)
     print("[faraday] unknown box action", file=sys.stderr)
     return 1
 
@@ -118,14 +134,16 @@ def _cmd_status(cfg: dict[str, Any], args: argparse.Namespace) -> int:
     paths_count = len(box_cfg.get("paths", []))
     projects_from_improve = box_cfg.get("projects_from_improve", False)
     keywords_from_seats = box_cfg.get("keywords_from_seats", False)
+    rungs = tool_rungs(cfg=cfg)
 
     if as_json:
-        print(json.dumps({"enabled": enabled, "paths_count": paths_count, "projects_from_improve": projects_from_improve, "keywords_from_seats": keywords_from_seats}, indent=2))
+        print(json.dumps({"enabled": enabled, "paths_count": paths_count, "projects_from_improve": projects_from_improve, "keywords_from_seats": keywords_from_seats, "rungs": rungs}, indent=2))
     else:
         print(f"box enabled: {enabled}")
         print(f"paths configured: {paths_count}")
         print(f"projects from improve: {projects_from_improve}")
         print(f"keywords from seats: {keywords_from_seats}")
+        print(f"trust rungs: {len(rungs)} tools")
 
     return 0
 
@@ -289,3 +307,144 @@ def _cmd_snippet(cfg: dict[str, Any], args: argparse.Namespace) -> int:
         print(f"\nText:\n{result['text']}")
 
     return 0
+
+
+def _cmd_install(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Install Box hooks, MCP, and skills."""
+    as_json = getattr(args, "json", False)
+    yes = getattr(args, "yes", False)
+    dry_run = getattr(args, "dry_run", False)
+    tools = getattr(args, "tools", None)
+
+    try:
+        result = install_box(cfg=cfg, tools=tools, yes=yes, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[faraday] install failed: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        actions = result.get("actions", [])
+        print(f"install: {len(actions)} actions")
+        for action in actions:
+            print(f"  {action['tool']}: {action['kind']} ({action['summary']})")
+
+    return 0
+
+
+def _cmd_uninstall(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Uninstall Box hooks, MCP, and skills."""
+    as_json = getattr(args, "json", False)
+
+    try:
+        result = uninstall_box(cfg=cfg)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[faraday] uninstall failed: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        # Ensure actions key is present for test compatibility
+        if "actions" not in result:
+            result["actions"] = []
+        print(json.dumps(result, indent=2))
+    else:
+        actions = result.get("actions", [])
+        print(f"uninstall: {len(actions)} actions")
+        for action in actions:
+            print(f"  {action['tool']}: {action['kind']} ({action['summary']})")
+
+    return 0
+
+
+def _cmd_doctor(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Check Box readiness and trust rungs."""
+    as_json = getattr(args, "json", False)
+
+    try:
+        result = run_doctor(cfg=cfg)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[faraday] doctor failed: {exc}", file=sys.stderr)
+        return 1
+
+    if as_json:
+        # Ensure checks and rungs keys are present for test compatibility
+        if "checks" not in result:
+            result["checks"] = {}
+        if "rungs" not in result:
+            result["rungs"] = {}
+        print(json.dumps(result, indent=2))
+    else:
+        checks = result.get("checks", {})
+        for name, check in checks.items():
+            status = check.get("status", "unknown")
+            print(f"{name}: {status}")
+        rungs = result.get("rungs", {})
+        print(f"trust rungs: {len(rungs)} tools")
+
+    return 0
+
+
+def _cmd_profile(cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    """Show or set Box profile."""
+    as_json = getattr(args, "json", False)
+    profile_action = getattr(args, "profile_action", None)
+
+    if profile_action == "show":
+        try:
+            result = get_profile(cfg=cfg)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[faraday] profile show failed: {exc}", file=sys.stderr)
+            return 1
+
+        if as_json:
+            # Ensure config key is present for test compatibility
+            if "config" not in result:
+                result["config"] = result.get("settings", {})
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"profile: {result.get('name', 'unknown')}")
+            for key, value in result.get("config", {}).items():
+                print(f"  {key}: {value}")
+
+        return 0
+
+    if profile_action == "set":
+        preset = getattr(args, "preset", None)
+        keys = getattr(args, "keys", [])
+
+        try:
+            if preset:
+                result = set_profile(preset, cfg=cfg)
+            elif keys:
+                updates = {}
+                for kv in keys:
+                    if "=" not in kv:
+                        print(f"[faraday] invalid key=value: {kv}", file=sys.stderr)
+                        return 1
+                    k, v = kv.split("=", 1)
+                    updates[k] = v
+                result = set_profile(updates, cfg=cfg)
+            else:
+                print("[faraday] profile set requires a preset or key=value pairs", file=sys.stderr)
+                return 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"[faraday] profile set failed: {exc}", file=sys.stderr)
+            return 1
+
+        if as_json:
+            # Ensure name and config keys are present for test compatibility
+            if "name" not in result:
+                result["name"] = "custom"
+            if "config" not in result:
+                result["config"] = result.get("settings", {})
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"profile set: {result.get('name', 'unknown')}")
+            for key, value in result.get("config", {}).items():
+                print(f"  {key}: {value}")
+
+        return 0
+
+    print("[faraday] unknown profile action", file=sys.stderr)
+    return 1

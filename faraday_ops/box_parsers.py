@@ -44,3 +44,24 @@ def add_box_parser(sub: argparse._SubParsersAction) -> None:
     snippet = box_sub.add_parser("snippet", help="render tool integration snippet")
     snippet.add_argument("tool", choices=["cursor", "windsurf", "cline", "kilo"], help="target tool")
     snippet.add_argument("--json", action="store_true", help="output as JSON")
+
+    install = box_sub.add_parser("install", help="install Box hooks, MCP, and skills")
+    install.add_argument("--yes", action="store_true", help="skip confirmation prompt")
+    install.add_argument("--dry-run", action="store_true", help="preview without writing")
+    install.add_argument("--tools", nargs="*", help="specific tools to install (default: all)")
+    install.add_argument("--json", action="store_true", help="output as JSON")
+
+    uninstall = box_sub.add_parser("uninstall", help="remove Box hooks, MCP, and skills")
+    uninstall.add_argument("--json", action="store_true", help="output as JSON")
+
+    doctor = box_sub.add_parser("doctor", help="check Box readiness and trust rungs")
+    doctor.add_argument("--json", action="store_true", help="output as JSON")
+
+    profile = box_sub.add_parser("profile", help="show or set Box profile")
+    profile_sub = profile.add_subparsers(dest="profile_action", required=True)
+    profile_show = profile_sub.add_parser("show", help="show current profile")
+    profile_show.add_argument("--json", action="store_true", help="output as JSON")
+    profile_set = profile_sub.add_parser("set", help="set profile or individual keys")
+    profile_set.add_argument("preset", nargs="?", help="preset name (strict, balanced, audit)")
+    profile_set.add_argument("keys", nargs="*", help="key=value pairs")
+    profile_set.add_argument("--json", action="store_true", help="output as JSON")
