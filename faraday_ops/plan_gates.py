@@ -120,17 +120,25 @@ _BASE_ISOLATION_BOOTSTRAP = """\
 import pathlib, runpy, sys
 ws = pathlib.Path(sys.argv[1]).resolve()
 bt = pathlib.Path(sys.argv[2]).resolve()
-def _in_ws(p):
+pfx = pathlib.Path(sys.prefix).resolve()
+def _same(p, root):
+    try:
+        return pathlib.Path(p).resolve() == root
+    except Exception:
+        return False
+def _in_ws_src(p):
     try:
         rp = pathlib.Path(p).resolve()
+        if rp == pfx or rp.is_relative_to(pfx):
+            return False
         return rp == ws or rp.is_relative_to(ws)
     except Exception:
         return False
-sys.path[:] = [str(bt)] + [p for p in sys.path if not (p and _in_ws(p)) and "__editable__." not in str(p)]
+sys.path[:] = [str(bt)] + [p for p in sys.path if not (p and _same(p, ws)) and "__editable__." not in str(p)]
 def _finder_in_ws(f):
     mod = sys.modules.get(getattr(f, "__module__", ""))
     m = getattr(mod, "MAPPING", None) or getattr(f, "MAPPING", None)
-    return isinstance(m, dict) and any(_in_ws(v) for v in m.values())
+    return isinstance(m, dict) and any(_in_ws_src(v) for v in m.values())
 sys.meta_path[:] = [f for f in sys.meta_path if not _finder_in_ws(f)]
 sys.argv = ["pytest", *sys.argv[3:]]
 runpy.run_module("pytest", run_name="__main__")
@@ -258,7 +266,13 @@ def red_on_base(
         argv = _base_pytest_argv(python, workspace, base_tree, ["-q", "-p", "no:cacheprovider", *test_paths])
         exit_code, output = runner(argv, base_tree)
 
-        # Check for import-only failures
+        # Check for import-only failures (never treat missing pytest itself as weak-red or red)
+        missing_pytest = "No module named 'pytest'" in output or "No module named pytest" in output
+        if missing_pytest:
+            return GateResult(
+                name="red", ok=False, outcome="error",
+                detail=f"the tests could not run on the old code (exit {exit_code}): {output.strip()[-1500:]}",
+            )
         has_import_error = any(marker in output for marker in _IMPORT_ERRORS)
 
         if exit_code == 2 or has_import_error:
