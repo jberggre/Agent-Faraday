@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .. import sprint as sprint_mod
+from ..safety.approvals import canonical_action_digest
 from ..safety.protected_paths import redact_secret_read
 from . import egress_run
 from . import planned as planned_mod
@@ -111,6 +112,41 @@ class _ApprovalsMixin:
                 with contextlib.suppress(StoreError):
                     self.bus.publish(control.run_id, "run.paused", {"reason": "another run of yours has the graphics card"})
             control.cancel.wait(0.25)
+
+    @staticmethod
+    def _proposed_action(
+        control: _Control,
+        name: str,
+        args: dict[str, Any],
+        preview: ToolPreview,
+        approval_kind: str,
+    ) -> dict[str, Any]:
+        command: Any = list(preview.command) if preview.command else args.get("command") or ""
+        content = args.get("content")
+        if content is None:
+            content = args.get("text")
+        if content is None:
+            content = preview.diff[:16_000] if preview.diff else ""
+        if not content and args:
+            content = json.dumps(_bounded_json(args), sort_keys=True, default=str)
+        resolution = getattr(control, "resolution", None)
+        chat_spec = getattr(resolution, "chat_spec", None) if resolution is not None else None
+        provider = str(
+            args.get("provider")
+            or (chat_spec.get("provider") if isinstance(chat_spec, dict) else "")
+            or ""
+        )
+        return {
+            "action_kind": str(approval_kind or preview.action or "").strip().lower(),
+            "summary": str(preview.reason or preview.target or name),
+            "content": str(content or ""),
+            "command": command,
+            "cwd": str(args.get("cwd") or control.workspace or ""),
+            "destination": str(
+                args.get("destination") or args.get("url") or args.get("to") or preview.target or ""
+            ),
+            "provider": provider,
+        }
 
     @staticmethod
     def _proposal(name: str, args: dict[str, Any], preview: ToolPreview) -> dict[str, Any]:
@@ -313,6 +349,8 @@ class _ApprovalsMixin:
                 arguments["control"] = args["control"]
         else:
             arguments = _bounded_json(args)
+        proposed_action = self._proposed_action(control, name, args, preview, approval_kind)
+        action_digest = canonical_action_digest(proposed_action)
         payload = {
             "tool": name,
             "arguments": arguments,
@@ -320,6 +358,8 @@ class _ApprovalsMixin:
             "network": network,
             "sandbox": sandbox,
             "sandbox_note": control.sandbox_note,
+            "action_digest": action_digest,
+            "proposed_action": proposed_action,
             **self._site_limits(name, args, sandbox),
             **waits,
             # A long wait can end in a restart: what was proposed is on the record from the start.
@@ -362,6 +402,7 @@ class _ApprovalsMixin:
                 ),
             )
         if trusted:
+            control.last_approval_id = approval_id
             self._set_status(control.run_id, "running")
             self.bus.publish(
                 control.run_id,
@@ -372,6 +413,7 @@ class _ApprovalsMixin:
                     "tool": name,
                     "kind": approval_kind,
                     "target": preview.target,
+                    "action_digest": action_digest,
                     "auto": True,
                     "auto_reason": auto_reason,
                     "reason": auto_reason,
@@ -404,6 +446,7 @@ class _ApprovalsMixin:
                 "network": network,
                 "sandbox": sandbox,
                 "sandbox_note": control.sandbox_note,
+                "action_digest": action_digest,
                 **self._site_limits(name, args, sandbox),
                 **waits,
                 **(
@@ -478,6 +521,7 @@ class _ApprovalsMixin:
             control.approval_decision = None
             control.approval_id = ""
         if decision is True:
+            control.last_approval_id = approval_id
             self._set_status(control.run_id, "running")
             return "approved"
         if decision == "skip":

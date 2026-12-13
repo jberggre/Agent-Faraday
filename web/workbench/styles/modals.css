@@ -1202,3 +1202,133 @@
   min-width: 56px;
 }
 
+/* Faraday Box & Standing Grants (Settings -> Safety) */
+.fa-box-panel {
+  padding: 12px 14px;
+  border: 1px solid var(--fa-border);
+  border-radius: var(--fa-radius-md);
+  background: var(--fa-surface);
+  gap: 10px;
+}
+
+.fa-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fa-box-profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fa-box-profile-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--fa-border-strong);
+  border-radius: var(--fa-radius-pill);
+  background: var(--fa-bg-elevated);
+  color: var(--fa-text-secondary);
+  font-size: var(--fa-text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.fa-box-profile-btn:hover:not(:disabled) {
+  border-color: var(--fa-accent);
+  color: var(--fa-text);
+}
+
+.fa-box-profile-btn.is-active {
+  border-color: var(--fa-accent);
+  background: var(--fa-accent-soft);
+  color: var(--fa-accent);
+}
+
+.fa-box-profile-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fa-box-rungs {
+  display: grid;
+  gap: 6px;
+}
+
+.fa-box-rung-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--fa-border);
+  border-radius: var(--fa-radius-sm);
+  background: var(--fa-bg-elevated);
+  font-size: var(--fa-text-sm);
+}
+
+.fa-box-tool-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fa-box-tool-name small {
+  color: var(--fa-muted);
+  font-size: var(--fa-text-xs);
+}
+
+.fa-box-checks {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fa-text-xs);
+  color: var(--fa-text-secondary);
+}
+
+.fa-box-receipts {
+  display: grid;
+  gap: 6px;
+}
+
+.fa-box-receipt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--fa-border);
+  border-radius: var(--fa-radius-sm);
+  background: var(--fa-bg);
+  font-family: var(--fa-font-mono);
+  font-size: var(--fa-text-xs);
+  color: var(--fa-text-secondary);
+}
+
+.fa-box-receipt-row small {
+  color: var(--fa-muted);
+}
+
+.fa-standing-grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--fa-border);
+  border-radius: var(--fa-radius-sm);
+  background: var(--fa-surface);
+  font-size: var(--fa-text-sm);
+}
+
+.fa-standing-grant-row small {
+  color: var(--fa-muted);
+  font-size: var(--fa-text-xs);
+}
+
+

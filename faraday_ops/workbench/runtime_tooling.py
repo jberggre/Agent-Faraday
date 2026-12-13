@@ -21,6 +21,7 @@ from .. import config as config_mod
 from .. import session as session_mod
 from .. import skills as skills_mod
 from ..safety import gate as _gate_mod
+from ..safety.approvals import verify_approval_digest
 from ..safety.protected_paths import secret_read_reason
 from . import agentdefs as agentdefs_mod
 from . import argshape
@@ -368,6 +369,8 @@ class _ToolingMixin:
             )
             if outcome != "approved":
                 return None
+            if (mismatch := self._verify_last_approval_digest(control, name, args, preview, "screen")) is not None:
+                return mismatch
             from . import screen_tools
 
             screen_tools.authorize_action(ctx)
@@ -394,6 +397,8 @@ class _ToolingMixin:
                 return result
             if outcome != "approved":
                 return None
+            if (mismatch := self._verify_last_approval_digest(control, name, args, preview, preview.action)) is not None:
+                return mismatch
         if spec.kind != "read":
             self._mood(control, "working")
         handoff = name in HANDOFF_TOOLS
@@ -424,6 +429,44 @@ class _ToolingMixin:
             self._finish(control, "cancelled", control.cancel_reason)
             return None
         return result
+
+    def _verify_last_approval_digest(
+        self,
+        control: _Control,
+        name: str,
+        args: dict[str, Any],
+        preview: ToolPreview,
+        approval_kind: str,
+    ) -> ToolResult | None:
+        """Fail closed before execution if the action changed after approval was requested."""
+        approval_id = str(getattr(control, "last_approval_id", "") or "")
+        if not approval_id:
+            return None
+        control.last_approval_id = ""
+        if getattr(self, "store", None) is None:
+            return None
+        approval_row = (
+            self.store.connection()
+            .execute("SELECT payload FROM approvals WHERE id = ?", (approval_id,))
+            .fetchone()
+        )
+        if approval_row is None:
+            return None
+        try:
+            approval_payload = json.loads(approval_row["payload"] or "{}")
+        except (TypeError, ValueError):
+            approval_payload = {}
+        if not isinstance(approval_payload, dict) or not approval_payload.get("action_digest"):
+            return None
+        proposed_now = self._proposed_action(control, name, args, preview, approval_kind)
+        if not verify_approval_digest(approval_payload, proposed_now):
+            result = ToolResult(
+                False,
+                error="digest_mismatch: This action changed since approval was requested.",
+            )
+            self._publish_tool(control, name, args, result, preview)
+            return result
+        return None
 
     def _no_such_tool(self, args: dict[str, Any]) -> str:
         """Why a connected tool cannot be called, before the owner is asked about a name somebody made up."""

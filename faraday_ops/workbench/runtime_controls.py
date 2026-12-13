@@ -8,6 +8,7 @@ same instance attributes they always did.
 from __future__ import annotations
 
 import contextlib
+import hmac
 import json
 import os
 import sys
@@ -90,6 +91,7 @@ class _ControlsMixin:
                         if payload.get("waiting") else {}
                     ),
                     **({"proposed": payload["proposed"]} if isinstance(payload.get("proposed"), dict) else {}),
+                    **({"action_digest": str(payload["action_digest"])} if payload.get("action_digest") else {}),
                     **(
                         {
                             "sites": [str(s) for s in payload.get("sites") or []],
@@ -323,6 +325,7 @@ class _ControlsMixin:
         remember: bool = False,
         owner_press: bool = False,
         grant_run: bool = False,
+        action_digest: str | None = None,
     ) -> dict[str, Any]:
         # `remember` is delegate consent; `grant_run` covers non-network local
         # writes and shell runs for this single turn only; screen approvals use owner_press.
@@ -333,6 +336,20 @@ class _ControlsMixin:
                 400, "invalid_approval", "approved must be true, false or \"skip\""
             )
         row, control = self._pending(run_id, approval_id)
+        try:
+            row_payload = json.loads(row["payload"] or "{}")
+        except (TypeError, ValueError):
+            row_payload = {}
+        if not isinstance(row_payload, dict):
+            row_payload = {}
+        if action_digest is not None:
+            stored_digest = str(row_payload.get("action_digest") or "")
+            if not stored_digest or not hmac.compare_digest(stored_digest, str(action_digest)):
+                raise WorkbenchError(
+                    409,
+                    "digest_mismatch",
+                    "This action changed since approval was requested.",
+                )
         if row["kind"] == "screen":
             if owner_press is not True:
                 raise WorkbenchError(
@@ -356,10 +373,6 @@ class _ControlsMixin:
             consent_mod.grant(self.cfg, str(self._home(control)), str(row["target"]).split(":", 1)[1])
         run_granted = False
         if grant_run and approved is True and row["kind"] in planned_mod.PLANNABLE:
-            try:
-                row_payload = json.loads(row["payload"] or "{}")
-            except (TypeError, ValueError):
-                row_payload = {}
             if not bool(row_payload.get("network")):
                 control.grant_run_kinds.update(planned_mod.PLANNABLE)
                 run_granted = True

@@ -676,11 +676,193 @@ function renderRawConfigDetails(settingsObj) {
   </section>`;
 }
 
+const BOX_PROFILES = [
+  { id: "strict", label: "Strict" },
+  { id: "balanced", label: "Balanced" },
+  { id: "audit", label: "Audit" },
+];
+
+function boxRungMeta(raw) {
+  const key = String(raw ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (["enforced", "enforce", "shim", "sandboxed", "block"].includes(key)) {
+    return { label: "Enforced", tone: "ok" };
+  }
+  if (["ask_first", "ask", "prompt", "confirm", "mediated"].includes(key)) {
+    return { label: "Ask first", tone: "warn" };
+  }
+  if (["manual_setup", "manual", "setup_required", "needs_setup", "unconfigured"].includes(key)) {
+    return { label: "Manual setup", tone: "warn" };
+  }
+  if (["off", "disabled", "none", "unprotected", ""].includes(key)) {
+    return { label: "Off", tone: "muted" };
+  }
+  return { label: String(raw), tone: "muted" };
+}
+
+function normalizeBoxTools(box) {
+  if (!box || typeof box !== "object") return [];
+  const entries = [];
+  const seen = new Set();
+  const pushEntry = (name, raw) => {
+    const id = String(name || "").trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    if (raw && typeof raw === "object") {
+      const rawRung = raw.rung ?? raw.enforcement ?? raw.mode ?? raw.state ?? raw.status ?? (raw.enabled === false ? "off" : "");
+      entries.push({
+        name: String(raw.label || raw.name || id),
+        id,
+        rung: rawRung,
+        detail: String(raw.detail || raw.note || raw.reason || ""),
+      });
+    } else {
+      entries.push({ name: id, id, rung: raw, detail: "" });
+    }
+  };
+
+  for (const source of [box.tools, box.rungs, box.clients]) {
+    if (Array.isArray(source)) {
+      for (const item of source) {
+        if (item && typeof item === "object") pushEntry(item.tool || item.id || item.name, item);
+        else if (typeof item === "string") pushEntry(item, "");
+      }
+    } else if (source && typeof source === "object") {
+      for (const [k, v] of Object.entries(source)) pushEntry(k, v);
+    }
+  }
+  return entries;
+}
+
+function renderFaradayBoxSection(state) {
+  const box = state.boxStatus && typeof state.boxStatus === "object" ? state.boxStatus : null;
+  const loading = Boolean(state.boxLoading);
+  const errorText = String(state.boxError || "").trim();
+  const busy = Boolean(state.boxBusy);
+  const noticeText = String(state.boxNotice || "").trim();
+
+  let statusLabel = "Unavailable";
+  let statusTone = "bad";
+  if (box && box.available !== false && box.installed !== false) {
+    const enabled = box.enabled === true || box.protected === true;
+    statusLabel = enabled ? "Protected" : "Off";
+    statusTone = enabled ? "ok" : "muted";
+  } else if (loading && !box) {
+    statusLabel = "Checking";
+    statusTone = "muted";
+  }
+
+  const noticeHtml = noticeText ? `<p class="fa-app-dash-notice" role="status">${escapeHtml(noticeText)}</p>` : "";
+  const errorHtml = errorText
+    ? `<div class="fa-app-dash-error" role="alert">${escapeHtml(errorText)} <button type="button" class="fa-app-secondary" data-action="box-refresh"${loading || busy ? " disabled" : ""}>Retry</button></div>`
+    : "";
+
+  let bodyHtml = "";
+  if (loading && !box) {
+    bodyHtml = '<p class="fa-app-dash-empty">Checking Faraday Box protection…</p>';
+  } else if (!box) {
+    bodyHtml = errorText
+      ? ""
+      : `<p class="fa-app-dash-empty">Faraday Box status is unavailable. <button type="button" class="fa-app-secondary" data-action="box-refresh"${busy ? " disabled" : ""}>Refresh</button></p>`;
+  } else {
+    const enabled = box.enabled === true || box.protected === true;
+    const tools = normalizeBoxTools(box);
+    const rungsHtml = tools.length
+      ? `<div class="fa-box-rungs">${tools.map((t) => {
+          const meta = boxRungMeta(t.rung);
+          return `<div class="fa-box-rung-row">
+            <span class="fa-box-tool-name"><strong>${escapeHtml(t.name)}</strong>${t.detail ? ` <small>${escapeHtml(t.detail)}</small>` : ""}</span>
+            <span class="fa-app-pill fa-app-pill--${escapeAttr(meta.tone)}">${escapeHtml(meta.label)}</span>
+          </div>`;
+        }).join("")}</div>`
+      : '<p class="fa-app-dash-empty">No connected tools detected yet.</p>';
+
+    const currentProfile = String(box.profile || box.mode || "").trim().toLowerCase();
+    const profileButtons = `<div class="fa-box-profiles" role="group" aria-label="Faraday Box profile">${BOX_PROFILES.map((p) => {
+      const active = p.id === currentProfile;
+      return `<button type="button" class="fa-box-profile-btn${active ? " is-active" : ""}" aria-pressed="${active}" data-action="box-set-profile" data-profile="${escapeAttr(p.id)}"${busy || loading ? " disabled" : ""}>${escapeHtml(p.label)}</button>`;
+    }).join("")}</div>`;
+
+    const notEnabledNote = !enabled
+      ? `<p class="fa-settings-help">${escapeHtml(String(box.summary || box.message || "Faraday Box protection is currently off. Choose a profile to enable it."))}</p>`
+      : "";
+
+    const latencyRaw = box.shim_latency_ms ?? box.doctor?.shim_latency_ms ?? box.latency_ms;
+    const latencyNum = Number(latencyRaw);
+    const latencyHtml = latencyRaw !== undefined && latencyRaw !== null && latencyRaw !== ""
+      ? `<p class="fa-settings-desc">Shim latency: <code>${escapeHtml(Number.isFinite(latencyNum) ? `${Math.round(latencyNum)} ms` : String(latencyRaw))}</code></p>`
+      : "";
+
+    const checksRaw = Array.isArray(box.doctor?.checks)
+      ? box.doctor.checks
+      : Array.isArray(box.checks)
+        ? box.checks
+        : [];
+    const checksHtml = checksRaw.length
+      ? `<ul class="fa-box-checks">${checksRaw.map((c) => {
+          const name = escapeHtml(String(c?.name || c?.id || c?.check || "Check"));
+          const ok = c?.ok === true || c?.status === "ok" || c?.status === "pass";
+          const detail = String(c?.detail || c?.message || c?.status || "");
+          return `<li><strong>${name}</strong> <span class="fa-app-pill fa-app-pill--${ok ? "ok" : "warn"}">${ok ? "OK" : "Check"}</span>${detail ? ` <small>${escapeHtml(detail)}</small>` : ""}</li>`;
+        }).join("")}</ul>`
+      : "";
+
+    const receiptsRaw = Array.isArray(box.recent_receipts)
+      ? box.recent_receipts
+      : Array.isArray(box.receipts)
+        ? box.receipts
+        : [];
+    const receiptsHtml = receiptsRaw.length
+      ? `<div class="fa-box-receipts">${receiptsRaw.map((r) => {
+          const tool = escapeHtml(String(r?.tool || r?.client || r?.action || "action"));
+          const decision = escapeHtml(String(r?.decision || r?.outcome || r?.status || ""));
+          const summary = escapeHtml(String(r?.summary || r?.target || r?.command || r?.path || ""));
+          const when = r?.timestamp || r?.created_at || r?.at || "";
+          const whenHtml = when ? `<small>${fmtTime(when)}</small>` : "";
+          return `<div class="fa-box-receipt-row">
+            <span><strong>${tool}</strong>${decision ? ` · ${decision}` : ""}${summary ? ` — ${summary}` : ""}</span>
+            ${whenHtml}
+          </div>`;
+        }).join("")}</div>`
+      : '<p class="fa-app-dash-empty">No recent receipts yet.</p>';
+
+    bodyHtml = `${notEnabledNote}
+      ${profileButtons}
+      ${rungsHtml}
+      <details class="fa-settings-details">
+        <summary>Health checks &amp; recent receipts</summary>
+        <div class="fa-settings-details-body">
+          ${latencyHtml}
+          ${checksHtml}
+          ${receiptsHtml}
+        </div>
+      </details>`;
+  }
+
+  return `<section class="fa-settings-group fa-box-panel">
+    <div class="fa-box-head">
+      <div class="fa-settings-group-head">
+        <h3>Faraday Box</h3>
+        <span class="fa-app-pill fa-app-pill--${escapeAttr(statusTone)}">${escapeHtml(statusLabel)}</span>
+      </div>
+      <button type="button" class="fa-app-secondary" data-action="box-refresh"${loading || busy ? " disabled" : ""}>${loading ? "Checking…" : "Refresh"}</button>
+    </div>
+    <p class="fa-settings-help">Protects connected AI coding tools with a safety boundary and audit receipts.</p>
+    ${noticeHtml}${errorHtml}${bodyHtml}
+  </section>`;
+}
+
 function renderSafetyTab(state) {
+  const boxHtml = renderFaradayBoxSection(state);
   const d = state.dashboardData && typeof state.dashboardData === "object" ? state.dashboardData : null;
+  const grants = state.standingGrants ?? d?.standingGrants ?? [];
+  const standingGrantsHtml = renderStandingGrants(grants);
   if (!d) {
     return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
-      <p class="fa-app-dash-empty">Loading system settings…</p>
+      ${boxHtml}
+      <section class="fa-settings-group">
+        <p class="fa-app-dash-empty">Loading system settings…</p>
+      </section>
+      ${standingGrantsHtml}
     </div>`;
   }
 
@@ -732,6 +914,7 @@ function renderSafetyTab(state) {
       .map(([key, value]) => `<li>${escapeHtml(key)} <small>${escapeHtml(String(value))}</small></li>`)
       .join("");
     return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
+      ${boxHtml}
       <section class="fa-settings-group">
         <h3>Safety &amp; System</h3>
         ${notice}${error}
@@ -739,6 +922,7 @@ function renderSafetyTab(state) {
       </section>
       ${revisionsHtml}
       ${rawConfigHtml}
+      ${standingGrantsHtml}
     </div>`;
   }
 
@@ -765,9 +949,8 @@ function renderSafetyTab(state) {
 
   const shopPanel = renderModelShopPanel(state, state.modelShopTarget || "");
 
-  const standingGrantsHtml = renderStandingGrants(d.standingGrants || []);
-
   return `<div id="fa-settings-panel-safety" class="fa-settings-panel" role="tabpanel" aria-label="Safety and System" aria-labelledby="fa-settings-tab-safety">
+    ${boxHtml}
     <section class="fa-settings-group">
       <h3>Safety &amp; System</h3>
       ${notice}${error}

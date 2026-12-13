@@ -19,6 +19,7 @@ from .. import paths
 from .. import seats
 from .. import session as session_mod
 from .. import sprint as sprint_mod
+from ..safety.route_explain import explain_route, format_route_banner
 from . import catalogue, convtree
 from . import planned as planned_mod
 from . import until as until_mod
@@ -108,6 +109,33 @@ class _LaunchMixin:
     def _home(control: _Control) -> Path:
         """The folder the owner knows this run by; its tools may work in a worktree of it."""
         return control.project or control.workspace
+
+    def _build_route_explanation(
+        self,
+        resolution: Any,
+        request: RunRequest,
+        chat_spec: dict[str, Any],
+        hosted_fn: Any,
+    ) -> tuple[Any, str]:
+        is_hosted = hosted_fn(chat_spec)
+        data_boundary = "local" if (resolution.private or not is_hosted) else "external_cloud"
+        web_grounding = bool(
+            not resolution.private
+            and (
+                chat_spec.get("web_grounding")
+                or config_mod.get(self.cfg, "workbench", "runtime", "web_grounding", default=False)
+            )
+        )
+        explanation = explain_route(
+            route=str(resolution.route or request.route or "auto"),
+            reason=str(resolution.reason or ""),
+            data_boundary=data_boundary,
+            mode=str(request.mode or "build"),
+            web_grounding=web_grounding,
+            target_provider=str(chat_spec.get("provider") or "ollama"),
+            cross_provider_transfer=False if data_boundary == "local" else None,
+        )
+        return explanation, format_route_banner(explanation)
 
     def start(self, request: RunRequest | dict[str, Any], *, own_tree: bool = False) -> dict[str, Any]:
         """`own_tree`: the owner is here, so a new conversation may get a worktree of its own."""
@@ -210,6 +238,7 @@ class _LaunchMixin:
                 reason=f"pinned to {effective}",
             )
             chat_spec = pinned
+        explanation, banner = self._build_route_explanation(resolution, request, chat_spec, hosted)
         if request.providers:
             chosen = catalogue.provider_of(self.cfg, chat_spec)
             if chosen not in request.providers:
@@ -309,6 +338,9 @@ class _LaunchMixin:
                             "gated": False,
                             "reason": f"off-GPU failover ({original_why}); using {chat_spec.get('model')}",
                         }
+                        explanation, banner = self._build_route_explanation(
+                            resolution, request, chat_spec, hosted
+                        )
                 if not hosted_only and self._gpu_token and budget.get("allowed", True):
                     raise WorkbenchError(
                         409, "gpu_busy", "another workbench run owns the GPU lease"
@@ -317,6 +349,8 @@ class _LaunchMixin:
                 route=resolution.route,
                 seat=resolution.seat,
                 private=resolution.private,
+                route_explanation=explanation.to_dict(),
+                route_banner=banner,
             )
             if budget.get("allowed", True):
                 self._workspaces.add(key)
@@ -473,6 +507,8 @@ class _LaunchMixin:
                     "model": str(chat_spec.get("model") or getattr(model, "model", "")),
                     "reason": resolution.reason,
                     "private": resolution.private,
+                    "route_explanation": explanation.to_dict(),
+                    "route_banner": banner,
                     "budget": budget,
                     "sandbox": control.sandbox,
                     "sandbox_note": control.sandbox_note,
@@ -505,6 +541,8 @@ class _LaunchMixin:
             "run_id": run_id,
             "session_id": session_id,
             "run": self.store.run(run_id) or {},
+            "route_explanation": explanation.to_dict(),
+            "route_banner": banner,
         }
 
     def _preflight_budget(self) -> tuple[bool, str, dict[str, Any]]:

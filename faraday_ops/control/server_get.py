@@ -14,7 +14,7 @@ from ..improve import lessons as improve_lessons
 from ..improve.store import OpportunityStore as ImproveStore
 from ..improve.store import StoreError as ImproveStoreError
 from ..outbox import Outbox, ascii_address
-from . import api
+from . import api, box_api, outward_api
 
 LOGGER = logging.getLogger("faraday.control")
 
@@ -444,6 +444,26 @@ class _GetHandlersMixin:
 
     def _get_workbench_preferences(self, path, query) -> None:
         self._workbench_call(self.server.workbench.preferences)
+        return
+
+    def _get_box_status(self, path, query) -> None:
+        try:
+            limit = int((query.get("limit") or ["20"])[0])
+        except ValueError:
+            limit = 20
+        self._workbench_call(lambda: box_api.box_status(self.server.cfg, limit=limit))
+        return
+
+    def _get_workbench_standing_grants(self, path, query) -> None:
+        self._workbench_call(
+            lambda: outward_api.list_standing_grants(self.server.workbench)
+        )
+        return
+
+    def _get_workbench_outward_approvals(self, path, query) -> None:
+        self._workbench_call(
+            lambda: outward_api.list_outward_approvals(self.server.workbench)
+        )
         return
 
     def _get_workbench_events(self, path, query) -> None:

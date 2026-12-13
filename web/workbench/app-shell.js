@@ -135,6 +135,12 @@ export function shellProps(state = {}) {
     wbScreenBusy: Boolean(state.wbScreenBusy),
     wbScreenTransport: state.wbScreenTransport || "",
     wbScreenRetries: Number(state.wbScreenRetries) || 0,
+    boxStatus: state.boxStatus || null,
+    boxLoading: Boolean(state.boxLoading),
+    boxError: state.boxError || "",
+    boxBusy: Boolean(state.boxBusy),
+    boxNotice: state.boxNotice || "",
+    standingGrants: state.standingGrants,
   };
 }
 
@@ -572,6 +578,12 @@ export function renderShell({
   jobsSubtab = "automations",
   jobsData = null,
   remoteStatus = null,
+  boxStatus = null,
+  boxLoading = false,
+  boxError = "",
+  boxBusy = false,
+  boxNotice = "",
+  standingGrants = undefined,
   errors = {},
 } = {}) {
   const resolvedSetupError = setupError || errors?.setup || "";
@@ -901,6 +913,12 @@ export function renderShell({
       teamPick,
       models,
       modelShopTarget,
+      boxStatus,
+      boxLoading,
+      boxError,
+      boxBusy,
+      boxNotice,
+      standingGrants,
     });
   } else if (activeModal === "signin") {
     modalHtml = renderSigninModal({ signin, setup, setupError: resolvedSetupError });

@@ -29,6 +29,7 @@ import {
   friendlyRunError,
   loadRouteChoice,
   mergeReattachedTurn,
+  mergeRunApprovals,
   pendingQuestion,
   mentionAt,
   projectFilePickerKey,
@@ -275,6 +276,12 @@ const state = {
   deviceJoin: null,
   deviceSites: {},
   remoteStatus: null,
+  boxStatus: null,
+  boxLoading: false,
+  boxError: "",
+  boxBusy: false,
+  boxNotice: "",
+  standingGrants: [],
   memorySync: savedUi.memorySync,
   memorySyncNotice: "",
   preview: null,
@@ -1065,7 +1072,93 @@ async function loadQuotas() {
   render();
 }
 
+async function loadBoxStatus() {
+  if (state.boxLoading) return;
+  state.boxLoading = true;
+  state.boxError = "";
+  render();
+  try {
+    const payload = await api.get("/box/status");
+    state.boxStatus = payload && typeof payload === "object" ? payload : null;
+  } catch (error) {
+    state.boxError = `Could not load Faraday Box status: ${requestError(error)}`;
+  } finally {
+    state.boxLoading = false;
+    render();
+  }
+}
+
+async function setBoxProfile(profile) {
+  const chosen = String(profile || "").trim().toLowerCase();
+  if (!["strict", "balanced", "audit"].includes(chosen) || state.boxBusy) return;
+  state.boxBusy = true;
+  state.boxError = "";
+  state.boxNotice = "";
+  render();
+  try {
+    const payload = await api.post("/box/profile", { profile: chosen });
+    if (payload?.status && typeof payload.status === "object") {
+      state.boxStatus = payload.status;
+    } else if (payload && typeof payload === "object") {
+      state.boxStatus = { ...(state.boxStatus || {}), ...payload };
+    }
+    const label = chosen[0].toUpperCase() + chosen.slice(1);
+    state.boxNotice = `Faraday Box profile set to ${label}.`;
+  } catch (error) {
+    state.boxError = `Could not update Faraday Box profile: ${requestError(error)}`;
+  } finally {
+    state.boxBusy = false;
+    render();
+  }
+}
+
+async function loadStandingGrants() {
+  try {
+    const payload = await api.get("/workbench/standing-grants");
+    const grants = Array.isArray(payload?.grants)
+      ? payload.grants
+      : Array.isArray(payload?.standing_grants)
+        ? payload.standing_grants
+        : Array.isArray(payload)
+          ? payload
+          : [];
+    state.standingGrants = grants;
+    if (state.dashboardData) state.dashboardData.standingGrants = grants;
+  } catch {
+    // Keep existing remembered approvals if the endpoint is unavailable.
+  }
+  render();
+}
+
+async function revokeStandingGrant(grantId) {
+  if (!grantId) return;
+  try {
+    const payload = await api.post("/workbench/standing-grants/revoke", { grant_id: grantId });
+    const grants = Array.isArray(payload?.grants)
+      ? payload.grants
+      : Array.isArray(payload?.standing_grants)
+        ? payload.standing_grants
+        : null;
+    if (grants) {
+      state.standingGrants = grants;
+      if (state.dashboardData) state.dashboardData.standingGrants = grants;
+      render();
+    } else {
+      await loadStandingGrants();
+    }
+  } catch (error) {
+    if (state.dashboardData) {
+      state.dashboardData.settingsError = `Could not revoke remembered approval: ${requestError(error)}`;
+    } else {
+      state.errors.dashboard = `Could not revoke remembered approval: ${requestError(error)}`;
+    }
+    render();
+  }
+}
+
 async function loadDashboard() {
+  void loadBoxStatus();
+  void loadStandingGrants();
   const errors = [];
   const capture = (promise) => promise.catch((error) => {
     errors.push(requestError(error));
@@ -1085,6 +1178,7 @@ async function loadDashboard() {
     settings,
     settingsSchema,
     settingsRevisions,
+    standingGrants: state.standingGrants,
     settingsPreview: null,
     settingsNotice: "",
     settingsError: "",
@@ -1992,10 +2086,14 @@ function syncActiveRunState(active, payload) {
   const index = turns.findIndex((item) => String(item?.id || "") === runId || String(item?.runId || "") === runId);
   if (index >= 0) {
     const next = [...turns];
+    const runBanner = payload?.run?.route_banner ?? payload?.run?.routeBanner;
+    const runExplanation = payload?.run?.route_explanation ?? payload?.run?.routeExplanation;
     next[index] = {
       ...next[index],
       status: terminalTurnStatus(status),
       reason: status === "failed" ? terminalNote(status, reason) : String(next[index].reason || ""),
+      ...(runBanner !== undefined && !next[index].routeBanner ? { routeBanner: String(runBanner ?? "") } : {}),
+      ...(runExplanation !== undefined && !next[index].routeExplanation ? { routeExplanation: runExplanation } : {}),
     };
     state.turnsByProject[active.project] = status === "cancelled" ? markPendingApprovalsCancelled(next, "Stopped.") : next;
   }
@@ -2110,7 +2208,7 @@ function startBuildPolling(active) {
 }
 
 function connectBuildStream(active) {
-  if (active.stopped || state.activeRun !== active) return;
+  if (active.stopped || state.activeRun !== active || active.stream) return;
   if (!("EventSource" in globalThis)) {
     startBuildPolling(active);
     return;
@@ -2198,6 +2296,26 @@ async function loadBuildRun(active) {
     for (const event of Array.isArray(payload.events) ? payload.events : []) {
       if (state.activeRun !== active) break;
       applyBuildEvent(active, event);
+    }
+    if (state.activeRun === active && !active.stopped) {
+      let turns = state.turnsByProject[active.project] || [];
+      if (Array.isArray(payload.approvals)) {
+        turns = mergeRunApprovals(turns, payload.approvals, active.id);
+      }
+      const runBanner = payload?.run?.route_banner ?? payload?.run?.routeBanner;
+      const runExplanation = payload?.run?.route_explanation ?? payload?.run?.routeExplanation;
+      if (runBanner !== undefined || runExplanation !== undefined) {
+        turns = turns.map((item) => {
+          if (!item || (item.id !== active.id && item.runId !== active.id)) return item;
+          return {
+            ...item,
+            ...(runBanner !== undefined && !item.routeBanner ? { routeBanner: String(runBanner ?? "") } : {}),
+            ...(runExplanation !== undefined && !item.routeExplanation ? { routeExplanation: runExplanation } : {}),
+          };
+        });
+      }
+      state.turnsByProject[active.project] = turns;
+      render();
     }
     if (syncActiveRunState(active, payload)) return;
   } catch (error) {
@@ -2474,6 +2592,12 @@ async function sendBuildMessage(worktree = "") {
         approvals: [],
         sessionId: String(payload.session_id || previousSession || ""),
         extend: payload.extend && Number(payload.extend.minutes) > 0 ? { minutes: Number(payload.extend.minutes) } : null,
+        ...(payload.route_banner !== undefined || payload.routeBanner !== undefined
+          ? { routeBanner: String(payload.route_banner ?? payload.routeBanner ?? "") }
+          : {}),
+        ...(payload.route_explanation !== undefined || payload.routeExplanation !== undefined
+          ? { routeExplanation: payload.route_explanation ?? payload.routeExplanation }
+          : {}),
       },
     ];
     if (state.route.project !== path) {
@@ -2569,17 +2693,61 @@ function addContextEntry() {
   render();
 }
 
+function findPendingApprovalDigest(runId, approvalId) {
+  for (const turns of Object.values(state.turnsByProject)) {
+    for (const turn of Array.isArray(turns) ? turns : []) {
+      if (runId && turn?.id !== runId && turn?.runId !== runId) continue;
+      const match = (Array.isArray(turn?.approvals) ? turn.approvals : [])
+        .find((a) => String(a?.id || a?.approval_id || "") === String(approvalId));
+      if (match?.action_digest) return String(match.action_digest);
+    }
+  }
+  return "";
+}
+
+async function refreshRunDetails(runId) {
+  if (!runId) return;
+  if (state.activeRun && state.activeRun.id === runId) {
+    await loadBuildRun(state.activeRun);
+    return;
+  }
+  const path = String(state.route.project || "");
+  if (!path) return;
+  try {
+    const detail = await api.get(`/workbench/runs/${encodeURIComponent(runId)}`);
+    const turn = turnFromRun(detail);
+    state.turnsByProject[path] = mergeReattachedTurn(state.turnsByProject[path] || [], turn);
+    render();
+  } catch {
+    // Keep existing alert visible.
+  }
+}
+
+function handleApprovalError(error, runId, fallbackPrefix = "Could not answer") {
+  if (error?.status === 409 || error?.code === "digest_mismatch") {
+    state.errors.chat = "This action changed since approval was requested — please review the updated details.";
+    void refreshRunDetails(runId);
+    return;
+  }
+  state.errors.chat = `${fallbackPrefix}: ${requestError(error)}`;
+}
+
 function settleQuestion(runId, approvalId, body) {
   return pressOnce(`answer:${approvalId}`, () => settleQuestionNow(runId, approvalId, body));
 }
 
 async function settleQuestionNow(runId, approvalId, body) {
   if (!runId || !approvalId) return;
+  const payloadBody = body && typeof body === "object" ? { ...body } : {};
+  if (!payloadBody.action_digest) {
+    const digest = findPendingApprovalDigest(runId, approvalId);
+    if (digest) payloadBody.action_digest = digest;
+  }
   try {
-    await api.post(`/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, body);
+    await api.post(`/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, payloadBody);
     state.errors.chat = "";
   } catch (error) {
-    state.errors.chat = `Could not answer: ${requestError(error)}`;
+    handleApprovalError(error, runId, "Could not answer");
   }
   render();
 }
@@ -2963,16 +3131,22 @@ async function buildFromPlan(runId) {
   }
 }
 
-function decideBuildApproval(runId, approvalId, approved, { grantRun = false } = {}) {
-  return pressOnce(`answer:${approvalId}`, () => decideBuildApprovalNow(runId, approvalId, approved, { grantRun }));
+function decideBuildApproval(runId, approvalId, approved, { grantRun = false, actionDigest = "" } = {}) {
+  return pressOnce(`answer:${approvalId}`, () => decideBuildApprovalNow(runId, approvalId, approved, { grantRun, actionDigest }));
 }
 
-async function decideBuildApprovalNow(runId, approvalId, approved, { grantRun = false } = {}) {
+async function decideBuildApprovalNow(runId, approvalId, approved, { grantRun = false, actionDigest = "" } = {}) {
   if (!runId || !approvalId) return;
+  const digest = String(actionDigest || findPendingApprovalDigest(runId, approvalId) || "");
+  const body = {
+    approved,
+    ...(grantRun && approved ? { grant_run: true } : {}),
+    ...(digest ? { action_digest: digest } : {}),
+  };
   try {
     await api.post(
       `/workbench/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
-      grantRun && approved ? { approved, grant_run: true } : { approved },
+      body,
     );
     const path = state.activeRun?.project || state.route.project;
     state.turnsByProject[path] = (state.turnsByProject[path] || []).map((item) => ({
@@ -2985,7 +3159,7 @@ async function decideBuildApprovalNow(runId, approvalId, approved, { grantRun = 
     }));
     state.errors.chat = "";
   } catch (error) {
-    state.errors.chat = `Could not answer: ${requestError(error)}`;
+    handleApprovalError(error, runId, "Could not answer");
   }
   render();
 }
@@ -3700,7 +3874,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="dash-revert-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-toggle"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="system-subtab"], [data-action="usage-refresh"], [data-action="usage-check"]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-plan-first"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="dash-revert-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-toggle"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="box-refresh"], [data-action="box-set-profile"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="system-subtab"], [data-action="usage-refresh"], [data-action="usage-check"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -3820,10 +3994,16 @@ root?.addEventListener("click", (event) => {
   }
   if (target.dataset.action === "revoke-standing-grant") {
     const grantId = String(target.dataset.grantId || "");
-    if (grantId && state.dashboardData) {
-      state.dashboardData.standingGrants = (state.dashboardData.standingGrants || []).filter((g) => g.id !== grantId);
-      render();
-    }
+    if (grantId) void revokeStandingGrant(grantId);
+    return;
+  }
+  if (target.dataset.action === "box-refresh") {
+    state.boxNotice = "";
+    void loadBoxStatus();
+    return;
+  }
+  if (target.dataset.action === "box-set-profile") {
+    void setBoxProfile(target.dataset.profile || "");
     return;
   }
   if (target.dataset.action === "app-automation-refresh") {
@@ -4323,6 +4503,8 @@ root?.addEventListener("click", (event) => {
     state.settingsTab = "general";
     void loadDashboard();
     void loadQuotas();
+    void loadBoxStatus();
+    void loadStandingGrants();
     openModal("settings", target);
     return;
   }
@@ -4330,6 +4512,10 @@ root?.addEventListener("click", (event) => {
     state.settingsTab = target.dataset.settingsTab || "general";
     if (["usage", "safety"].includes(state.settingsTab)) void loadDashboard();
     if (state.settingsTab === "usage") void loadQuotas();
+    if (state.settingsTab === "safety") {
+      void loadBoxStatus();
+      void loadStandingGrants();
+    }
     if (state.settingsTab === "team" && !state.roster) void loadRoster();
     if (state.settingsTab === "team" && !state.teamTree) void loadTeam();
     render();
@@ -4728,7 +4914,12 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "build-skip") {
-    void settleQuestion(target.dataset.runId || "", target.dataset.approvalId || "", { approved: "skip" });
+    const digest = target.dataset.actionDigest || "";
+    void settleQuestion(
+      target.dataset.runId || "",
+      target.dataset.approvalId || "",
+      digest ? { approved: "skip", action_digest: digest } : { approved: "skip" },
+    );
     return;
   }
   if (target.dataset.action === "model-box" || target.dataset.action === "toggle-model-picker") {
@@ -4896,7 +5087,10 @@ root?.addEventListener("click", (event) => {
       target.dataset.runId || "",
       target.dataset.approvalId || "",
       target.dataset.approved === "true",
-      { grantRun: target.dataset.grantRun === "true" },
+      {
+        grantRun: target.dataset.grantRun === "true",
+        actionDigest: target.dataset.actionDigest || "",
+      },
     );
     return;
   }

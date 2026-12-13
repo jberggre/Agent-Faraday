@@ -123,20 +123,20 @@ export function renderApprovals(approvals = [], runId = "") {
 }
 
 export function renderStandingGrants(grants = []) {
-  if (!grants || !grants.length) {
-    return '<p class="fa-app-dash-empty">No remembered approvals yet.</p>';
-  }
-  const rows = grants.map((g) => {
-    const actionKind = escapeHtml(g.action_kind || "");
-    const recipient = escapeHtml(g.recipient || "");
-    const createdAt = escapeHtml(g.created_at || "");
-    const grantId = escapeAttr(g.id || "");
-    return `<div class="fa-standing-grant-row">
+  const list = Array.isArray(grants) ? grants : [];
+  const rows = list.length
+    ? list.map((g) => {
+        const actionKind = escapeHtml(g?.action_kind || "");
+        const recipient = escapeHtml(g?.recipient || "");
+        const createdAt = escapeHtml(g?.created_at || "");
+        const grantId = escapeAttr(g?.id || "");
+        return `<div class="fa-standing-grant-row">
       <strong>${actionKind}</strong> → ${recipient}
       <small>${createdAt}</small>
       <button type="button" class="fw-btn fw-btn--small" data-action="revoke-standing-grant" data-grant-id="${grantId}">Revoke</button>
     </div>`;
-  }).join("");
+      }).join("")
+    : '<p class="fa-app-dash-empty">No remembered approvals yet.</p>';
   return `<section class="fa-settings-group">
     <h3>Remembered approvals</h3>
     ${rows}

@@ -652,10 +652,13 @@ class WorkbenchService(_ProjectsMixin):
         *,
         grant_run: bool = False,
         remember: bool = True,
+        action_digest: str | None = None,
     ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {"remember": bool(remember), "owner_press": True}
         if grant_run:
             kwargs["grant_run"] = True
+        if action_digest is not None:
+            kwargs["action_digest"] = action_digest
         return self.runtime.approve(run_id, approval_id, approved, **kwargs)
 
     def answer(self, run_id: str, approval_id: str, text: Any) -> dict[str, Any]:
@@ -729,10 +732,15 @@ class WorkbenchService(_ProjectsMixin):
         decision: str,
         *,
         grant_standing: bool = False,
+        expected_digest: str | None = None,
     ) -> dict[str, Any]:
         """Decide a pending outward approval card."""
         return self.outward_approvals.decide(
-            card_id, decision, standing_store=self.standing_grants, grant_standing=grant_standing
+            card_id,
+            decision,
+            standing_store=self.standing_grants,
+            grant_standing=grant_standing,
+            expected_digest=expected_digest,
         )
 
     def _remote_manager(self):

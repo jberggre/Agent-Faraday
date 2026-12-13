@@ -43,7 +43,7 @@ from ..outbox import (
 from ..workbench.service import WorkbenchError, WorkbenchService
 from ..workbench.uploads import body_limit
 from . import actions as actions_mod
-from . import api, view
+from . import api, box_api, outward_api, view
 from . import chat as chat_mod
 from .server_get import _GetHandlersMixin, _everywhere_status
 
@@ -120,6 +120,9 @@ READ_ROUTES = {
     "/v1/outbox",
     "/v1/improve/cards",
     "/v1/improve/lessons",
+    "/v1/box/status",
+    "/v1/workbench/standing-grants",
+    "/v1/workbench/outward-approvals",
 }
 WRITE_ROUTES = {
     "/v1/connectors/install",
@@ -234,6 +237,9 @@ WRITE_ROUTES = {
     "/v1/improve/decline",
     "/v1/improve/never",
     "/v1/improve/lessons/forget",
+    "/v1/box/profile",
+    "/v1/workbench/standing-grants/revoke",
+    "/v1/workbench/outward-approvals/decide",
 }
 
 
@@ -561,6 +567,9 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
         "/v1/workbench/keys": "_get_workbench_keys",
         "/v1/workbench/preferences": "_get_workbench_preferences",
         "/v1/workbench/events": "_get_workbench_events",
+        "/v1/box/status": "_get_box_status",
+        "/v1/workbench/standing-grants": "_get_workbench_standing_grants",
+        "/v1/workbench/outward-approvals": "_get_workbench_outward_approvals",
     }
 
 
@@ -762,6 +771,9 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
         "/v1/workbench/chats/move": "_post_chats_move",
         "/v1/workbench/chats/remove": "_post_chats_remove",
         "/v1/workbench/chats/workspace": "_post_chats_workspace",
+        "/v1/box/profile": "_post_box_profile",
+        "/v1/workbench/standing-grants/revoke": "_post_standing_grants_revoke",
+        "/v1/workbench/outward-approvals/decide": "_post_outward_approvals_decide",
     }
 
     def _post_improve_apply(self, path, body) -> None:
@@ -929,6 +941,18 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
     def _post_chats_workspace(self, path, body) -> None:
         payload = self.server.workbench.chat_workspace(body)
         self._json(200, payload)
+        return
+
+    def _post_box_profile(self, path, body) -> None:
+        self._json(200, box_api.box_set_profile(self.server.cfg, body))
+        return
+
+    def _post_standing_grants_revoke(self, path, body) -> None:
+        self._json(200, outward_api.revoke_standing_grant(self.server.workbench, body))
+        return
+
+    def _post_outward_approvals_decide(self, path, body) -> None:
+        self._json(200, outward_api.decide_outward_approval(self.server.workbench, body))
         return
 
     def _handle_mutation(self) -> None:
@@ -1204,11 +1228,15 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
                             pieces[0], pieces[2], body.get("answer")
                         )
                     else:
+                        raw_digest = body.get("action_digest") if isinstance(body, dict) else None
+                        if raw_digest is None and isinstance(body, dict):
+                            raw_digest = body.get("expected_digest")
                         payload = self.server.workbench.approve(
                             pieces[0],
                             pieces[2],
                             body.get("approved"),
                             grant_run=bool(body.get("grant_run") is True) if isinstance(body, dict) else False,
+                            action_digest=str(raw_digest) if raw_digest is not None else None,
                         )
                 else:
                     raise WorkbenchError(404, "not_found", f"unknown route {path}")

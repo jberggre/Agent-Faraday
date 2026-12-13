@@ -193,6 +193,10 @@ export function applyRunEvent(turns, event) {
     else if (typeof routed.private !== "boolean") routed.private = false;
     const worktree = String(data.worktree || "");
     const notices = data.worktree_note ? [String(data.worktree_note)] : [];
+    const hasBanner = data.route_banner !== undefined || data.routeBanner !== undefined;
+    const routeBanner = hasBanner ? String(data.route_banner ?? data.routeBanner ?? "") : "";
+    const hasExplanation = data.route_explanation !== undefined || data.routeExplanation !== undefined;
+    const routeExplanation = hasExplanation ? (data.route_explanation ?? data.routeExplanation ?? null) : null;
     if (index >= 0) {
       next[index] = {
         ...next[index],
@@ -202,6 +206,8 @@ export function applyRunEvent(turns, event) {
         routed,
         worktree,
         notices,
+        ...(hasBanner ? { routeBanner } : {}),
+        ...(hasExplanation ? { routeExplanation } : {}),
       };
       return next;
     }
@@ -220,6 +226,8 @@ export function applyRunEvent(turns, event) {
         routed,
         worktree,
         notices,
+        ...(hasBanner ? { routeBanner } : {}),
+        ...(hasExplanation ? { routeExplanation } : {}),
       },
     ];
   }
@@ -414,7 +422,7 @@ function renderQuestionCard(value, id, runId) {
     <p class="fa-app-approval-question">${escapeHtml(String(value.target || "Faraday has a question"))}</p>
     ${waitNote}
     ${pending
-      ? `<div class="fa-app-approval-actions">${buttons}<button type="button" class="fa-app-secondary" data-action="build-skip" ${ids}>Let Faraday decide</button></div>`
+      ? `<div class="fa-app-approval-actions">${buttons}<button type="button" class="fa-app-secondary" data-action-digest="${escapeAttr(String(value.action_digest || ""))}" data-action="build-skip" ${ids}>Let Faraday decide</button></div>`
       : `<p class="fa-app-approval-status">${escapeHtml(settled)}</p>`}
   </section>`;
 }
@@ -467,6 +475,7 @@ export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
   const collapseTech = Boolean(options?.collapseTech);
   const id = String(value.id || value.approval_id || "");
   const runId = String(value.run_id || value.runId || runIdOverride || "");
+  const digestAttr = `data-action-digest="${escapeAttr(String(value.action_digest || ""))}"`;
   if (String(value.kind || "") === "question") return renderQuestionCard(value, id, runId);
   if (String(value.kind || "") === "screen") {
     const status = String(value.status || "pending");
@@ -477,7 +486,7 @@ export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
       ? `<img class="fa-app-screen-picture" alt="Screen preview with the target marked" style="max-width:100%;height:auto" src="${escapeAttr(value.picture)}">`
       : `<span data-screen-picture-status>Loading screen picture…</span><img class="fa-app-screen-picture" data-screen-picture data-run-id="${escapeAttr(runId)}" data-approval-id="${escapeAttr(id)}" alt="Screen preview with the target marked" style="max-width:100%;height:auto" hidden>`;
     const actions = pending
-      ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow once</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Deny</button></div>`
+      ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" ${digestAttr} data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow once</button><button type="button" class="fa-app-secondary" ${digestAttr} data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Deny</button></div>`
       : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}</p>`;
     return `<section class="fa-app-approval fa-app-approval--screen${pending ? "" : " is-decided"}" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}" data-status="${escapeAttr(status)}">
       <p class="fa-app-approval-question">Screen action needs your one-time approval</p>
@@ -496,11 +505,11 @@ export function renderApprovalCard(approval, runIdOverride = "", options = {}) {
   const kind = String(value.kind || "");
   const allowLabel = kind === "gpu" ? "Add time" : "Allow";
   const allowRunBtn = pending && !value.network && ["write", "shell"].includes(kind)
-    ? `<button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="true" data-grant-run="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow all this turn</button>`
+    ? `<button type="button" class="fa-app-secondary" ${digestAttr} data-action="build-approve" data-approved="true" data-grant-run="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Allow all this turn</button>`
     : "";
   const autoReason = String(value.auto_reason || value.reason || "in the plan you approved");
   const actions = pending
-    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button>${allowRunBtn}</div>`
+    ? `<div class="fa-app-approval-actions"><button type="button" class="fa-app-primary" ${digestAttr} data-action="build-approve" data-approved="true" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">${allowLabel}</button><button type="button" class="fa-app-secondary" ${digestAttr} data-action="build-approve" data-approved="false" data-approval-id="${escapeAttr(id)}" data-run-id="${escapeAttr(runId)}">Not now</button>${allowRunBtn}</div>`
     : `<p class="fa-app-approval-status">${escapeHtml(decidedText(status))}${
         value.auto === true && status === "approved" ? ` — ${escapeHtml(autoReason)}` : ""
       }</p>`;
@@ -539,6 +548,14 @@ export function renderPlanApprovals(turn, runId) {
   </section>`;
 }
 
+function privacyBadgeMeta(boundary) {
+  const key = String(boundary || "").trim().toLowerCase();
+  if (key === "local") return { label: "Private on this PC", tone: "ok" };
+  if (key === "microsoft_365") return { label: "Microsoft 365", tone: "muted" };
+  if (key === "external_cloud") return { label: "Cloud helper", tone: "warn" };
+  return null;
+}
+
 function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview = false, isLast = false } = {}) {
   const value = asObject(turn);
   const status = String(value.status || "queued");
@@ -558,8 +575,49 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
       : "";
   const routed = asObject(value.routed);
   const hasRouted = value.routed && typeof value.routed === "object" && !Array.isArray(value.routed);
+  const hasRouteBanner = Boolean(String(value.routeBanner || "").trim() || value.routeExplanation);
   let routedLine = "";
-  if (hasRouted && routed.private === true) {
+  if (hasRouteBanner) {
+    const exp = asObject(value.routeExplanation);
+    const boundaryKey = exp.privacy_boundary
+      ?? exp.privacyBoundary
+      ?? exp.boundary
+      ?? exp.data_boundary
+      ?? exp.trust_boundary
+      ?? (exp.private === true ? "local" : "")
+      ?? routed.privacy_boundary
+      ?? routed.boundary
+      ?? "";
+    const privacyMeta = privacyBadgeMeta(boundaryKey);
+    const privacyBadge = privacyMeta
+      ? `<span class="fa-app-pill fa-app-pill--${escapeAttr(privacyMeta.tone)} fa-app-privacy-badge">${escapeHtml(privacyMeta.label)}</span>`
+      : "";
+    let bannerText = String(value.routeBanner || "").trim();
+    if (!bannerText && typeof value.routeExplanation === "string") {
+      bannerText = value.routeExplanation.trim();
+    }
+    if (!bannerText) {
+      bannerText = String(exp.banner || exp.route_banner || exp.summary || exp.reason || "").trim();
+    }
+    let routedHtml = bannerText ? escapeHtml(bannerText) : "";
+    if (!routedHtml && hasRouted) {
+      if (routed.private === true) {
+        routedHtml = `${icon("lock")} Private, this computer`;
+      } else {
+        const model = String(routed.model || "").trim();
+        const seat = String(routed.seat || "").trim();
+        const fellBackTo = String(routed.fellBackTo || "").trim();
+        const answerParts = model
+          ? `Answered by ${escapeHtml(modelText(model))}${seat && !simpleLabels ? ` (${escapeHtml(seat)})` : ""}`
+          : seat && !simpleLabels
+            ? `Answered by ${escapeHtml(seat)}`
+            : "";
+        routedHtml = [answerParts, fellBackTo ? `then ${escapeHtml(fellBackTo)} took over` : ""].filter(Boolean).join(", ");
+      }
+    }
+    const parts = [privacyBadge, routedHtml ? `<span>${routedHtml}</span>` : ""].filter(Boolean).join(" ");
+    if (parts) routedLine = `<p class="fa-app-turn-routed">${parts}</p>`;
+  } else if (hasRouted && routed.private === true) {
     routedLine = `<p class="fa-app-turn-routed">${icon("lock")} Private, this computer</p>`;
   } else if (hasRouted) {
     const model = String(routed.model || "").trim();
@@ -1067,6 +1125,12 @@ export function turnFromRun(runPayload) {
     const turn = turns[index];
     if (!turn.prompt && run.prompt) turn.prompt = String(run.prompt);
     if (!turn.sessionId && run.session_id) turn.sessionId = String(run.session_id);
+    if (!turn.routeBanner && (run.route_banner !== undefined || run.routeBanner !== undefined)) {
+      turn.routeBanner = String(run.route_banner ?? run.routeBanner ?? "");
+    }
+    if (!turn.routeExplanation && (run.route_explanation !== undefined || run.routeExplanation !== undefined)) {
+      turn.routeExplanation = run.route_explanation ?? run.routeExplanation;
+    }
     turn.worktree = String(run.worktree || turn.worktree || "");
     const hasTerminal = events.some((event) => TERMINAL_STATUSES[String(asObject(event).kind || "")]);
     if (!hasTerminal) turn.status = runStatusToTurnStatus(run.status);
@@ -1096,8 +1160,15 @@ export function mergeReattachedTurn(turns, turn) {
     (item) => item && (item.id === turn.id || (turn.runId && item.runId === turn.runId)),
   );
   if (index === -1) return [...existing, turn];
-  const replacement = hasRoutedDetails(turn.routed) || !hasRoutedDetails(existing[index]?.routed)
+  const prev = existing[index];
+  let replacement = hasRoutedDetails(turn.routed) || !hasRoutedDetails(prev?.routed)
     ? turn
-    : { ...turn, routed: existing[index].routed };
+    : { ...turn, routed: prev.routed };
+  if (!replacement.routeBanner && prev?.routeBanner) {
+    replacement = { ...replacement, routeBanner: prev.routeBanner };
+  }
+  if (!replacement.routeExplanation && prev?.routeExplanation) {
+    replacement = { ...replacement, routeExplanation: prev.routeExplanation };
+  }
   return existing.map((item, position) => (position === index ? replacement : item));
 }
