@@ -24,6 +24,7 @@ import {
   renderDashboardAutonomy,
   renderDashboardScreen,
   renderDashboardTasks,
+  renderDashboardJournal,
 } from "./views/dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
 import { renderSettingsModal, renderUsageTab } from "./components/settings-modal.js";
@@ -495,6 +496,7 @@ export function renderShell({
   wbAutonomy = null, wbAutonomyLoading = false, wbAutonomyError = "", wbAutonomyBusy = false, wbAutonomyNotice = "",
   wbScreen = null, wbScreenFrame = null, wbScreenWatching = false, wbScreenLoading = false, wbScreenError = "", wbScreenBusy = false, wbScreenTransport = "", wbScreenRetries = 0,
   wbTasks = null, wbTasksLoading = false, wbTasksError = "", wbTasksBusy = "", wbTasksNotice = "", wbTasksTab = "scheduled", wbTasksSearch = "", wbTasksCreateOpen = false, wbTasksSelected = "",
+  wbJournal = null, wbJournalLoading = false, wbJournalError = "",
   sitesError = "",
   siteStudio = null,
   teamTree = null,
@@ -856,6 +858,9 @@ export function renderShell({
     }
     if (section === "tasks") {
       return renderDashboardTasks({ jobs: wbTasks, loading: wbTasksLoading, error: wbTasksError, busy: wbTasksBusy, notice: wbTasksNotice, tab: wbTasksTab, search: wbTasksSearch, createOpen: wbTasksCreateOpen, selected: wbTasksSelected });
+    }
+    if (section === "journal") {
+      return renderDashboardJournal({ journal: wbJournal, loading: wbJournalLoading, error: wbJournalError });
     }
     return renderDashboardOverview({ snapshot, snapshotError, setup, setupError: resolvedSetupError, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename, showDevTools: Boolean(flags.showDevTools) });
   };

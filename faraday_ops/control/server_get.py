@@ -185,6 +185,10 @@ class _GetHandlersMixin:
         self._json(200, api.autonomy_payload(self.server.cfg))
         return
 
+    def _get_workbench_journal(self, path, query) -> None:
+        self._json(200, self.server.workbench.journal())
+        return
+
     def _get_gpu(self, path, query) -> None:
         self._json(200, api.gpu_payload(self.server.cfg))
         return

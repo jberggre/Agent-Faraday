@@ -14,9 +14,11 @@ import { renderKnowledge } from "./knowledge.js";
 import { renderAutonomy } from "./autonomy.js";
 import { renderScreen } from "./screen.js";
 import { renderTasks } from "./tasks.js";
+import { renderJournal } from "./journal.js";
 
 export const DASHBOARD_SECTIONS = Object.freeze([
   ["overview", "Overview", "display"],
+  ["journal", "Journal", "file-lines"],
   ["tasks", "Tasks", "list-check"],
   ["deploy", "Deploy", "globe"],
   ["automations", "Jobs", "clock"],
@@ -348,6 +350,10 @@ export function renderDashboardScreen(props = {}) {
 
 export function renderDashboardTasks(props = {}) {
   return `<section class="fa-dash-page fa-dash-tasks fa-dash-workbench" aria-label="Tasks">${renderTasks(props)}</section>`;
+}
+
+export function renderDashboardJournal(props = {}) {
+  return `<section class="fa-dash-page fa-dash-journal fa-dash-workbench" aria-label="Journal">${renderJournal(props)}</section>`;
 }
 
 function stateBadge(word, tone) {

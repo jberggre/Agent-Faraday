@@ -475,6 +475,11 @@ class WorkbenchService(_ProjectsMixin, _SitesMixin, _JobsChatsMixin):
     def copy_review(self, run_id: str) -> dict[str, Any]:
         return self.runtime.copy_review(run_id)
 
+    def journal(self) -> dict[str, Any]:
+        from . import journal_view
+
+        return journal_view.build_journal_report(self.cfg, self.store)
+
     def copy_drop(self, run_id: str) -> dict[str, Any]:
         return self.runtime.copy_drop(run_id)
 

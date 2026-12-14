@@ -1162,3 +1162,26 @@ button.fa-mini-card:hover { background: var(--fa-surface-hover); }
   font-size: var(--fa-text-xs);
 }
 .fa-tasks-run-row small { display: block; color: var(--fa-text-secondary); }
+.fa-journal-page { display: grid; gap: 18px; }
+.fa-journal-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--fa-radius-md);
+  border: 1px solid var(--fa-border-strong);
+  background: var(--fa-surface);
+}
+.fa-journal-banner h2 { margin: 2px 0 0; font-size: var(--fa-text-lg, 1.125rem); color: var(--fa-text); }
+.fa-journal-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--fa-radius-md);
+  border: 1px solid var(--fa-border);
+  background: var(--fa-surface);
+}
+.fa-journal-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--fa-text-sm); color: var(--fa-text); }
+.fa-journal-details summary { cursor: pointer; font-size: var(--fa-text-xs); color: var(--fa-text-secondary); font-weight: 600; }

@@ -101,6 +101,11 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   if (state.wbTasksCreateOpen === undefined) state.wbTasksCreateOpen = false;
   if (state.wbTasksSelected === undefined) state.wbTasksSelected = "";
 
+  // Journal state fields.
+  if (state.wbJournal === undefined) state.wbJournal = null;
+  if (state.wbJournalLoading === undefined) state.wbJournalLoading = false;
+  if (state.wbJournalError === undefined) state.wbJournalError = "";
+
   const logsTurn = latest();
   const mcpTurn = latest();
   const mcpToolsTurn = latest();
@@ -940,7 +945,22 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       await loadScreen();
     } else if (section === "tasks") {
       await loadTasks();
+    } else if (section === "journal") {
+      await loadJournal();
     }
+  }
+
+  /** Load plain-English journal & nightshift report. */
+  async function loadJournal() {
+    state.wbJournalLoading = true;
+    state.wbJournalError = "";
+    try {
+      state.wbJournal = await api.get("/workbench/journal");
+    } catch (err) {
+      state.wbJournalError = describe(err) || String(err);
+    }
+    state.wbJournalLoading = false;
+    render();
   }
 
   /** Load scheduled & custom tasks from /workbench/jobs. */
@@ -1146,7 +1166,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Whether this controller handles a given dashboard section. */
   function handles(section) {
-    return ["mcp", "plugins", "connectors", "skills", "autonomy", "screen", "tasks"].includes(section);
+    return ["mcp", "plugins", "connectors", "skills", "autonomy", "screen", "tasks", "journal"].includes(section);
   }
 
   /** Bind DOM events on the root element. */
@@ -1412,6 +1432,9 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "tasks") {
         void loadTasks();
       }
+      if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "journal") {
+        void loadJournal();
+      }
 
       const tasksTabBtn = target.closest('[data-action="tasks-tab"]');
       if (tasksTabBtn) {
@@ -1566,5 +1589,5 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   // If a root was provided, bind immediately.
   if (root) bind(root);
 
-  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, setPluginsTab, setPluginsCategory, setPluginsSearch, selectPlugin, selectPluginItem, closePluginInspector, syncDirectories, scanToolAddons, fetchDirectoryEntry, toggleDirectoryPart, installDirectoryParts, installCuratedConnector, toggleCuratedConnector, savePluginSecret, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame, loadTasks, setTasksTab, setTasksSearch, toggleTasksCreate, selectTask, createTask, runTask, markTaskDone, toggleTaskGpu };
+  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, setPluginsTab, setPluginsCategory, setPluginsSearch, selectPlugin, selectPluginItem, closePluginInspector, syncDirectories, scanToolAddons, fetchDirectoryEntry, toggleDirectoryPart, installDirectoryParts, installCuratedConnector, toggleCuratedConnector, savePluginSecret, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame, loadTasks, setTasksTab, setTasksSearch, toggleTasksCreate, selectTask, createTask, runTask, markTaskDone, toggleTaskGpu, loadJournal };
 }
