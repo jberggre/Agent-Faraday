@@ -21,6 +21,7 @@ from .. import session as session_mod
 from .. import sprint as sprint_mod
 from ..safety.route_explain import explain_route, format_route_banner
 from . import catalogue, convtree
+from . import copy_review as copy_review_mod
 from . import planned as planned_mod
 from . import until as until_mod
 from .errors import WorkbenchError
@@ -95,6 +96,8 @@ class _LaunchMixin:
 
     def _wants_tree(self, request: RunRequest, project: Path, earlier: list[dict[str, Any]], own_tree: bool) -> bool:
         """A conversation works where it began: in its worktree, or in the project itself."""
+        if copy_review_mod.guarded(self.cfg, project):
+            return True  # a guarded project is only ever worked on in a copy, whoever asked
         began = [
             row for row in earlier
             if row.get("workspace") == str(project) and (row.get("budget") or {}).get("allowed", True)
@@ -403,13 +406,16 @@ class _LaunchMixin:
             if wants_tree:
                 try:
                     tree = convtree.open(
-                        project, request.session_id or new_id, from_commit=request.worktree == "commit"
+                        project, request.session_id or new_id,
+                        from_commit=request.worktree == "commit" or copy_review_mod.guarded(self.cfg, project),
                     )
                     workspace = tree.path
                 except convtree.Unavailable as exc:
-                    if continuing:
+                    if continuing or copy_review_mod.guarded(self.cfg, project):
                         raise WorkbenchError(
                             409, "worktree_unavailable",
+                            f"this project is guarded and works only in its own copy, which cannot be used: {exc}"
+                            if not continuing else
                             f"this conversation works in its own copy of the project, which cannot be used: {exc}",
                         ) from exc
                     if request.worktree == "ask" and isinstance(exc, convtree.Uncommitted):

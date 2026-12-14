@@ -1222,6 +1222,8 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
                     payload = self.server.workbench.copy_bring(
                         pieces[0], digest if isinstance(digest, str) else ""
                     )
+                elif len(pieces) == 3 and pieces[1:] == ["copy", "review"]:
+                    payload = self.server.workbench.copy_review(pieces[0])
                 elif len(pieces) == 3 and pieces[1:] == ["copy", "drop"]:
                     payload = self.server.workbench.copy_drop(pieces[0])
                 elif len(pieces) == 2 and pieces[1] == "steer":
@@ -1319,7 +1321,7 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
     @staticmethod
     def _workbench_mutation(path: str) -> bool:
         if path.startswith("/v1/workbench/runs/"):
-            return path.endswith(("/cancel", "/rollback", "/steer", "/copy/bring", "/copy/drop")) or "/approvals/" in path
+            return path.endswith(("/cancel", "/rollback", "/steer", "/copy/bring", "/copy/drop", "/copy/review")) or "/approvals/" in path
         if path.startswith("/v1/workbench/conversations/"):
             return path.endswith(("/rename", "/trash"))
         if path.startswith("/v1/workbench/automations/"):

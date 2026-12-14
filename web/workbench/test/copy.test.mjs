@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { bringCopy, dropCopy, openCopy, renderCopyButton, renderCopyPanel, renderTreeChoice } from "../components/copy.js";
+import { bringCopy, dropCopy, openCopy, renderCopyButton, renderCopyPanel, renderTreeChoice, reviewCopy } from "../components/copy.js";
 import { applyRunEvent, buildRunRequest, renderApprovalCard, turnFromRun } from "../app-chat.js";
 import { renderShell, shellProps } from "../app-shell.js";
 
@@ -119,6 +119,29 @@ test("another project's copy or choice is never shown", () => {
   assert.equal(shellProps(state).activeCopy, null);
   assert.equal(shellProps(state).treeChoice, null);
   assert.ok(shellProps({ ...state, activeCopy: { project: "/b" } }).activeCopy);
+});
+
+test("guarded copy hides changes until cloud review approves", async () => {
+  const hiddenHtml = renderCopyPanel({
+    runId: "r",
+    loaded: true,
+    withheld: true,
+    files: [],
+    review: { guarded: true, approved: false },
+  });
+  assert.match(hiddenHtml, /copy-review/);
+  assert.doesNotMatch(hiddenHtml, /copy-bring/);
+  assert.match(hiddenHtml, /guarded/i);
+
+  const api = fakeApi([
+    { approved: true, provider: "copilot-review" },
+    { files: ["a.txt"], diff: "+ok", digest: "d", withheld: false, review: { guarded: true, approved: true, provider: "copilot-review" } },
+  ]);
+  const next = await reviewCopy({ api, copy: { runId: "r" } });
+  assert.deepEqual(api.calls[0], ["post", "/workbench/runs/r/copy/review", {}]);
+  assert.equal(next.withheld, false);
+  assert.deepEqual(next.files, ["a.txt"]);
+  assert.match(next.message, /copilot-review/);
 });
 
 const event = (kind, data) => ({ kind, run_id: "r", data: { run_id: "r", ...data } });

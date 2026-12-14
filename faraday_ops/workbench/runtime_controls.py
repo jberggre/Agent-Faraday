@@ -20,6 +20,7 @@ from .. import seats
 from .. import session as session_mod
 from .. import paths
 from . import convtree
+from . import copy_review as copy_review_mod
 from . import planned as planned_mod
 from . import review as review_mod
 from . import sandbox as sandbox_mod
@@ -266,15 +267,31 @@ class _ControlsMixin:
             found = convtree.offer(project, session_id)
         except convtree.Unavailable as exc:
             raise WorkbenchError(409, "copy_refused", str(exc)) from exc
-        return {
+        shown = copy_review_mod.status(self.cfg, project, found.digest)
+        payload = {
             "ok": True, "run_id": run_id, "project": str(project), "path": str(found.tree.path),
             "branch": found.tree.branch, "files": found.files, "diff": found.diff, "cut": found.cut,
-            "digest": found.digest,
+            "digest": found.digest, "review": shown, "withheld": False,
         }
+        if shown["guarded"] and not shown["approved"]:
+            # Nothing is shown until a cloud reviewer has approved this exact change.
+            payload.update({"files": [], "diff": "", "withheld": True})
+        return payload
+
+    def copy_review(self, run_id: str) -> dict[str, Any]:
+        """Ask the cloud reviewers to read this copy's change. Their approval is for that exact change only."""
+        project, session_id, worktree = self._copy_of(run_id)
+        try:
+            found = convtree.offer(project, session_id)
+        except convtree.Unavailable as exc:
+            raise WorkbenchError(409, "copy_refused", str(exc)) from exc
+        done = copy_review_mod.review(self.cfg, project, found.digest, found.diff, found.cut, worktree)
+        return {"run_id": run_id, "digest": found.digest, **done, "review": copy_review_mod.status(self.cfg, project, found.digest)}
 
     def copy_bring(self, run_id: str, digest: str) -> dict[str, Any]:
         """The owner's press: put the shown work in the project as uncommitted edits."""
         project, session_id, worktree = self._copy_of(run_id)
+        copy_review_mod.require(self.cfg, project, digest)
         with self._both_folders(project, worktree):
             found = convtree.bring(project, session_id, digest)
         return {"ok": True, "run_id": run_id, "files": found.files, "project": str(project)}

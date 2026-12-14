@@ -95,5 +95,6 @@ def test_the_apps_host_waits_as_long_as_these_can_take():
     assert host.upstream_timeout("/v1/addons/tools") > tool_addons.TIMEOUT_S
     for route in ("/v1/workbench/runs", "/v1/workbench/runs/run-1/copy", "/v1/workbench/runs/run-1/copy/bring", "/v1/workbench/runs/run-1/copy/drop"):
         assert host.upstream_timeout(route) > 120, route
+    assert host.upstream_timeout("/v1/workbench/runs/run-1/copy/review") == 900.0
     for route in (D, "/v1/addons", "/v1/workbench/runs/run-1", "/v1/workbench/runs/run-1/rollback"):
         assert host.upstream_timeout(route) == 30.0, route

@@ -160,6 +160,8 @@ def upstream_timeout(route: str) -> float:
         return connectors_mod.FIRST_START_S + 30.0
     if path == "/v1/workbench/runs" or re.fullmatch(r"/v1/workbench/runs/[^/]+/copy(?:/bring|/drop)?", path):
         return 180.0
+    if re.fullmatch(r"/v1/workbench/runs/[^/]+/copy/review", path):
+        return 900.0
     if path == "/v1/addons/directories/refresh":
         return 180.0
     if path == "/v1/addons/directories/fetch":
