@@ -30,6 +30,7 @@ import contextlib
 import functools
 import importlib.util
 import json
+import mimetypes
 import os
 import re
 import subprocess
@@ -38,7 +39,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -52,6 +54,7 @@ from . import config as config_mod
 from . import context_glue
 from . import fsutil
 from . import gateway_build
+from . import gateway_routing
 from . import needs_owner
 from . import runner as runner_mod
 from .notify import TELEGRAM_TOKEN_ENV, NotifyError, TelegramNotifier, retry_after
@@ -69,6 +72,9 @@ FACTS_CHARS = 1200
 PROMPT_HISTORY_CHARS = 4000
 MAX_STORED_MESSAGES = 40
 MAX_REPLY_CHARS = 3900  # Telegram's hard limit is 4096; leave room for the marker
+MAX_CAPTION_CHARS = 1024
+MAX_PHOTO_BYTES = 10_485_760
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 MAX_RETRY_AFTER_S = 60
 RETRY_BASE_S = 2.0
 RETRY_MAX_S = 30.0
@@ -456,6 +462,73 @@ def send_message(
     return _api("sendMessage", payload, environ=environ)
 
 
+def send_photo(
+    chat_id: int,
+    photo_path: str | Path,
+    *,
+    caption: str = "",
+    environ: dict[str, str] | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Upload one local image to Telegram via sendPhoto (multipart/form-data)."""
+    target = Path(photo_path)
+    if not target.is_file():
+        raise NotifyError(f"telegram sendPhoto missing file: {target}")
+    raw = target.read_bytes()
+    if not raw:
+        raise NotifyError(f"telegram sendPhoto empty file: {target.name}")
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise NotifyError(f"telegram sendPhoto file exceeds 10 MiB limit: {target.name}")
+
+    clean_caption = str(caption or "").strip()[:MAX_CAPTION_CHARS]
+    if clean_caption:
+        from .safety.outbound_guard import enforce_outbound_guard
+
+        enforce_outbound_guard(clean_caption, channel="telegram", cfg=cfg)
+
+    bot_token = token(environ if environ is not None else service_environ(cfg or config_mod.load()))
+    if not bot_token:
+        raise NotifyError(f"{TELEGRAM_TOKEN_ENV} is not set")
+
+    boundary = f"----FaradayBoundary{uuid.uuid4().hex}"
+    mime = mimetypes.guess_type(target.name)[0] or "image/png"
+    parts: list[bytes] = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode("utf-8"),
+    ]
+    if clean_caption:
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{clean_caption}\r\n'.encode(
+                "utf-8"
+            )
+        )
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{target.name}"\r\n'
+        f"Content-Type: {mime}\r\n\r\n".encode("utf-8")
+        + raw
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    body_bytes = b"".join(parts)
+
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+        data=body_bytes,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30.0) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise NotifyError(f"telegram sendPhoto failed: HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        raise NotifyError(f"telegram sendPhoto failed: {type(exc).__name__}") from exc
+    if not isinstance(body, dict) or not body.get("ok"):
+        detail = body.get("description", "rejected") if isinstance(body, dict) else "non-object response"
+        raise NotifyError(f"telegram sendPhoto rejected: {detail}")
+    return body
+
+
 def live_facts(cfg: dict[str, Any]) -> str:
     """The read-only brief this turn may quote, or ``""`` when unavailable.
 
@@ -654,23 +727,70 @@ def _deliver(
     action: str,
     at: str,
     reply_markup: dict[str, Any] | None = None,
+    artifacts: Sequence[str | Path] = (),
     **extra: Any,
 ) -> dict[str, Any]:
     chunks = split_message(text)
     body = chunks[0] if len(chunks) == 1 else text
+    image_paths = [
+        Path(p)
+        for p in artifacts
+        if str(p).strip() and Path(p).is_file() and Path(p).suffix.lower() in _IMAGE_SUFFIXES
+    ]
+    photo_sender = getattr(send, "send_photo", None)
     delivered = True
     reason = ""
-    for index, chunk in enumerate(chunks):
-        try:
-            send_with_markup = getattr(send, "send_message", None)
-            if index == 0 and reply_markup is not None and callable(send_with_markup):
-                send_with_markup(chat_id, chunk, reply_markup=reply_markup)
-            else:
-                send(chat_id, chunk)
-        except NotifyError as exc:
-            delivered = False
-            reason = str(exc)
-            break
+    photos_sent = 0
+    text_sent = False
+
+    if image_paths and callable(photo_sender):
+        clean_text = str(text or "").strip()
+        if clean_text and len(clean_text) > MAX_CAPTION_CHARS:
+            for index, chunk in enumerate(chunks):
+                try:
+                    send_with_markup = getattr(send, "send_message", None)
+                    if index == 0 and reply_markup is not None and callable(send_with_markup):
+                        send_with_markup(chat_id, chunk, reply_markup=reply_markup)
+                    else:
+                        send(chat_id, chunk)
+                    text_sent = True
+                except NotifyError as exc:
+                    delivered = False
+                    reason = str(exc)
+                    break
+
+        if delivered:
+            total = len(image_paths)
+            for idx, img_path in enumerate(image_paths, start=1):
+                if idx == 1 and not text_sent and clean_text and len(clean_text) <= MAX_CAPTION_CHARS:
+                    cap = clean_text
+                else:
+                    cap = f"Generated image {idx}/{total}" if total > 1 else "Generated image"
+                try:
+                    photo_sender(chat_id, img_path, caption=cap)
+                    photos_sent += 1
+                except Exception as exc:  # noqa: BLE001 - fall back to text notice on sendPhoto error
+                    delivered = False
+                    reason = str(exc)
+                    if not text_sent:
+                        with contextlib.suppress(NotifyError):
+                            fallback_note = f"{clean_text}\n(Image delivery failed: {reason})".strip()
+                            send(chat_id, fallback_note[:MAX_REPLY_CHARS])
+                            text_sent = True
+                    break
+    else:
+        for index, chunk in enumerate(chunks):
+            try:
+                send_with_markup = getattr(send, "send_message", None)
+                if index == 0 and reply_markup is not None and callable(send_with_markup):
+                    send_with_markup(chat_id, chunk, reply_markup=reply_markup)
+                else:
+                    send(chat_id, chunk)
+            except NotifyError as exc:
+                delivered = False
+                reason = str(exc)
+                break
+
     payload: dict[str, Any] = {
         "ok": True,
         "update_id": update_id,
@@ -681,6 +801,9 @@ def _deliver(
         "delivered": delivered,
         "at": at,
     }
+    if image_paths or photos_sent:
+        payload["artifacts"] = [str(p) for p in image_paths]
+        payload["photos_delivered"] = photos_sent
     payload.update(extra)
     if reason:
         payload["reason"] = reason
@@ -696,6 +819,7 @@ def handle_update(
     now: datetime | None = None,
     work: Callable[..., bool] | None = None,
     build: Callable[..., bool] | None = None,
+    route_model: Callable[..., dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """One allowlisted update: command, decision, confirmed build, read-only work, or one agent turn."""
     at = (now or datetime.now(UTC)).isoformat()
@@ -766,6 +890,40 @@ def handle_update(
             at=at,
             command=command[0],
         )
+
+    if gateway_routing.is_explicit_model_or_image_request(cfg, text) and not gateway_routing.has_blocked_owner_action(text):
+        routed = (route_model or gateway_routing.route_and_execute)(cfg, text)
+        if routed is not None:
+            reply_text = str(routed.get("text") or "").strip() or "(completed)"
+            artifacts = list(routed.get("artifacts") or [])
+            session = load_session(cfg, chat_id)
+            session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+            session["messages"].append(
+                {
+                    "role": "assistant",
+                    "text": reply_text,
+                    "at": at,
+                    "route": routed.get("route"),
+                    "model": routed.get("model"),
+                    "artifacts": artifacts,
+                }
+            )
+            session["created_at"] = session.get("created_at") or at
+            session["updated_at"] = at
+            save_session(cfg, session)
+            return _deliver(
+                send,
+                chat_id,
+                reply_text,
+                update_id=update_id,
+                action="routed",
+                at=at,
+                artifacts=artifacts,
+                route=str(routed.get("route") or ""),
+                model=str(routed.get("model") or ""),
+                fallback_used=bool(routed.get("fallback_used", False)),
+                error_code=str(routed.get("error_code") or "NONE"),
+            )
 
     matched = requires_owner(text)
     if matched:
@@ -962,6 +1120,7 @@ def poll_once(
     ask: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
     work: Callable[..., bool] | None = None,
     answer_callback: Callable[[str, str], None] | None = None,
+    route_model: Callable[..., dict[str, Any] | None] | None = None,
     environ: dict[str, str] | None = None,
     allow: set[int] | None = None,
     now: datetime | None = None,
@@ -1034,7 +1193,7 @@ def poll_once(
                     allowed_senders=permitted,
                 )
             else:
-                outcome = handle_update(cfg, update, send=send, ask=ask, now=moment, work=work)
+                outcome = handle_update(cfg, update, send=send, ask=ask, now=moment, work=work, route_model=route_model)
         except Exception as exc:  # noqa: BLE001 - one bad turn must not stop the poller
             reason = f"{type(exc).__name__}: {exc}"
             item_id = _queue(
@@ -1190,7 +1349,11 @@ def telegram_sender(environ: dict[str, str] | None = None) -> Callable[[int, str
     ) -> None:
         send_message(chat_id, text, reply_markup=reply_markup, environ=env)
 
+    def _send_photo(chat_id: int, photo_path: str | Path, *, caption: str = "") -> None:
+        send_photo(chat_id, photo_path, caption=caption, environ=env)
+
     send.send_message = send_with_markup  # type: ignore[attr-defined]
+    send.send_photo = _send_photo  # type: ignore[attr-defined]
     return send
 
 

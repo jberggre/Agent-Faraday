@@ -75,11 +75,19 @@ class CDPSessionManager:
     async def get_or_open_tab(self, url_match: str, launch_url: str) -> Page:
         """Reuse the existing persistent context[0] and matching tab, or open one in the background."""
         browser = await self.connect()
-        contexts = browser.contexts
-        context: BrowserContext = contexts[0] if contexts else await browser.new_context()
+        try:
+            contexts = browser.contexts
+            context: BrowserContext = contexts[0] if contexts else await browser.new_context()
+            pages = list(context.pages)
+        except Exception:  # noqa: BLE001 - stale CDP handle recovers via clean reconnect
+            self._browser = None
+            browser = await self.connect()
+            contexts = browser.contexts
+            context = contexts[0] if contexts else await browser.new_context()
+            pages = list(context.pages)
 
         needle = url_match.lower().strip()
-        for page in list(context.pages):
+        for page in pages:
             if page.is_closed():
                 continue
             if needle and needle in (page.url or "").lower():
