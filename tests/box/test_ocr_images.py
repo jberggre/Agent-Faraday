@@ -184,6 +184,9 @@ class TestExtractPdfText:
         assert result.error == "missing_pdftotext"
 
     def test_no_sandbox(self, tmp_path: Path, monkeypatch):
+        # The tool is checked before the sandbox, so a runner without pdftotext would
+        # otherwise report the earlier reason and make this test depend on the machine.
+        monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/pdftotext" if name == "pdftotext" else None)
         # Monkeypatch sandbox.available to return False
         monkeypatch.setattr("faraday_ops.workbench.sandbox.available", lambda: False)
         
