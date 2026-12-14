@@ -541,13 +541,29 @@ def _measure_bench(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[s
     return {"measured": True, "value": value, "reason": f"{value:g}% of {report.get('total', '?')} tasks ({reports[-1].parent.name})"}
 
 
+def _resolve_release_checklist(cfg: dict[str, Any]) -> Path:
+    configured = config_mod.get(cfg, "daemon", "release_checklist", default=None)
+    if configured:
+        path = Path(str(configured)).expanduser()
+        if not path.is_absolute():
+            path = config_mod.REPO_ROOT / path
+        if path.is_file() or str(configured) != DEFAULT_RELEASE_CHECKLIST:
+            return path
+    default_path = config_mod.REPO_ROOT / DEFAULT_RELEASE_CHECKLIST
+    if default_path.is_file():
+        return default_path
+    goals_dir = goals_path(cfg).parent
+    for rel in ("docs/owner/release/CHECKLIST.md", DEFAULT_RELEASE_CHECKLIST):
+        candidate = goals_dir / rel
+        if candidate.is_file():
+            return candidate
+    return default_path
+
+
 def _measure_release(cfg: dict[str, Any], metric: str, moment: datetime) -> dict[str, Any]:
     if metric != "release_items_open":
         return _gap(metric, "release")
-    configured = config_mod.get(cfg, "daemon", "release_checklist", default=DEFAULT_RELEASE_CHECKLIST)
-    path = Path(str(configured)).expanduser()
-    if not path.is_absolute():
-        path = config_mod.REPO_ROOT / path
+    path = _resolve_release_checklist(cfg)
     if not path.is_file():
         return {"measured": False, "value": None, "reason": f"no release checklist at {path}"}
     text = path.read_text(encoding="utf-8")

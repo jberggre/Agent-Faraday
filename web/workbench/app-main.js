@@ -738,8 +738,11 @@ function requestError(error) {
 
 function friendlyCreateError(error) {
   const code = String(error?.code || "");
-  if (code === "workspace_not_allowed" || code === "invalid_projects_home") {
-    return "Faraday has no folder for projects yet. Ask for help in Settings.";
+  if (code === "workspace_not_allowed") {
+    return "That folder is outside your allowed workspaces. Add its path in Settings → Safety → Workspaces to let Faraday work there.";
+  }
+  if (code === "invalid_projects_home") {
+    return "Faraday has no folder for projects yet. Set one in Settings → Safety → Workspaces.";
   }
   if (code === "project_exists") return "A project with that name already exists. Try another name.";
   if (code === "invalid_project_name") return "Use letters or numbers in the name.";

@@ -182,3 +182,33 @@ def test_backup_copies_outside_git(tmp_path, monkeypatch):
     result = goals.backup(cfg(), path=source)
     assert result["ok"] is True
     assert (tmp_path / "data" / "goals-backup").is_dir()
+
+
+def test_release_checklist_resolves_explicit_and_goals_sibling(tmp_path, monkeypatch):
+    monkeypatch.delenv("FARADAY_GOALS_FILE", raising=False)
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path / "public_repo")
+    (tmp_path / "public_repo").mkdir()
+
+    companion = tmp_path / "companion"
+    sibling_list = companion / "docs" / "owner" / "release" / "CHECKLIST.md"
+    sibling_list.parent.mkdir(parents=True)
+    sibling_list.write_text("- [x] done\n- [ ] open1\n- [ ] open2\n", encoding="utf-8")
+    goals_file = companion / "FARADAY-GOALS.md"
+    goals_file.write_text("# Goals\n", encoding="utf-8")
+
+    inferred = goals._measure({"daemon": {"goals_file": str(goals_file)}}, "release_items_open", "release")
+    assert inferred["measured"] is True
+    assert inferred["value"] == 2.0
+    assert "CHECKLIST.md" in inferred["reason"]
+
+    explicit_list = tmp_path / "custom" / "MY_CHECKLIST.md"
+    explicit_list.parent.mkdir(parents=True)
+    explicit_list.write_text("- [x] a\n- [x] b\n- [ ] c\n", encoding="utf-8")
+    explicit = goals._measure(
+        {"daemon": {"goals_file": str(goals_file), "release_checklist": str(explicit_list)}},
+        "release_items_open",
+        "release",
+    )
+    assert explicit["measured"] is True
+    assert explicit["value"] == 1.0
+    assert "MY_CHECKLIST.md" in explicit["reason"]

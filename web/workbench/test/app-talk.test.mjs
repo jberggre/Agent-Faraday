@@ -64,5 +64,5 @@ test("a note the owner added is shown with the turn", () => {
 test("a missing model and a refused folder say what to do", async () => {
   const { friendlyRunError } = await import("../app-chat.js");
   assert.match(friendlyRunError("no model is configured for agent 'builder'"), /Start Ollama/);
-  assert.match(friendlyRunError("workspace is outside the configured roots"), /Add it under Projects/);
+  assert.match(friendlyRunError("workspace is outside the configured roots"), /Settings → Safety → Workspaces/);
 });

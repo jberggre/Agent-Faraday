@@ -999,8 +999,8 @@ export function friendlyRunError(error) {
   if (lowered.includes("no model is configured")) {
     return "Faraday has no AI model to use yet. Start Ollama or connect a free assistant in Connections, then try again.";
   }
-  if (lowered.includes("outside the configured roots")) {
-    return "Faraday is not allowed to open this folder. Add it under Projects (Add project) first.";
+  if (lowered.includes("outside the configured roots") || String(error?.code || "") === "workspace_not_allowed") {
+    return "That folder is outside your allowed workspaces. Add its path in Settings → Safety → Workspaces to let Faraday work there.";
   }
   if (lowered.includes("bubblewrap")) {
     return "The private safety container needs setup on this computer. Try switching or running setup.";

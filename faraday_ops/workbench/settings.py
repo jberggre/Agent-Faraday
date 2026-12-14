@@ -376,7 +376,7 @@ _FIELDS: list[SettingField] = [
         "Coding roots",
         "list",
         "workspaces",
-        "Directories a run may resolve inside.",
+        "Folders Faraday is allowed to read and edit (one full path per line).",
     ),
     SettingField(
         "retention.auto_prune.enabled",

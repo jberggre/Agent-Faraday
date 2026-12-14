@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { renderBuildPanel } from "../app-chat.js";
+import { renderBuildPanel, friendlyRunError } from "../app-chat.js";
 import { followUpChipsForTurn } from "../components/experience.js";
 import { createModalController } from "../controllers/modals.js";
 import { createSiteStudioController } from "../controllers/site-studio-ctl.js";
@@ -83,4 +83,11 @@ test("extracted site-studio controller tracks dirty code input and viewport swit
   assert.equal(state.siteStudio.viewport, "mobile");
   assert.ok(renders >= 1);
   ctl.destroy();
+});
+
+test("workspace sandbox error explains Settings -> Safety -> Workspaces clearly", () => {
+  const mainSrc = readFileSync(new URL("../app-main.js", import.meta.url), "utf8");
+  assert.match(mainSrc, /outside your allowed workspaces[\s\S]*Settings → Safety → Workspaces/);
+  const runMsg = friendlyRunError(Object.assign(new Error("forbidden"), { code: "workspace_not_allowed" }));
+  assert.match(runMsg, /Settings → Safety → Workspaces/);
 });
