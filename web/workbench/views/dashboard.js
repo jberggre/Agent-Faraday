@@ -517,7 +517,7 @@ export function renderDashboardTeam(treeMarkup) {
   </section>`;
 }
 
-const ADVANCED_SECTION_IDS = new Set(["mcp", "plugins", "connectors", "skills", "autonomy", "screen"]);
+const ADVANCED_SECTION_IDS = new Set(["mcp", "connectors", "skills", "autonomy", "screen"]);
 
 export function renderDashboardNav(section, icon, showDevTools = false) {
   const current = dashboardSection(section);

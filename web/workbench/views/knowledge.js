@@ -123,7 +123,14 @@ export function renderKnowledge({
     content = `${alertBox(error)}${emptyState("Skill files are unavailable", "No editor is shown when the roster cannot name its skills.")}`;
   } else {
     const lint = Array.isArray(skills?.lint) ? skills.lint : [];
+    const presentCount = rows.filter((row) => row.exists).length;
+    const revCount = Array.isArray(revisions?.revisions) ? revisions.revisions.length : 0;
     content = `${alertBox(error)}${notice ? alertBox(notice, "ok") : ""}
+      <div class="fa-plug-kpis" aria-label="Skills summary">
+        <div class="fa-plug-kpi"><span>Declared skills</span><strong>${rows.length}</strong><small>${presentCount} files present</small></div>
+        <div class="fa-plug-kpi"><span>Lint status</span><strong>${lint.length ? `${lint.length} issue${lint.length === 1 ? "" : "s"}` : "Clean"}</strong><small>roster validated</small></div>
+        <div class="fa-plug-kpi"><span>Saved revisions</span><strong>${revCount}</strong><small>atomic rollback points</small></div>
+      </div>
       ${sectionCard(
         "Declared skills",
         `${table(

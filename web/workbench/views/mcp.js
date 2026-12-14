@@ -111,6 +111,8 @@ export function renderMcp({
   busy = false,
 } = {}) {
   const servers = Array.isArray(mcp?.servers) ? mcp.servers : [];
+  const enabledCount = servers.filter((s) => s.enabled !== false).length;
+  const cachedTools = servers.reduce((acc, s) => acc + Number(s.tools_cached || 0), 0);
   let content;
   if (!servers.length && loading) {
     content = emptyState("Reading the MCP registry…", "The control service is validating config/mcp_servers.yaml.");
@@ -120,6 +122,11 @@ export function renderMcp({
     content = emptyState("No MCP servers", "Declare local stdio servers in config/mcp_servers.yaml.");
   } else {
     content = `${alertBox(error)}${alertBox(healthError)}${alertBox(callError)}
+      <div class="fa-plug-kpis" aria-label="MCP summary">
+        <div class="fa-plug-kpi"><span>Configured servers</span><strong>${servers.length}</strong><small>${enabledCount} enabled</small></div>
+        <div class="fa-plug-kpi"><span>Cached tools</span><strong>${cachedTools}</strong><small>${selected ? `inspecting ${escapeHtml(selected)}` : "select a server to inspect"}</small></div>
+        <div class="fa-plug-kpi"><span>Health check</span><strong>${health?.server ? (health.healthy ? "Healthy" : escapeHtml(health.status || "Failed")) : "Ready"}</strong><small>${health?.latency_ms ? `${health.latency_ms} ms` : "owner-triggered"}</small></div>
+      </div>
       ${sectionCard(
         "Configured servers",
         `${table(["Server", "State", "Health", "Agents", "Cached tools", "Actions"], serverRows(servers, health, busy), "No MCP servers are configured.")}<p class="fw-muted">Only fixed commands from this registry are started. Environment values are passed by name and are never returned by this view.</p>`,

@@ -485,6 +485,7 @@ export function renderShell({
     wbLogs = null, wbLogsUnit = "", wbLogsLoading = false, wbLogsError = "",
   systemSubtab = "status",
   wbPlugins = null, wbPluginSelected = "", wbPluginsLoading = false, wbPluginsError = "", wbPluginsBusy = "", wbPluginsNotice = "",
+  wbPluginsTab = "marketplace", wbPluginsSearch = "", wbPluginsCategory = "all", wbPluginsAddons = null, wbPluginsDirectories = null, wbPluginsTools = null, wbPluginsSelectedItem = null, wbPluginsDirDetail = null, wbPluginsDirTicked = null, wbPluginsDirsLoading = false, wbPluginsDirBusy = "",
   wbConnectors = null, wbConnectorsLoading = false, wbConnectorsError = "", wbConnectorsBusy = "", wbConnectorsNotice = "",
   wbSkills = null, wbSkillSelected = "", wbSkill = null, wbSkillsLoading = false, wbSkillsError = "", wbSkillsBusy = false, wbSkillsNotice = "", wbSkillDraft = "", wbSkillPreview = null, wbSkillRevisions = null,
   wbMcp = null, wbMcpSelected = "", wbMcpHealth = null, wbMcpTools = null, wbMcpToolsLoading = false, wbMcpToolsError = "", wbMcpHealthError = "", wbMcpTool = "", wbMcpArgumentsText = "{}", wbMcpCall = null, wbMcpCallLoading = false, wbMcpCallError = "", wbMcpLoading = false, wbMcpError = "", wbMcpBusy = false,
@@ -815,7 +816,25 @@ export function renderShell({
       return renderDashboardMcp({ mcp: wbMcp, selected: wbMcpSelected, server, health: wbMcpHealth, tools: wbMcpTools, toolsLoading: wbMcpToolsLoading, toolsError: wbMcpToolsError, healthError: wbMcpHealthError, tool: wbMcpTool, argumentsText: wbMcpArgumentsText, call: wbMcpCall, callLoading: wbMcpCallLoading, callError: wbMcpCallError, loading: wbMcpLoading, error: wbMcpError, busy: wbMcpBusy });
     }
     if (section === "plugins") {
-      return renderDashboardPlugins({ plugins: wbPlugins, selected: wbPluginSelected, loading: wbPluginsLoading, error: wbPluginsError, busy: wbPluginsBusy, notice: wbPluginsNotice });
+      return renderDashboardPlugins({
+        plugins: wbPlugins,
+        selected: wbPluginSelected,
+        loading: wbPluginsLoading,
+        error: wbPluginsError,
+        busy: wbPluginsBusy,
+        notice: wbPluginsNotice,
+        tab: wbPluginsTab,
+        search: wbPluginsSearch,
+        category: wbPluginsCategory,
+        addons: wbPluginsAddons,
+        directories: wbPluginsDirectories,
+        tools: wbPluginsTools,
+        selectedItem: wbPluginsSelectedItem,
+        dirDetail: wbPluginsDirDetail,
+        dirTicked: wbPluginsDirTicked,
+        dirsLoading: wbPluginsDirsLoading,
+        dirBusy: wbPluginsDirBusy,
+      });
     }
     if (section === "connectors") {
       return renderDashboardConnectors({ connectors: wbConnectors, loading: wbConnectorsLoading, error: wbConnectorsError, busy: wbConnectorsBusy, notice: wbConnectorsNotice });

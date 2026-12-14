@@ -42,6 +42,17 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   if (state.wbPluginsError === undefined) state.wbPluginsError = "";
   if (state.wbPluginsBusy === undefined) state.wbPluginsBusy = false;
   if (state.wbPluginsNotice === undefined) state.wbPluginsNotice = "";
+  if (state.wbPluginsTab === undefined) state.wbPluginsTab = "marketplace";
+  if (state.wbPluginsSearch === undefined) state.wbPluginsSearch = "";
+  if (state.wbPluginsCategory === undefined) state.wbPluginsCategory = "all";
+  if (state.wbPluginsAddons === undefined) state.wbPluginsAddons = null;
+  if (state.wbPluginsDirectories === undefined) state.wbPluginsDirectories = null;
+  if (state.wbPluginsTools === undefined) state.wbPluginsTools = null;
+  if (state.wbPluginsSelectedItem === undefined) state.wbPluginsSelectedItem = null;
+  if (state.wbPluginsDirDetail === undefined) state.wbPluginsDirDetail = null;
+  if (state.wbPluginsDirTicked === undefined) state.wbPluginsDirTicked = null;
+  if (state.wbPluginsDirsLoading === undefined) state.wbPluginsDirsLoading = false;
+  if (state.wbPluginsDirBusy === undefined) state.wbPluginsDirBusy = "";
 
   // Connectors state fields.
   if (state.wbConnectors === undefined) state.wbConnectors = null;
@@ -83,6 +94,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   const mcpTurn = latest();
   const mcpToolsTurn = latest();
   const pluginsTurn = latest();
+  const pluginsDirsTurn = latest();
   const connectorsTurn = latest();
   const skillsTurn = latest();
   const skillDetailTurn = latest();
@@ -149,28 +161,266 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     render();
   }
 
-  /** Load plugins from the workbench API. */
+  /** Load plugins, curated add-ons, and cached community directories for the Plugins marketplace. */
   async function loadPlugins({ preserveError = false } = {}) {
     const isLatest = pluginsTurn.begin();
     state.wbPluginsLoading = true;
     if (!preserveError) state.wbPluginsError = "";
-    try {
-      const plugins = await api.get("/workbench/plugins");
-      if (!isLatest()) return;
-      state.wbPlugins = plugins;
-    } catch (err) {
-      if (!isLatest()) return;
-      if (!preserveError) state.wbPluginsError = describe(err) || String(err);
-    }
+    const dirQuery = { browse: "1", ...(state.wbPluginsSearch ? { q: state.wbPluginsSearch } : {}) };
+    const [pluginsRes, addonsRes, dirsRes] = await Promise.allSettled([
+      api.get("/workbench/plugins"),
+      api.get("/addons"),
+      api.get("/addons/directories", dirQuery),
+    ]);
     if (!isLatest()) return;
+    if (pluginsRes.status === "fulfilled") {
+      state.wbPlugins = pluginsRes.value;
+    } else if (!preserveError) {
+      state.wbPluginsError = describe(pluginsRes.reason) || String(pluginsRes.reason);
+    }
+    if (addonsRes.status === "fulfilled" && Array.isArray(addonsRes.value?.items)) {
+      state.wbPluginsAddons = addonsRes.value;
+    }
+    if (dirsRes.status === "fulfilled" && (Array.isArray(dirsRes.value?.results) || Array.isArray(dirsRes.value?.directories))) {
+      state.wbPluginsDirectories = dirsRes.value;
+    }
     state.wbPluginsLoading = false;
     render();
   }
 
-  /** Select a plugin for inspection. */
-  function selectPlugin(id) {
-    state.wbPluginSelected = id;
+  /** Switch between Marketplace and Installed tabs on the Plugins page. */
+  function setPluginsTab(tab) {
+    state.wbPluginsTab = tab === "installed" ? "installed" : "marketplace";
     render();
+  }
+
+  /** Filter Plugins marketplace by category/source pill. */
+  function setPluginsCategory(category) {
+    state.wbPluginsCategory = String(category || "all");
+    render();
+  }
+
+  /** Filter Plugins catalog and preserve search input focus across re-render. */
+  function setPluginsSearch(query) {
+    const rootEl = boundRoot;
+    const prev = rootEl?.querySelector?.("#fw-plugins-search");
+    const hadFocus = Boolean(prev && rootEl?.ownerDocument?.activeElement === prev);
+    const start = hadFocus && typeof prev.selectionStart === "number" ? prev.selectionStart : null;
+    const end = hadFocus && typeof prev.selectionEnd === "number" ? prev.selectionEnd : null;
+    state.wbPluginsSearch = String(query || "");
+    render();
+    if (hadFocus && rootEl) {
+      const next = rootEl.querySelector("#fw-plugins-search");
+      if (next) {
+        next.focus();
+        if (start !== null && end !== null && typeof next.setSelectionRange === "function") {
+          next.setSelectionRange(start, end);
+        }
+      }
+    }
+  }
+
+  /** Select a local plugin for inspection (backwards-compatible helper). */
+  function selectPlugin(id) {
+    state.wbPluginSelected = id || "";
+    state.wbPluginsSelectedItem = id ? { kind: "local", id } : null;
+    render();
+  }
+
+  /** Select any marketplace/installed item (local, curated, or directory) for the inspector drawer. */
+  function selectPluginItem(kind, id) {
+    const cleanKind = String(kind || "local");
+    const cleanId = String(id || "");
+    state.wbPluginsSelectedItem = cleanId ? { kind: cleanKind, id: cleanId } : null;
+    if (cleanKind === "local") {
+      state.wbPluginSelected = cleanId;
+    }
+    if (cleanKind === "directory" && state.wbPluginsDirDetail?.entry?.key !== cleanId) {
+      state.wbPluginsDirDetail = null;
+      state.wbPluginsDirTicked = null;
+    }
+    render();
+  }
+
+  /** Close the Plugins inspector drawer. */
+  function closePluginInspector() {
+    state.wbPluginSelected = "";
+    state.wbPluginsSelectedItem = null;
+    state.wbPluginsDirDetail = null;
+    state.wbPluginsDirTicked = null;
+    render();
+  }
+
+  /** Refresh community directory indexes (Claude, Copilot, Gemini) on explicit user press. */
+  async function syncDirectories() {
+    if (state.wbPluginsDirsLoading) return;
+    const isLatest = pluginsDirsTurn.begin();
+    state.wbPluginsDirsLoading = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    render();
+    try {
+      await api.post("/addons/directories/refresh", {}, { timeoutMs: 240000 });
+      const dirQuery = { browse: "1", ...(state.wbPluginsSearch ? { q: state.wbPluginsSearch } : {}) };
+      const dirs = await api.get("/addons/directories", dirQuery);
+      if (!isLatest()) return;
+      state.wbPluginsDirectories = dirs;
+      state.wbPluginsNotice = "Community plugin directories synced.";
+    } catch (err) {
+      if (!isLatest()) return;
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      if (isLatest()) {
+        state.wbPluginsDirsLoading = false;
+        render();
+      }
+    }
+  }
+
+  /** Scan external local AI tool CLIs (Claude, Antigravity, Gemini, Copilot, Qwen, OpenCode) on demand. */
+  async function scanToolAddons() {
+    if (state.wbPluginsDirBusy) return;
+    state.wbPluginsDirBusy = "scan-tools";
+    state.wbPluginsError = "";
+    render();
+    try {
+      const res = await api.post("/addons/tools", {}, { timeoutMs: 45000 });
+      state.wbPluginsTools = Array.isArray(res?.tools) ? res.tools : [];
+      state.wbPluginsNotice = `Scanned ${state.wbPluginsTools.length} local AI tool${state.wbPluginsTools.length === 1 ? "" : "s"}.`;
+    } catch (err) {
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsDirBusy = "";
+      render();
+    }
+  }
+
+  /** Fetch parts (connections and skills) from GitHub for a directory entry before installing. */
+  async function fetchDirectoryEntry(key, commit) {
+    if (!key || state.wbPluginsDirBusy) return;
+    state.wbPluginsDirBusy = key;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    render();
+    try {
+      const detail = await api.post("/addons/directories/fetch", { key, commit }, { timeoutMs: 120000 });
+      state.wbPluginsSelectedItem = { kind: "directory", id: key };
+      state.wbPluginsDirDetail = detail;
+      state.wbPluginsDirTicked = {
+        connections: (Array.isArray(detail?.connections) ? detail.connections : []).map((row) => row.name).filter(Boolean),
+        skills: (Array.isArray(detail?.skills) ? detail.skills : []).map((row) => row.name).filter(Boolean),
+      };
+    } catch (err) {
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsDirBusy = "";
+      render();
+    }
+  }
+
+  /** Toggle selection of a fetched directory connection or skill part. */
+  function toggleDirectoryPart(kind, name, checked) {
+    if (!state.wbPluginsDirTicked) state.wbPluginsDirTicked = { connections: [], skills: [] };
+    const bucket = kind === "connection" ? "connections" : "skills";
+    const list = new Set(Array.isArray(state.wbPluginsDirTicked[bucket]) ? state.wbPluginsDirTicked[bucket] : []);
+    if (checked) list.add(name);
+    else list.delete(name);
+    state.wbPluginsDirTicked = { ...state.wbPluginsDirTicked, [bucket]: Array.from(list) };
+  }
+
+  /** Install selected parts from a fetched community directory entry. */
+  async function installDirectoryParts(key, commit) {
+    if (!key || state.wbPluginsDirBusy) return;
+    const connections = Array.isArray(state.wbPluginsDirTicked?.connections) ? state.wbPluginsDirTicked.connections : [];
+    const skills = Array.isArray(state.wbPluginsDirTicked?.skills) ? state.wbPluginsDirTicked.skills : [];
+    state.wbPluginsDirBusy = key;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    render();
+    try {
+      const res = await api.post("/addons/directories/install", { key, commit, connections, skills }, { timeoutMs: 120000 });
+      const results = Array.isArray(res?.results) ? res.results : [];
+      const added = results.filter((r) => r.state === "added" || r.state === "installed").length;
+      state.wbPluginsNotice = added
+        ? `Installed ${added} item${added === 1 ? "" : "s"} from ${key.split("#")[0].split("/").slice(-1)[0] || "directory"}.`
+        : "Directory install finished.";
+      await loadPlugins({ preserveError: true });
+    } catch (err) {
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsDirBusy = "";
+      render();
+    }
+  }
+
+  /** Install a curated connector directly from the Plugins marketplace. */
+  async function installCuratedConnector(connectorId) {
+    if (!connectorId || state.wbPluginsBusy) return;
+    state.wbPluginsBusy = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    let failed = false;
+    try {
+      const res = await api.post("/connectors/install", { id: connectorId }, { timeoutMs: 30000 });
+      if (res?.ok === false) {
+        failed = true;
+        state.wbPluginsError = res.reason || `Install failed for ${connectorId}.`;
+      } else {
+        state.wbPluginsNotice = `${connectorId} pack installed. Save required keys and turn it on when ready.`;
+      }
+    } catch (err) {
+      failed = true;
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsBusy = false;
+    }
+    await loadPlugins({ preserveError: failed });
+  }
+
+  /** Enable or disable an installed curated connector from the Plugins marketplace. */
+  async function toggleCuratedConnector(connectorId, enable) {
+    if (!connectorId || state.wbPluginsBusy) return;
+    if (enable && !confirm(`Turn on "${connectorId}"? This starts its program on this computer, or contacts its address.`)) return;
+    state.wbPluginsBusy = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    let failed = false;
+    try {
+      const res = await api.post(`/connectors/${enable ? "enable" : "disable"}`, { id: connectorId }, { timeoutMs: 60000 });
+      state.wbPluginsNotice = enable
+        ? `${connectorId} turned on (${res?.tools?.length || 0} tools).`
+        : `${connectorId} turned off.`;
+    } catch (err) {
+      failed = true;
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsBusy = false;
+    }
+    await loadPlugins({ preserveError: failed });
+  }
+
+  /** Save a required connector secret directly from the Plugins inspector. */
+  async function savePluginSecret(env, value) {
+    if (state.wbPluginsBusy) return;
+    if (!env || !value) {
+      state.wbPluginsError = "Environment name and value are required.";
+      render();
+      return;
+    }
+    state.wbPluginsBusy = true;
+    state.wbPluginsError = "";
+    state.wbPluginsNotice = "";
+    let failed = false;
+    try {
+      await api.post("/workbench/connectors/secret", { env, value }, { timeoutMs: 30000 });
+      state.wbPluginsNotice = `Saved ${env}.`;
+    } catch (err) {
+      failed = true;
+      state.wbPluginsError = describe(err) || String(err);
+    } finally {
+      state.wbPluginsBusy = false;
+    }
+    await loadPlugins({ preserveError: failed });
   }
 
   /** Install a plugin from a local directory path. */
@@ -515,119 +765,6 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     await loadConnectors({ preserveError: failed });
   }
 
-  function connectorFeedbackEl(rootEl = boundRoot) {
-    return rootEl?.querySelector?.("#fw-connectors-feedback") || null;
-  }
-
-  /** Add an owner-defined connector from the workbench form. */
-  async function addConnector(form, { rootEl = boundRoot } = {}) {
-    if (!form || state.wbConnectorsBusy) return;
-    const button = form.querySelector?.('button[type="submit"]') || null;
-    const values = new FormData(form);
-    const command = String(values.get("command") || "").trim();
-    const url = String(values.get("url") || "").trim();
-    const body = {
-      name: String(values.get("name") || ""),
-      summary: String(values.get("summary") || ""),
-      needs: String(values.get("needs") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-      ...(url
-        ? { url }
-        : {
-            command,
-            args: String(values.get("args") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-          }),
-    };
-    const message = "Added. Install it to write its local pack; enabling remains separate.";
-    state.wbConnectorsBusy = "add";
-    state.wbConnectorsError = "";
-    state.wbConnectorsNotice = "";
-    reportConnectorFeedback(connectorFeedbackEl(rootEl), "");
-    if (button) button.disabled = true;
-    let ok = false;
-    try {
-      await api.post("/connectors/add", body);
-      ok = true;
-      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
-      form.reset?.();
-    } catch (err) {
-      reportConnectorFeedback(
-        connectorFeedbackEl(rootEl),
-        describe(err) || "The connector could not be added.",
-        true,
-      );
-    } finally {
-      state.wbConnectorsBusy = "";
-      if (button) button.disabled = false;
-    }
-    if (ok) {
-      await loadConnectors();
-      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
-    }
-  }
-
-  /** Enable or disable an installed connector. */
-  async function toggleConnector(id, on, { toggle = null, rootEl = boundRoot } = {}) {
-    if (state.wbConnectorsBusy) return;
-    if (on && !confirm(`Turn on "${id}"? This starts its program on this computer, or contacts its address.`)) return;
-    state.wbConnectorsBusy = id || "switch";
-    state.wbConnectorsError = "";
-    state.wbConnectorsNotice = "";
-    if (toggle) toggle.disabled = true;
-    reportConnectorFeedback(connectorFeedbackEl(rootEl), on ? "Starting it to see what it can do." : "");
-    let message = "";
-    let ok = false;
-    try {
-      const reply = await api.post(`/connectors/${on ? "enable" : "disable"}`, { id }, { timeoutMs: 60000 });
-      message = on ? `On. It offers ${reply?.tools?.length || 0} tools; each use still asks you.` : "Off.";
-      ok = true;
-      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
-    } catch (err) {
-      reportConnectorFeedback(
-        connectorFeedbackEl(rootEl),
-        describe(err) || "That did not work.",
-        true,
-      );
-    } finally {
-      state.wbConnectorsBusy = "";
-      if (toggle) toggle.disabled = false;
-    }
-    if (ok) {
-      await loadConnectors();
-      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
-    }
-  }
-
-  /** Remove an owner-defined connector. */
-  async function removeConnector(id, { button = null, rootEl = boundRoot } = {}) {
-    if (!id || state.wbConnectorsBusy) return;
-    if (!confirm(`Remove your connector "${id}"?`)) return;
-    state.wbConnectorsBusy = id;
-    state.wbConnectorsError = "";
-    state.wbConnectorsNotice = "";
-    if (button) button.disabled = true;
-    reportConnectorFeedback(connectorFeedbackEl(rootEl), "");
-    const message = `Removed ${id}.`;
-    let ok = false;
-    try {
-      await api.post("/connectors/remove", { id });
-      ok = true;
-      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
-    } catch (err) {
-      reportConnectorFeedback(
-        connectorFeedbackEl(rootEl),
-        describe(err) || "The connector could not be removed.",
-        true,
-      );
-    } finally {
-      state.wbConnectorsBusy = "";
-      if (button) button.disabled = false;
-    }
-    if (ok) {
-      await loadConnectors();
-      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
-    }
-  }
-
   /** Load autonomy status from the API. */
   async function loadAutonomy() {
     state.wbAutonomyLoading = true;
@@ -929,6 +1066,61 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         void loadMcp();
       }
 
+      // Plugins marketplace & inspector actions.
+      const plugTabBtn = target.closest('[data-action="plugins-tab"]');
+      if (plugTabBtn) {
+        setPluginsTab(plugTabBtn.dataset.tab || "marketplace");
+        return;
+      }
+
+      const plugFilterBtn = target.closest('[data-action="plugins-filter"]');
+      if (plugFilterBtn) {
+        setPluginsCategory(plugFilterBtn.dataset.category || "all");
+        return;
+      }
+
+      if (target.closest('[data-action="plugins-sync-directories"]')) {
+        void syncDirectories();
+        return;
+      }
+
+      if (target.closest('[data-action="plugins-scan-tools"]')) {
+        void scanToolAddons();
+        return;
+      }
+
+      const plugInspectBtn = target.closest('[data-action="plugins-inspect-item"]');
+      if (plugInspectBtn) {
+        selectPluginItem(plugInspectBtn.dataset.kind || "local", plugInspectBtn.dataset.id || "");
+        return;
+      }
+
+      if (target.closest('[data-action="plugins-close-inspector"]')) {
+        closePluginInspector();
+        return;
+      }
+
+      const plugFetchDirBtn = target.closest('[data-action="plugins-fetch-directory"]');
+      if (plugFetchDirBtn) {
+        void fetchDirectoryEntry(plugFetchDirBtn.dataset.key || "", plugFetchDirBtn.dataset.commit || "");
+        return;
+      }
+
+      const plugCuratedInstallBtn = target.closest('[data-action="plugins-install-curated"]');
+      if (plugCuratedInstallBtn) {
+        void installCuratedConnector(plugCuratedInstallBtn.dataset.connector || "");
+        return;
+      }
+
+      const plugCuratedToggleBtn = target.closest('[data-action="plugins-toggle-curated"]');
+      if (plugCuratedToggleBtn) {
+        void toggleCuratedConnector(
+          plugCuratedToggleBtn.dataset.connector || "",
+          plugCuratedToggleBtn.dataset.enable === "true",
+        );
+        return;
+      }
+
       // Plugin select.
       const pluginSelectBtn = target.closest('[data-action="plugin-select"]');
       if (pluginSelectBtn) {
@@ -976,7 +1168,11 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         }
         const value = inputEl?.value || "";
         if (inputEl) inputEl.value = "";
-        void saveConnectorSecret(env, value);
+        if (connectorSaveBtn.closest("[data-plugins-inspector]")) {
+          void savePluginSecret(env, value);
+        } else {
+          void saveConnectorSecret(env, value);
+        }
         return;
       }
 
@@ -1082,6 +1278,17 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         state.wbLogsUnit = evt.target.value;
         void loadLogs(state.wbLogsUnit);
       }
+      if (evt.target.matches?.('[data-action="plugins-toggle-part"]')) {
+        toggleDirectoryPart(evt.target.dataset.partKind || "skill", evt.target.dataset.partName || "", Boolean(evt.target.checked));
+      }
+    });
+
+    // Directory parts install form submit.
+    rootEl.addEventListener("submit", (evt) => {
+      const form = evt.target.closest("#fw-dir-parts-form");
+      if (!form) return;
+      evt.preventDefault();
+      void installDirectoryParts(form.dataset.key || "", form.dataset.commit || "");
     });
 
     // Plugin install form submit.
@@ -1133,8 +1340,11 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       void callMcpTool(server, toolEl?.value || "", argsEl?.value || "{}");
     });
 
-    // MCP tool / arguments input bindings.
+    // Plugins search + MCP tool / arguments input bindings.
     rootEl.addEventListener("input", (evt) => {
+      if (evt.target.id === "fw-plugins-search") {
+        setPluginsSearch(evt.target.value);
+      }
       if (evt.target.id === "fw-mcp-tool") {
         state.wbMcpTool = evt.target.value;
       }
@@ -1163,5 +1373,5 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   // If a root was provided, bind immediately.
   if (root) bind(root);
 
-  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, selectPlugin, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
+  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, setPluginsTab, setPluginsCategory, setPluginsSearch, selectPlugin, selectPluginItem, closePluginInspector, syncDirectories, scanToolAddons, fetchDirectoryEntry, toggleDirectoryPart, installDirectoryParts, installCuratedConnector, toggleCuratedConnector, savePluginSecret, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
 }

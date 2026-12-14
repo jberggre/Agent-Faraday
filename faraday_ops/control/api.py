@@ -380,10 +380,14 @@ def addons_setup_test(body: dict[str, Any], manager: Any) -> dict[str, Any]:
         }
 
 
-def directories_search(words: str) -> dict[str, Any]:
+def directories_search(words: str = "", *, browse: bool = False, source: str = "", limit: int = 60) -> dict[str, Any]:
     from .. import directories as directories_mod
 
-    return {"ok": True, **directories_mod.status(), "results": directories_mod.search(words)}
+    return {
+        "ok": True,
+        **directories_mod.status(),
+        "results": directories_mod.search(words, limit=limit, browse=browse, source=source),
+    }
 
 
 def directories_refresh() -> dict[str, Any]:

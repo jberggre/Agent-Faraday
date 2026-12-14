@@ -40,6 +40,9 @@ def test_search_after_a_refresh(server, monkeypatch):
     monkeypatch.setattr(directories, "refresh", lambda real=directories.refresh: real(getter()))
     assert server(f"{D}/refresh", "POST", {})[1]["directories"][0]["count"] == 4
     assert [r["key"] for r in server(f"{D}?q=acme%20one")[1]["results"]] == [KEY]
+    code, browsed = server(f"{D}?browse=1&source=claude")
+    assert code == 200
+    assert browsed["results"] and all("claude" in r["in"] for r in browsed["results"])
 
 
 def filled():

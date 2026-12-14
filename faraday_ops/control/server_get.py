@@ -142,7 +142,15 @@ class _GetHandlersMixin:
         return
 
     def _get_addons_directories(self, path, query) -> None:
-        self._json(200, api.directories_search((query.get("q") or [""])[0][:200]))
+        q = (query.get("q") or [""])[0][:200]
+        browse = str((query.get("browse") or [""])[0]).strip().lower() in ("1", "true", "yes")
+        source = str((query.get("source") or [""])[0])[:40]
+        raw_limit = (query.get("limit") or [""])[0]
+        try:
+            limit = int(raw_limit) if raw_limit else (120 if browse else 60)
+        except ValueError:
+            limit = 60
+        self._json(200, api.directories_search(q, browse=browse, source=source, limit=limit))
         return
 
     def _get_addons_support(self, path, query) -> None:

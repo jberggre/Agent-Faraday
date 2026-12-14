@@ -146,3 +146,79 @@ test("plugin and connector action failures populate error fields rather than gre
   assert.match(state.wbConnectorsError, /boom at \/workbench\/connectors\/secret/);
   assert.equal(state.wbConnectorsNotice, "");
 });
+
+test("Plugins marketplace and installed tabs render curated addons, community directories, and tool scan", async () => {
+  const addons = {
+    items: [
+      { id: "connector:github", kind: "connector", name: "GitHub", publisher: "Faraday", group: "code", state: "off", summary: "Repos & PRs", can: ["issues"], needs: ["GITHUB_TOKEN"], details: { license: "MIT" } },
+      { id: "connector:fs", kind: "connector", name: "Filesystem", publisher: "Faraday", group: "files", state: "built_in", summary: "Read workspace", can: ["files"], needs: [], details: {} },
+    ],
+  };
+  const directories = {
+    directories: [{ id: "claude", name: "Claude's", count: 1, failed: "" }],
+    results: [
+      { key: "https://github.com/acme/mcp-tool#", name: "Acme MCP", publisher: "Acme", summary: "Community MCP bridge", in: ["claude", "copilot"], license: "MIT", commit: "a".repeat(40), parts: { connections: true, skills: true } },
+    ],
+  };
+  const marketHtml = renderDashboardPlugins({
+    plugins: { plugins: [{ id: "demo-plug", name: "Demo Plugin", enabled: true, healthy: true }] },
+    addons,
+    directories,
+    tab: "marketplace",
+    selectedItem: { kind: "directory", id: "https://github.com/acme/mcp-tool#" },
+    dirDetail: { entry: directories.results[0], license: "MIT", connections: [{ name: "acme-mcp", command: "npx acme-mcp" }], skills: [{ name: "acme-skill", summary: "Helper skill" }] },
+    dirTicked: { connections: ["acme-mcp"], skills: ["acme-skill"] },
+  });
+  assert.match(marketHtml, /Verified &amp; Built-in Integrations/);
+  assert.match(marketHtml, /Community Marketplace Directories/);
+  assert.match(marketHtml, /Acme MCP/);
+  assert.match(marketHtml, /id="fw-dir-parts-form"/);
+
+  const installedHtml = renderDashboardPlugins({
+    plugins: { plugins: [{ id: "demo-plug", name: "Demo Plugin", version: "1.0.0", kind: "mcp", enabled: true, healthy: true, permissions: ["mcp:read"] }] },
+    addons,
+    directories,
+    tab: "installed",
+    tools: [{ tool: "claude", name: "Claude Code", plugins: [{ name: "context7", on: true, version: "1.2.0" }], connections: [] }],
+  });
+  assert.match(installedHtml, /Installed in Faraday/);
+  assert.match(installedHtml, /Installed in other AI tools/);
+  assert.match(installedHtml, /context7/);
+
+  const calls = [];
+  const state = { route: { tab: "dashboard", project: "", section: "plugins" } };
+  const api = {
+    async get(path, params) {
+      calls.push({ method: "GET", path, params });
+      if (path === "/workbench/plugins") return { plugins: [] };
+      if (path === "/addons") return addons;
+      if (path === "/addons/directories") return directories;
+      return {};
+    },
+    async post(path, body) {
+      calls.push({ method: "POST", path, body });
+      if (path === "/addons/directories/refresh") return { ok: true, directories: directories.directories };
+      if (path === "/addons/directories/fetch") return { ok: true, entry: directories.results[0], connections: [{ name: "acme-mcp" }], skills: [] };
+      if (path === "/addons/directories/install") return { ok: true, results: [{ kind: "connection", name: "acme-mcp", state: "added" }] };
+      if (path === "/addons/tools") return { ok: true, tools: [{ tool: "claude", plugins: [] }] };
+      return { ok: true };
+    },
+  };
+  const ctl = createDashboardWorkbenchController({ state, api, render: () => {}, confirm: () => true });
+  await ctl.loadSection("plugins");
+  assert.equal(state.wbPluginsAddons.items.length, 2);
+  assert.equal(state.wbPluginsDirectories.results.length, 1);
+
+  await ctl.syncDirectories();
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/addons/directories/refresh"));
+
+  await ctl.fetchDirectoryEntry(directories.results[0].key, directories.results[0].commit);
+  assert.deepEqual(state.wbPluginsDirTicked.connections, ["acme-mcp"]);
+
+  await ctl.installDirectoryParts(directories.results[0].key, directories.results[0].commit);
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/addons/directories/install" && c.body.connections[0] === "acme-mcp"));
+
+  await ctl.scanToolAddons();
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/addons/tools"));
+  assert.equal(state.wbPluginsTools.length, 1);
+});

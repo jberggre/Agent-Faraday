@@ -258,3 +258,13 @@ def test_a_server_that_gives_a_little_at_a_time_is_left(server, monkeypatch):
     with pytest.raises(d.DirectoryError, match="in time"):
         d.fetch("https://geminicli.com/slow")
     assert time.monotonic() - began < 3
+
+
+def test_browse_and_source_filter_without_breaking_empty_search():
+    d.refresh(getter())
+    assert d.search("") == []
+    all_rows = d.search("", browse=True)
+    assert len(all_rows) == len(d.read())
+    claude_only = d.search("", browse=True, source="claude")
+    assert claude_only and all("claude" in row["in"] for row in claude_only)
+    assert len(claude_only) < len(all_rows)

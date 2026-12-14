@@ -386,13 +386,6 @@
   border-top: 1px solid var(--fa-border);
 }
 
-.fa-dash-nav-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .fa-dash-page {
   height: 100%;
   min-width: 0;
@@ -603,8 +596,6 @@
 .fa-btn:disabled { opacity: 0.5; cursor: default; }
 .fa-btn--quiet { border-color: transparent; background: transparent; color: var(--fa-text-secondary); }
 .fa-btn--quiet:hover:not(:disabled) { color: var(--fa-text); background: var(--fa-surface-hover); border-color: transparent; }
-.fa-btn--danger { background: var(--fa-bad-soft); border-color: var(--fa-bad); color: var(--fa-bad); }
-.fa-btn--danger:hover:not(:disabled) { background: var(--fa-bad-soft); border-color: var(--fa-bad); filter: brightness(1.06); }
 .fa-btn--icon { width: 32px; min-height: 32px; padding: 0; border-radius: var(--fa-radius-sm); font-size: var(--fa-text-md); }
 
 .fa-status {

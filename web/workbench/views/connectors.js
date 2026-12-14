@@ -158,6 +158,11 @@ export function renderConnectors({
     content = `${
       error ? `<div class="fw-inline-alert fw-inline-alert--bad" role="alert"><strong>Request failed.</strong> <span>${escapeHtml(error)}</span></div>` : ""
     }${notice ? `<div class="fw-inline-alert fw-inline-alert--ok" role="status"><strong>Done.</strong> <span>${escapeHtml(notice)}</span></div>` : ""}
+      <div class="fa-plug-kpis" aria-label="Connector summary">
+        <div class="fa-plug-kpi"><span>Installed packs</span><strong>${installed}/${packs}</strong><small>optional connectors</small></div>
+        <div class="fa-plug-kpi"><span>Built-in</span><strong>${builtins}</strong><small>ready without install</small></div>
+        <div class="fa-plug-kpi"><span>Needs setup</span><strong>${needsSetup}</strong><small>missing env keys</small></div>
+      </div>
       ${sectionCard(
         "Catalog",
         `${catalog?.owner_file_error ? `<div class="fw-inline-alert fw-inline-alert--bad" role="alert">${escapeHtml(catalog.owner_file_error)}</div>` : ""}${catalogTable(rows, busy)}<p class="fw-muted">One click writes a local plugin pack to <code>~/.faraday/plugins/&lt;id&gt;</code>. Installing never enables it and never reads a credential.</p>`,

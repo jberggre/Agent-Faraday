@@ -312,16 +312,20 @@ def read() -> dict[str, dict[str, Any]]:
     return out
 
 
-def search(words: str, *, limit: int = 60) -> list[dict[str, Any]]:
+def search(words: str = "", *, limit: int = 60, browse: bool = False, source: str = "") -> list[dict[str, Any]]:
     """Add-ons whose name, summary, publisher or address has every word. Asks nobody."""
     wanted = [word for word in re.split(r"\s+", str(words or "").casefold()) if word][:10]
-    if not wanted:
+    src = str(source or "").strip().casefold()
+    if not wanted and not browse:
         return []
     hits = []
     for row in read().values():
+        if src and src not in [s.casefold() for s in (row.get("in") or [])]:
+            continue
         text = f"{row['name']} {row['summary']} {row['publisher']} {row['repository']} {row['path']}".casefold()
         if all(word in text for word in wanted):
             name = row["name"].casefold()
-            hits.append((not all(word in name for word in wanted), -len(row["in"]), name, row))
+            name_miss = False if not wanted else not all(word in name for word in wanted)
+            hits.append((name_miss, -len(row["in"]), name, row))
     hits.sort(key=lambda hit: (hit[0], hit[1], hit[2], hit[3]["key"]))
     return [hit[3] for hit in hits[: max(0, min(200, int(limit)))]]
