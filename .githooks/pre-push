@@ -64,6 +64,8 @@ tmp_stage="$(mktemp -d)"
 trap 'rm -rf "$tmp_stage"' EXIT
 
 # Export the exact committed tree being pushed so local gitignored files never false-trigger.
+# The export is a directory, not a checkout, so it is staged outside the working tree with the
+# same tool that builds a real export: owner-only files never reach the scanner or the remote.
 seen_shas=""
 for sha in "${scan_shas[@]}"; do
   case " $seen_shas " in
@@ -71,8 +73,12 @@ for sha in "${scan_shas[@]}"; do
   esac
   seen_shas="$seen_shas $sha"
   sub_stage="${tmp_stage}/${sha}"
-  mkdir -p "$sub_stage"
-  git -C "$repo_root" archive "$sha" | tar -xf - -C "$sub_stage"
+  if [ -x "${repo_root}/tools/public_export.sh" ]; then
+    "${repo_root}/tools/public_export.sh" "$sub_stage" >/dev/null
+  else
+    mkdir -p "$sub_stage"
+    git -C "$repo_root" archive "$sha" | tar -xf - -C "$sub_stage"
+  fi
   if ! "$py" "$scanner" "$sub_stage" --summary; then
     echo "pre-push: public_scan failed on ${sha}; push to '${remote_url}' blocked." >&2
     exit 1
