@@ -51,7 +51,7 @@ async def check_wrapper_health() -> dict[str, Any]:
     """Return Chrome CDP status, per-app circuit states, and enabled apps."""
     dispatcher = get_dispatcher()
     reg = dispatcher.registry
-    cdp = get_cdp_manager(str(reg.get("cdp_endpoint") or "http://127.0.0.1:9222"))
+    cdp = get_cdp_manager(str(reg.get("cdp_endpoint") or "http://127.0.0.1:9222"), registry=reg)
     cdp_alive = await cdp.is_chrome_alive()
     apps = reg.get("apps", {})
     enabled_apps = [k for k, v in apps.items() if isinstance(v, dict) and v.get("enabled", False)]
@@ -59,6 +59,9 @@ async def check_wrapper_health() -> dict[str, Any]:
         "ok": True,
         "cdp_endpoint": cdp.cdp_url,
         "chrome_cdp_alive": cdp_alive,
+        "cdp_auto_launch": cdp.auto_launch,
+        "cdp_headless": cdp.headless,
+        "cdp_close_when_done": cdp.close_when_done,
         "permission_mode": dispatcher.permission_mode,
         "enabled_apps": enabled_apps,
         "circuits": dispatcher.get_circuit_states(),

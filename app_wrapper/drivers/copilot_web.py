@@ -74,79 +74,79 @@ class CopilotWebDriver(BaseAppDriver):
         session_mode: str = "ephemeral",
     ) -> WrapperResult:
         t0 = time.monotonic()
-        if not await self.cdp.is_chrome_alive():
-            return WrapperResult(
-                app="copilot_web",
-                error_code=WrapperErrorCode.CDP_OFFLINE,
-                error_message=f"Chrome CDP offline at {self.cdp.cdp_url}",
-                elapsed_ms=int((time.monotonic() - t0) * 1000),
-            )
-
         try:
-            page = await self.cdp.get_or_open_tab(self.url_match, self.launch_url)
-            await page.bring_to_front()
+            async with self.cdp.use_session() as alive:
+                if not alive:
+                    return WrapperResult(
+                        app="copilot_web",
+                        error_code=WrapperErrorCode.CDP_OFFLINE,
+                        error_message=f"Chrome CDP offline at {self.cdp.cdp_url}",
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    )
 
-            auth_err = await check_auth_or_challenge(page, app_key="copilot_web", auth_url_markers=_AUTH_MARKERS)
-            if auth_err is not None:
-                return auth_err.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
+                page = await self.cdp.get_or_open_tab(self.url_match, self.launch_url)
 
-            await self._prepare_thread(page, session_mode)
-            auth_err = await check_auth_or_challenge(page, app_key="copilot_web", auth_url_markers=_AUTH_MARKERS)
-            if auth_err is not None:
-                return auth_err.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
+                auth_err = await check_auth_or_challenge(page, app_key="copilot_web", auth_url_markers=_AUTH_MARKERS)
+                if auth_err is not None:
+                    return auth_err.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
 
-            editor = await find_visible_locator(page, _EDITOR_SELECTORS, timeout_ms=10_000)
-            if editor is None:
-                return WrapperResult(
-                    app="copilot_web",
-                    error_code=WrapperErrorCode.SELECTOR_ERROR,
-                    error_message=f"Could not find Copilot prompt input editor on {page.url}",
-                    elapsed_ms=int((time.monotonic() - t0) * 1000),
+                await self._prepare_thread(page, session_mode)
+                auth_err = await check_auth_or_challenge(page, app_key="copilot_web", auth_url_markers=_AUTH_MARKERS)
+                if auth_err is not None:
+                    return auth_err.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
+
+                editor = await find_visible_locator(page, _EDITOR_SELECTORS, timeout_ms=10_000)
+                if editor is None:
+                    return WrapperResult(
+                        app="copilot_web",
+                        error_code=WrapperErrorCode.SELECTOR_ERROR,
+                        error_message=f"Could not find Copilot prompt input editor on {page.url}",
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    )
+
+                initial_count = 0
+                for sel in _RESPONSE_SELECTORS:
+                    cnt = await page.locator(sel).count()
+                    if cnt > 0:
+                        initial_count = cnt
+                        break
+
+                await type_multiline_and_submit(page, editor, prompt)
+
+                timeout_s = 90.0 if action == "image_generation" else 45.0
+                text, _latest, timed_out = await wait_for_stable_response(
+                    page,
+                    response_selectors=_RESPONSE_SELECTORS,
+                    stop_selectors=_STOP_SELECTORS,
+                    initial_count=initial_count,
+                    timeout_s=timeout_s,
+                    stability_s=1.5,
                 )
 
-            initial_count = 0
-            for sel in _RESPONSE_SELECTORS:
-                cnt = await page.locator(sel).count()
-                if cnt > 0:
-                    initial_count = cnt
-                    break
+                if text and is_rate_limited_text(text):
+                    return WrapperResult(
+                        app="copilot_web",
+                        text=text,
+                        error_code=WrapperErrorCode.RATE_LIMITED,
+                        error_message="Copilot rate limit detected in response.",
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    )
 
-            await type_multiline_and_submit(page, editor, prompt)
+                if timed_out and not text:
+                    return WrapperResult(
+                        app="copilot_web",
+                        error_code=WrapperErrorCode.TIMEOUT,
+                        error_message=f"Timed out waiting for Copilot response after {int(timeout_s)}s.",
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    )
 
-            timeout_s = 90.0 if action == "image_generation" else 45.0
-            text, _latest, timed_out = await wait_for_stable_response(
-                page,
-                response_selectors=_RESPONSE_SELECTORS,
-                stop_selectors=_STOP_SELECTORS,
-                initial_count=initial_count,
-                timeout_s=timeout_s,
-                stability_s=1.5,
-            )
-
-            if text and is_rate_limited_text(text):
                 return WrapperResult(
                     app="copilot_web",
                     text=text,
-                    error_code=WrapperErrorCode.RATE_LIMITED,
-                    error_message="Copilot rate limit detected in response.",
+                    error_code=WrapperErrorCode.NONE,
                     elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    metadata={"url": page.url, "action": action},
                 )
-
-            if timed_out and not text:
-                return WrapperResult(
-                    app="copilot_web",
-                    error_code=WrapperErrorCode.TIMEOUT,
-                    error_message=f"Timed out waiting for Copilot response after {int(timeout_s)}s.",
-                    elapsed_ms=int((time.monotonic() - t0) * 1000),
-                )
-
-            return WrapperResult(
-                app="copilot_web",
-                text=text,
-                error_code=WrapperErrorCode.NONE,
-                elapsed_ms=int((time.monotonic() - t0) * 1000),
-                metadata={"url": page.url, "action": action},
-            )
         except Exception as exc:  # noqa: BLE001 - map unexpected Playwright failures cleanly
             return WrapperResult(
                 app="copilot_web",

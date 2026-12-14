@@ -1,6 +1,11 @@
 {
   "version": "2.0",
   "cdp_endpoint": "http://127.0.0.1:9222",
+  "cdp_auto_launch": true,
+  "cdp_headless": true,
+  "cdp_close_when_done": true,
+  "chrome_binary": "/usr/bin/google-chrome",
+  "chrome_profile_dir": "~/.config/faraday-chrome-profile",
   "ollama_endpoint": "http://127.0.0.1:11434",
   "router_model": "qwen2.5-coder:7b",
   "default_permission_mode": "Smart",

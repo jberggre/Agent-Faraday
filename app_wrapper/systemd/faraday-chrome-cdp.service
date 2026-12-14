@@ -10,6 +10,7 @@ ExecStart=/usr/bin/google-chrome \
   --user-data-dir=%h/.config/faraday-chrome-profile \
   --no-first-run \
   --no-default-browser-check \
+  --no-restore-session-state \
   https://gemini.google.com/app https://copilot.microsoft.com
 Restart=on-failure
 RestartSec=5

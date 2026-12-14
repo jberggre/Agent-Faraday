@@ -164,7 +164,10 @@ class FaradayDispatcher:
         try:
             from app_wrapper.drivers.cdp_session import get_cdp_manager
 
-            self._cdp = get_cdp_manager(str(self.registry.get("cdp_endpoint") or "http://127.0.0.1:9222"))
+            self._cdp = get_cdp_manager(
+                str(self.registry.get("cdp_endpoint") or "http://127.0.0.1:9222"),
+                registry=self.registry,
+            )
             return self._cdp.get_app_lock(app_key)
         except ImportError:
             lock = self._fallback_locks.get(app_key)
@@ -194,7 +197,10 @@ class FaradayDispatcher:
         if app_cfg.get("tier") == "web_cdp":
             from app_wrapper.drivers.cdp_session import get_cdp_manager
 
-            cdp = self._cdp or get_cdp_manager(str(reg.get("cdp_endpoint") or "http://127.0.0.1:9222"))
+            cdp = self._cdp or get_cdp_manager(
+                str(reg.get("cdp_endpoint") or "http://127.0.0.1:9222"),
+                registry=reg,
+            )
             self._cdp = cdp
             instance = cls(
                 cdp_manager=cdp,
