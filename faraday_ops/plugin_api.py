@@ -487,32 +487,71 @@ def provided(name: str) -> Any | None:
 
 def load_plugins(cfg: dict[str, Any], entry_points: Iterable[Any] | None = None) -> Registry:
     """Load every plugin; a failure is one line in `report`, never an exception."""
-    del cfg  # reserved: per-plugin enable/disable lives in config later
+    plugins_cfg = cfg.get("plugins") if isinstance(cfg, dict) and isinstance(cfg.get("plugins"), dict) else {}
+    isolate_third_party = bool(plugins_cfg.get("isolate_third_party", False))
+    trusted_names = {_norm(t) for t in plugins_cfg.get("trusted", ()) if str(t).strip()}
+    sandbox_timeout = float(plugins_cfg.get("sandbox_timeout_s", 15.0))
+    use_bwrap = bool(plugins_cfg.get("use_bwrap", False))
+    extra_sys_path = tuple(plugins_cfg.get("sandbox_sys_path", ()))
+    isolate_builtin = bool(plugins_cfg.get("isolate_builtin", False))
+
     registry = Registry()
     seen: dict[str, str] = {}
     for entry in list(entry_points) if entry_points is not None else list(discover()):
         name = str(getattr(entry, "name", "?"))
+        entry_isolated = False
         try:
             key = _norm(name)
             if not key:
                 raise PluginError("plugin name has no letters or digits")
             if key in seen:
                 raise PluginError(f"name {name!r} collides with {seen[key]!r} (same environment key)")
-            plugin = entry.load()
-            if not isinstance(plugin, Plugin):
-                raise PluginError("entry point did not load a faraday_ops.plugin_api.Plugin")
-            # Identity is the entry-point name, never what the plugin says it is.
+
             host = PluginHost(name, registry)
-            plugin.setup(host)
+            should_isolate = isolate_third_party and key not in trusted_names
+            if should_isolate:
+                spec = getattr(entry, "value", None)
+                if not isinstance(spec, str) or ":" not in spec.strip():
+                    entry_isolated = True
+                    raise PluginError("isolated plugin entry point must define a module:attr value")
+                spec = spec.strip()
+                if spec.startswith("faraday_ops.") and not isolate_builtin:
+                    should_isolate = False
+                else:
+                    from .plugin_sandbox import SubprocessPluginProxy
+
+                    entry_isolated = True
+                    proxy = SubprocessPluginProxy(
+                        name,
+                        spec,
+                        timeout_s=sandbox_timeout,
+                        use_bwrap=use_bwrap,
+                        extra_sys_path=extra_sys_path,
+                    )
+                    proxy.setup(host)
+
+            if not should_isolate:
+                plugin = entry.load()
+                if not isinstance(plugin, Plugin):
+                    raise PluginError("entry point did not load a faraday_ops.plugin_api.Plugin")
+                # Identity is the entry-point name, never what the plugin says it is.
+                plugin.setup(host)
+
             if host.conflicts:
                 raise PluginError("; ".join(host.conflicts))
         except KeyboardInterrupt:
             raise
         except BaseException as exc:  # noqa: BLE001 - isolation includes SystemExit from a plugin
-            registry.report.append({"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            report_row: dict[str, Any] = {"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            if entry_isolated:
+                report_row["isolated"] = True
+            registry.report.append(report_row)
             continue
         seen[key] = name
         for bucket, entries in host.staged.items():
             getattr(registry, bucket).update(entries)
-        registry.report.append({"name": name, "ok": True, "error": ""})
+        ok_row: dict[str, Any] = {"name": name, "ok": True, "error": ""}
+        if entry_isolated:
+            ok_row["isolated"] = True
+        registry.report.append(ok_row)
     return registry
