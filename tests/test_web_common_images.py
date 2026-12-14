@@ -1,8 +1,11 @@
 """Generated pictures: the readiness check must not depend on a live browser."""
 from __future__ import annotations
-
 import asyncio
 import inspect
+
+import pytest
+
+pytest.importorskip("playwright", reason="app_wrapper extra is optional")
 
 from app_wrapper.drivers import _web_common
 
@@ -24,8 +27,8 @@ class FakeImage:
 def test_every_readiness_expression_passes_its_floor_as_an_argument() -> None:
     """Playwright rejects `arguments` inside evaluate, which made every image look unready.
 
-    This reads the module rather than calling a helper, so it also guards the expression
-    if the helper is ever inlined again.
+    This reads the module rather than calling a helper, so it also guards the expression if
+    the helper is ever inlined again.
     """
     source = inspect.getsource(_web_common)
     expressions = [line.strip() for line in source.splitlines() if "el.complete" in line]
