@@ -272,6 +272,13 @@ python -m pytest tests -q
 node --test web/workbench/test/*.test.mjs
 ```
 
+The requirements above are enough for that gate. Two features install as extras and are not in
+it: `pip install .[app_wrapper]` adds `playwright`, `httpx` and `pydantic`, which the web-helper
+bridge (Gemini, Copilot, the gateway routing) and the live CDP smoke test need, and
+`pip install .[macos]` adds the PyObjC underlay that `faraday eye` draws through. Without an extra,
+the tests that import it skip instead of failing collection, so a plain `pip install -r
+requirements-dev.txt` runs the whole suite minus those modules.
+
 ### Plan runs check their own work
 
 `faraday plan run` builds a plan one step at a time. After the model says a step is done and the

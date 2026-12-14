@@ -32,11 +32,12 @@ this machine, recorded in `docs/OPERATIONS.md`.
 
 ## 3. The app_wrapper extra, honestly labelled
 
-`pyproject.toml` calls `httpx`, `pydantic` and `playwright` an optional extra, but the bridge to
-Gemini, Copilot and the gateway routing is not optional for the App. Either the README says
-plainly which features need `pip install .[app_wrapper]` and which tests skip without it, or the
-packages move into the default dependency list. Decide with the owner; then measure the
-`fresh-install` job with and without the extra.
+Decided: the extra stays optional, like the `macos` extra beside it. The packages do not move into
+the default dependency list, and `requirements-dev.txt` does not grow a browser it never opens.
+What is left is honesty: the README says which features need `pip install .[app_wrapper]`, and
+`tests/conftest_app_wrapper.py` names each optional package with the modules that need it, held
+there by `tests/test_optional_extra_guard.py`. Measure: the `fresh-install` job, which installs the
+requirements as written and must stay green without the extra.
 
 ## 4. Roadmap items from the handoff
 
