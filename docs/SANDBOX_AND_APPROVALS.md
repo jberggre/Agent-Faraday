@@ -9,6 +9,6 @@ Shell commands executed by Faraday run inside `bwrap` (bubblewrap) when availabl
 
 ## Approval Gates
 
-- **Write / Shell / Network calls** in manual or smart mode pause and present a preview (target file, unified diff, exact command, or URL) in the App before executing.
+- **Write / Shell / Network calls** pause and present a preview (target file, unified diff, exact command, or URL) in the App before executing. How often you are asked is one selector in the App: *Ask for approval* (every command and file change), *Auto* (Faraday decides for routine actions and asks for the rest; the default), or *Full access* (nothing is asked; it stays off until you type `I allow full access`).
 - Runs started from the App wait for your answer (up to `workbench.runtime.owner_wait_s`, 4 hours by default) and give the GPU back while they wait. Screen approvals still expire after 120 s.
 - **Private runs**: Disable all network tools (`web_search`, `web_fetch`, `mcp_call`, `delegate`) and keep execution strictly local.

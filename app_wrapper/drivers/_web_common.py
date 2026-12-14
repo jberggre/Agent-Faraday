@@ -293,6 +293,22 @@ async def wait_for_stable_response(
     return last_text, latest_loc, True, None
 
 
+_DECODED_JS = "(el, floor) => Boolean(el.complete && el.naturalWidth >= floor && el.naturalHeight >= floor)"
+
+
+async def _is_decoded(img: Locator, floor: int) -> bool:
+    """True when *img* has finished decoding at least *floor* pixels square.
+
+    Playwright rejects `arguments` inside `evaluate`, so passing the floor as an
+    argument raised and every image was treated as not ready: Gemini's finished
+    picture sat on screen while the caller reported a timeout.
+    """
+    try:
+        return bool(await img.evaluate(_DECODED_JS, floor))
+    except Exception:  # noqa: BLE001 - a detached <img> cannot answer and is not ready
+        return False
+
+
 async def capture_generated_images(
     page: Page,
     latest_loc: Locator | None,
@@ -323,11 +339,7 @@ async def capture_generated_images(
                     continue
                 if not any(tok in src for tok in ("googleusercontent", "blob:", "data:", "oaiusercontent", "bing")):
                     continue
-                ready = await img.evaluate(
-                    "el => Boolean(el.complete && el.naturalWidth >= arguments[0] && el.naturalHeight >= arguments[0])",
-                    min_natural,
-                )
-                if not ready:
+                if not await _is_decoded(img, min_natural):
                     continue
                 box = await img.bounding_box()
                 if not box or box.get("width", 0) < min_dim or box.get("height", 0) < min_dim:

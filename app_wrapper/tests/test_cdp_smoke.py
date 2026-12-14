@@ -1,4 +1,10 @@
-"""Live smoke tests against dedicated loopback Chrome CDP at 127.0.0.1:9222."""
+"""Live smoke tests against dedicated loopback Chrome CDP at 127.0.0.1:9222.
+
+Chrome here can be a service of the operator's that this test is a guest in, so the
+assertions ask whether Faraday closed the Chrome it launched, not whether the port is
+quiet: an earlier assert made every run red on a machine that keeps Chrome for its
+dashboard and Telegram gateway.
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,6 +17,11 @@ from app_wrapper.drivers.cdp_session import CDPSessionManager, get_cdp_manager
 from app_wrapper.router.dispatcher import FaradayDispatcher
 
 _CDP_URL = "http://127.0.0.1:9222"
+
+
+async def _closed_its_own_chrome(cdp: CDPSessionManager) -> bool:
+    """True when this manager did not leave a Chrome of its own behind."""
+    return cdp._managed_proc is None or not await cdp.is_chrome_alive()
 
 
 @pytest.mark.asyncio
@@ -27,7 +38,7 @@ async def test_cdp_endpoint_responds() -> None:
         assert "Browser" in data
         assert "webSocketDebuggerUrl" in data
         assert "127.0.0.1" in data["webSocketDebuggerUrl"] or "localhost" in data["webSocketDebuggerUrl"]
-    assert not await cdp.is_chrome_alive()
+    assert await _closed_its_own_chrome(cdp)
 
 
 @pytest.mark.asyncio
@@ -46,7 +57,7 @@ async def test_gemini_chat_smoke() -> None:
 
     assert result.error_code == WrapperErrorCode.NONE
     assert "ok" in result.text.lower()
-    assert not await cdp.is_chrome_alive()
+    assert await _closed_its_own_chrome(cdp)
 
 
 @pytest.mark.asyncio
@@ -68,4 +79,4 @@ async def test_gemini_image_smoke() -> None:
     assert result.error_code == WrapperErrorCode.NONE
     pngs = [Path(p) for p in result.artifacts if Path(p).suffix == ".png" and Path(p).is_file()]
     assert len(pngs) >= 1
-    assert not await cdp.is_chrome_alive()
+    assert await _closed_its_own_chrome(cdp)
