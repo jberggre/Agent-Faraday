@@ -8,12 +8,24 @@ import pytest
 
 from tests.leak_guard import faraday_agents, new_agents
 
+def repo_config_file(repo_root: Path | None = None) -> Path:
+    """The configuration a test should read: the machine's own, else the shipped example.
+
+    A checkout never carries `config/config.yaml`; that file belongs to the machine and is
+    ignored by git. Reading it directly made 21 test files fail on a fresh clone for a reason
+    that had nothing to do with the code they test.
+    """
+    root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parent.parent
+    own = root / "config" / "config.yaml"
+    return own if own.is_file() else root / "config" / "config.example.yaml"
+
+
 # Make the repo root importable so tests run against mcp_servers/ without packaging.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Shared marker: skip when no sandbox (bubblewrap / systemd-run) is usable.
-from faraday_ops.workbench import sandbox as _sandbox
-from faraday_ops import plugin_api as _plugin_api
+from faraday_ops.workbench import sandbox as _sandbox  # noqa: E402
+from faraday_ops import plugin_api as _plugin_api  # noqa: E402
 
 
 def _raise_the_open_file_limit() -> None:

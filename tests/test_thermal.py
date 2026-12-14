@@ -5,6 +5,8 @@ behaviour under test.
 """
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 from faraday_ops import sensors, thermal
 
 
@@ -235,9 +237,8 @@ def test_the_pause_is_renewed_until_the_card_cools_below_resume(tmp_path):
 
 
 def test_the_config_does_not_claim_the_watchdog_kills_gpu_jobs():
-    from pathlib import Path
 
-    text = (Path(__file__).resolve().parent.parent / "config" / "config.yaml").read_text()
+    text = repo_config_file().read_text()
     line = next(line for line in text.splitlines() if "throttle_at_c:" in line)
     assert "kill" not in line
 

@@ -167,7 +167,8 @@ async def test_prompt_verbatim_preservation_botname_prefix_and_ollama_model_filt
         await client.aclose()
 
     # 2. @botname suffix + preferred_app=gemini_web image inference
-    d_bot = await router.route("/gemini@Faraday_Agentbot explain ARP")
+    # A neutral bot handle: the test is about stripping "@botname", not about any one bot.
+    d_bot = await router.route("/gemini@example_bot explain ARP")
     assert d_bot.app == "gemini_web" and d_bot.prompt == "explain ARP"
     d_img = await router.route("draw an image of a raccoon", preferred_app="gemini_web")
     assert d_img.action == "image_generation"

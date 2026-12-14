@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from faraday_ops import commitments as commitments_mod
+from tests.conftest import repo_config_file
 from faraday_ops.account_watcher import (
     find_calendar_conflicts,
     find_quiet_threads,
@@ -147,7 +148,7 @@ def test_watch_accounts_tick_skips_local_model_when_payload_is_empty(tmp_path: P
 
 
 def test_config_and_settings_declare_account_watch_interval():
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert int(cfg["accounts"]["watch_interval_hours"]) == 3
     assert int(cfg["accounts"]["quiet_thread_days"]) == 3
     assert "accounts.watch_interval_hours" in FIELDS

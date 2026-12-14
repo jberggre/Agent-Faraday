@@ -4,6 +4,8 @@ Measured 2026-11-30 (gemini-3.5-flash-lite): HTTP 400 without it, 200 with it.
 """
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 from faraday_ops.workbench import model as m
 from faraday_ops.workbench.model import FakeModel, ModelReply
 from faraday_ops.workbench.runtime import RunRequest
@@ -90,7 +92,7 @@ def test_google_flash_lite_is_fallback_only_with_key_and_never_private(tmp_path,
 
     from faraday_ops import seats as seats_mod
 
-    cfg = yaml.safe_load((Path(__file__).parents[1] / "config" / "config.yaml").read_text())
+    cfg = yaml.safe_load(repo_config_file().read_text())
     seats_cfg = cfg["seats"]
     google = seats_cfg["chat_providers"]["google-flash-lite"]
     assert google["private_ok"] is False

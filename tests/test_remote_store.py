@@ -32,6 +32,8 @@ from faraday_ops.remote.store import (
 )
 from faraday_ops.workbench.settings import FIELDS
 
+from tests.conftest import repo_config_file
+
 
 def _make_webauthn_assertion(priv, *, nonce: str, origin: str, credential_id: str = "", flags: int = 0x05, sign_count: int = 1) -> dict[str, str]:
     rp_id_hash = hashlib.sha256(b"faraday.tail.ts.net").digest()
@@ -324,7 +326,7 @@ def test_replay_protection_and_rate_limiter(tmp_path: Path):
 def test_render_qr_svg_and_config_settings_defaults():
     svg = render_qr_svg("https://faraday.tail.ts.net:8790/pair#t=abc123")
     assert svg.startswith("<svg") and svg.endswith("</svg>")
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert cfg["remote"]["enabled"] is False
     assert int(cfg["remote"]["port"]) == 8790
     assert int(cfg["remote"]["send_limit_per_min"]) == 30

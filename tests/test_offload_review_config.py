@@ -1,6 +1,8 @@
 """A provider can declare a review state: the argv, the guard and an optional timeout."""
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 from pathlib import Path
 
 import pytest
@@ -81,6 +83,6 @@ def test_review_state_is_frozen() -> None:
 
 
 def test_shipped_config_still_parses() -> None:
-    cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file(ROOT).read_text(encoding="utf-8"))
     parsed = providers(cfg)
     assert parsed, "the shipped config must still declare providers"

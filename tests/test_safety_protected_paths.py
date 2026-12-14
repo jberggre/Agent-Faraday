@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from faraday_ops import session as session_mod
+from tests.conftest import repo_config_file
 from faraday_ops.safety.protected_paths import protected_path_reason
 from faraday_ops.workbench.runtime import RunRequest
 from faraday_ops.workbench.tools_base import ToolContext, ToolError
@@ -126,6 +127,6 @@ def test_run_request_accepts_plan_mode_and_readonly_paths(tmp_path: Path):
 
 
 def test_config_declares_safety_readonly_paths():
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert "readonly_paths" in cfg["safety"]
     assert isinstance(cfg["safety"]["readonly_paths"], list)

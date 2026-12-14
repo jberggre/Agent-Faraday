@@ -4,6 +4,8 @@ Every HTTP call and probe is injected; nothing reaches the network; files go und
 """
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 import pytest
 
 from faraday_ops.workbench import images
@@ -69,9 +71,8 @@ def test_plan_keeps_the_configured_order_and_names_unknown_ids():
 
 def test_the_shipped_config_has_the_three_providers_and_none_switched_on():
     import yaml
-    from pathlib import Path
 
-    section = yaml.safe_load((Path(__file__).resolve().parent.parent / "config" / "config.yaml").read_text())["images"]
+    section = yaml.safe_load(repo_config_file().read_text())["images"]
     assert section["order"] == []
     assert set(section["providers"]) == {"gemini-image", "openrouter-image", "local-comfyui"}
     assert section["providers"]["local-comfyui"]["private_ok"] is True

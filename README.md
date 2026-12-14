@@ -1,11 +1,15 @@
-# Faraday
+# Faraday-Agent
 
-Faraday is a local-first agent harness: a terminal console, a browser workbench and a
+Faraday-Agent is a local-first agent harness: a terminal console, a browser workbench and a
 headless runner that drive an AI coding agent on your own machine, with writes, shell
 commands and network calls gated by approvals that show the diff or the exact command.
 It runs local models through [Ollama](https://ollama.com), can use hosted models when
 you choose to configure them, and tells you which local models your hardware can
 actually run.
+
+**Name:** the repository is `Agent-Faraday`; the project is Faraday-Agent. The command, the
+Python package and the configuration paths keep the shorter name `faraday`, so every command in
+these docs is still written `faraday ...`.
 
 **Status:** early software. It is developed and tested on Linux (x86-64, NVIDIA GPU).
 macOS and Windows code paths exist and are unit-tested against fakes; they have not
@@ -19,7 +23,7 @@ git clone <this repository> faraday && cd faraday
 faraday init                     # first-run setup: engine, optional key and spend cap, sandbox check
 faraday doctor                   # what this machine has and lacks, and why
 faraday models suggest           # which local models fit this machine (downloads nothing)
-faraday                          # the App in your browser (ui.default in config/config.yaml; set it to console for the terminal)
+faraday                          # the App in your browser (ui.default in config/config.example.yaml; set it to console for the terminal)
 faraday dashboard                # the browser workbench, bound to loopback
 faraday run "fix the failing test" --workspace .   # one agent run, no UI
 ```
@@ -97,7 +101,7 @@ you run an `ollama pull` command yourself.
   on Linux refuses to start without a working bubblewrap. On Ubuntu 24.04 and later bubblewrap is blocked by AppArmor until a small profile is installed: `bash tools/fix_sandbox.sh` does it, tests it and can undo it (found by running Faraday under a service, not from a shell). Unit-tested; the spend path has not been run
   against a real hosted provider.
 - **Routing by seat.** The Build chat has an Auto / Deep think / Fast / Private selector. Each
-  picks a configured chat model (the `seats:` block in `config/config.yaml`); command-line helpers
+  picks a configured chat model (the `seats:` block in `config/config.example.yaml`); command-line helpers
   are reached only through `delegate`. Private runs use a loopback model only, drop the network and
   delegate tools, and keep the whole session private once it has had a private turn. A quota or
   gateway error moves on to the next model; think blocks are stripped when a thread changes
@@ -250,9 +254,11 @@ See [box/README.md](box/README.md) and [docs/FARADAY-BOX.md](docs/FARADAY-BOX.md
 
 ## Configuration
 
-`config/config.yaml` is the default configuration; `config/config.example.yaml` is the
-same file for copying. `faraday doctor` reports a missing or unreadable config as a
-failed check. Add your own models in `~/.faraday/model_catalog.yaml`.
+`config/config.example.yaml` is the shipped configuration and the file Faraday reads when the
+machine has none of its own. Your own settings go in `~/.faraday/config.yaml`, which is laid
+over the shipped file section by section and is never written back into the checkout; keep it
+there rather than editing the example, so a clone stays reproducible. `faraday doctor` reports
+an unreadable config as a failed check. Add your own models in `~/.faraday/model_catalog.yaml`.
 
 ## Development
 

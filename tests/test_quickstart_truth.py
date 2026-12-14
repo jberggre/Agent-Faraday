@@ -5,6 +5,8 @@ pass twice in a row.
 """
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 from pathlib import Path
 
 import yaml
@@ -61,7 +63,7 @@ def test_quickstart_does_not_offer_requirements_as_an_install() -> None:
 
 
 def test_readme_bare_faraday_matches_the_config_default() -> None:
-    cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file(ROOT).read_text(encoding="utf-8"))
     assert cfg["ui"]["default"] == "app"
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")

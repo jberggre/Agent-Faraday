@@ -1,6 +1,7 @@
 """Health check tests. The HTTP cases run against a real local server."""
 from __future__ import annotations
 
+
 import http.server
 import json
 import os

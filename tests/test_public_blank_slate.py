@@ -6,6 +6,8 @@ config). Without those, as in the public tree itself, the test skips with a reas
 """
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 import importlib
 import os
 import re
@@ -56,7 +58,7 @@ def private_terms() -> tuple[list[str], list[str]]:
     # The folder the owner's own config uses for reviews: neutral in the public config, so never shipped.
     import yaml
 
-    config = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
+    config = yaml.safe_load(repo_config_file(ROOT).read_text(encoding="utf-8")) or {}
     folder = str((config.get("workbench") or {}).get("review_folder") or "")
     if folder and folder != "~/Faraday Review":
         words.append(Path(folder).name)

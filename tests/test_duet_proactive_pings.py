@@ -15,6 +15,8 @@ from faraday_ops.proactive_pings import (
 from faraday_ops.safety.outbound_guard import OutboundBlockedError
 from faraday_ops.workbench.settings import FIELDS
 
+from tests.conftest import repo_config_file
+
 
 class _SpyNotifier:
     def __init__(self) -> None:
@@ -97,7 +99,7 @@ def test_proactive_ping_is_blocked_by_d2_outbound_guard(tmp_path: Path):
 
 
 def test_config_and_settings_declare_quiet_hours():
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert "quiet_hours" in cfg["notifications"]
     assert cfg["notifications"]["proactive_pings"]["enabled"] is True
     assert "notifications.quiet_hours" in FIELDS

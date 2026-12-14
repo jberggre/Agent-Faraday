@@ -1,9 +1,9 @@
 """The public build ships with autonomy off: a stranger's first run must start nothing."""
-from pathlib import Path
-
 import yaml
 
-CONFIG = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "config.yaml").read_text())
+from tests.conftest import repo_config_file
+
+CONFIG = yaml.safe_load(repo_config_file().read_text())
 
 
 def test_the_eye_is_off_by_default() -> None:

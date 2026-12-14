@@ -1,6 +1,8 @@
 """`faraday --version` and `faraday version` print one line, from the package."""
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 import os
 import subprocess
 import sys
@@ -72,7 +74,7 @@ def test_help_lists_the_flag_and_the_subcommand(tmp_path):
 
 
 def test_version_works_with_the_config_flag_before_it(tmp_path):
-    config = ROOT / "config" / "config.yaml"
+    config = repo_config_file(ROOT)
     result = _run("--config", str(config), "version", tmp_path=tmp_path)
 
     assert result.returncode == 0, result.stderr

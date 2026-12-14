@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from faraday_ops import needs_owner, planrun
+from tests.conftest import repo_config_file
 from faraday_ops.plan_workers import (
     boss_merge_worker,
     can_start_worker_run,
@@ -195,7 +196,7 @@ def test_run_plan_with_worktrees_isolates_step_and_merges(tmp_path: Path):
 
 
 def test_config_and_settings_declare_plan_worker_controls():
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert cfg["plan"]["worker_mode"] == "ask"
     assert int(cfg["plan"]["autopilot_hourly_cap"]) == 20
     assert cfg["plan"]["use_worktrees"] is True

@@ -538,6 +538,14 @@ offload:
       # never as a silent fallback. Strengths are the lead's judgment, not yet
       # measured on the scoreboard.
       strengths: ["review", "integration", "research"]
+      # A proof-read: one turn that answers a review prompt, with the diff supplied as
+      # text. Tool use is narrowed to the read-only shape, so a reviewer cannot edit.
+      review:
+        command: ["claude", "-p", "{prompt}", "--output-format", "text", "--no-session-persistence",
+                  "--permission-mode", "plan",
+                  "--disallowedTools", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"]
+        guard: "flags"
+        timeout_s: 600
       notes: >-
         [not run] Added 2026-11-28. `claude` is a launcher in ~/.local/bin that
         runs the newest Claude Code bundled with the Claude desktop app, so app
@@ -583,6 +591,13 @@ offload:
         Measured 2026-11-28: with the --settings allow-list it runs the venv
         python/pytest/ruff (18 passed, live). No deny-rule syntax tried
         stopped a file write, so run review tasks on a disposable checkout.
+      # A proof-read: one headless turn that answers a review prompt, with the diff
+      # supplied as text. The plan mode and --sandbox keep a reviewer read-only.
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-low",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-sonnet"
       mode: "batch"
       handoff: "paste"
@@ -603,6 +618,13 @@ offload:
         [not run] High-importance Antigravity variant pinned to
         `claude-sonnet-4-6` (shares the `antigravity_claude` pool). Use for
         high-importance architecture/review tasks once quota resets.
+      # A proof-read: one headless turn that answers a review prompt, with the diff
+      # supplied as text. The plan mode and --sandbox keep a reviewer read-only.
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "claude-sonnet-4-6",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-hydrogen"
       mode: "batch"
       handoff: "paste"
@@ -622,6 +644,13 @@ offload:
       notes: >-
         [not run] Deep research & large-context planning variant pinned to
         `gemini-4-hydrogen-high` (shares the `antigravity_gemini` pool).
+      # A proof-read: one headless turn that answers a review prompt, with the diff
+      # supplied as text. The plan mode and --sandbox keep a reviewer read-only.
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-high",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-opus"
       mode: "batch"
       handoff: "paste"
@@ -641,6 +670,13 @@ offload:
       notes: >-
         [not run] Reserved hardest-problem / final-audit variant pinned to
         `claude-opus-4-6-thinking` (shares the `antigravity_claude` pool).
+      # A proof-read: one headless turn that answers a review prompt, with the diff
+      # supplied as text. The plan mode and --sandbox keep a reviewer read-only.
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "claude-opus-4-6-thinking",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
     - name: "antigravity-gpt"
       mode: "batch"
       handoff: "paste"
@@ -657,6 +693,11 @@ offload:
       produces_code: true
       install: ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
       strengths: ["implement", "review"]
+      review:
+        command: ["agy", "-p", "{prompt}", "--model", "gpt-oss-120b-medium",
+                  "--mode", "plan", "--output-format", "text", "--sandbox",
+                  "--settings", '{"permissions":{"allow":["command({venv_bin}/python)","command({venv_bin}/pytest)","command({venv_bin}/ruff)"]}}']
+        guard: "copy"
       notes: >-
         [not run] Open-weight GPT-OSS 120B variant via Antigravity (`gpt-oss-120b-medium`).
 

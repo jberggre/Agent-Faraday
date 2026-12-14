@@ -12,7 +12,8 @@ from faraday_ops import resources
 def test_asset_dir_resolves_checkout_assets() -> None:
     cfg_dir = resources.asset_dir("config")
     web_dir = resources.asset_dir("web/workbench")
-    assert cfg_dir.is_dir() and (cfg_dir / "config.yaml").is_file()
+    # A checkout ships config.example.yaml; a staged bundle ships config.yaml.
+    assert cfg_dir.is_dir() and (cfg_dir / "config.example.yaml").is_file()
     assert web_dir.is_dir() and (web_dir / "app.html").is_file()
 
 

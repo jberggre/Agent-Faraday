@@ -12,12 +12,9 @@ Run everything from this folder with `.venv/bin/python`.
 - Before any push: `node --test web/workbench/test/*.test.mjs`, `pytest` on touched suites (run twice), `.venv/bin/ruff check faraday_ops tests`, and `.venv/bin/python scripts/public_scan.py --summary` (must report `hits: 0`).
 
 ## Current state
-Local `main` is ahead of `public/main` by 3 unpushed commits:
-- `c4b8fcc` app_wrapper hardening and test regression fixes
-- `31d7d76` Telegram routing, sendPhoto and session hardening
-- `e75ba81` Plugins page redesign (Marketplace and Installed views)
+Local `main` is ahead of `public/main` by 9 commits as of this edit (`git rev-list --count public/main..HEAD`; measure it, do not trust this line). The list in this file ages the moment it is written, so it is not copied here.
 
-Working tree was clean at the last check.
+Remote layout is being consolidated to one remote, `origin` = `jberggre/Agent-faraday` (public). The old private remote `project-faraday` is read-only from here on.
 
 ## Done
 1. **app_wrapper** (Gemini/Copilot web drivers over CDP, intent router, dispatcher, MCP server). Chrome launches headless on demand and closes when done. Router model is `gemma4:12b`.

@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from faraday_ops import needs_owner as needs_owner_mod
+from tests.conftest import repo_config_file
 from faraday_ops.health import Finding, Severity
 from faraday_ops.jobs.runner import run_job
 from faraday_ops.morning_brief import (
@@ -130,6 +131,6 @@ def test_deliver_morning_brief_respects_schedule_and_sends_once_per_day(tmp_path
 
 
 def test_config_and_settings_declare_morning_brief_time():
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert cfg["brief"]["morning_time"] == "07:00"
     assert "brief.morning_time" in FIELDS

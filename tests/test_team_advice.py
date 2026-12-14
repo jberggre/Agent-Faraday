@@ -6,6 +6,8 @@ Uses tmp_path for any file writes.
 
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 from pathlib import Path
 
 import pytest
@@ -74,7 +76,7 @@ def _build_tree(tmp_path: Path) -> dict:
     workspace_root = Path(__file__).resolve().parent.parent
 
     agents_src = workspace_root / "config" / "agents.yaml"
-    config_src = workspace_root / "config" / "config.yaml"
+    config_src = repo_config_file(workspace_root)
 
     agents_dst = tmp_path / "agents.yaml"
     config_dst = tmp_path / "config.yaml"
@@ -568,7 +570,7 @@ def _copy_real_files(tmp_path: Path) -> tuple[Path, Path]:
     """Copy config/agents.yaml and config/config.yaml to tmp_path."""
     workspace_root = Path(__file__).resolve().parent.parent
     agents_src = workspace_root / "config" / "agents.yaml"
-    config_src = workspace_root / "config" / "config.yaml"
+    config_src = repo_config_file(workspace_root)
     agents_dst = tmp_path / "agents.yaml"
     config_dst = tmp_path / "config.yaml"
     agents_dst.write_text(agents_src.read_text())

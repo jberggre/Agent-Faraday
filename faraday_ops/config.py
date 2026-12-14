@@ -18,10 +18,9 @@ from . import plugin_api
 from .persona_names import migrate_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-try:
-    DEFAULT_CONFIG = _resources.default_config_file()
-except FileNotFoundError:
-    DEFAULT_CONFIG = REPO_ROOT / "config" / "config.yaml"
+# The shipped file: config/config.example.yaml in a checkout (a clone never carries the
+# machine's own config.yaml), config.yaml in a staged bundle.
+DEFAULT_CONFIG = _resources.default_config_file()
 DATA_DIR_ENV = "FARADAY_DATA_DIR"
 
 def __getattr__(name: str) -> Any:

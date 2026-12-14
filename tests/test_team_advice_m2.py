@@ -1,6 +1,8 @@
 """M2: team advice route, enrich_catalogue, and local_sizes."""
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 import http.client
 import json
 import socket
@@ -333,7 +335,7 @@ def _real_config_service(tmp_path: Path):
     (tmp_path / "config").mkdir()
     shutil.copy2(repo / "config" / "agents.yaml", tmp_path / "config" / "agents.yaml")
     shutil.copytree(repo / "skills", tmp_path / "skills")
-    cfg = yaml.safe_load((repo / "config" / "config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file(repo).read_text(encoding="utf-8"))
     store = WorkbenchStore(tmp_path / "wb.db")
     store.migrate()
     return WorkbenchService(

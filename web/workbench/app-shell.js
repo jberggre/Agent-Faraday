@@ -1030,9 +1030,9 @@ export function renderShell({
     ${sidebarOpen ? '<button type="button" class="fa-sidebar-scrim" data-action="toggle-sidebar" aria-label="Close the menu"></button>' : ""}
     <aside class="fa-sidebar" aria-label="Sidebar">
       <div class="fa-sidebar-head">
-        <button type="button" class="fa-brand-lockup" data-action="go-home" aria-label="Faraday Home">
+        <button type="button" class="fa-brand-lockup" data-action="go-home" aria-label="Faraday-Agent home">
           <img class="fa-brand-mark" src="/faraday/assets/media/faraday-mark-32.png" alt="">
-          <span class="fa-brand-name">Faraday</span>
+          <span class="fa-brand-name">Faraday-Agent</span>
         </button>
         <button type="button" class="fa-icon-btn" data-action="toggle-sidebar" aria-label="Collapse sidebar" title="Toggle sidebar">${icon("sidebar")}</button>
       </div>

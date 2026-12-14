@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 from pathlib import Path
 
 import difflib
@@ -24,7 +26,7 @@ def _copy_real_files(tmp_path: Path) -> tuple[Path, Path, Path]:
     workspace_root = Path(__file__).resolve().parent.parent
 
     agents_src = workspace_root / "config" / "agents.yaml"
-    config_src = workspace_root / "config" / "config.yaml"
+    config_src = repo_config_file(workspace_root)
     skills_src = workspace_root / "skills"
 
     agents_dst = tmp_path / "agents.yaml"

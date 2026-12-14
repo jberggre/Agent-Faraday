@@ -1,6 +1,8 @@
 """Tests for faraday offload --prove-review and the shipped review blocks (R5)."""
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 import subprocess
 from pathlib import Path
 
@@ -145,7 +147,7 @@ def test_cli_prove_review_exit_codes(
 
 
 def test_shipped_claude_review_block_uses_flags() -> None:
-    cfg = yaml.safe_load((REPO_ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file(REPO_ROOT).read_text(encoding="utf-8"))
     providers = offload_config.providers(cfg)
     claude = providers["claude"]
     assert claude.review is not None
@@ -156,7 +158,7 @@ def test_shipped_claude_review_block_uses_flags() -> None:
 
 
 def test_shipped_agy_review_blocks_use_plan_mode_and_copy() -> None:
-    cfg = yaml.safe_load((REPO_ROOT / "config" / "config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file(REPO_ROOT).read_text(encoding="utf-8"))
     providers = offload_config.providers(cfg)
     agy_entries = [(name, prov) for name, prov in providers.items() if name.startswith("antigravity")]
     assert agy_entries

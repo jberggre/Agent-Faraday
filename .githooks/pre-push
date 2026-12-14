@@ -5,9 +5,12 @@
 #
 # Acts ONLY when the destination remote URL points to Agent-Faraday. For that
 # remote it allows only `refs/heads/main` and `refs/tags/v*`, and runs the
-# private-repo secret/term scanner on the exact tree being pushed before any
-# objects leave the machine. If the scanner cannot be found, it fails closed.
-# Forks and the private remote are unaffected.
+# owner-only scanner on the exact tree being pushed before any objects leave the
+# machine. If the scanner cannot be found, it fails closed.
+#
+# The scanner is tools/public_scan.py in this checkout: it is the same file the
+# gate runs, so a clone can check itself and an operator can point
+# FARADAY_PUBLIC_SCAN at another copy. Forks and the private remote are untouched.
 set -euo pipefail
 
 remote_url="${2:-}"
@@ -44,23 +47,14 @@ if [ -n "${FARADAY_PUBLIC_SCAN+x}" ]; then
   if [ -f "$FARADAY_PUBLIC_SCAN" ]; then
     scanner="$FARADAY_PUBLIC_SCAN"
   fi
-else
-  for candidate in \
-    "${repo_root}/../project-faraday/faraday_private/owner/tools/public_scan.py" \
-    "${repo_root}/../project-faraday/tools/public_scan.py" \
-    "${HOME:-}/Desktop/project-faraday/faraday_private/owner/tools/public_scan.py" \
-    "${HOME:-}/Desktop/project-faraday/tools/public_scan.py"; do
-    if [ -f "$candidate" ]; then
-      scanner="$candidate"
-      break
-    fi
-  done
+elif [ -f "${repo_root}/tools/public_scan.py" ]; then
+  scanner="${repo_root}/tools/public_scan.py"
 fi
 
 if [ -z "$scanner" ]; then
   {
-    echo "pre-push: private scanner (public_scan.py) not found; failing closed."
-    echo "pre-push: set FARADAY_PUBLIC_SCAN=/path/to/public_scan.py or keep project-faraday beside this clone."
+    echo "pre-push: public scanner (tools/public_scan.py) not found; failing closed."
+    echo "pre-push: restore tools/public_scan.py or set FARADAY_PUBLIC_SCAN=/path/to/public_scan.py."
   } >&2
   exit 1
 fi

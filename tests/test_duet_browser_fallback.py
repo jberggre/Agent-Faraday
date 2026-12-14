@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from faraday_ops import needs_owner
+from tests.conftest import repo_config_file
 from faraday_ops.browser_fallback import detect_wall, run_browser_fallback
 from faraday_ops.workbench.settings import FIELDS
 
@@ -91,6 +92,6 @@ def test_browser_fallback_off_by_default_and_pings_blocked_on_walls(tmp_path: Pa
 
 
 def test_config_and_settings_declare_browser_fallback_off_by_default():
-    cfg = yaml.safe_load(Path("config/config.yaml").read_text(encoding="utf-8"))
+    cfg = yaml.safe_load(repo_config_file().read_text(encoding="utf-8"))
     assert cfg["browser_fallback"]["enabled"] is False
     assert "browser_fallback.enabled" in FIELDS

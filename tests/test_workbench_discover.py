@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 import http.client
 import json
 import os
@@ -445,7 +447,7 @@ def _projects_home_services(
 
 
 def test_shipped_config_declares_the_projects_home_default() -> None:
-    config_path = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
+    config_path = repo_config_file()
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
 
     assert config["workbench"]["projects_home"] == "~/Faraday Projects"

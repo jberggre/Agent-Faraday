@@ -1,10 +1,11 @@
-"""Running one agent: the brief is the system prompt, and a refusal is a result.
+"""The runner talks to whichever backend a seat names, and says which one it used.
 
-The point of these tests is the two properties the incident needed: a task the
-roster does not own is refused before any model is touched, and the context the
-agent runs at comes from its own config rather than from the caller's session.
+The shipped roster is Ollama; a machine that runs llama-server sets provider: llama_cpp on a
+seat. These fixtures pin both, so the test does not depend on which config a machine has.
 """
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 
@@ -13,8 +14,15 @@ from faraday_ops import runner
 
 
 @pytest.fixture()
-def cfg():
+def cfg() -> dict[str, Any]:
     return config_mod.load()
+
+
+def with_seat(cfg: dict[str, Any], seat: str, **overrides: Any) -> dict[str, Any]:
+    """cfg with one roster seat pinned, everything else as loaded."""
+    roster = {**(cfg.get("models", {}).get("roster") or {})}
+    roster[seat] = {**roster.get(seat, {}), **overrides}
+    return {**cfg, "models": {**cfg.get("models", {}), "roster": roster}}
 
 
 def capture(answer: str = "a decision"):
@@ -44,22 +52,16 @@ def test_the_brief_is_the_system_prompt_and_the_request_is_the_user_turn(cfg):
 
 
 def test_the_architect_runs_at_its_own_measured_context(cfg):
+    # The seat's own context wins over whatever the caller's session runs at, and the
+    # backend it names decides the wire format.
+    llamacpp = with_seat(cfg, "architect", provider="llama_cpp", context_tokens=32768, max_tokens=2048)
     client = capture()
-    runner.run_agent(cfg, "architect", "design_review", "plan", client=client)
+    runner.run_agent(llamacpp, "architect", "design_review", "plan", client=client)
     call = client.calls[0]
     assert call["url"].endswith("/v1/chat/completions")
     assert call["payload"]["max_tokens"] == 2048
 
-    ollama_cfg = {
-        **cfg,
-        "models": {
-            **cfg.get("models", {}),
-            "roster": {
-                **cfg.get("models", {}).get("roster", {}),
-                "architect": {"provider": "ollama", "context_tokens": 16384},
-            },
-        },
-    }
+    ollama_cfg = with_seat(cfg, "architect", provider="ollama", context_tokens=16384)
     ollama_client = capture()
     runner.run_agent(ollama_cfg, "architect", "design_review", "plan", client=ollama_client)
     assert ollama_client.calls[0]["payload"]["options"]["num_ctx"] == 16384
@@ -76,7 +78,7 @@ def test_llama_cpp_provider_parses_openai_response_and_think(cfg):
         }
 
     result = runner.run_agent(
-        cfg,
+        with_seat(cfg, "builder", provider="llama_cpp"),
         "builder",
         "verified_artifact",
         "write x=1",
@@ -103,7 +105,7 @@ def test_architect_brief_includes_grounded_hardware_and_roster(cfg):
     system_prompt = client.calls[0]["payload"]["messages"][0]["content"]
     assert "Grounded Host & Roster Context" in system_prompt
     assert "RTX 4070 Ti SUPER" in system_prompt
-    assert "qwen4:35b-a3b (llama_cpp" in system_prompt
+    assert " (ollama" in system_prompt  # the shipped roster's backend, named in the brief
 
 
 def test_an_unknown_task_is_refused_without_calling_a_model(cfg):

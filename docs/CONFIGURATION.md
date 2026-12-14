@@ -2,7 +2,8 @@
 
 ## Config Locations
 
-- **Shipped defaults**: `config/config.yaml` (or `config/config.example.yaml` in public exports).
+- **Shipped defaults**: `config/config.example.yaml`. A checkout does not carry `config/config.yaml`
+  (it is ignored), so the example is what Faraday reads until you lay your own over it.
 - **Owner overrides**: `~/.faraday/config.yaml` (or `$FARADAY_HOME/config.yaml`).
 - **Secrets**: `~/.config/faraday/secrets.env` (mode `0600`), never stored in git or passed on process `argv`.
 

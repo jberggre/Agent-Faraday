@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from tests.conftest import repo_config_file
+
 
 import yaml
 
 from faraday_ops import seats
 
-CONFIG = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
+CONFIG = repo_config_file()
 
 
 def _cfg() -> dict:

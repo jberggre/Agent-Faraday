@@ -6,6 +6,7 @@ from pathlib import Path
 import yaml
 
 from faraday_ops.safety.refusals import RefusalResult, check_hard_refusal
+from tests.conftest import repo_config_file
 from faraday_ops.workbench.settings import FIELDS, SettingsService
 
 
@@ -139,7 +140,7 @@ def test_benign_coding_and_read_actions_are_not_refused():
 
 
 def test_config_and_settings_schema_declare_purchases_off_by_default(tmp_path: Path):
-    cfg_path = Path("config/config.yaml")
+    cfg_path = repo_config_file()
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     assert cfg["safety"]["purchases"]["enabled"] is False
     assert float(cfg["safety"]["purchases"]["per_purchase_cap_usd"]) == 0.0

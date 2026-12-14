@@ -17,17 +17,19 @@ from faraday_ops.workbench.errors import WorkbenchError
 from faraday_ops.workbench.store import WorkbenchStore
 from faraday_ops.workbench.team_apply import TeamService
 
+from tests.conftest import repo_config_file
+
 # --------------------------------------------------------------------------- fixtures
 
 
 def _copy_repo_to(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """Copy config/agents.yaml, config/config.yaml and skills/ into tmp_path.
+    """Copy config/agents.yaml, the repository config and skills/ into tmp_path.
 
     Returns (agents_yaml, config_yaml, skills_dir).
     """
     repo_root = Path(__file__).resolve().parent.parent  # tt root
     agents_src = repo_root / "config" / "agents.yaml"
-    config_src = repo_root / "config" / "config.yaml"
+    config_src = repo_config_file(repo_root)
     skills_src = repo_root / "skills"
 
     dest_agents = tmp_path / "config" / "agents.yaml"

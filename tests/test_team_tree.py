@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.conftest import repo_config_file
+
 
 # The module does not exist yet; tests start failing.
 
@@ -166,7 +168,7 @@ class TestTeamTreeBuild:
         # Locate config files relative to this test file (same project root)
         repo_root = Path(__file__).resolve().parent.parent
         agents_path = repo_root / "config" / "agents.yaml"
-        config_path = repo_root / "config" / "config.yaml"
+        config_path = repo_config_file(repo_root)
 
         with open(agents_path, "r") as f:
             agents_raw = yaml.safe_load(f)

@@ -22,7 +22,8 @@ faraday daemon run --iterations 3   # run N loops then exit (a test, not a servi
 
 ## What limits it
 
-All limits are in the `daemon:` section of `config/config.yaml`:
+All limits are in the `daemon:` section of `config/config.example.yaml` (lay your own over it in
+`~/.faraday/config.yaml`):
 
 | Setting | Meaning |
 |---|---|
