@@ -382,6 +382,20 @@ class _ControlsMixin:
             self.bus.publish(
                 run_id, "run.approval", {"approval_id": approval_id, "status": status}
             )
+        from ..control.security_api import record_audit_event
+
+        record_audit_event(
+            "workbench.approval.decided",
+            "owner",
+            {
+                "run_id": run_id,
+                "approval_id": approval_id,
+                "kind": row["kind"],
+                "status": status,
+                "digest_checked": action_digest is not None,
+            },
+            home=self._home(control),
+        )
         control.approval_decision = approved
         control.approval_event.set()
         return {

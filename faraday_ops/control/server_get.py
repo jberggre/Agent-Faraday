@@ -14,7 +14,7 @@ from ..improve import lessons as improve_lessons
 from ..improve.store import OpportunityStore as ImproveStore
 from ..improve.store import StoreError as ImproveStoreError
 from ..outbox import Outbox, ascii_address
-from . import api, box_api, outward_api
+from . import api, box_api, outward_api, security_api
 
 LOGGER = logging.getLogger("faraday.control")
 
@@ -468,6 +468,18 @@ class _GetHandlersMixin:
 
     def _get_workbench_events(self, path, query) -> None:
         self._workbench_events(query)
+        return
+
+    def _get_security_audit_verify(self, path, query) -> None:
+        try:
+            limit = int((query.get("limit") or ["25"])[0])
+        except ValueError:
+            limit = 25
+        self._workbench_call(lambda: security_api.audit_status(limit=limit))
+        return
+
+    def _get_workbench_providers(self, path, query) -> None:
+        self._workbench_call(lambda: security_api.providers_status_payload(self.server.cfg))
         return
 
 def _everywhere_status(exc: EverywhereError) -> int:

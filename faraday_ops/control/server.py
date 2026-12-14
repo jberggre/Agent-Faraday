@@ -121,6 +121,8 @@ READ_ROUTES = {
     "/v1/improve/cards",
     "/v1/improve/lessons",
     "/v1/box/status",
+    "/v1/security/audit/verify",
+    "/v1/workbench/providers",
     "/v1/workbench/standing-grants",
     "/v1/workbench/outward-approvals",
 }
@@ -568,6 +570,8 @@ class ControlHandler(_GetHandlersMixin, BaseHTTPRequestHandler):
         "/v1/workbench/preferences": "_get_workbench_preferences",
         "/v1/workbench/events": "_get_workbench_events",
         "/v1/box/status": "_get_box_status",
+        "/v1/security/audit/verify": "_get_security_audit_verify",
+        "/v1/workbench/providers": "_get_workbench_providers",
         "/v1/workbench/standing-grants": "_get_workbench_standing_grants",
         "/v1/workbench/outward-approvals": "_get_workbench_outward_approvals",
     }

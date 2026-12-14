@@ -54,17 +54,17 @@ export const ONBOARDING_ASSISTANTS = [
   {
     id: "codex",
     name: "OpenAI Codex",
-    subtitle: "Memory export ready; CLI runner coming soon",
-    backendGap: true,
-    note: "Memory export ready; CLI runner coming soon",
+    subtitle: "Opt-in via Codex App Server (`codex` CLI)",
+    optIn: true,
+    note: "Install the Codex CLI or provide OPENAI_API_KEY to enable.",
     aliases: ["codex", "openai-codex"],
   },
   {
     id: "grok",
     name: "Grok",
-    subtitle: "Integration planned",
-    backendGap: true,
-    note: "Integration planned",
+    subtitle: "Opt-in stateless model provider (xAI)",
+    optIn: true,
+    note: "Requires XAI_API_KEY and explicit opt-in.",
     aliases: ["grok", "xai"],
   },
 ];
@@ -170,6 +170,11 @@ export function summarizeAssistantStatus(assistant, addonsItems = [], setupNeeds
   const item = typeof assistant === "string"
     ? ONBOARDING_ASSISTANTS.find((a) => a.id === assistant) || { id: assistant }
     : assistant || {};
+  if (item.optIn) {
+    const measured = measuredAssistantState(item.id, setup);
+    if (measured && measured.status !== "Not set up") return { badge: measured.status, tone: measured.tone };
+    return { badge: "Opt-in", tone: "muted" };
+  }
   if (item.backendGap) {
     return { badge: "Coming soon", tone: "muted" };
   }
@@ -278,7 +283,7 @@ function renderStepTwo(state) {
   const cards = ONBOARDING_ASSISTANTS.map((assistant) => {
     const { badge, tone } = summarizeAssistantStatus(assistant, addonsItems, setupNeeds, state.setup);
     const detail = assistant.note || assistant.subtitle || "";
-    return `<article class="fa-assistant-card${assistant.backendGap ? " is-upcoming" : ""}">
+    return `<article class="fa-assistant-card${assistant.backendGap || assistant.optIn ? " is-upcoming" : ""}">
       <div class="fa-assistant-top">
         <strong>${escapeHtml(assistant.name)}</strong>
         <span class="fw-badge fw-badge--${escapeAttr(tone)}">${escapeHtml(badge)}</span>

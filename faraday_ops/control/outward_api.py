@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..workbench.errors import WorkbenchError
+from .security_api import record_audit_event
 
 
 def list_standing_grants(wb: Any) -> dict[str, Any]:
@@ -18,6 +19,7 @@ def revoke_standing_grant(wb: Any, body: Any) -> dict[str, Any]:
     if not grant_id:
         raise WorkbenchError(400, "missing_grant_id", "grant_id is required")
     revoked = bool(wb.standing_grants.revoke(grant_id))
+    record_audit_event("safety.standing_grant.revoked", "owner", {"grant_id": grant_id, "revoked": revoked})
     return {
         "ok": True,
         "revoked": revoked,
@@ -62,4 +64,14 @@ def decide_outward_approval(wb: Any, body: Any) -> dict[str, Any]:
         if err == "invalid_decision":
             raise WorkbenchError(400, "invalid_decision", "decision must be 'approve' or 'deny'")
         raise WorkbenchError(400, err, err)
+    record_audit_event(
+        "safety.outward_approval.decided",
+        "owner",
+        {
+            "card_id": card_id,
+            "decision": decision,
+            "grant_standing": grant_standing,
+            "digest_verified": bool(expected_digest),
+        },
+    )
     return result

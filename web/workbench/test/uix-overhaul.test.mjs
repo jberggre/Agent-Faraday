@@ -155,11 +155,11 @@ test("pickNextPeriodicTip serves app tips by default and alternates coding conce
   assert.equal(skipped, null);
 });
 
-test("Onboarding wizard renders all 3 steps, companion options, honest backend gaps, and escapes markup", () => {
+test("Onboarding wizard renders all 3 steps, companion options, opt-in adapters, and escapes markup", () => {
   assert.ok(GUIDED_GOALS.length >= 4);
-  assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "codex" && a.backendGap));
-  assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "grok" && a.backendGap));
-  assert.deepEqual(summarizeAssistantStatus("codex"), { badge: "Coming soon", tone: "muted" });
+  assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "codex" && a.optIn));
+  assert.ok(ONBOARDING_ASSISTANTS.some((a) => a.id === "grok" && a.optIn));
+  assert.deepEqual(summarizeAssistantStatus("codex"), { badge: "Opt-in", tone: "muted" });
   // Nothing is ready until Faraday has checked; then each card shows what it measured.
   assert.deepEqual(summarizeAssistantStatus("opencode"), { badge: "Checking", tone: "muted" });
   const setup = {
@@ -193,7 +193,7 @@ test("Onboarding wizard renders all 3 steps, companion options, honest backend g
   assert.match(s2, /Claude/);
   assert.match(s2, /Antigravity/);
   assert.match(s2, /OpenAI Codex/);
-  assert.match(s2, /Coming soon/);
+  assert.match(s2, /Opt-in/);
   assert.match(s2, />Ready</);
   assert.doesNotMatch(s2, /Free ready/);
 

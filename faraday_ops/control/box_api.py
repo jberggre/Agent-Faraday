@@ -7,6 +7,7 @@ from typing import Any
 from ..box.hooks import check_promotion_ready
 from ..box.install import get_profile, run_doctor, set_profile
 from ..box.receipts import list_receipts
+from .security_api import record_audit_event
 
 
 def box_status(cfg: dict[str, Any], *, limit: int = 20) -> dict[str, Any]:
@@ -51,4 +52,5 @@ def box_set_profile(cfg: dict[str, Any], body: Any) -> dict[str, Any]:
     if not result.get("ok"):
         raise ValueError(str(result.get("error") or "invalid box profile"))
     cfg["box"] = dict(result["settings"])
+    record_audit_event("box.profile.updated", "owner", {"profile": result.get("name")})
     return {**result, "status": box_status(cfg)}

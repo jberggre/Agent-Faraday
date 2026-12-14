@@ -84,18 +84,18 @@ export const AI_ASSISTANTS = Object.freeze([
   Object.freeze({
     id: "codex",
     name: "OpenAI Codex",
-    summary: "Shared AGENTS.md memory export ready; CLI runner coming soon",
+    summary: "Opt-in Codex App Server adapter & AGENTS.md memory export",
     freeTier: false,
-    backendGap: true,
-    gapBadge: "Memory export only",
+    optIn: true,
+    gapBadge: "Opt-in (CLI)",
   }),
   Object.freeze({
     id: "grok",
     name: "Grok",
-    summary: "Connector planned — not yet wired on backend",
+    summary: "Opt-in stateless xAI Grok provider (requires XAI_API_KEY)",
     freeTier: false,
-    backendGap: true,
-    gapBadge: "Planned",
+    optIn: true,
+    gapBadge: "Opt-in (API key)",
   }),
 ]);
 
@@ -117,7 +117,8 @@ const STATUS_TONES = Object.freeze({
   "Not installed": "muted",
   "Not running": "muted",
   Unavailable: "muted",
-  Checking: "muted",
+  "Checking": "muted",
+  "Opt-in": "muted",
   "Coming soon": "muted",
   "Not set up": "muted",
 });
@@ -198,6 +199,13 @@ function findMatchingEntry(entries, assistant, labelKey = "label") {
 }
 
 function deriveAssistantState(assistant, addonsItems, needs, steps, setup) {
+  if (assistant.optIn) {
+    return {
+      status: "Opt-in",
+      tone: STATUS_TONES["Opt-in"],
+      detail: assistant.summary || "",
+    };
+  }
   if (assistant.backendGap) {
     return {
       status: "Coming soon",
@@ -257,8 +265,8 @@ function renderMemoryCard(memorySyncNotice) {
 }
 
 function renderAssistantActions(assistant, status) {
-  if (assistant.backendGap) {
-    const badge = assistant.gapBadge || "Planned";
+  if (assistant.optIn || assistant.backendGap) {
+    const badge = assistant.gapBadge || (assistant.optIn ? "Opt-in" : "Planned");
     return `<span class="fa-connections-gap-badge">${escapeHtml(badge)}</span>`;
   }
 
