@@ -347,3 +347,169 @@ def test_persistent_background_loop_reuses_same_event_loop_across_turns() -> Non
     id1 = gateway_routing._run_async(get_loop_id())
     id2 = gateway_routing._run_async(get_loop_id())
     assert id1 == id2
+
+
+def test_colon_target_non_hijack_draw_phrases_and_prompt_preservation(cfg: dict[str, Any]) -> None:
+    disp = FaradayDispatcher(
+        registry=load_registry(),
+        drivers={
+            "gemini_web": _FakeDriver("gemini_web", WrapperResult(app="gemini_web", text="4")),
+        },
+        permission_mode="Smart",
+    )
+    replies = MediaReplies()
+
+    # 1. "ask gemini: what is 2+2?" strips trailing colon and hits gemini_web instead of Ollama 404
+    out_colon = gateway_routing.route_and_execute(
+        cfg,
+        "ask gemini: what is 2+2?",
+        dispatcher=disp,
+        ollama_models_loader=lambda _ep: ["gemma4:12b"],
+    )
+    assert out_colon is not None and out_colon["ok"] is True and out_colon["model"] == "gemini_web"
+
+    # 2. Normal English "ask mom: what time is dinner?" does NOT hijack into Ollama
+    assert (
+        gateway_routing.parse_route_request(
+            cfg,
+            "ask mom: what time is dinner?",
+            ollama_models_loader=lambda _ep: ["gemma4:12b"],
+        )
+        is None
+    )
+
+    # 3. "draw a cat" & "create a logo for Faraday" preserve full visual intent prompt
+    p_draw = gateway_routing.parse_route_request(cfg, "draw a cat")
+    assert p_draw is not None and p_draw["action"] == "image_generation" and "draw a cat" in p_draw["prompt"].lower()
+    p_logo = gateway_routing.parse_route_request(cfg, "Please create a logo for Faraday")
+    assert p_logo is not None and p_logo["action"] == "image_generation"
+    assert "logo" in p_logo["prompt"].lower()
+
+    # 4. Read-only Q&A wrapped prompts containing "deploy" route cleanly instead of hitting requires_owner()
+    out_deploy = gateway.handle_update(
+        cfg,
+        _update(40, "/gemini how do I deploy Docker?"),
+        send=replies,
+        route_model=lambda c, t: gateway_routing.route_and_execute(c, t, dispatcher=disp),
+    )
+    assert out_deploy["action"] == "routed"
+
+    # 5. Offload uses state="review" and falls back to local Ollama when offload is disabled
+    seen_states: list[str] = []
+
+    def disabled_offload(c: dict[str, Any], name: str, prompt: str, **kw: Any) -> dict[str, Any]:
+        del c, name, prompt
+        seen_states.append(str(kw.get("state") or ""))
+        return {"ok": False, "reason": "offload_disabled"}
+
+    out_qwen = gateway_routing.route_and_execute(
+        cfg,
+        "/qwen summarize quicksort",
+        offload_runner=disabled_offload,
+        ollama_runner=lambda _ep, model, _p: f"LOCAL:{model}",
+        ollama_models_loader=lambda _ep: ["gemma4:12b", "qwen4:35b-a3b"],
+    )
+    assert seen_states == ["review"]
+    assert out_qwen is not None and out_qwen["ok"] is True
+    assert out_qwen["route"] == "ollama" and out_qwen["model"] == "qwen4:35b-a3b" and out_qwen["fallback_used"] is True
+
+    # 6. Unknown target returns ok=False and bare /model shows valid example
+    unk = gateway_routing.route_and_execute(cfg, "/model missing_xyz hi", ollama_models_loader=lambda _ep: ["gemma4:12b"])
+    assert unk is not None and unk["ok"] is False and unk["error_code"] == "UNKNOWN_TARGET"
+    bare = gateway_routing.route_and_execute(cfg, "/model gemma4:12b")
+    assert bare is not None and "/model gemma4:12b " in bare["text"]
+
+
+def test_outbound_guard_photo_retries_build_prompt_and_live_facts(
+    cfg: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. live_facts never raises UnboundLocalError when extension has brief_fn=None
+    from types import SimpleNamespace
+    from faraday_ops import plugin_api
+
+    monkeypatch.setattr(plugin_api, "active", lambda: SimpleNamespace(gateway_extensions={"x": SimpleNamespace(brief_fn=None)}))
+    assert gateway.live_facts(cfg) == ""
+
+    # 2. build_prompt keeps newest messages even if an older message was huge
+    session = {
+        "messages": [
+            {"role": "assistant", "text": "OLD_" + ("x" * 3900)},
+            {"role": "user", "text": "RECENT_Q"},
+            {"role": "assistant", "text": "RECENT_A"},
+        ]
+    }
+    built = gateway.build_prompt(session, "NEW_Q")
+    assert "RECENT_Q" in built and "RECENT_A" in built
+
+    # 3. _deliver catches OutboundBlockedError gracefully without crashing poll_once
+    replies = MediaReplies()
+    out_blk = gateway.handle_update(
+        cfg,
+        _update(41, "/gemini leak"),
+        send=replies,
+        route_model=lambda _c, _t: {
+            "ok": True,
+            "text": "My SSN is 123-45-6789",
+            "artifacts": [],
+            "route": "app_wrapper",
+            "model": "gemini_web",
+            "fallback_used": False,
+            "error_code": "NONE",
+        },
+    )
+    assert out_blk["action"] == "routed"
+
+    # Real send() enforcing outbound_guard must trigger graceful OutboundBlockedError handling in _deliver
+    class _BlockingSender:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        def __call__(self, _cid: int, text: str) -> None:
+            from faraday_ops.safety.outbound_guard import enforce_outbound_guard
+
+            enforce_outbound_guard(text, channel="telegram", cfg=cfg)
+            self.sent.append(text)
+
+    blk_sender = _BlockingSender()
+    out_caught = gateway._deliver(blk_sender, 7, "SSN 123-45-6789", update_id=42, action="routed", at="now")
+    assert out_caught["delivered"] is False
+    assert any("Blocked by outbound safety guard" in m for m in blk_sender.sent)
+
+    # 4. send_photo sanitizes filename & retries 429 before succeeding
+    bad_png = _tiny_png(tmp_path / 'bad";\r\nname.png')
+    attempts = {"n": 0}
+    captured_bodies: list[bytes] = []
+
+    class _FakeResp:
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"ok": True, "result": {"message_id": 100}}).encode("utf-8")
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float = 0) -> _FakeResp:
+        del timeout
+        attempts["n"] += 1
+        captured_bodies.append(req.data or b"")
+        if attempts["n"] == 1:
+            import io
+            import urllib.error
+
+            raise urllib.error.HTTPError(
+                req.full_url,
+                429,
+                "Too Many Requests",
+                {},
+                io.BytesIO(json.dumps({"parameters": {"retry_after": 0}}).encode("utf-8")),
+            )
+        return _FakeResp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(gateway.time, "sleep", lambda _s: None)
+    resp = gateway.send_photo(7, bad_png, caption="ok", environ={"FARADAY_TELEGRAM_TOKEN": "123:tok"}, cfg=cfg)
+    assert resp["ok"] is True
+    assert attempts["n"] == 2
+    assert b'filename="bad____name.png"' in captured_bodies[-1]

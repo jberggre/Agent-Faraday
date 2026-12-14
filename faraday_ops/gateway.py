@@ -57,7 +57,15 @@ from . import gateway_build
 from . import gateway_routing
 from . import needs_owner
 from . import runner as runner_mod
-from .notify import TELEGRAM_TOKEN_ENV, NotifyError, TelegramNotifier, retry_after
+from .notify import (
+    MAX_SEND_ATTEMPTS,
+    RETRYABLE_STATUS,
+    TELEGRAM_TOKEN_ENV,
+    NotifyError,
+    TelegramNotifier,
+    retry_after,
+)
+from .safety.outbound_guard import OutboundBlockedError, enforce_outbound_guard
 
 OWNER_IDS_ENV = "FARADAY_TELEGRAM_OWNER_IDS"
 OWNER_ID_ENV = "FARADAY_TELEGRAM_OWNER_ID"
@@ -423,26 +431,54 @@ def build_inline_keyboard(item_id: str) -> dict[str, Any]:
     }
 
 
-def _api(method: str, payload: dict[str, Any], *, environ: dict[str, str] | None = None) -> dict[str, Any]:
-    bot_token = token(environ if environ is not None else service_environ(config_mod.load()))
+def _http_error_detail(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read().decode("utf-8", errors="ignore")
+        body = json.loads(raw) if raw else {}
+        if isinstance(body, dict) and body.get("description"):
+            return f"HTTP {exc.code}: {body['description']}"
+    except (OSError, ValueError, TypeError):
+        pass
+    return f"HTTP {exc.code}"
+
+
+def _api(
+    method: str,
+    payload: dict[str, Any],
+    *,
+    environ: dict[str, str] | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if method == "sendMessage" and payload.get("text"):
+        enforce_outbound_guard(str(payload["text"]), channel="telegram", cfg=cfg)
+    bot_token = token(environ if environ is not None else service_environ(cfg or config_mod.load()))
     if not bot_token:
         raise NotifyError(f"{TELEGRAM_TOKEN_ENV} is not set")
-    request = urllib.request.Request(
-        f"https://api.telegram.org/bot{bot_token}/{method}",
-        data=urllib.parse.urlencode(
-            {
-                key: json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list)) else str(value)
-                for key, value in payload.items()
-            }
-        ).encode("utf-8"),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=10.0) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-        raise NotifyError(f"telegram {method} failed: {exc}") from exc
+    encoded = urllib.parse.urlencode(
+        {
+            key: json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list)) else str(value)
+            for key, value in payload.items()
+        }
+    ).encode("utf-8")
+    body: Any = None
+    for attempt in range(MAX_SEND_ATTEMPTS):
+        request = urllib.request.Request(
+            f"https://api.telegram.org/bot{bot_token}/{method}",
+            data=encoded,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10.0) as response:
+                body = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in RETRYABLE_STATUS and attempt + 1 < MAX_SEND_ATTEMPTS:
+                time.sleep(retry_after(exc))
+                continue
+            raise NotifyError(f"telegram {method} failed: {_http_error_detail(exc)}") from exc
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            raise NotifyError(f"telegram {method} failed: {type(exc).__name__}") from exc
     if not isinstance(body, dict) or not body.get("ok"):
         detail = body.get("description", body) if isinstance(body, dict) else "non-object response"
         raise NotifyError(f"telegram {method} rejected: {detail}")
@@ -455,11 +491,12 @@ def send_message(
     *,
     reply_markup: dict[str, Any] | None = None,
     environ: dict[str, str] | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup
-    return _api("sendMessage", payload, environ=environ)
+    return _api("sendMessage", payload, environ=environ, cfg=cfg)
 
 
 def send_photo(
@@ -482,16 +519,15 @@ def send_photo(
 
     clean_caption = str(caption or "").strip()[:MAX_CAPTION_CHARS]
     if clean_caption:
-        from .safety.outbound_guard import enforce_outbound_guard
-
         enforce_outbound_guard(clean_caption, channel="telegram", cfg=cfg)
 
     bot_token = token(environ if environ is not None else service_environ(cfg or config_mod.load()))
     if not bot_token:
         raise NotifyError(f"{TELEGRAM_TOKEN_ENV} is not set")
 
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", target.name) or "image.png"
     boundary = f"----FaradayBoundary{uuid.uuid4().hex}"
-    mime = mimetypes.guess_type(target.name)[0] or "image/png"
+    mime = mimetypes.guess_type(safe_name)[0] or "image/png"
     parts: list[bytes] = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode("utf-8"),
     ]
@@ -502,7 +538,7 @@ def send_photo(
             )
         )
     parts.append(
-        f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{target.name}"\r\n'
+        f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{safe_name}"\r\n'
         f"Content-Type: {mime}\r\n\r\n".encode("utf-8")
         + raw
         + b"\r\n"
@@ -510,19 +546,25 @@ def send_photo(
     parts.append(f"--{boundary}--\r\n".encode("utf-8"))
     body_bytes = b"".join(parts)
 
-    request = urllib.request.Request(
-        f"https://api.telegram.org/bot{bot_token}/sendPhoto",
-        data=body_bytes,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30.0) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise NotifyError(f"telegram sendPhoto failed: HTTP {exc.code}") from exc
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-        raise NotifyError(f"telegram sendPhoto failed: {type(exc).__name__}") from exc
+    body: Any = None
+    for attempt in range(MAX_SEND_ATTEMPTS):
+        request = urllib.request.Request(
+            f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+            data=body_bytes,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30.0) as response:
+                body = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in RETRYABLE_STATUS and attempt + 1 < MAX_SEND_ATTEMPTS:
+                time.sleep(retry_after(exc))
+                continue
+            raise NotifyError(f"telegram sendPhoto failed: {_http_error_detail(exc)}") from exc
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            raise NotifyError(f"telegram sendPhoto failed: {type(exc).__name__}") from exc
     if not isinstance(body, dict) or not body.get("ok"):
         detail = body.get("description", "rejected") if isinstance(body, dict) else "non-object response"
         raise NotifyError(f"telegram sendPhoto rejected: {detail}")
@@ -552,7 +594,7 @@ def live_facts(cfg: dict[str, Any]) -> str:
                     return str(brief.get("text") or "").strip()[:FACTS_CHARS]
     except Exception:  # noqa: BLE001 - missing facts must not block a reply
         return ""
-    return str(brief.get("text") or "").strip()[:FACTS_CHARS]
+    return ""
 
 
 def build_prompt(session: dict[str, Any], text: str, *, facts: str = "") -> str:
@@ -580,16 +622,19 @@ def build_prompt(session: dict[str, Any], text: str, *, facts: str = "") -> str:
         )
     history = session.get("messages") or []
     if history:
-        lines.append("Earlier in this chat:")
+        kept_lines: list[str] = []
         used = 0
-        for item in history[-HISTORY_MESSAGES:]:
+        for item in reversed(history[-HISTORY_MESSAGES:]):
             speaker = "Owner" if item.get("role") == "user" else "You"
             line = f"{speaker}: {item.get('text', '')}"
             if used + len(line) > PROMPT_HISTORY_CHARS:
                 break
-            lines.append(line)
+            kept_lines.append(line)
             used += len(line)
-        lines.append("")
+        if kept_lines:
+            lines.append("Earlier in this chat:")
+            lines.extend(reversed(kept_lines))
+            lines.append("")
     lines.append(f"Owner: {text}")
     return "\n".join(lines).strip() + "\n"
 
@@ -754,9 +799,12 @@ def _deliver(
                     else:
                         send(chat_id, chunk)
                     text_sent = True
-                except NotifyError as exc:
+                except (NotifyError, OutboundBlockedError) as exc:
                     delivered = False
                     reason = str(exc)
+                    if isinstance(exc, OutboundBlockedError):
+                        with contextlib.suppress(NotifyError, OutboundBlockedError):
+                            send(chat_id, f"Blocked by outbound safety guard: {reason}")
                     break
 
         if delivered:
@@ -769,11 +817,17 @@ def _deliver(
                 try:
                     photo_sender(chat_id, img_path, caption=cap)
                     photos_sent += 1
+                except OutboundBlockedError as exc:
+                    delivered = False
+                    reason = str(exc)
+                    with contextlib.suppress(NotifyError, OutboundBlockedError):
+                        send(chat_id, f"Image caption blocked by safety guard: {reason}")
+                    break
                 except Exception as exc:  # noqa: BLE001 - fall back to text notice on sendPhoto error
                     delivered = False
                     reason = str(exc)
                     if not text_sent:
-                        with contextlib.suppress(NotifyError):
+                        with contextlib.suppress(NotifyError, OutboundBlockedError):
                             fallback_note = f"{clean_text}\n(Image delivery failed: {reason})".strip()
                             send(chat_id, fallback_note[:MAX_REPLY_CHARS])
                             text_sent = True
@@ -786,6 +840,12 @@ def _deliver(
                     send_with_markup(chat_id, chunk, reply_markup=reply_markup)
                 else:
                     send(chat_id, chunk)
+            except OutboundBlockedError as exc:
+                delivered = False
+                reason = str(exc)
+                with contextlib.suppress(NotifyError, OutboundBlockedError):
+                    send(chat_id, f"Blocked by outbound safety guard: {reason}")
+                break
             except NotifyError as exc:
                 delivered = False
                 reason = str(exc)
@@ -820,6 +880,7 @@ def handle_update(
     work: Callable[..., bool] | None = None,
     build: Callable[..., bool] | None = None,
     route_model: Callable[..., dict[str, Any] | None] | None = None,
+    environ: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """One allowlisted update: command, decision, confirmed build, read-only work, or one agent turn."""
     at = (now or datetime.now(UTC)).isoformat()
@@ -855,7 +916,7 @@ def handle_update(
 
     session = load_session(cfg, chat_id)
     when = now or datetime.now(UTC)
-    is_owner = sender in owner_ids(cfg)
+    is_owner = sender in owner_ids(cfg, environ)
     pending = gateway_build.pending_build(session, when) if is_owner else None
     answer = gateway_build.answer_kind(text)
     if "pending_build" in session and not (pending and answer):
@@ -891,27 +952,22 @@ def handle_update(
             command=command[0],
         )
 
-    if gateway_routing.is_explicit_model_or_image_request(cfg, text) and not gateway_routing.has_blocked_owner_action(text):
-        routed = (route_model or gateway_routing.route_and_execute)(cfg, text)
-        if routed is not None:
+    routed: dict[str, Any] | None = None
+    if route_model is not None:
+        parsed_pre = gateway_routing.parse_route_request(cfg, text)
+        if gateway_routing.is_routed_readonly_qa(parsed_pre) or not gateway_routing.has_blocked_owner_action(text):
+            routed = route_model(cfg, text)
+    else:
+        parsed_route = gateway_routing.parse_route_request(cfg, text)
+        if parsed_route is not None and (
+            gateway_routing.is_routed_readonly_qa(parsed_route)
+            or not gateway_routing.has_blocked_owner_action(text)
+        ):
+            routed = gateway_routing.route_and_execute(cfg, text, parsed=parsed_route, env=environ)
+    if routed is not None:
             reply_text = str(routed.get("text") or "").strip() or "(completed)"
             artifacts = list(routed.get("artifacts") or [])
-            session = load_session(cfg, chat_id)
-            session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
-            session["messages"].append(
-                {
-                    "role": "assistant",
-                    "text": reply_text,
-                    "at": at,
-                    "route": routed.get("route"),
-                    "model": routed.get("model"),
-                    "artifacts": artifacts,
-                }
-            )
-            session["created_at"] = session.get("created_at") or at
-            session["updated_at"] = at
-            save_session(cfg, session)
-            return _deliver(
+            delivered_outcome = _deliver(
                 send,
                 chat_id,
                 reply_text,
@@ -924,6 +980,28 @@ def handle_update(
                 fallback_used=bool(routed.get("fallback_used", False)),
                 error_code=str(routed.get("error_code") or "NONE"),
             )
+            if delivered_outcome.get("delivered") and routed.get("route") not in (
+                "help",
+                "catalog",
+                "unknown_target",
+            ):
+                session = load_session(cfg, chat_id)
+                stored_reply = (reply_text[:1500] + "…") if len(reply_text) > 1500 else reply_text
+                session["messages"].append({"role": "user", "text": text, "at": at, "update_id": update_id})
+                session["messages"].append(
+                    {
+                        "role": "assistant",
+                        "text": stored_reply,
+                        "at": at,
+                        "route": routed.get("route"),
+                        "model": routed.get("model"),
+                        "artifacts": artifacts,
+                    }
+                )
+                session["created_at"] = session.get("created_at") or at
+                session["updated_at"] = at
+                save_session(cfg, session)
+            return delivered_outcome
 
     matched = requires_owner(text)
     if matched:
@@ -1193,7 +1271,16 @@ def poll_once(
                     allowed_senders=permitted,
                 )
             else:
-                outcome = handle_update(cfg, update, send=send, ask=ask, now=moment, work=work, route_model=route_model)
+                outcome = handle_update(
+                    cfg,
+                    update,
+                    send=send,
+                    ask=ask,
+                    now=moment,
+                    work=work,
+                    route_model=route_model,
+                    environ=environ,
+                )
         except Exception as exc:  # noqa: BLE001 - one bad turn must not stop the poller
             reason = f"{type(exc).__name__}: {exc}"
             item_id = _queue(
@@ -1334,7 +1421,11 @@ def status(cfg: dict[str, Any], environ: dict[str, str] | None = None) -> dict[s
     }
 
 
-def telegram_sender(environ: dict[str, str] | None = None) -> Callable[[int, str], None]:
+def telegram_sender(
+    environ: dict[str, str] | None = None,
+    *,
+    cfg: dict[str, Any] | None = None,
+) -> Callable[[int, str], None]:
     """Outbound through the Telegram API, including optional inline markup."""
     env = environ if environ is not None else os.environ
     bot_token = token(env)
@@ -1342,15 +1433,15 @@ def telegram_sender(environ: dict[str, str] | None = None) -> Callable[[int, str
         raise NotifyError(f"{TELEGRAM_TOKEN_ENV} is not set; replies cannot be sent")
 
     def send(chat_id: int, text: str) -> None:
-        TelegramNotifier(bot_token, str(chat_id)).send(text)
+        TelegramNotifier(bot_token, str(chat_id)).send(text, cfg=cfg)
 
     def send_with_markup(
         chat_id: int, text: str, *, reply_markup: dict[str, Any]
     ) -> None:
-        send_message(chat_id, text, reply_markup=reply_markup, environ=env)
+        send_message(chat_id, text, reply_markup=reply_markup, environ=env, cfg=cfg)
 
     def _send_photo(chat_id: int, photo_path: str | Path, *, caption: str = "") -> None:
-        send_photo(chat_id, photo_path, caption=caption, environ=env)
+        send_photo(chat_id, photo_path, caption=caption, environ=env, cfg=cfg)
 
     send.send_message = send_with_markup  # type: ignore[attr-defined]
     send.send_photo = _send_photo  # type: ignore[attr-defined]
@@ -1402,12 +1493,13 @@ def serve(
         return 3
 
     try:
-        active_send = send or telegram_sender(env)
+        active_send = send or telegram_sender(env, cfg=cfg)
         active_transport = transport or TelegramUpdates(token(env))
         answer_callback = lambda callback_id, text: _api(  # noqa: E731
             "answerCallbackQuery",
             {"callback_query_id": callback_id, "text": text},
             environ=env,
+            cfg=cfg,
         )
         started = load_state(state_path(cfg))
         started["commit"] = commit()
