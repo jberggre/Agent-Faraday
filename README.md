@@ -15,6 +15,9 @@ these docs is still written `faraday ...`.
 macOS and Windows code paths exist and are unit-tested against fakes; they have not
 been run on real machines. Anything marked `[planned]` is a design target, not code.
 
+**Looking for `project-faraday`?** That repository is the earlier private archive of this
+project. Development continues here, in `Agent-Faraday`; nothing new lands there.
+
 ## Quick start
 
 ```bash
