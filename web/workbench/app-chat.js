@@ -28,10 +28,18 @@ const ROUTE_STORAGE_KEY = "faraday.workbench.route-choice.v1";
 const ROUTE_CHOICES = new Set(ROUTE_OPTIONS.map(([id]) => id));
 const PERMS_CHOICES = new Set(["manual", "smart", "full_access"]);
 const PERMS_OPTIONS = [
-  { id: "manual", label: "Ask for approval", detail: "Ask before commands and file changes.", iconName: "hand", danger: false },
-  { id: "smart", label: "Auto", detail: "Approve routine actions using this connection's approval mode.", iconName: "shield", danger: false },
-  { id: "full_access", label: "Full access", detail: "Allow commands and edits without prompts.", iconName: "shield", danger: true },
+  { id: "manual", label: "Ask for approval", detail: "Faraday asks before every command and file change.", iconName: "hand", danger: false },
+  { id: "smart", label: "Auto", detail: "Faraday decides for routine actions and asks for the rest. This is the default.", iconName: "shield", danger: false },
+  { id: "full_access", label: "Full access", detail: "Nothing is asked. You must type a phrase to turn this on.", iconName: "shield", danger: true },
 ];
+/** The phrase the owner types before Full access is allowed (exported for the handler and tests). */
+export const PERMS_CONFIRM_PHRASE = "I allow full access";
+/** Plain names for each approval choice, so a screen reader and a newcomer read the same words. */
+export const PERMS_LABELS = Object.freeze({
+  manual: "Ask for approval",
+  smart: "Auto",
+  full_access: "Full access",
+});
 const screenPictureApi = new WorkbenchApi();
 const screenPictureRequests = new Map();
 
@@ -733,6 +741,11 @@ export function renderComposerBox({
   untilOpen = false,
   permsChoice = "smart",
   permsMenuOpen = false,
+  permsMenuFlip = false,
+  permsConfirmOpen = false,
+  permsConfirmText = "",
+  permsConfirmError = "",
+  projectChoices = [],
   experienceLevel = "know_a_little",
   showTechnical = false,
   hasProject = true,
@@ -840,10 +853,19 @@ export function renderComposerBox({
 
   const currentPerms = PERMS_CHOICES.has(permsChoice) ? permsChoice : "smart";
   const activePermsOpt = PERMS_OPTIONS.find((opt) => opt.id === currentPerms) || PERMS_OPTIONS[1];
+  // Where the next message goes. With no project open the composer cannot send at all, so it
+  // offers the projects that exist instead of a send button that would refuse the message.
+  const choiceRows = Array.isArray(projectChoices) ? projectChoices.filter((item) => item && item.path) : [];
+  const projectChooser = !hasProject && choiceRows.length
+    ? `<div class="fa-app-project-choices" role="group" aria-label="Which project should this go to?">
+        <p class="fa-app-project-choices-label">${icon("folder")} Send to</p>
+        ${choiceRows.map((item) => `<button type="button" class="fa-app-project-choice" data-action="composer-project" data-project="${escapeAttr(item.path)}">${escapeHtml(item.name)}</button>`).join("")}
+      </div>`
+    : "";
   const permsPicker = hasProject
     ? `<div class="fa-perms-wrap">
         <button type="button" class="fa-perms-btn${activePermsOpt.danger ? " is-full-access" : ""}" data-action="toggle-perms-picker" aria-expanded="${permsMenuOpen ? "true" : "false"}" title="How actions should be approved">${icon(activePermsOpt.iconName)} <span>${escapeHtml(activePermsOpt.label)}</span> ${icon("chevron-down")}</button>
-        ${permsMenuOpen ? `<div class="fa-perms-popover" role="menu" aria-label="How should actions be approved?">
+        ${permsMenuOpen ? `<div class="fa-perms-popover${permsMenuFlip ? " is-flipped" : ""}" role="menu" aria-label="How should actions be approved?">
           <div class="fa-perms-popover-head">How should actions be approved?</div>
           ${PERMS_OPTIONS.map((opt) => `<button type="button" role="menuitemradio" aria-checked="${opt.id === currentPerms}" class="fa-perms-option${opt.id === currentPerms ? " is-active" : ""}${opt.danger ? " is-danger" : ""}" data-action="pick-perms" data-perms="${escapeAttr(opt.id)}">
             ${icon(opt.iconName)}
@@ -862,6 +884,21 @@ export function renderComposerBox({
       </details>`
     : "";
 
+  // Full access is confirmed by typing a phrase, never by one click, and the dialog appears
+  // whether or not a project is open because the choice is remembered for the next one.
+  const permsConfirm = permsConfirmOpen
+    ? `<div class="fa-perms-confirm" role="dialog" aria-modal="true" aria-labelledby="perms-confirm-title">
+        <h3 id="perms-confirm-title">${icon("shield")} Allow full access?</h3>
+        <p>Faraday will run commands and change files without asking. This stays on until you choose Ask for approval or Auto.</p>
+        <label for="perms-confirm-phrase">Type <strong>${escapeHtml(PERMS_CONFIRM_PHRASE)}</strong> to confirm</label>
+        <input id="perms-confirm-phrase" name="perms-confirm-phrase" type="text" autocomplete="off" spellcheck="false" maxlength="80" value="${escapeAttr(permsConfirmText)}" placeholder="${escapeAttr(PERMS_CONFIRM_PHRASE)}" aria-invalid="${permsConfirmError ? "true" : "false"}"${permsConfirmError ? ' aria-describedby="perms-confirm-error"' : ""}>
+        ${permsConfirmError ? `<p class="fa-perms-confirm-error" id="perms-confirm-error" role="alert">${escapeHtml(permsConfirmError)}</p>` : ""}
+        <div class="fa-perms-confirm-actions">
+          <button type="button" class="fa-app-secondary" data-action="cancel-perms-confirm">Cancel</button>
+          <button type="button" class="fa-app-primary is-danger" data-action="confirm-perms-full" data-needs="${escapeAttr(PERMS_CONFIRM_PHRASE)}"${String(permsConfirmText || "").trim().toLowerCase() === PERMS_CONFIRM_PHRASE.toLowerCase() ? "" : " disabled"}>Allow full access</button>
+        </div>
+      </div>`
+    : "";
   return `<div class="fa-app-composer-wrap">
     <form class="fa-app-composer" data-action="build-send">
       <label class="fw-sr-only" for="build-prompt">Message Faraday</label>
@@ -869,6 +906,7 @@ export function renderComposerBox({
       ${attachmentChips ? `<div class="fa-app-attachment-chips">${attachmentChips}</div>` : ""}
       ${contextChips ? `<div class="fa-app-attachment-chips">${contextChips}</div>` : ""}
       ${contextEntry}${contextPicker}
+      ${projectChooser}
       ${untilControl}
       <div class="fa-app-composer-row">
         <div class="fa-app-composer-left">
@@ -888,6 +926,7 @@ export function renderComposerBox({
       </div>
     </form>
     <p class="fa-app-composer-note">Enter sends · Shift+Enter adds a line</p>
+    ${permsConfirm}
   </div>`;
 }
 
@@ -896,6 +935,9 @@ export function renderBuildPanel({
   turns = [],
   draft = "",
   busy = false,
+  permsConfirmOpen = false,
+  permsConfirmText = "",
+  permsConfirmError = "",
   listening = false,
   error = "",
   approvals = [],
@@ -923,6 +965,7 @@ export function renderBuildPanel({
   untilOpen = false,
   permsChoice = "smart",
   permsMenuOpen = false,
+  permsMenuFlip = false,
   experienceLevel = "know_a_little",
   showTechnical = false,
   hasPreview = false,
@@ -995,6 +1038,10 @@ export function renderBuildPanel({
     modelFavorites,
     permsChoice,
     permsMenuOpen,
+    permsMenuFlip,
+    permsConfirmOpen,
+    permsConfirmText,
+    permsConfirmError,
     attachedImages,
     contextItems,
     contextMenuOpen,

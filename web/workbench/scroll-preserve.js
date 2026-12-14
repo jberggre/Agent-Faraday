@@ -66,11 +66,15 @@ export function captureScroll(root, { selector = CONTAINERS, threshold = 8 } = {
   const saved = [];
   for (const node of nodesOf(root, selector)) {
     if (!isScroller(node)) continue;
+    const top = node.scrollTop;
     const height = Math.max(0, node.scrollHeight - (node.clientHeight || 0));
+    // "At the bottom" is only true somewhere to be. An empty container has height 0, so the old
+    // test held for a reader parked at its top: on #/dashboard the section renders after the
+    // first poll captured it empty, and the page opened scrolled to its own end.
     saved.push({
       key: containerKey(node),
-      top: node.scrollTop,
-      atBottom: height - node.scrollTop <= threshold,
+      top,
+      atBottom: height > 0 && top > 0 && height - top <= threshold,
     });
   }
   return saved;

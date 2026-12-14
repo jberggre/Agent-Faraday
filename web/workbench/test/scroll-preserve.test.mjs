@@ -66,6 +66,29 @@ test("a conversation seen for the first time opens at its newest point", () => {
   assert.equal(after.scrollTop, 1200);
 });
 
+test("a page that was empty when it was captured opens at its top, not its bottom", () => {
+  // Dashboard entry: the container is in the DOM with nothing in it yet (height == viewport),
+  // the poll captures that as "at the bottom", the section renders, and the pair is restored
+  // onto the now-full container. At an empty container the reader is at the top (0), which the
+  // old capture recorded as atBottom: true and restore carried to scrollHeight - clientHeight.
+  const empty = node("fa-dash-page", { top: 0, height: 613, viewport: 613 });
+  const saved = captureScroll(root([empty]));
+  assert.equal(saved[0].atBottom, false);
+  assert.equal(saved[0].top, 0);
+
+  const filled = node("fa-dash-page", { top: 0, height: 1117, viewport: 613 });
+  restoreScroll(root([filled]), saved);
+  assert.equal(filled.scrollTop, 0);
+});
+
+test("a page that grows while the reader sits at its top stays at its top", () => {
+  const short = node("fa-dash-page", { top: 0, height: 500, viewport: 613 });
+  const saved = captureScroll(root([short]));
+  const grown = node("fa-dash-page", { top: 0, height: 1640, viewport: 750 });
+  restoreScroll(root([grown]), saved);
+  assert.equal(grown.scrollTop, 0);
+});
+
 test("nearBottom is true only within the threshold", () => {
   assert.equal(nearBottom(node("chat", { top: 600, height: 900, viewport: 300 })), true);
   assert.equal(nearBottom(node("chat", { top: 580, height: 900, viewport: 300 })), false);

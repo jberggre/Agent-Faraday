@@ -24,6 +24,7 @@ import { createDashboardWorkbenchController } from "./components/dashboard-workb
 import { applyChange, applyRequest, editHands, emptyDraft, editChat, useAdvice, withoutAdvice } from "./team-draft.js";
 import { saveBody, undoBody } from "./views/helpers-by-job.js";
 import {
+  PERMS_CONFIRM_PHRASE,
   applyRunEvent,
   buildRunRequest,
   contextPromptLines,
@@ -50,6 +51,11 @@ const pressOnce = once();
 const reattachSeqByProject = {};
 let automationHistoryRequest = 0;
 let forceChatBottom = false;
+
+/** The phrase the owner must type before Full access is allowed (exports for the renderer and tests). */
+export function permsConfirmPhrase() {
+  return PERMS_CONFIRM_PHRASE;
+}
 
 const UI_PREFS_KEY = "faraday.app.ui.v1";
 const VALID_THEMES = new Set(["nebula-dark", "nebula-light", "obsidian", "slate", "custom"]);
@@ -313,8 +319,16 @@ const state = {
   activeReview: null,
   untilByProject: {},
   permsByProject: {},
-  permsDefault: "full_access",
+  // Civilian default: routine actions ask through this connection's approval mode.
+  // Full access is a deliberate choice, confirmed by typing the phrase (app-chat.js
+  // PERMS_CONFIRM_PHRASE), so a fresh profile never starts posting full_access.
+  permsDefault: "smart",
   permsMenuOpen: false,
+  // A vertical flip of the permission menu when it would open off the bottom of the window.
+  permsMenuFlip: false,
+  permsConfirmFor: "",
+  permsConfirmText: "",
+  permsConfirmError: "",
   // The plan approvals the next build carries: { [project]: { run_id, items } }.
   planBuildByProject: {},
   modelCatalogue: [],
@@ -2973,6 +2987,30 @@ root?.addEventListener("input", (event) => {
     render();
     return;
   }
+  if (input?.id === "perms-confirm-phrase") {
+    // Keep what was typed: the button is disabled until the phrase matches exactly, so a
+    // reader who types it by hand never has to find it again after a rebuild.
+    const typed = String(input.value || "");
+    const caret = Number(input.selectionStart ?? typed.length);
+    state.permsConfirmText = typed;
+    state.permsConfirmError = "";
+    if (typed.trim().toLowerCase() !== PERMS_CONFIRM_PHRASE.toLowerCase()) {
+      const button = root.querySelector('[data-action="confirm-perms-full"]');
+      if (button) button.disabled = true;
+      return;
+    }
+    render();
+    const again = root.querySelector("#perms-confirm-phrase");
+    if (again) {
+      again.focus();
+      try {
+        again.setSelectionRange(caret, caret);
+      } catch {
+        // A browser that refuses the range keeps the focus and the typed text.
+      }
+    }
+    return;
+  }
   if (input?.id === "fa-market-search") {
     state.marketQuery = input.value;
     state.marketGroupLimits = {};
@@ -3486,7 +3524,7 @@ root?.addEventListener("submit", async (event) => {
 });
 
 root?.addEventListener("click", (event) => {
-  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="new-project-chat"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-perms-picker"], [data-action="pick-perms"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-review"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="dash-revert-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-toggle"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="box-refresh"], [data-action="box-set-profile"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="system-subtab"], [data-action="usage-refresh"], [data-action="usage-check"]');
+  const target = clickTarget(event.target, '[data-action="remove-project"], [data-action="new-project-chat"], [data-action="find-projects"], [data-action="add-found"], [data-action="focus-new-project"], [data-action="build-approve"], [data-action="toggle-perms-picker"], [data-action="pick-perms"], [data-action="cancel-perms-confirm"], [data-action="confirm-perms-full"], [data-action="composer-project"], [data-action="plan-build"], [data-action="model-box"], [data-action="toggle-model-picker"], [data-action="model-rail-pick"], [data-action="pick-composer-model"], [data-action="toggle-model-fav"], [data-action="pick-route"], [data-action="composer-route-mode"], [data-action="open-in-vscode"], [data-action="toggle-project-script"], [data-action="run-project-script"], [data-action="git-commit-push"], [data-action="open-model-shop"], [data-action="pick-shop-model"], [data-action="close-model-shop"], [data-action="toggle-provider"], [data-action="build-answer"], [data-action="build-skip"], [data-action="build-stop"], [data-action="build-extend"], [data-action="copy-code"], [data-action="revert-turn"], [data-action="copy-open"], [data-action="review-open"], [data-action="review-close"], [data-action="copy-bring"], [data-action="copy-review"], [data-action="copy-drop"], [data-action="copy-close"], [data-action="tree-choice"], [data-action="side-tab"], [data-action="set-viewport"], [data-action="pick-template"], [data-action="refresh-preview"], [data-action="fix-preview-error"], [data-action="set-experience"], [data-action="inspect-diff"], [data-action="close-diff"], [data-action="attach-image"], [data-action="remove-attachment"], [data-action="add-context"], [data-action="context-upload"], [data-action="context-pick"], [data-action="context-link"], [data-action="context-note"], [data-action="context-entry-add"], [data-action="context-entry-cancel"], [data-action="context-file-pick"], [data-action="remove-context-item"], [data-action="starter-prompt"], [data-action="dash-apply-settings"], [data-action="dash-cancel-settings"], [data-action="dash-revert-settings"], [data-action="go-home"], [data-action="toggle-sidebar"], [data-action="open-import-modal"], [data-action="open-connections"], [data-action="open-dashboard"], [data-action="dashboard-section"], [data-action="dashboard-refresh"], [data-action="open-site-studio"], [data-action="studio-mode"], [data-action="studio-viewport"], [data-action="studio-save"], [data-action="studio-open-builder"], [data-action="studio-insert-block"], [data-action="studio-block-action"], [data-action="studio-align"], [data-action="studio-apply-props"], [data-action="studio-undo"], [data-action="studio-reload"], [data-action="studio-prompt-chip"], [data-action="studio-prompt-submit"], [data-action="open-automations"], [data-action="app-automation-run"], [data-action="app-automation-history"], [data-action="app-automation-close-history"], [data-action="app-automation-refresh"], [data-action="app-automation-toggle"], [data-action="app-automation-model"], [data-action="app-automation-model-apply"], [data-action="app-automation-model-cancel"], [data-action="jobs-subtab"], [data-action="jobs-toggle-gpu"], [data-action="job-run-now"], [data-action="job-mark-done"], [data-action="revoke-standing-grant"], [data-action="box-refresh"], [data-action="box-set-profile"], [data-action="memory-reset"], [data-action="close-connections"], [data-action="connections-tab"], [data-action="devices-start"], [data-action="devices-stop"], [data-action="devices-pair"], [data-action="devices-forget"], [data-action="devices-ping"], [data-action="devices-sites"], [data-action="devices-stop-site"], [data-action="devices-publish"], [data-action="remote-open"], [data-action="remote-close"], [data-action="remote-pair-qr"], [data-action="remote-pair-confirm"], [data-action="remote-revoke"], [data-action="remote-revoke-all"], [data-action="team-reload"], [data-action="team-preview"], [data-action="team-apply"], [data-action="team-discard"], [data-action="tt-open"], [data-action="tt-close"], [data-action="tt-chat-up"], [data-action="tt-chat-down"], [data-action="tt-chat-remove"], [data-action="tt-add-chat"], [data-action="tt-add-role"], [data-action^="hj-"], [data-action="tt-preview"], [data-action="tt-apply"], [data-action="tt-discard"], [data-action="tt-route"], [data-action="tt-use-advice"], [data-action="tt-advice-all"], [data-action="tt-up"], [data-action="tt-down"], [data-action="tt-remove"], [data-action="toggle-dev-tools"], [data-action="open-advanced-skills"], [data-action="market-view-filter"], [data-action="sync-memory-export"], [data-action="open-addon-tab"], [data-action="addon-feature"], [data-action="signin-open"], [data-action="signin-pick"], [data-action="signin-back"], [data-action="signin-next"], [data-action="signin-terminal"], [data-action="signin-check"], [data-action="signin-refresh"], [data-action="open-usage"], [data-action="open-settings"], [data-action="settings-tab"], [data-action="settings-team-pick"], [data-action="close-modal"], [data-action="toggle-drawer"], [data-action="close-drawer"], [data-action="pick-theme"], [data-action="pick-wallpaper"], [data-action="toggle-reduced-motion"], [data-action="toggle-show-tech"], [data-action="toggle-mascot"], [data-action="toggle-tutor"], [data-action="toggle-tutor-coding"], [data-action="pick-tutor-mascot"], [data-action="reset-tutor-tips"], [data-action="wizard-skip"], [data-action="wizard-next"], [data-action="wizard-prev"], [data-action="wizard-finish"], [data-action="wizard-reopen"], [data-action="wizard-tutor-toggle"], [data-action="wizard-pick-mascot"], [data-action="wizard-open-connections"], [data-action="wizard-start-goal"], [data-action="key-edit"], [data-action="key-cancel"], [data-action="key-remove"], [data-action="key-remove-yes"], [data-tab], [data-project-path], [data-market-action], [data-market-refresh], [data-market-chip], [data-market-select], [data-market-group-more], [data-market-close-detail], [data-action="site-rename"], [data-action="site-rename-save"], [data-action="site-rename-cancel"], [data-action="studio-stage-start"], [data-action="studio-stage-review"], [data-action="studio-stage-discard"], [data-action="studio-stage-merge"], [data-action="system-fix-plan"], [data-action="system-fix-confirm"], [data-action="system-fix-cancel"], [data-action="system-subtab"], [data-action="usage-refresh"], [data-action="usage-check"]');
   if (!target || !root.contains(target) || event.target?.closest?.("a[href]:not([data-action])")) return;
 
   if (target.hasAttribute("data-market-refresh")) {
@@ -4588,6 +4626,10 @@ root?.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.action === "toggle-perms-picker") {
+    // Measured before the menu exists: three options need about 260px, and a menu that opens
+    // past the bottom of the window is a menu nobody can use on a phone.
+    const rect = target.getBoundingClientRect();
+    state.permsMenuFlip = globalThis.innerHeight - rect.bottom < 280;
     state.permsMenuOpen = !state.permsMenuOpen;
     render();
     return;
@@ -4595,10 +4637,62 @@ root?.addEventListener("click", (event) => {
   if (target.dataset.action === "pick-perms") {
     const path = String(state.route.project || "");
     const nextPerms = target.dataset.perms || "smart";
+    if (nextPerms === "full_access") {
+      // Full access is never one click: it opens the typing confirmation first.
+      state.permsMenuOpen = false;
+      state.permsConfirmFor = path || "landing";
+      state.permsConfirmText = "";
+      state.permsConfirmError = "";
+      render();
+      return;
+    }
     if (path) state.permsByProject[path] = nextPerms;
     state.permsDefault = nextPerms;
     state.permsMenuOpen = false;
+    state.permsConfirmFor = "";
+    state.permsConfirmText = "";
     render();
+    return;
+  }
+  if (target.dataset.action === "cancel-perms-confirm") {
+    state.permsConfirmFor = "";
+    state.permsConfirmText = "";
+    state.permsConfirmError = "";
+    render();
+    return;
+  }
+  if (target.dataset.action === "confirm-perms-full") {
+    const phrase = permsConfirmPhrase();
+    const typed = String(state.permsConfirmText || "").trim();
+    if (typed.toLowerCase() !== phrase.toLowerCase()) {
+      state.permsConfirmError = `Type ${phrase} exactly to allow full access.`;
+      render();
+      return;
+    }
+    const path = String(state.route.project || "");
+    if (state.permsConfirmFor && state.permsConfirmFor !== "landing") state.permsByProject[state.permsConfirmFor] = "full_access";
+    if (path) state.permsByProject[path] = "full_access";
+    state.permsDefault = "full_access";
+    state.permsConfirmFor = "";
+    state.permsConfirmText = "";
+    state.permsConfirmError = "";
+    state.permsMenuOpen = false;
+    render();
+    return;
+  }
+  if (target.dataset.action === "composer-project") {
+    // Pick where the message goes without retyping it: a message written on the landing page
+    // moves into the project the reader chooses.
+    const chosen = String(target.dataset.project || "");
+    if (chosen) {
+      const typed = String(root.querySelector("#build-prompt")?.value ?? "");
+      if (typed) setDraft(typed, chosen);
+      state.route = { tab: "build", project: chosen };
+      state.lastProject = chosen;
+      render();
+      navigate(state.route);
+      root.querySelector("#build-prompt")?.focus();
+    }
     return;
   }
   if (target.dataset.action === "plan-build") {

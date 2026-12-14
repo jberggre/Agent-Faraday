@@ -2,7 +2,7 @@ import { renderCopyButton, renderCopyPanel, renderDiffLines, renderTreeChoice } 
 import { renderReviewPanel } from "./components/review.js";
 import { escapeAttr, escapeHtml, icon } from "./ui.js";
 import { chatHash, chatHashId, chatIdOf, chatKey, chatRoute, chatTitle, isChatKey, renderChatRows, renderChatSearch, renderMoveMenu } from "./components/chats.js";
-import { collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-chat.js";
+import { PERMS_LABELS, collectChangedFiles, renderBuildPanel, renderComposerBox } from "./app-chat.js";
 import { renderConnectionsHub } from "./views/connections-hub.js";
 import { renderAppAutomations } from "./views/app-automations.js";
 import { renderDevicesPanel } from "./views/devices.js";
@@ -110,7 +110,13 @@ export function shellProps(state = {}) {
     keysBusy: Boolean(state.keysBusy),
     routeChoice: state.routeChoice || "auto",
     permsChoice: state.permsByProject?.[project] || state.permsDefault || "smart",
+    permsByProject: state.permsByProject || {},
+    permsDefault: state.permsDefault || "smart",
     permsMenuOpen: Boolean(state.permsMenuOpen),
+    permsMenuFlip: Boolean(state.permsMenuFlip),
+    permsConfirmFor: state.permsConfirmFor || "",
+    permsConfirmText: state.permsConfirmText || "",
+    permsConfirmError: state.permsConfirmError || "",
     modelCatalogue: state.modelCatalogue || [],
     modelsError: state.modelsError || "",
     modelChoice: state.modelByProject?.[project] || "",
@@ -300,6 +306,18 @@ function renderImportModal({
   </div>`;
 }
 
+/**
+ * The projects a landing composer can offer, newest first and capped so the menu stays short.
+ * Only projects that still exist are offered: a stale entry would focus a folder that is gone.
+ */
+function landingProjectChoices(projects) {
+  const rows = Array.isArray(projects) ? projects : [];
+  return rows
+    .filter((item) => item && item.exists !== false && String(item.path || ""))
+    .slice(0, 5)
+    .map((item) => ({ path: String(item.path), name: String(item.name || item.path) }));
+}
+
 function renderLandingStage({
   draft = "",
   busy = false,
@@ -321,6 +339,13 @@ function renderLandingStage({
   contextEntryValue = "",
   until = "",
   untilOpen = false,
+  permsChoice = "smart",
+  permsMenuOpen = false,
+  permsMenuFlip = false,
+  permsConfirmFor = "",
+  permsConfirmText = "",
+  permsConfirmError = "",
+  projects = [],
   experienceLevel = "know_a_little",
   showTechnical = false,
   error = "",
@@ -368,6 +393,13 @@ function renderLandingStage({
       contextEntryValue,
       until,
       untilOpen,
+      permsChoice,
+      permsMenuOpen,
+      permsMenuFlip,
+      permsConfirmOpen: Boolean(permsConfirmFor),
+      permsConfirmText,
+      permsConfirmError,
+      projectChoices: landingProjectChoices(projects),
       experienceLevel: normalizedLevel,
       showTechnical,
       hasProject: false,
@@ -423,6 +455,8 @@ function renderContextOverview({
 export function renderShell({
   route = EMPTY_ROUTE,
   projects = [],
+  permsByProject = {},
+  permsDefault = "smart",
   status = null,
   setup = null,
   setupError = "",
@@ -437,6 +471,10 @@ export function renderShell({
   untilOpen = false,
   permsChoice = "smart",
   permsMenuOpen = false,
+  permsMenuFlip = false,
+  permsConfirmFor = "",
+  permsConfirmText = "",
+  permsConfirmError = "",
   modelCatalogue = [],
   modelsError = "",
   modelChoice = "",
@@ -599,6 +637,10 @@ export function renderShell({
   const resolvedQuotasError = quotasError || errors?.quotas || "";
   const experienceLevel = normalizeExperience(setup?.experience_level);
   const flags = uiLevelFlags(experienceLevel, showTechnical);
+  // Plain labels: what an action asks, before it happens. Each project row shows the tier it
+  // will run with, so a reader never has to open the picker to find out.
+  const simpleLabels = flags.simpleLabels;
+  const permsLabel = (path) => PERMS_LABELS[String(permsByProject?.[path] || permsDefault || "smart")] || PERMS_LABELS.smart;
   const effectiveShowDevTools = showDevTools || flags.showDevTools;
   const tab = route?.tab === "connections" || route?.tab === "addons"
     ? "connections"
@@ -630,6 +672,7 @@ export function renderShell({
             ${icon("folder")}
             <span class="fa-app-project-name">${escapeHtml(name)}</span>
             ${item?.exists === false ? '<span class="fa-app-project-missing">missing</span>' : ""}
+            ${simpleLabels ? `<span class="fa-app-project-approved">${icon("shield")} ${escapeHtml(permsLabel(path))}</span>` : ""}
           </button>
           <button type="button" class="fa-app-chat-action" data-action="new-project-chat" data-path="${escapeAttr(path)}" aria-label="New chat in ${escapeAttr(name)}" title="New chat in ${escapeAttr(name)}">${icon("plus")}</button>
           <button type="button" class="fa-app-project-remove" data-action="remove-project" data-path="${escapeAttr(path)}" aria-label="Remove ${escapeAttr(name)}">×</button>
@@ -698,6 +741,10 @@ export function renderShell({
         routeChoice,
         permsChoice,
         permsMenuOpen,
+        permsMenuFlip,
+        permsConfirmOpen: Boolean(permsConfirmFor),
+        permsConfirmText,
+        permsConfirmError,
         modelCatalogue,
         modelsError,
         modelChoice,
@@ -744,6 +791,13 @@ export function renderShell({
         contextEntryValue,
         until,
         untilOpen,
+        permsChoice,
+        permsMenuOpen,
+        permsMenuFlip,
+        permsConfirmFor,
+        permsConfirmText,
+        permsConfirmError,
+        projects,
         experienceLevel,
         showTechnical,
         error: "",

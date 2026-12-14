@@ -1322,6 +1322,128 @@
   opacity: 0.9;
 }
 
+/* Full access confirmation: a typed phrase, never a single click. */
+.fa-perms-confirm {
+  /* In the flow above the composer, so it can never open off the top of the page. */
+  position: relative;
+  z-index: 30;
+  margin-bottom: 10px;
+  width: 100%;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--fa-ember);
+  background: var(--fa-bg-elevated);
+  box-shadow: var(--fa-shadow-md);
+  display: grid;
+  gap: 8px;
+  color: var(--fa-text);
+}
+
+.fa-perms-confirm h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fa-text-sm);
+  font-weight: 600;
+  color: var(--fa-ember);
+}
+
+.fa-perms-confirm p,
+.fa-perms-confirm label {
+  margin: 0;
+  font-size: var(--fa-text-xs);
+  line-height: 1.4;
+  color: var(--fa-text-secondary);
+}
+
+.fa-perms-confirm label strong {
+  color: var(--fa-text);
+}
+
+.fa-perms-confirm input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--fa-border-strong);
+  border-radius: 10px;
+  background: var(--fa-surface);
+  color: var(--fa-text);
+  font-size: var(--fa-text-sm);
+}
+
+.fa-perms-confirm input[aria-invalid="true"] {
+  border-color: var(--fa-ember);
+}
+
+.fa-perms-confirm-error {
+  color: var(--fa-ember);
+  font-size: var(--fa-text-xs);
+}
+
+.fa-perms-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Landing composer: pick the project a message goes to instead of a send that refuses it. */
+.fa-app-project-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 2px;
+}
+
+.fa-app-project-choices-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 2px 0 0;
+  font-size: var(--fa-text-xs);
+  color: var(--fa-text-secondary);
+}
+
+.fa-app-project-choice {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--fa-border-strong);
+  border-radius: 999px;
+  background: var(--fa-surface);
+  color: var(--fa-text);
+  font-size: var(--fa-text-xs);
+  cursor: pointer;
+}
+
+.fa-app-project-choice:hover,
+.fa-app-project-choice:focus-visible {
+  border-color: var(--fa-accent);
+  background: var(--fa-surface-hover);
+}
+
+/* Each project row carries the approval tier its next run will use. */
+/* The permission menu opens upward when there is no room below it. */
+.fa-perms-popover.is-flipped {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* A landing placeholder names the projects it can go to, so the message is never stranded. */
+.fa-app-project-approved {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--fa-border);
+  color: var(--fa-text-secondary);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 .fa-app-send-circle {
   display: inline-grid;
   place-items: center;
