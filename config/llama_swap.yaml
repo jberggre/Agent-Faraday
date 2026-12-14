@@ -28,6 +28,8 @@ models:
       -ctv q8_0
       -fit off
       -lm none
+      --repeat-penalty 1.1
+      --presence-penalty 0.4
       --metrics
     ttl: 300
 
@@ -63,6 +65,8 @@ models:
       -np 1
       -fit off
       -lm none
+      --repeat-penalty 1.1
+      --presence-penalty 0.4
       --metrics
     ttl: 300
 

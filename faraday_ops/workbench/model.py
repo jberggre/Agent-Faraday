@@ -229,6 +229,23 @@ def _tool_calls(raw: Any) -> list[dict[str, Any]]:
 LOST_CALL_TOKENS = 8
 
 
+def _trailing_repeat_len(
+    buf: str,
+    *,
+    repeats: int = 4,
+    min_unit: int = 24,
+    max_unit: int = 220,
+) -> int:
+    """Return redundant char count when *buf* ends with *repeats* identical prose chunks."""
+    n = len(buf)
+    limit = min(max_unit, n // repeats)
+    for unit_len in range(min_unit, limit + 1):
+        unit = buf[n - unit_len : n]
+        if any(ch.isalnum() for ch in unit) and len(set(unit)) >= 6 and buf.endswith(unit * repeats):
+            return unit_len * (repeats - 1)
+    return 0
+
+
 def _nested_list(tool: dict[str, Any]) -> bool:
     """Whether a tool takes a list of objects, the shape small models close wrongly."""
     properties = ((tool.get("function") or {}).get("parameters") or {}).get("properties") or {}
@@ -594,6 +611,8 @@ class OpenAICompatModel:
         if self.max_tokens is not None:
             payload["max_tokens"] = self.max_tokens
         if is_local:
+            payload["repeat_penalty"] = 1.1
+            payload["presence_penalty"] = 0.4
             if self.think is False:
                 payload["chat_template_kwargs"] = {"enable_thinking": False}
                 payload["reasoning_effort"] = "none"
@@ -612,6 +631,8 @@ class OpenAICompatModel:
             method="POST",
         )
         text: list[str] = []
+        joined_len = 0
+        repeat_trim = 0
         truncated = False
         thought = False
         fragments: list[dict[str, Any]] = []
@@ -657,11 +678,19 @@ class OpenAICompatModel:
                         chunk = delta.get("content")
                         if isinstance(chunk, str) and chunk:
                             text.append(chunk)
+                            joined_len += len(chunk)
                             if on_delta is not None:
                                 visible = reasoning.feed(chunk)
                                 if visible:
                                     on_delta(visible)
+                            if is_local and joined_len >= 96 and not fragments:
+                                repeat_trim = _trailing_repeat_len("".join(text)[-960:])
+                                if repeat_trim > 0:
+                                    truncated = True
+                                    break
                         fragments.extend(delta.get("tool_calls") or [])
+                    if repeat_trim > 0:
+                        break
         except ModelCancelled:
             raise
         except interrupt.HungUp as exc:
@@ -684,8 +713,14 @@ class OpenAICompatModel:
                 }
             self.ledger.record(self.model, usage)
         calls = _assemble_tool_calls(fragments)
-        lost = is_local and not (text or calls or truncated or thought) and usage.get("completion", 0) >= LOST_CALL_TOKENS
-        return ModelReply(strip_reasoning("".join(text)), calls, usage, truncated), lost
+        full_text = "".join(text)
+        if repeat_trim > 0 and repeat_trim < len(full_text):
+            full_text = full_text[:-repeat_trim].rstrip()
+        lost = (
+            (is_local and not (full_text or calls or truncated or thought) and usage.get("completion", 0) >= LOST_CALL_TOKENS)
+            or (repeat_trim > 0 and not calls)
+        )
+        return ModelReply(strip_reasoning(full_text), calls, usage, truncated), lost
 
 
 def _assemble_tool_calls(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:
