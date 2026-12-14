@@ -7,3 +7,8 @@
 
 pytest==9.2.0
 ruff==0.17.5
+
+# The app_wrapper extra (see pyproject.toml). Without it tests/test_gateway_model_routing.py
+# is skipped by tests/conftest_app_wrapper.py, so the gate never fails on a missing package.
+httpx
+pydantic

@@ -8,6 +8,13 @@ import pytest
 
 from tests.leak_guard import faraday_agents, new_agents
 
+# A module whose optional extra is not installed here is skipped, not a collection error:
+# one missing package used to abort the whole run before a single test executed.
+from tests.conftest_app_wrapper import unavailable as _unavailable_modules
+
+collect_ignore = _unavailable_modules()
+
+
 def repo_config_file(repo_root: Path | None = None) -> Path:
     """The configuration a test should read: the machine's own, else the shipped example.
 
