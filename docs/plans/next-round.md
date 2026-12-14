@@ -1,0 +1,63 @@
+# Plan: the next round (2026-12-14)
+
+Drafted after the first green CI run on `Agent-Faraday` (commit `6084762`, then `4cc963a`).
+Order is what a reader of the last changelog would ask for next, not what is easiest.
+Each item says how it is measured; nothing here counts as done until that measurement exists.
+
+## Already measured, so it stays done
+
+- The shared verification gate is green again: `requirements-dev.txt` names the `app_wrapper` extra,
+  `tests/conftest_app_wrapper.py` turns a missing extra into a skip, and
+  `tests/box/test_ocr_images.py::test_no_sandbox` no longer depends on the runner having poppler.
+  A clean venv built from the requirements alone ran 9172 passed, 30 skipped.
+- Generated images are captured: `_is_decoded` in `app_wrapper/drivers/_web_common.py` passed an
+  argument through `arguments[0]`, which Playwright rejects, so every picture counted as unready.
+  The live Gemini smoke test now passes 3/3 twice in a row on this machine.
+
+## 1. Pin the CI skip, not only the happy path
+
+`tests/conftest_app_wrapper.py` is the reason a missing package can no longer abort collection,
+and nothing tests it. Add a test that runs pytest in a child process with a stub module file whose
+import fails and asserts the run reports zero tests instead of a collection error, so a future
+pytest change (pytest 9 still ignores `collect_ignore` for a file named directly on the command
+line) cannot quietly bring the old failure back. Measure: that child run, plus the suite it guards.
+
+## 2. A screenshot or nothing
+
+The image path is proven, but `faraday probe` still does not exercise image generation, so a
+driver change can break it without any gate noticing beyond the live smoke test. Extend
+`faraday probe --model ...` (or add `probe --images` behind an explicit flag) to send one image
+request to each connected web helper and report PNG count and size. Measure: the probe output on
+this machine, recorded in `docs/OPERATIONS.md`.
+
+## 3. The app_wrapper extra, honestly labelled
+
+`pyproject.toml` calls `httpx`, `pydantic` and `playwright` an optional extra, but the bridge to
+Gemini, Copilot and the gateway routing is not optional for the App. Either the README says
+plainly which features need `pip install .[app_wrapper]` and which tests skip without it, or the
+packages move into the default dependency list. Decide with the owner; then measure the
+`fresh-install` job with and without the extra.
+
+## 4. Roadmap items from the handoff
+
+- `ops/FARADAY_HANDOFF.md` item 3 (a Tasks page at `#/dashboard/tasks`) already exists in the App; the
+  page and its API routes are there. Re-read the item against the code before doing any of it, then
+  strike what is done in the handoff so the next reader is not sent to finished work.
+- Item 4 (main page redesign) is the same kind of check: the hero and composer markup changed
+  since the text was written.
+- The private `project-faraday` remote is retired from here; archiving it on GitHub stays an owner
+  action in two weeks and is not part of this plan.
+
+## 5. Re-drive the three experience tiers
+
+The App was driven as someone who has never coded, someone who knows a little, and a developer
+while the landing page and permissions were reworked. The last screenshots predate the collapse
+of the header, so the claim "it holds up at each tier" is unverified. Drive all three tiers
+against the current build in the browser, save one screenshot per tier, and only then write the
+claim in the changelog.
+
+## Rules that apply to every item
+
+- A test that fails before and passes after, run twice; `git status` clean afterwards.
+- No AI attribution in commits; no marketing language; claims measured or marked `[planned]`.
+- Public export gate: `tools/public_export.sh` and `tools/public_scan.py` must stay at `hits: 0`.
