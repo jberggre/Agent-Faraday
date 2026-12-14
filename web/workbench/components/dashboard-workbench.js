@@ -6,6 +6,7 @@
  */
 
 import { logUnitNames, syncLogsSelection } from "../views/system.js";
+import { reportConnectorFeedback } from "../views/connectors.js";
 import { SCREEN_POLL_MS, isCaptureRefusal, retryDelay, transportMessage } from "../screen-poll.js";
 import { latest } from "../latest.js";
 
@@ -377,6 +378,119 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
     await loadConnectors({ preserveError: failed });
   }
 
+  function connectorFeedbackEl(rootEl = boundRoot) {
+    return rootEl?.querySelector?.("#fw-connectors-feedback") || null;
+  }
+
+  /** Add an owner-defined connector from the workbench form. */
+  async function addConnector(form, { rootEl = boundRoot } = {}) {
+    if (!form || state.wbConnectorsBusy) return;
+    const button = form.querySelector?.('button[type="submit"]') || null;
+    const values = new FormData(form);
+    const command = String(values.get("command") || "").trim();
+    const url = String(values.get("url") || "").trim();
+    const body = {
+      name: String(values.get("name") || ""),
+      summary: String(values.get("summary") || ""),
+      needs: String(values.get("needs") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+      ...(url
+        ? { url }
+        : {
+            command,
+            args: String(values.get("args") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+          }),
+    };
+    const message = "Added. Install it to write its local pack; enabling remains separate.";
+    state.wbConnectorsBusy = "add";
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    reportConnectorFeedback(connectorFeedbackEl(rootEl), "");
+    if (button) button.disabled = true;
+    let ok = false;
+    try {
+      await api.post("/connectors/add", body);
+      ok = true;
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+      form.reset?.();
+    } catch (err) {
+      reportConnectorFeedback(
+        connectorFeedbackEl(rootEl),
+        describe(err) || "The connector could not be added.",
+        true,
+      );
+    } finally {
+      state.wbConnectorsBusy = "";
+      if (button) button.disabled = false;
+    }
+    if (ok) {
+      await loadConnectors();
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    }
+  }
+
+  /** Enable or disable an installed connector. */
+  async function toggleConnector(id, on, { toggle = null, rootEl = boundRoot } = {}) {
+    if (state.wbConnectorsBusy) return;
+    if (on && !confirm(`Turn on "${id}"? This starts its program on this computer, or contacts its address.`)) return;
+    state.wbConnectorsBusy = id || "switch";
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    if (toggle) toggle.disabled = true;
+    reportConnectorFeedback(connectorFeedbackEl(rootEl), on ? "Starting it to see what it can do." : "");
+    let message = "";
+    let ok = false;
+    try {
+      const reply = await api.post(`/connectors/${on ? "enable" : "disable"}`, { id }, { timeoutMs: 60000 });
+      message = on ? `On. It offers ${reply?.tools?.length || 0} tools; each use still asks you.` : "Off.";
+      ok = true;
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    } catch (err) {
+      reportConnectorFeedback(
+        connectorFeedbackEl(rootEl),
+        describe(err) || "That did not work.",
+        true,
+      );
+    } finally {
+      state.wbConnectorsBusy = "";
+      if (toggle) toggle.disabled = false;
+    }
+    if (ok) {
+      await loadConnectors();
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    }
+  }
+
+  /** Remove an owner-defined connector. */
+  async function removeConnector(id, { button = null, rootEl = boundRoot } = {}) {
+    if (!id || state.wbConnectorsBusy) return;
+    if (!confirm(`Remove your connector "${id}"?`)) return;
+    state.wbConnectorsBusy = id;
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    if (button) button.disabled = true;
+    reportConnectorFeedback(connectorFeedbackEl(rootEl), "");
+    const message = `Removed ${id}.`;
+    let ok = false;
+    try {
+      await api.post("/connectors/remove", { id });
+      ok = true;
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    } catch (err) {
+      reportConnectorFeedback(
+        connectorFeedbackEl(rootEl),
+        describe(err) || "The connector could not be removed.",
+        true,
+      );
+    } finally {
+      state.wbConnectorsBusy = "";
+      if (button) button.disabled = false;
+    }
+    if (ok) {
+      await loadConnectors();
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    }
+  }
+
   /** Save a connector secret environment variable. */
   async function saveConnectorSecret(env, value) {
     if (state.wbConnectorsBusy) return;
@@ -399,6 +513,119 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       state.wbConnectorsBusy = "";
     }
     await loadConnectors({ preserveError: failed });
+  }
+
+  function connectorFeedbackEl(rootEl = boundRoot) {
+    return rootEl?.querySelector?.("#fw-connectors-feedback") || null;
+  }
+
+  /** Add an owner-defined connector from the workbench form. */
+  async function addConnector(form, { rootEl = boundRoot } = {}) {
+    if (!form || state.wbConnectorsBusy) return;
+    const button = form.querySelector?.('button[type="submit"]') || null;
+    const values = new FormData(form);
+    const command = String(values.get("command") || "").trim();
+    const url = String(values.get("url") || "").trim();
+    const body = {
+      name: String(values.get("name") || ""),
+      summary: String(values.get("summary") || ""),
+      needs: String(values.get("needs") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+      ...(url
+        ? { url }
+        : {
+            command,
+            args: String(values.get("args") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+          }),
+    };
+    const message = "Added. Install it to write its local pack; enabling remains separate.";
+    state.wbConnectorsBusy = "add";
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    reportConnectorFeedback(connectorFeedbackEl(rootEl), "");
+    if (button) button.disabled = true;
+    let ok = false;
+    try {
+      await api.post("/connectors/add", body);
+      ok = true;
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+      form.reset?.();
+    } catch (err) {
+      reportConnectorFeedback(
+        connectorFeedbackEl(rootEl),
+        describe(err) || "The connector could not be added.",
+        true,
+      );
+    } finally {
+      state.wbConnectorsBusy = "";
+      if (button) button.disabled = false;
+    }
+    if (ok) {
+      await loadConnectors();
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    }
+  }
+
+  /** Enable or disable an installed connector. */
+  async function toggleConnector(id, on, { toggle = null, rootEl = boundRoot } = {}) {
+    if (state.wbConnectorsBusy) return;
+    if (on && !confirm(`Turn on "${id}"? This starts its program on this computer, or contacts its address.`)) return;
+    state.wbConnectorsBusy = id || "switch";
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    if (toggle) toggle.disabled = true;
+    reportConnectorFeedback(connectorFeedbackEl(rootEl), on ? "Starting it to see what it can do." : "");
+    let message = "";
+    let ok = false;
+    try {
+      const reply = await api.post(`/connectors/${on ? "enable" : "disable"}`, { id }, { timeoutMs: 60000 });
+      message = on ? `On. It offers ${reply?.tools?.length || 0} tools; each use still asks you.` : "Off.";
+      ok = true;
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    } catch (err) {
+      reportConnectorFeedback(
+        connectorFeedbackEl(rootEl),
+        describe(err) || "That did not work.",
+        true,
+      );
+    } finally {
+      state.wbConnectorsBusy = "";
+      if (toggle) toggle.disabled = false;
+    }
+    if (ok) {
+      await loadConnectors();
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    }
+  }
+
+  /** Remove an owner-defined connector. */
+  async function removeConnector(id, { button = null, rootEl = boundRoot } = {}) {
+    if (!id || state.wbConnectorsBusy) return;
+    if (!confirm(`Remove your connector "${id}"?`)) return;
+    state.wbConnectorsBusy = id;
+    state.wbConnectorsError = "";
+    state.wbConnectorsNotice = "";
+    if (button) button.disabled = true;
+    reportConnectorFeedback(connectorFeedbackEl(rootEl), "");
+    const message = `Removed ${id}.`;
+    let ok = false;
+    try {
+      await api.post("/connectors/remove", { id });
+      ok = true;
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    } catch (err) {
+      reportConnectorFeedback(
+        connectorFeedbackEl(rootEl),
+        describe(err) || "The connector could not be removed.",
+        true,
+      );
+    } finally {
+      state.wbConnectorsBusy = "";
+      if (button) button.disabled = false;
+    }
+    if (ok) {
+      await loadConnectors();
+      reportConnectorFeedback(connectorFeedbackEl(rootEl), message);
+    }
   }
 
   /** Load autonomy status from the API. */
@@ -753,6 +980,24 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         return;
       }
 
+      // Connector enable/disable.
+      const connectorSwitchBtn = target.closest("[data-connector-switch]");
+      if (connectorSwitchBtn) {
+        void toggleConnector(
+          connectorSwitchBtn.dataset.connectorId || "",
+          connectorSwitchBtn.dataset.connectorSwitch === "enable",
+          { toggle: connectorSwitchBtn, rootEl },
+        );
+        return;
+      }
+
+      // Connector remove (owner-defined).
+      const ownerConnectorBtn = target.closest("[data-owner-connector]");
+      if (ownerConnectorBtn) {
+        void removeConnector(ownerConnectorBtn.dataset.ownerConnector || "", { button: ownerConnectorBtn, rootEl });
+        return;
+      }
+
       // Refresh button on dashboard/plugins.
       if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "plugins") {
         void loadPlugins();
@@ -849,6 +1094,14 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       void installPlugin(val);
     });
 
+    // Connector add form submit.
+    rootEl.addEventListener("submit", (evt) => {
+      const form = evt.target?.closest?.("#fw-connector-add-form");
+      if (!form) return;
+      evt.preventDefault();
+      void addConnector(form, { rootEl });
+    });
+
     // Skill preview form submit.
     rootEl.addEventListener("submit", (evt) => {
       const form = evt.target.closest("#fw-skill-form");
@@ -910,5 +1163,5 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   // If a root was provided, bind immediately.
   if (root) bind(root);
 
-  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, selectPlugin, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
+  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, selectPlugin, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
 }

@@ -1,99 +1,11 @@
 import { escapeAttr, escapeHtml, fmtTime, icon, sectionCard } from "../ui.js";
-import { WorkbenchApi } from "../api.js";
 
-const connectorApi = new WorkbenchApi();
-
-function reportConnectorFeedback(node, message, bad = false) {
+export function reportConnectorFeedback(node, message, bad = false) {
   if (!node) return;
   node.textContent = message;
   node.className = message
     ? `fw-inline-alert fw-inline-alert--${bad ? "bad" : "ok"}`
     : "";
-}
-
-if (globalThis.document?.addEventListener) {
-  document.addEventListener("submit", async (event) => {
-    const form = event.target;
-    if (form?.id !== "fw-connector-add-form") return;
-    event.preventDefault();
-    const feedback = document.querySelector("#fw-connectors-feedback");
-    const button = form.querySelector('button[type="submit"]');
-    const values = new FormData(form);
-    const command = String(values.get("command") || "").trim();
-    const url = String(values.get("url") || "").trim();
-    const body = {
-      name: String(values.get("name") || ""),
-      summary: String(values.get("summary") || ""),
-      needs: String(values.get("needs") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-      ...(url
-        ? { url }
-        : {
-            command,
-            args: String(values.get("args") || "").split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-          }),
-    };
-    reportConnectorFeedback(feedback, "");
-    if (button) button.disabled = true;
-    try {
-      await connectorApi.post("/connectors/add", body);
-      reportConnectorFeedback(
-        feedback,
-        "Added. Install it to write its local pack; enabling remains separate."
-      );
-      form.reset();
-      document.querySelector('[data-action="refresh"]')?.click();
-    } catch (error) {
-      reportConnectorFeedback(
-        feedback,
-        error?.message || "The connector could not be added.",
-        true
-      );
-    } finally {
-      if (button) button.disabled = false;
-    }
-  });
-
-  document.addEventListener("click", async (event) => {
-    const button = event.target?.closest?.("[data-owner-connector]");
-    const toggle = event.target?.closest?.("[data-connector-switch]");
-    if (toggle) {
-      const on = toggle.dataset.connectorSwitch === "enable";
-      const id = toggle.dataset.connectorId || "";
-      if (on && !globalThis.confirm?.(`Turn on "${id}"? This starts its program on this computer, or contacts its address.`)) return;
-      const feedback = document.querySelector("#fw-connectors-feedback");
-      toggle.disabled = true;
-      reportConnectorFeedback(feedback, on ? "Starting it to see what it can do." : "");
-      try {
-        const reply = await connectorApi.post(`/connectors/${on ? "enable" : "disable"}`, { id }, { timeoutMs: 60000 });
-        reportConnectorFeedback(feedback, on ? `On. It offers ${reply?.tools?.length || 0} tools; each use still asks you.` : "Off.");
-        document.querySelector('[data-action="refresh"]')?.click();
-      } catch (error) {
-        reportConnectorFeedback(feedback, error?.message || "That did not work.", true);
-      } finally {
-        toggle.disabled = false;
-      }
-      return;
-    }
-    if (!button) return;
-    const id = button.dataset.ownerConnector || "";
-    if (!id || !globalThis.confirm?.(`Remove your connector "${id}"?`)) return;
-    const feedback = document.querySelector("#fw-connectors-feedback");
-    button.disabled = true;
-    reportConnectorFeedback(feedback, "");
-    try {
-      await connectorApi.post("/connectors/remove", { id });
-      reportConnectorFeedback(feedback, `Removed ${id}.`);
-      document.querySelector('[data-action="refresh"]')?.click();
-    } catch (error) {
-      reportConnectorFeedback(
-        feedback,
-        error?.message || "The connector could not be removed.",
-        true
-      );
-    } finally {
-      button.disabled = false;
-    }
-  });
 }
 
 function rowsOf(value) {

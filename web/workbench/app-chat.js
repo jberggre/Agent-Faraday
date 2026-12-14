@@ -670,7 +670,7 @@ function renderTurn(turn, { simpleLabels = false, showTraces = true, hasPreview 
     : "";
   const followUps = isLast && status === "done" && simpleLabels
     ? `<div class="fa-app-followups">${followUpChipsForTurn(value, hasPreview).map((chip) =>
-        `<button type="button" class="fa-app-followup-chip" data-action="starter-prompt" data-prompt="${escapeAttr(chip)}">${escapeHtml(chip)}</button>`,
+        `<button type="button" class="fa-app-followup-chip" data-action="starter-prompt" data-prompt="${escapeAttr(chip?.prompt ?? chip)}">${escapeHtml(String(chip?.label ?? chip?.prompt ?? chip))}</button>`,
       ).join("")}</div>`
     : "";
   const planCard = status === "done" && Array.isArray(value.planned) ? renderPlanApprovals(value, runId) : "";
