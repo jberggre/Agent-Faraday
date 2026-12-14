@@ -193,7 +193,7 @@ class GeminiWebDriver(BaseAppDriver):
                         latest_loc,
                         artifacts_dir=self.artifacts_dir,
                         prefix="gemini",
-                        wait_s=25.0,
+                        wait_s=65.0,
                     )
                     if not artifacts and text and len(text) < 350 and any(p in text.lower() for p in _IMAGE_AUTH_PHRASES):
                         return WrapperResult(
@@ -204,7 +204,7 @@ class GeminiWebDriver(BaseAppDriver):
                             elapsed_ms=int((time.monotonic() - t0) * 1000),
                             metadata={"url": page.url, "action": action},
                         )
-                    if not artifacts and timed_out:
+                    if not artifacts and not text:
                         return WrapperResult(
                             app="gemini_web",
                             text=text,

@@ -13,9 +13,11 @@ import { renderConnectors } from "./connectors.js";
 import { renderKnowledge } from "./knowledge.js";
 import { renderAutonomy } from "./autonomy.js";
 import { renderScreen } from "./screen.js";
+import { renderTasks } from "./tasks.js";
 
 export const DASHBOARD_SECTIONS = Object.freeze([
   ["overview", "Overview", "display"],
+  ["tasks", "Tasks", "list-check"],
   ["deploy", "Deploy", "globe"],
   ["automations", "Jobs", "clock"],
   ["team", "Team", "network-wired"],
@@ -342,6 +344,10 @@ export function renderDashboardAutonomy(props = {}) {
 
 export function renderDashboardScreen(props = {}) {
   return `<section class="fa-dash-page fa-dash-screen fa-dash-workbench" aria-label="Screen">${renderScreen(props)}</section>`;
+}
+
+export function renderDashboardTasks(props = {}) {
+  return `<section class="fa-dash-page fa-dash-tasks fa-dash-workbench" aria-label="Tasks">${renderTasks(props)}</section>`;
 }
 
 function stateBadge(word, tone) {

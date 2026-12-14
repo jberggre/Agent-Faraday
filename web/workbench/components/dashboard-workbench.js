@@ -90,6 +90,17 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   if (state.wbScreenTransport === undefined) state.wbScreenTransport = "";
   if (state.wbScreenRetries === undefined) state.wbScreenRetries = 0;
 
+  // Tasks state fields.
+  if (state.wbTasks === undefined) state.wbTasks = null;
+  if (state.wbTasksLoading === undefined) state.wbTasksLoading = false;
+  if (state.wbTasksError === undefined) state.wbTasksError = "";
+  if (state.wbTasksBusy === undefined) state.wbTasksBusy = "";
+  if (state.wbTasksNotice === undefined) state.wbTasksNotice = "";
+  if (state.wbTasksTab === undefined) state.wbTasksTab = "scheduled";
+  if (state.wbTasksSearch === undefined) state.wbTasksSearch = "";
+  if (state.wbTasksCreateOpen === undefined) state.wbTasksCreateOpen = false;
+  if (state.wbTasksSelected === undefined) state.wbTasksSelected = "";
+
   const logsTurn = latest();
   const mcpTurn = latest();
   const mcpToolsTurn = latest();
@@ -927,7 +938,141 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       await loadAutonomy();
     } else if (section === "screen") {
       await loadScreen();
+    } else if (section === "tasks") {
+      await loadTasks();
     }
+  }
+
+  /** Load scheduled & custom tasks from /workbench/jobs. */
+  async function loadTasks({ preserveError = false } = {}) {
+    state.wbTasksLoading = true;
+    if (!preserveError) state.wbTasksError = "";
+    try {
+      state.wbTasks = await api.get("/workbench/jobs");
+    } catch (err) {
+      if (!preserveError) state.wbTasksError = describe(err) || String(err);
+    }
+    state.wbTasksLoading = false;
+    render();
+  }
+
+  function setTasksTab(tab) {
+    state.wbTasksTab = tab === "active" || tab === "history" ? tab : "scheduled";
+    render();
+  }
+
+  function setTasksSearch(query) {
+    const rootEl = boundRoot;
+    const prev = rootEl?.querySelector?.("#fw-tasks-search");
+    const hadFocus = Boolean(prev && rootEl?.ownerDocument?.activeElement === prev);
+    const start = hadFocus && typeof prev.selectionStart === "number" ? prev.selectionStart : null;
+    const end = hadFocus && typeof prev.selectionEnd === "number" ? prev.selectionEnd : null;
+    state.wbTasksSearch = String(query || "");
+    render();
+    if (hadFocus && rootEl) {
+      const next = rootEl.querySelector("#fw-tasks-search");
+      if (next) {
+        next.focus();
+        if (start !== null && end !== null && typeof next.setSelectionRange === "function") {
+          next.setSelectionRange(start, end);
+        }
+      }
+    }
+  }
+
+  function toggleTasksCreate() {
+    state.wbTasksCreateOpen = !state.wbTasksCreateOpen;
+    render();
+  }
+
+  function selectTask(id) {
+    state.wbTasksSelected = id || "";
+    render();
+  }
+
+  async function createTask(form) {
+    if (!form || state.wbTasksBusy) return;
+    const values = new FormData(form);
+    const body = {
+      title: String(values.get("title") || "").trim(),
+      prompt: String(values.get("prompt") || "").trim(),
+      schedule: String(values.get("schedule") || "on_demand").trim(),
+      kind: String(values.get("kind") || "side").trim(),
+      website_url: String(values.get("website_url") || "").trim(),
+    };
+    state.wbTasksBusy = "create";
+    state.wbTasksError = "";
+    state.wbTasksNotice = "";
+    render();
+    let failed = false;
+    try {
+      const res = await api.post("/workbench/jobs/create", body, { timeoutMs: 30000 });
+      state.wbTasksCreateOpen = false;
+      state.wbTasksNotice = res?.job?.title ? `Created task "${res.job.title}".` : "Task created.";
+      form.reset?.();
+    } catch (err) {
+      failed = true;
+      state.wbTasksError = describe(err) || String(err);
+    } finally {
+      state.wbTasksBusy = "";
+    }
+    await loadTasks({ preserveError: failed });
+  }
+
+  async function runTask(id) {
+    if (!id || state.wbTasksBusy) return;
+    state.wbTasksBusy = id;
+    state.wbTasksError = "";
+    state.wbTasksNotice = "";
+    render();
+    let failed = false;
+    try {
+      await api.post("/workbench/jobs/run", { id }, { timeoutMs: 60000 });
+      state.wbTasksNotice = "Task started.";
+    } catch (err) {
+      failed = true;
+      state.wbTasksError = describe(err) || String(err);
+    } finally {
+      state.wbTasksBusy = "";
+    }
+    await loadTasks({ preserveError: failed });
+  }
+
+  async function markTaskDone(runId) {
+    if (!runId || state.wbTasksBusy) return;
+    state.wbTasksBusy = runId;
+    state.wbTasksError = "";
+    state.wbTasksNotice = "";
+    render();
+    let failed = false;
+    try {
+      await api.post("/workbench/jobs/done", { run_id: runId }, { timeoutMs: 30000 });
+      state.wbTasksNotice = `Marked ${runId} done.`;
+    } catch (err) {
+      failed = true;
+      state.wbTasksError = describe(err) || String(err);
+    } finally {
+      state.wbTasksBusy = "";
+    }
+    await loadTasks({ preserveError: failed });
+  }
+
+  async function toggleTaskGpu(id, countGpu) {
+    if (!id || state.wbTasksBusy) return;
+    state.wbTasksBusy = id;
+    state.wbTasksError = "";
+    state.wbTasksNotice = "";
+    let failed = false;
+    try {
+      await api.post("/workbench/jobs/toggle-gpu", { id, count_gpu: Boolean(countGpu) }, { timeoutMs: 30000 });
+      state.wbTasksNotice = countGpu ? "Task counts toward GPU budget." : "Task marked GPU exempt.";
+    } catch (err) {
+      failed = true;
+      state.wbTasksError = describe(err) || String(err);
+    } finally {
+      state.wbTasksBusy = "";
+    }
+    await loadTasks({ preserveError: failed });
   }
 
   /** Check health of an MCP server. */
@@ -1001,7 +1146,7 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
 
   /** Whether this controller handles a given dashboard section. */
   function handles(section) {
-    return ["mcp", "plugins", "connectors", "skills", "autonomy", "screen"].includes(section);
+    return ["mcp", "plugins", "connectors", "skills", "autonomy", "screen", "tasks"].includes(section);
   }
 
   /** Bind DOM events on the root element. */
@@ -1260,9 +1405,46 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
         return;
       }
 
-      // Refresh button on dashboard/autonomy.
+      // Refresh button on dashboard/autonomy or dashboard/tasks.
       if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "autonomy") {
         void loadAutonomy();
+      }
+      if (target.closest('[data-action="refresh"]') && state.route?.tab === "dashboard" && state.route?.section === "tasks") {
+        void loadTasks();
+      }
+
+      const tasksTabBtn = target.closest('[data-action="tasks-tab"]');
+      if (tasksTabBtn) {
+        setTasksTab(tasksTabBtn.dataset.tab || "scheduled");
+        return;
+      }
+      if (target.closest('[data-action="tasks-toggle-create"]')) {
+        toggleTasksCreate();
+        return;
+      }
+      const tasksInspectBtn = target.closest('[data-action="tasks-inspect"]');
+      if (tasksInspectBtn) {
+        selectTask(tasksInspectBtn.dataset.jobId || "");
+        return;
+      }
+      if (target.closest('[data-action="tasks-close-inspector"]')) {
+        selectTask("");
+        return;
+      }
+      const tasksRunBtn = target.closest('[data-action="tasks-run-now"]');
+      if (tasksRunBtn) {
+        void runTask(tasksRunBtn.dataset.jobId || "");
+        return;
+      }
+      const tasksDoneBtn = target.closest('[data-action="tasks-mark-done"]');
+      if (tasksDoneBtn) {
+        void markTaskDone(tasksDoneBtn.dataset.runId || "");
+        return;
+      }
+      const tasksGpuBtn = target.closest('[data-action="tasks-toggle-gpu"]');
+      if (tasksGpuBtn) {
+        void toggleTaskGpu(tasksGpuBtn.dataset.jobId || "", tasksGpuBtn.dataset.countGpu === "true");
+        return;
       }
     });
 
@@ -1289,6 +1471,14 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       if (!form) return;
       evt.preventDefault();
       void installDirectoryParts(form.dataset.key || "", form.dataset.commit || "");
+    });
+
+    // Tasks create form submit.
+    rootEl.addEventListener("submit", (evt) => {
+      const form = evt.target.closest("#fw-tasks-create-form");
+      if (!form) return;
+      evt.preventDefault();
+      void createTask(form);
     });
 
     // Plugin install form submit.
@@ -1345,6 +1535,9 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
       if (evt.target.id === "fw-plugins-search") {
         setPluginsSearch(evt.target.value);
       }
+      if (evt.target.id === "fw-tasks-search") {
+        setTasksSearch(evt.target.value);
+      }
       if (evt.target.id === "fw-mcp-tool") {
         state.wbMcpTool = evt.target.value;
       }
@@ -1373,5 +1566,5 @@ export function createDashboardWorkbenchController({ root, state, api, render, d
   // If a root was provided, bind immediately.
   if (root) bind(root);
 
-  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, setPluginsTab, setPluginsCategory, setPluginsSearch, selectPlugin, selectPluginItem, closePluginInspector, syncDirectories, scanToolAddons, fetchDirectoryEntry, toggleDirectoryPart, installDirectoryParts, installCuratedConnector, toggleCuratedConnector, savePluginSecret, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame };
+  return { handles, loadLogs, loadMcp, checkMcpHealth, inspectMcpServer, callMcpTool, loadSection, bind, loadPlugins, setPluginsTab, setPluginsCategory, setPluginsSearch, selectPlugin, selectPluginItem, closePluginInspector, syncDirectories, scanToolAddons, fetchDirectoryEntry, toggleDirectoryPart, installDirectoryParts, installCuratedConnector, toggleCuratedConnector, savePluginSecret, installPlugin, togglePlugin, removePlugin, loadConnectors, installConnector, saveConnectorSecret, addConnector, toggleConnector, removeConnector, loadSkills, selectSkill, previewSkillEdit, applySkillEdit, discardSkillEdit, revertCustomization, loadAutonomy, runAutonomyAction, loadScreen, startScreenWatch, stopScreenWatch, captureScreenFrame, loadTasks, setTasksTab, setTasksSearch, toggleTasksCreate, selectTask, createTask, runTask, markTaskDone, toggleTaskGpu };
 }

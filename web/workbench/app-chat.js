@@ -912,7 +912,18 @@ export function renderBuildPanel({
     </button>`,
   ).join("");
 
-  const conversation = rows.length
+  const isEmpty = rows.length === 0;
+  const heroHead = isEmpty
+    ? `<div class="fa-hero-wrap">
+        <div class="fa-hero-head">
+          <img class="fa-hero-emblem" src="/faraday/assets/media/faraday-mark-180.png" alt="">
+          <h1 class="fa-app-chat-title">What should we build in ${escapeHtml(name)}?</h1>
+          <p>Describe what you want in plain words — Faraday handles the files and shows a live preview.</p>
+        </div>
+      </div>`
+    : "";
+
+  const conversation = !isEmpty
     ? rows.map((turn, idx) =>
         renderTurn(turn, {
           simpleLabels: normalizedLevel === "never_coded" && !showTechnical,
@@ -921,14 +932,7 @@ export function renderBuildPanel({
           isLast: idx === rows.length - 1,
         }),
       ).join("")
-    : `<div class="fa-hero-wrap">
-        <div class="fa-hero-head">
-          <img class="fa-hero-emblem" src="/faraday/assets/media/faraday-mark-180.png" alt="">
-          <h1 class="fa-app-chat-title">What should we build in ${escapeHtml(name)}?</h1>
-          <p>Describe what you want in plain words — Faraday handles the files and shows a live preview.</p>
-        </div>
-        <div class="fa-starter-grid">${starterCards}</div>
-      </div>`;
+    : "";
 
   const seen = new Set();
   for (const item of rows) {
@@ -946,43 +950,55 @@ export function renderBuildPanel({
     )
     .join("");
   const errorHtml = error ? `<p class="fa-app-build-error" role="alert">${escapeHtml(error)}</p>` : "";
+  const composerMarkup = renderComposerBox({
+    project,
+    turns,
+    draft,
+    busy,
+    listening,
+    routeChoice,
+    modelCatalogue,
+    modelsError,
+    modelChoice,
+    providerChoice,
+    modelBoxOpen,
+    routeMenuOpen,
+    modelPickerSearch,
+    modelPickerRail,
+    modelFavorites,
+    planFirst,
+    attachedImages,
+    contextItems,
+    contextMenuOpen,
+    contextEntryMode,
+    contextEntryValue,
+    contextPickerOpen,
+    contextPickerFiles,
+    contextPickerQuery,
+    contextPickerSelected,
+    contextMention,
+    until,
+    untilOpen,
+    experienceLevel: normalizedLevel,
+    showTechnical,
+    hasProject: true,
+  });
+
+  if (isEmpty) {
+    return `<div class="fa-app-chat is-empty-home">
+      <div class="fa-home-stage">
+        ${heroHead}
+        ${errorHtml}
+        ${composerMarkup}
+        <div class="fa-starter-grid">${starterCards}</div>
+      </div>
+    </div>`;
+  }
 
   return `<div class="fa-app-chat">
     <div class="fa-app-conversation" aria-live="polite">${conversation}${extra}</div>
     ${errorHtml}
-    ${renderComposerBox({
-      project,
-      turns,
-      draft,
-      busy,
-      listening,
-      routeChoice,
-      modelCatalogue,
-      modelsError,
-      modelChoice,
-      providerChoice,
-      modelBoxOpen,
-      routeMenuOpen,
-      modelPickerSearch,
-      modelPickerRail,
-      modelFavorites,
-      planFirst,
-      attachedImages,
-      contextItems,
-      contextMenuOpen,
-      contextEntryMode,
-      contextEntryValue,
-      contextPickerOpen,
-      contextPickerFiles,
-      contextPickerQuery,
-      contextPickerSelected,
-      contextMention,
-      until,
-      untilOpen,
-      experienceLevel: normalizedLevel,
-      showTechnical,
-      hasProject: true,
-    })}
+    ${composerMarkup}
   </div>`;
 }
 

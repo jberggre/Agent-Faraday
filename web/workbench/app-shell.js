@@ -23,6 +23,7 @@ import {
   renderDashboardSkills,
   renderDashboardAutonomy,
   renderDashboardScreen,
+  renderDashboardTasks,
 } from "./views/dashboard.js";
 import { renderOnboardingWizard } from "./components/onboarding.js";
 import { renderSettingsModal, renderUsageTab } from "./components/settings-modal.js";
@@ -491,6 +492,7 @@ export function renderShell({
   wbMcp = null, wbMcpSelected = "", wbMcpHealth = null, wbMcpTools = null, wbMcpToolsLoading = false, wbMcpToolsError = "", wbMcpHealthError = "", wbMcpTool = "", wbMcpArgumentsText = "{}", wbMcpCall = null, wbMcpCallLoading = false, wbMcpCallError = "", wbMcpLoading = false, wbMcpError = "", wbMcpBusy = false,
   wbAutonomy = null, wbAutonomyLoading = false, wbAutonomyError = "", wbAutonomyBusy = false, wbAutonomyNotice = "",
   wbScreen = null, wbScreenFrame = null, wbScreenWatching = false, wbScreenLoading = false, wbScreenError = "", wbScreenBusy = false, wbScreenTransport = "", wbScreenRetries = 0,
+  wbTasks = null, wbTasksLoading = false, wbTasksError = "", wbTasksBusy = "", wbTasksNotice = "", wbTasksTab = "scheduled", wbTasksSearch = "", wbTasksCreateOpen = false, wbTasksSelected = "",
   sitesError = "",
   siteStudio = null,
   teamTree = null,
@@ -618,13 +620,14 @@ export function renderShell({
     ? projects.map((item) => {
         const path = String(item?.path ?? "");
         const name = String(item?.name ?? "");
-        const active = !onChat && path === projectPath && tab === "build";
+        const active = (!onChat && path === projectPath && tab === "build") || (onChat && workspacePath === path && tab === "build");
         return `<div class="fa-app-project-row">
           <button type="button" class="fa-app-project${active ? " is-active" : ""}" data-project-path="${escapeAttr(path)}" title="${escapeAttr(path)}">
             ${icon("folder")}
             <span class="fa-app-project-name">${escapeHtml(name)}</span>
             ${item?.exists === false ? '<span class="fa-app-project-missing">missing</span>' : ""}
           </button>
+          <button type="button" class="fa-app-chat-action" data-action="new-project-chat" data-path="${escapeAttr(path)}" aria-label="New chat in ${escapeAttr(name)}" title="New chat in ${escapeAttr(name)}">${icon("plus")}</button>
           <button type="button" class="fa-app-project-remove" data-action="remove-project" data-path="${escapeAttr(path)}" aria-label="Remove ${escapeAttr(name)}">×</button>
         </div>`;
       }).join("")
@@ -848,6 +851,9 @@ export function renderShell({
     if (section === "screen") {
       return renderDashboardScreen({ status: wbScreen, frame: wbScreenFrame, watching: wbScreenWatching, loading: wbScreenLoading, error: wbScreenError, busy: wbScreenBusy, transport: wbScreenTransport, retries: wbScreenRetries });
     }
+    if (section === "tasks") {
+      return renderDashboardTasks({ jobs: wbTasks, loading: wbTasksLoading, error: wbTasksError, busy: wbTasksBusy, notice: wbTasksNotice, tab: wbTasksTab, search: wbTasksSearch, createOpen: wbTasksCreateOpen, selected: wbTasksSelected });
+    }
     return renderDashboardOverview({ snapshot, snapshotError, setup, setupError: resolvedSetupError, automations: automationsData, devices, sitesData, sitesError, timeLeftLabel: usageLabel, siteRename, showDevTools: Boolean(flags.showDevTools) });
   };
 
@@ -1005,6 +1011,7 @@ ${tab === "dashboard" ? `      <div class="fa-sidebar-actions">
           <strong class="fa-app-project-title">${selectedProjectName}</strong>
         </div>
         <div class="fa-topbar-right">
+          ${tab === "build" && workspacePath ? `<button type="button" class="fa-app-secondary" data-action="new-project-chat" data-path="${escapeAttr(workspacePath)}" title="Start a fresh chat in this project">${icon("plus")} New chat</button>` : ""}
           ${tab === "build" && workspacePath ? renderWorkspaceBar({
             projectPath: workspacePath,
             gitStatus: projectGitStatus,

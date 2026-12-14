@@ -251,8 +251,13 @@ class _JobsChatsMixin:
         if not isinstance(body, dict):
             raise WorkbenchError(400, "invalid_body", "send a JSON object")
         title = str(body.get("title") or "").strip()
+        project_path = str(body.get("project") or "").strip()
+        if project_path:
+            listed = {r["path"] for r in self.store.list_projects()}
+            if project_path not in listed:
+                raise WorkbenchError(404, "project_not_found", "choose one of your projects")
         chat_id = uuid.uuid4().hex[:16]
-        self.store.add_chat(chat_id, title=title)
+        self.store.add_chat(chat_id, title=title, project=project_path)
         return {
             "created": self.store.get_chat(chat_id),
             "chats": self.store.list_chats(),

@@ -57,6 +57,7 @@ test("the sidebar has separate Chats and Projects sections", () => {
   assert.match(html, /<span>Projects<\/span>/);
   assert.match(html, /data-chat-id="a1"/);
   assert.doesNotMatch(html, /create your first project automatically/);
+  assert.match(html, /data-action="new-project-chat" data-path="\/work\/site"/);
 });
 
 test("a chat route shows the chat title and no project workspace bar", () => {

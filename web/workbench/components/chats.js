@@ -162,9 +162,12 @@ export function createChatController({ state, api, render, navigate, describe = 
     if (Array.isArray(payload?.chats)) state.chats = payload.chats;
   }
 
-  /** Start a chat. Only a row is written: no project, no folder. */
-  async function create(title = "") {
-    const payload = await api.post("/workbench/chats/create", title ? { title } : {});
+  /** Start a chat, optionally bound to an existing project folder. */
+  async function create(title = "", project = "") {
+    const body = {};
+    if (title) body.title = title;
+    if (project) body.project = project;
+    const payload = await api.post("/workbench/chats/create", body);
     adopt(payload);
     const id = String(payload?.created?.id || "");
     if (!id) throw new Error("Faraday could not start the chat.");

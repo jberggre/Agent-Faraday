@@ -300,13 +300,13 @@ class WorkbenchStore:
             "updated_at": row["updated_at"],
         }
 
-    def add_chat(self, id: str, title: str = "", session_id: str = "") -> dict[str, Any]:
+    def add_chat(self, id: str, title: str = "", session_id: str = "", project: str = "") -> dict[str, Any]:
         now = _now()
         with self.transaction() as connection:
             connection.execute(
                 "INSERT INTO chats (id, title, project, session_id, created_at, updated_at) "
-                "VALUES (?, ?, '', ?, ?, ?)",
-                (id, title, session_id, now, now),
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (id, title, project, session_id, now, now),
             )
         return self.get_chat(id)
 
