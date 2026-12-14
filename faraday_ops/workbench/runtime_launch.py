@@ -106,9 +106,9 @@ class _LaunchMixin:
         ) is True
 
     @staticmethod
-    def _home(control: _Control) -> Path:
+    def _home(control: _Control) -> Path | None:
         """The folder the owner knows this run by; its tools may work in a worktree of it."""
-        return control.project or control.workspace
+        return getattr(control, "project", None) or getattr(control, "workspace", None)
 
     def _build_route_explanation(
         self,

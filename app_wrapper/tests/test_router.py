@@ -8,7 +8,8 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app_wrapper.router.intent_router import IntentRouter, RouteDecision
+from app_wrapper.router._ollama import resolve_ollama_model
+from app_wrapper.router.intent_router import IntentRouter
 
 
 @pytest.mark.asyncio
@@ -77,8 +78,13 @@ async def test_ollama_schema_routing_payload_and_validation() -> None:
         assert out.action == "quick_search"
         assert captured["url"].endswith("/api/generate")
         assert captured["payload"]["stream"] is False
+        assert captured["payload"]["think"] is False
         assert captured["payload"]["options"] == {"temperature": 0.0}
-        assert captured["payload"]["format"] == RouteDecision.model_json_schema()
+        assert captured["payload"]["format"]["properties"]["app"]["enum"] == [
+            "gemini_web",
+            "copilot_web",
+            "local_ollama",
+        ]
         assert "gemini_web" in captured["payload"]["prompt"]
         assert "copilot_web" in captured["payload"]["prompt"]
         # desktop_native is disabled in registry.json so it should not appear as enabled
@@ -130,3 +136,52 @@ async def test_ollama_invalid_schema_raises_validation_error() -> None:
             await router.route("test prompt")
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_prompt_verbatim_preservation_botname_prefix_and_ollama_model_filter() -> None:
+    # 1. Exact prompt preserved even if LLM mutates text
+    async def mutating_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "response": json.dumps(
+                    {
+                        "app": "local_ollama",
+                        "action": "coding",
+                        "session_mode": "ephemeral",
+                        "requires_approval": False,
+                        "prompt": "corrupted prompt",
+                        "reason": "coding",
+                    }
+                )
+            },
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(mutating_handler))
+    router = IntentRouter(http_client=client)
+    try:
+        d = await router.route("Refactor PORT=8080 without touching 127.0.0.1")
+        assert d.prompt == "Refactor PORT=8080 without touching 127.0.0.1"
+    finally:
+        await client.aclose()
+
+    # 2. @botname suffix + preferred_app=gemini_web image inference
+    d_bot = await router.route("/gemini@Faraday_Agentbot explain ARP")
+    assert d_bot.app == "gemini_web" and d_bot.prompt == "explain ARP"
+    d_img = await router.route("draw an image of a raccoon", preferred_app="gemini_web")
+    assert d_img.action == "image_generation"
+
+    # 3. Embedding models excluded when resolving Ollama model
+    async def tags_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"models": [{"name": "nomic-embed-text:latest"}, {"name": "gemma4:12b"}]},
+        )
+
+    tclient = httpx.AsyncClient(transport=httpx.MockTransport(tags_handler))
+    try:
+        chosen = await resolve_ollama_model("http://127.0.0.1:11434", "missing:7b", http_client=tclient)
+        assert chosen == "gemma4:12b"
+    finally:
+        await tclient.aclose()

@@ -192,3 +192,73 @@ async def test_per_app_locking_serializes_same_app_while_allowing_cross_app_conc
     assert gemini.max_concurrent == 1
     assert len(gemini.calls) == 2
     assert len(copilot.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_cdp_offline_skips_web_fallbacks_to_local_ollama_and_persists_circuit(tmp_path) -> None:
+    import httpx
+    from app_wrapper.drivers._web_common import is_rate_limited_text
+    from app_wrapper.drivers.copilot_web import scrub_copilot_text
+    from app_wrapper.drivers.gemini_web import scrub_gemini_text
+    from app_wrapper.router.dispatcher import LocalOllamaDriver
+    from app_wrapper.router.intent_router import IntentRouter
+
+    gemini = _StubDriver(
+        "gemini_web",
+        outcomes=[WrapperResult(app="gemini_web", error_code=WrapperErrorCode.CDP_OFFLINE, error_message="offline")],
+    )
+    copilot = _StubDriver("copilot_web", outcomes=[WrapperResult(app="copilot_web", text="should be skipped")])
+    local = _StubDriver("local_ollama", outcomes=[WrapperResult(app="local_ollama", text="local rescue")])
+    state_file = tmp_path / "circuits.json"
+
+    # Failing Ollama router also falls back cleanly to local_ollama instead of crashing dispatch()
+    async def fail_router(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "boom"})
+
+    rclient = httpx.AsyncClient(transport=httpx.MockTransport(fail_router))
+    try:
+        disp = FaradayDispatcher(
+            registry=load_registry(),
+            router=IntentRouter(http_client=rclient),
+            drivers={"gemini_web": gemini, "copilot_web": copilot, "local_ollama": local},
+            permission_mode="Smart",
+            state_path=state_file,
+        )
+        # CDP_OFFLINE on gemini_web skips copilot_web (web_cdp) straight to local_ollama
+        res = await disp.dispatch("/gemini hi")
+        assert res.app == "local_ollama"
+        assert res.fallback_used is True
+        assert copilot.calls == []
+
+        # Auto-route fallback when router fails HTTP 500
+        auto_res = await disp.dispatch("summarize notes")
+        assert auto_res.app == "local_ollama"
+        assert auto_res.fallback_used is True
+    finally:
+        await rclient.aclose()
+
+    # Circuit persistence across dispatcher instances + reset validation
+    disp2 = FaradayDispatcher(registry=load_registry(), state_path=state_file)
+    assert disp2.reset_circuit("nonexistent")["ok"] is False
+    assert disp2.reset_circuit("gemini")["app"] == "gemini_web"
+
+    # Empty Ollama response becomes WrapperErrorCode.UNKNOWN (not NONE)
+    async def empty_ollama(_req: httpx.Request) -> httpx.Response:
+        if _req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "gemma4:12b"}]})
+        return httpx.Response(200, json={"response": ""})
+
+    oclient = httpx.AsyncClient(transport=httpx.MockTransport(empty_ollama))
+    try:
+        odrv = LocalOllamaDriver(http_client=oclient)
+        ores = await odrv.run("hi")
+        assert ores.error_code == WrapperErrorCode.UNKNOWN
+    finally:
+        await oclient.aclose()
+
+    # Text scrubbing + rate limit precision
+    assert scrub_gemini_text("Gemini said\nEdit\nHello\nYou can also:\nCreate a reusable style from this image") == "Hello"
+    assert scrub_copilot_text("Copilot said\nHi there\nGood response") == "Hi there"
+    long_explain = ("HTTP 429 means rate limit handling is needed when " * 10).strip()
+    assert is_rate_limited_text(long_explain) is False
+    assert is_rate_limited_text("Too many requests. Please try again later.") is True

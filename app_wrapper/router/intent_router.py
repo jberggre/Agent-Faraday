@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel
 
 from app_wrapper.config import load_registry
+from app_wrapper.router._ollama import post_ollama_generate, resolve_ollama_model
 
 AppKey = Literal["gemini_web", "copilot_web", "local_ollama", "desktop_native"]
 ActionKind = Literal[
@@ -37,7 +38,11 @@ _DEFAULT_ACTION_BY_APP: dict[str, ActionKind] = {
     "desktop_native": "gui_automation",
 }
 
-_PREFIX_RE = re.compile(r"^\s*(/[A-Za-z0-9_-]+)(?:\s+(.*))?$", re.DOTALL)
+_PREFIX_RE = re.compile(r"^\s*(/[A-Za-z0-9_-]+)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", re.DOTALL)
+_IMG_INTENT_RE = re.compile(
+    r"\b(?:generate|create|make|draw|paint|sketch|render|design)\b.*\b(?:image|picture|photo|logo|icon|illustration|artwork)\b",
+    re.IGNORECASE,
+)
 
 
 class RouteDecision(BaseModel):
@@ -119,35 +124,46 @@ class IntentRouter:
 
     async def _call_ollama(self, user_prompt: str, reg: dict[str, Any], session_mode: SessionMode) -> RouteDecision:
         endpoint = str(reg.get("ollama_endpoint") or "http://127.0.0.1:11434").rstrip("/")
-        model = os.environ.get("FARADAY_WRAPPER_ROUTER_MODEL", "").strip() or str(
-            reg.get("router_model") or "qwen2.5-coder:7b"
+        preferred_model = os.environ.get("FARADAY_WRAPPER_ROUTER_MODEL", "").strip() or str(
+            reg.get("router_model") or "gemma4:12b"
         )
+        model = (
+            preferred_model
+            if self._http_client is not None
+            else await resolve_ollama_model(endpoint, preferred_model)
+        )
+        apps = reg.get("apps", {})
+        enabled_apps = [k for k, v in apps.items() if isinstance(v, dict) and v.get("enabled", False)]
+        schema = RouteDecision.model_json_schema()
+        if enabled_apps and isinstance(schema.get("properties"), dict) and "app" in schema["properties"]:
+            schema["properties"]["app"]["enum"] = enabled_apps
+
         payload = {
             "model": model,
             "prompt": self._build_routing_prompt(user_prompt, reg),
-            "format": RouteDecision.model_json_schema(),
+            "format": schema,
             "stream": False,
             "options": {"temperature": 0.0},
         }
-        if self._http_client is not None:
-            resp = await self._http_client.post(f"{endpoint}/api/generate", json=payload, timeout=self._timeout_s)
-        else:
-            async with httpx.AsyncClient(timeout=self._timeout_s) as client:
-                resp = await client.post(f"{endpoint}/api/generate", json=payload)
+        resp = await post_ollama_generate(
+            endpoint,
+            payload,
+            http_client=self._http_client,
+            timeout_s=self._timeout_s,
+        )
         resp.raise_for_status()
         body = resp.json()
         raw_json = body.get("response") if isinstance(body, dict) else ""
         if not isinstance(raw_json, str) or not raw_json.strip():
             raise ValueError("Ollama router returned empty response")
         decision = RouteDecision.model_validate_json(raw_json)
-        updates: dict[str, Any] = {}
+        # Always preserve the user's exact prompt instead of letting the router rewrite/corrupt it.
+        updates: dict[str, Any] = {"prompt": user_prompt.strip()}
         if decision.app == "desktop_native" and not decision.requires_approval:
             updates["requires_approval"] = True
         if session_mode != "ephemeral" and decision.session_mode != session_mode:
             updates["session_mode"] = session_mode
-        if not decision.prompt.strip():
-            updates["prompt"] = user_prompt.strip()
-        return decision.model_copy(update=updates) if updates else decision
+        return decision.model_copy(update=updates)
 
     async def route(
         self,
@@ -175,6 +191,8 @@ class IntentRouter:
             if pref not in apps:
                 raise ValueError(f"Unknown preferred_app {pref!r}")
             action = _DEFAULT_ACTION_BY_APP.get(pref, "chat")
+            if pref == "gemini_web" and _IMG_INTENT_RE.search(raw_prompt):
+                action = "image_generation"
             return RouteDecision(
                 app=pref,  # type: ignore[arg-type]
                 action=action,

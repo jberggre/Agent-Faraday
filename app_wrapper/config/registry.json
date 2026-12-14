@@ -7,7 +7,7 @@
   "chrome_binary": "/usr/bin/google-chrome",
   "chrome_profile_dir": "~/.config/faraday-chrome-profile",
   "ollama_endpoint": "http://127.0.0.1:11434",
-  "router_model": "qwen2.5-coder:7b",
+  "router_model": "gemma4:12b",
   "default_permission_mode": "Smart",
   "circuit_breaker": {
     "failure_threshold": 3,
@@ -37,7 +37,7 @@
     "local_ollama": {
       "enabled": true,
       "tier": "local",
-      "model": "qwen2.5-coder:7b",
+      "model": "gemma4:12b",
       "capabilities": ["coding", "shell_commands", "file_ops", "private_data"],
       "fallback_to": null,
       "driver_class": null,

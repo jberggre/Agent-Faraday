@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import inspect
 import os
@@ -9,7 +10,8 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import AsyncIterator
+import weakref
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -20,6 +22,7 @@ from playwright.async_api import Browser, BrowserContext, Page, Playwright, asyn
 from app_wrapper.config import load_registry
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_LIVE_MANAGERS: weakref.WeakSet[CDPSessionManager] = weakref.WeakSet()
 
 
 def _validate_loopback_cdp_url(cdp_url: str) -> str:
@@ -47,6 +50,15 @@ def _terminate_process_group(proc: subprocess.Popen[bytes], *, grace_s: float = 
         proc.wait(timeout=2.0)
 
 
+@atexit.register
+def _cleanup_live_managers() -> None:
+    for mgr in list(_LIVE_MANAGERS):
+        proc = getattr(mgr, "_managed_proc", None)
+        if proc is not None and proc.poll() is None:
+            _terminate_process_group(proc, grace_s=1.0)
+            mgr._managed_proc = None
+
+
 class CDPSessionManager:
     """Manages a loopback Chrome CDP session with optional on-demand launch and auto-close."""
 
@@ -67,15 +79,36 @@ class CDPSessionManager:
         self.chrome_binary = str(chrome_binary or "/usr/bin/google-chrome")
         self.profile_dir = str(profile_dir or "~/.config/faraday-chrome-profile")
 
-        self._connect_lock = asyncio.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._connect_lock: asyncio.Lock | None = None
         self._app_locks: dict[str, asyncio.Lock] = {}
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._managed_proc: subprocess.Popen[bytes] | None = None
         self._active_users: int = 0
+        self._last_launch_error: str = ""
+        _LIVE_MANAGERS.add(self)
+
+    def _ensure_loop_locks(self) -> asyncio.Lock:
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not None and self._loop is not None and self._loop is not running:
+            # New event loop: reset loop-bound primitives safely.
+            self._connect_lock = None
+            self._app_locks = {}
+            self._browser = None
+            self._playwright = None
+        if running is not None:
+            self._loop = running
+        if self._connect_lock is None:
+            self._connect_lock = asyncio.Lock()
+        return self._connect_lock
 
     def get_app_lock(self, app_key: str) -> asyncio.Lock:
         """Return a dedicated asyncio.Lock per app so different apps can run concurrently."""
+        self._ensure_loop_locks()
         lock = self._app_locks.get(app_key)
         if lock is None:
             lock = asyncio.Lock()
@@ -87,7 +120,10 @@ class CDPSessionManager:
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:
                 resp = await client.get(f"{self.cdp_url}/json/version")
-            return resp.status_code == 200
+            if resp.status_code != 200:
+                return False
+            data = resp.json()
+            return isinstance(data, dict) and bool(data.get("webSocketDebuggerUrl"))
         except Exception:  # noqa: BLE001 - liveness probe returns bool rather than raising
             return False
 
@@ -101,7 +137,9 @@ class CDPSessionManager:
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or 9222
         profile_path = Path(self.profile_dir).expanduser()
-        profile_path.mkdir(parents=True, exist_ok=True)
+        profile_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with contextlib.suppress(OSError):
+            os.chmod(profile_path, 0o700)
         cmd = [
             str(binary),
             f"--remote-debugging-port={port}",
@@ -125,53 +163,93 @@ class CDPSessionManager:
             return False
         cmd = self._build_launch_command()
         if cmd is None:
+            self._last_launch_error = f"Chrome binary not found: {self.chrome_binary}"
             return False
 
+        self._last_launch_error = ""
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             start_new_session=True,
         )
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             if proc.poll() is not None:
+                err_tail = ""
+                stderr_stream = getattr(proc, "stderr", None)
+                if stderr_stream is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        err_tail = stderr_stream.read(1024).decode("utf-8", errors="replace").strip()
+                    with contextlib.suppress(OSError, ValueError):
+                        stderr_stream.close()
+                self._last_launch_error = err_tail or f"Chrome exited early (code {proc.returncode})"
                 return False
             if await self.is_chrome_alive():
+                stderr_stream = getattr(proc, "stderr", None)
+                if stderr_stream is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        stderr_stream.close()
                 self._managed_proc = proc
                 return True
             await asyncio.sleep(0.25)
 
-        _terminate_process_group(proc, grace_s=2.0)
+        stderr_stream = getattr(proc, "stderr", None)
+        if stderr_stream is not None:
+            with contextlib.suppress(OSError, ValueError):
+                stderr_stream.close()
+        await asyncio.to_thread(_terminate_process_group, proc, grace_s=2.0)
+        self._last_launch_error = "Timed out waiting for Chrome CDP endpoint"
         return False
+
+    async def _stop_playwright_client(self) -> None:
+        self._browser = None
+        pw = self._playwright
+        self._playwright = None
+        if pw is not None:
+            with contextlib.suppress(Exception):
+                await pw.stop()
 
     async def _stop_managed_chrome(self) -> None:
         """Terminate only the Chrome subprocess spawned by this manager when idle."""
         if self._managed_proc is None or self._active_users > 0:
             return
         proc = self._managed_proc
-        self._managed_proc = None
-        # Never call browser.close() (which could affect external sessions); detach cleanly and stop our own process.
-        self._browser = None
-        if proc.poll() is not None:
-            return
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-            os.killpg(proc.pid, signal.SIGTERM)
-        deadline = time.monotonic() + 4.0
-        while time.monotonic() < deadline:
+        # Stop Playwright driver cleanly (never calls browser.close()) before stopping managed Chrome.
+        await self._stop_playwright_client()
+        try:
             if proc.poll() is not None:
                 return
-            await asyncio.sleep(0.1)
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            proc.wait(timeout=2.0)
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    return
+                await asyncio.sleep(0.1)
+        finally:
+            if proc.poll() is None:
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                await asyncio.to_thread(proc.wait, 2.0)
+            self._managed_proc = None
+
+    async def aclose(self) -> None:
+        """Cleanly close the Playwright client and terminate any managed Chrome process."""
+        lock = self._ensure_loop_locks()
+        async with lock:
+            await self._stop_playwright_client()
+            if self._managed_proc is not None:
+                proc = self._managed_proc
+                self._managed_proc = None
+                await asyncio.to_thread(_terminate_process_group, proc, grace_s=2.0)
 
     @contextlib.asynccontextmanager
     async def use_session(self) -> AsyncIterator[bool]:
         """Ensure Chrome CDP is available for the block, closing managed Chrome once idle."""
-        async with self._connect_lock:
+        lock = self._ensure_loop_locks()
+        async with lock:
             self._active_users += 1
             try:
                 alive = await self._ensure_chrome_running()
@@ -181,59 +259,89 @@ class CDPSessionManager:
         try:
             yield alive
         finally:
-            async with self._connect_lock:
+            async with lock:
                 self._active_users = max(0, self._active_users - 1)
                 if self._active_users == 0 and self.close_when_done and self._managed_proc is not None:
                     await self._stop_managed_chrome()
 
+    async def _connect_unlocked(self) -> Browser:
+        if self._browser is not None and self._browser.is_connected():
+            return self._browser
+        if self._playwright is None:
+            self._playwright = await async_playwright().start()
+
+        connect_fn = self._playwright.chromium.connect_over_cdp
+        extra_kwargs: dict[str, Any] = {}
+        try:
+            params = inspect.signature(connect_fn).parameters
+            if "is_local" in params:
+                extra_kwargs["is_local"] = True
+            if "no_defaults" in params:
+                extra_kwargs["no_defaults"] = True
+        except (TypeError, ValueError):
+            extra_kwargs = {}
+
+        try:
+            self._browser = await connect_fn(self.cdp_url, **extra_kwargs)
+        except TypeError:
+            self._browser = await connect_fn(self.cdp_url)
+        return self._browser
+
     async def connect(self) -> Browser:
         """Attach to the running Chrome instance over CDP (never launches or closes external Chrome)."""
-        async with self._connect_lock:
-            if self._browser is not None and self._browser.is_connected():
-                return self._browser
-            if self._playwright is None:
-                self._playwright = await async_playwright().start()
+        lock = self._ensure_loop_locks()
+        async with lock:
+            return await self._connect_unlocked()
 
-            connect_fn = self._playwright.chromium.connect_over_cdp
-            extra_kwargs: dict[str, Any] = {}
+    @staticmethod
+    def _page_matches(url: str, needles: tuple[str, ...]) -> bool:
+        if not needles:
+            return False
+        raw = (url or "").lower()
+        host = (urlparse(raw).hostname or "").lower()
+        return any(n and (n in host or n in raw) for n in needles)
+
+    async def get_or_open_tab_with_status(
+        self, url_match: str | Sequence[str], launch_url: str
+    ) -> tuple[Page, bool]:
+        """Reuse context[0] and matching tab, returning `(page, created_new)`."""
+        needles = (
+            (url_match.lower().strip(),)
+            if isinstance(url_match, str)
+            else tuple(str(m).lower().strip() for m in url_match if str(m).strip())
+        )
+        lock = self._ensure_loop_locks()
+        async with lock:
+            browser = await self._connect_unlocked()
             try:
-                params = inspect.signature(connect_fn).parameters
-                if "is_local" in params:
-                    extra_kwargs["is_local"] = True
-                if "no_defaults" in params:
-                    extra_kwargs["no_defaults"] = True
-            except (TypeError, ValueError):
-                extra_kwargs = {}
+                contexts = browser.contexts
+                context: BrowserContext = contexts[0] if contexts else await browser.new_context()
+                pages = list(context.pages)
+            except Exception:  # noqa: BLE001 - stale CDP handle recovers via clean reconnect under lock
+                self._browser = None
+                browser = await self._connect_unlocked()
+                contexts = browser.contexts
+                context = contexts[0] if contexts else await browser.new_context()
+                pages = list(context.pages)
 
-            try:
-                self._browser = await connect_fn(self.cdp_url, **extra_kwargs)
-            except TypeError:
-                self._browser = await connect_fn(self.cdp_url)
-            return self._browser
-
-    async def get_or_open_tab(self, url_match: str, launch_url: str) -> Page:
-        """Reuse the existing persistent context[0] and matching tab, or open one in the background."""
-        browser = await self.connect()
-        try:
-            contexts = browser.contexts
-            context: BrowserContext = contexts[0] if contexts else await browser.new_context()
-            pages = list(context.pages)
-        except Exception:  # noqa: BLE001 - stale CDP handle recovers via clean reconnect
-            self._browser = None
-            browser = await self.connect()
-            contexts = browser.contexts
-            context = contexts[0] if contexts else await browser.new_context()
-            pages = list(context.pages)
-
-        needle = url_match.lower().strip()
         for page in pages:
             if page.is_closed():
                 continue
-            if needle and needle in (page.url or "").lower():
-                return page
+            if self._page_matches(page.url or "", needles):
+                return page, False
 
         page = await context.new_page()
-        await page.goto(launch_url, wait_until="domcontentloaded", timeout=30_000)
+        try:
+            await page.goto(launch_url, wait_until="domcontentloaded", timeout=30_000)
+        except Exception:
+            with contextlib.suppress(Exception):
+                await page.close()
+            raise
+        return page, True
+
+    async def get_or_open_tab(self, url_match: str | Sequence[str], launch_url: str) -> Page:
+        """Reuse the existing persistent context[0] and matching tab, or open one in the background."""
+        page, _created = await self.get_or_open_tab_with_status(url_match, launch_url)
         return page
 
 
@@ -261,15 +369,21 @@ def get_cdp_manager(
     chrome_binary = str(reg.get("chrome_binary") or "/usr/bin/google-chrome")
     profile_dir = str(reg.get("chrome_profile_dir") or "~/.config/faraday-chrome-profile")
 
-    if (
-        _MANAGER_SINGLETON is None
-        or _MANAGER_SINGLETON.cdp_url != validated
+    if _MANAGER_SINGLETON is not None and (
+        _MANAGER_SINGLETON.cdp_url != validated
         or _MANAGER_SINGLETON.auto_launch != auto_launch
         or _MANAGER_SINGLETON.headless != headless
         or _MANAGER_SINGLETON.close_when_done != close_when_done
         or _MANAGER_SINGLETON.chrome_binary != chrome_binary
         or _MANAGER_SINGLETON.profile_dir != profile_dir
     ):
+        old_proc = _MANAGER_SINGLETON._managed_proc
+        if old_proc is not None and old_proc.poll() is None:
+            _terminate_process_group(old_proc, grace_s=1.0)
+            _MANAGER_SINGLETON._managed_proc = None
+        _MANAGER_SINGLETON = None
+
+    if _MANAGER_SINGLETON is None:
         _MANAGER_SINGLETON = CDPSessionManager(
             validated,
             auto_launch=auto_launch,
@@ -284,4 +398,9 @@ def get_cdp_manager(
 def reset_singleton() -> None:
     """Reset the module singleton (for isolated unit tests)."""
     global _MANAGER_SINGLETON
+    if _MANAGER_SINGLETON is not None:
+        old_proc = _MANAGER_SINGLETON._managed_proc
+        if old_proc is not None and old_proc.poll() is None:
+            _terminate_process_group(old_proc, grace_s=1.0)
+            _MANAGER_SINGLETON._managed_proc = None
     _MANAGER_SINGLETON = None

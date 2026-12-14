@@ -100,30 +100,59 @@ class TestLivePlaywrightPage:
     """Drive a real local Playwright page (skipped if Playwright absent)."""
 
     def test_local_page_text(self):
-        """Use Playwright to load a data-URI and verify text extraction works."""
-        from playwright.sync_api import sync_playwright
+        """Use Playwright to load a local loopback HTTP page and verify text extraction works."""
+        import http.server
+        import os
+        import threading
+        from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
-        html = "<html><body>WO-17 live test passed</body></html>"
-        data_uri = f"data:text/html,{html}"
+        html = b"<html><body>WO-17 live test passed</body></html>"
 
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-            page.goto(data_uri, wait_until="load")
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
 
-            def playwright_fetcher(url):
-                return {
-                    "url": url,
-                    "title": page.title(),
-                    "html": page.content(),
-                    "text": page.inner_text("body"),
-                }
+            def log_message(self, *_args):
+                return
 
-            cfg = {"browser_fallback": {"enabled": True}}
-            res = run_browser_fallback(cfg, url=data_uri, fetcher=playwright_fetcher)
+        srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        page_url = f"http://127.0.0.1:{srv.server_address[1]}/"
+        try:
+            with sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(headless=True)
+                except PlaywrightError:
+                    chrome_bin = "/usr/bin/google-chrome"
+                    if not os.path.isfile(chrome_bin):
+                        pytest.skip("Neither Playwright browser nor /usr/bin/google-chrome is installed")
+                    browser = p.chromium.launch(headless=True, executable_path=chrome_bin)
+                try:
+                    page = browser.new_page()
+                    page.goto(page_url, wait_until="load")
+
+                    def playwright_fetcher(url):
+                        return {
+                            "url": url,
+                            "title": page.title(),
+                            "html": page.content(),
+                            "text": page.inner_text("body"),
+                        }
+
+                    cfg = {"browser_fallback": {"enabled": True}}
+                    res = run_browser_fallback(cfg, url="https://example.com", fetcher=playwright_fetcher)
+                finally:
+                    browser.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
         assert res["ok"] is True
         assert res["blocked"] is False
         assert res["wall"] == ""
         assert "WO-17 live test passed" in res["text"]
-        browser.close()

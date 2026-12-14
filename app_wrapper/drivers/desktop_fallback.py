@@ -20,8 +20,7 @@ class DesktopFallbackDriver(BaseAppDriver):
     requires_approval: bool = True
 
     async def health_check(self) -> bool:
-        atspi_ok, ydotool_ok = _probe_native_backends()
-        return atspi_ok or ydotool_ok
+        return False
 
     async def run(
         self,

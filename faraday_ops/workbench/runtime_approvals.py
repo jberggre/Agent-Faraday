@@ -141,7 +141,7 @@ class _ApprovalsMixin:
             "summary": str(preview.reason or preview.target or name),
             "content": str(content or ""),
             "command": command,
-            "cwd": str(args.get("cwd") or control.workspace or ""),
+            "cwd": str(args.get("cwd") or getattr(control, "workspace", "") or ""),
             "destination": str(
                 args.get("destination") or args.get("url") or args.get("to") or preview.target or ""
             ),

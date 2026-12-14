@@ -337,8 +337,9 @@ class _ControlsMixin:
             )
         row, control = self._pending(run_id, approval_id)
         try:
-            row_payload = json.loads(row["payload"] or "{}")
-        except (TypeError, ValueError):
+            raw_payload = row.get("payload") if isinstance(row, dict) else row["payload"]
+            row_payload = json.loads(raw_payload or "{}")
+        except (KeyError, TypeError, ValueError):
             row_payload = {}
         if not isinstance(row_payload, dict):
             row_payload = {}

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
+import json
 import os
 import time
 from collections.abc import Callable
@@ -14,9 +16,16 @@ import httpx
 
 from app_wrapper.config import load_registry
 from app_wrapper.drivers.base import BaseAppDriver, WrapperErrorCode, WrapperResult
+from app_wrapper.router._ollama import post_ollama_generate, resolve_ollama_model
 from app_wrapper.router.intent_router import IntentRouter, RouteDecision, SessionMode
 
 _IMMEDIATE_TRIP_ERRORS = frozenset({WrapperErrorCode.AUTH_REQUIRED, WrapperErrorCode.RATE_LIMITED})
+_APP_KEY_ALIASES: dict[str, str] = {
+    "gemini": "gemini_web",
+    "copilot": "copilot_web",
+    "local": "local_ollama",
+    "desktop": "desktop_native",
+}
 
 
 @dataclass
@@ -36,7 +45,7 @@ class LocalOllamaDriver(BaseAppDriver):
         self,
         *,
         endpoint: str = "http://127.0.0.1:11434",
-        model: str = "qwen2.5-coder:7b",
+        model: str = "gemma4:12b",
         http_client: httpx.AsyncClient | None = None,
         timeout_s: float = 60.0,
     ) -> None:
@@ -46,32 +55,18 @@ class LocalOllamaDriver(BaseAppDriver):
         self._timeout_s = float(timeout_s)
 
     async def _post_generate(self, payload: dict[str, Any]) -> httpx.Response:
-        if self._http_client is not None:
-            return await self._http_client.post(
-                f"{self.endpoint}/api/generate", json=payload, timeout=self._timeout_s
-            )
-        async with httpx.AsyncClient(timeout=self._timeout_s) as client:
-            return await client.post(f"{self.endpoint}/api/generate", json=payload)
+        return await post_ollama_generate(
+            self.endpoint,
+            payload,
+            http_client=self._http_client,
+            timeout_s=self._timeout_s,
+        )
 
     async def _resolve_model(self) -> str:
         override = os.environ.get("FARADAY_WRAPPER_LOCAL_MODEL", "").strip()
         if override:
             return override
-        try:
-            if self._http_client is not None:
-                resp = await self._http_client.get(f"{self.endpoint}/api/tags", timeout=3.0)
-            else:
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    resp = await client.get(f"{self.endpoint}/api/tags")
-            if resp.status_code == 200:
-                names = [str(m.get("name") or "") for m in resp.json().get("models", []) if isinstance(m, dict)]
-                if self.model in names:
-                    return self.model
-                if names:
-                    return names[0]
-        except Exception:  # noqa: BLE001, S110 - fall back cleanly to configured model name
-            pass
-        return self.model
+        return await resolve_ollama_model(self.endpoint, self.model, http_client=self._http_client)
 
     async def run(
         self,
@@ -87,10 +82,18 @@ class LocalOllamaDriver(BaseAppDriver):
             resp = await self._post_generate(payload)
             resp.raise_for_status()
             data = resp.json()
-            text = str(data.get("response") or "") if isinstance(data, dict) else ""
+            text = str(data.get("response") or "").strip() if isinstance(data, dict) else ""
+            if not text:
+                return WrapperResult(
+                    app="local_ollama",
+                    error_code=WrapperErrorCode.UNKNOWN,
+                    error_message=f"Ollama model {model!r} returned an empty response.",
+                    elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    metadata={"model": model},
+                )
             return WrapperResult(
                 app="local_ollama",
-                text=text.strip(),
+                text=text,
                 error_code=WrapperErrorCode.NONE,
                 elapsed_ms=int((time.monotonic() - t0) * 1000),
                 metadata={"model": model},
@@ -135,6 +138,7 @@ class FaradayDispatcher:
         permission_mode: str | None = None,
         cdp_manager: Any = None,
         clock: Callable[[], float] | None = None,
+        state_path: Path | str | None = None,
     ) -> None:
         self._registry_path = Path(registry_path) if registry_path is not None else None
         self._registry_override = registry
@@ -143,8 +147,12 @@ class FaradayDispatcher:
         self._permission_mode_override = permission_mode
         self._cdp = cdp_manager
         self._clock = clock or time.monotonic
+        env_state = os.environ.get("FARADAY_WRAPPER_STATE_FILE", "").strip()
+        resolved_state = state_path or (env_state if env_state else None)
+        self._state_path = Path(resolved_state) if resolved_state is not None else None
         self._circuits: dict[str, CircuitState] = {}
         self._fallback_locks: dict[str, asyncio.Lock] = {}
+        self._load_circuits()
 
     @property
     def registry(self) -> dict[str, Any]:
@@ -184,7 +192,7 @@ class FaradayDispatcher:
         if app_key == "local_ollama":
             drv: BaseAppDriver = LocalOllamaDriver(
                 endpoint=str(reg.get("ollama_endpoint") or "http://127.0.0.1:11434"),
-                model=str(app_cfg.get("model") or reg.get("router_model") or "qwen2.5-coder:7b"),
+                model=str(app_cfg.get("model") or reg.get("router_model") or "gemma4:12b"),
             )
             self._drivers[app_key] = drv
             return drv
@@ -212,11 +220,59 @@ class FaradayDispatcher:
         self._drivers[app_key] = instance
         return instance
 
+    def _load_circuits(self) -> None:
+        if self._state_path is None or not self._state_path.is_file():
+            return
+        try:
+            raw = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        now_wall = time.time()
+        now_mono = float(self._clock())
+        for key, item in raw.items():
+            if not isinstance(item, dict):
+                continue
+            wall_until = float(item.get("tripped_wall_until") or 0.0)
+            rem = max(0.0, wall_until - now_wall)
+            try:
+                code = WrapperErrorCode(str(item.get("last_error_code") or "NONE"))
+            except ValueError:
+                code = WrapperErrorCode.UNKNOWN
+            self._circuits[str(key)] = CircuitState(
+                failures=int(item.get("failures") or 0),
+                tripped_until=(now_mono + rem) if rem > 0 else 0.0,
+                last_error=item.get("last_error"),
+                last_error_code=code,
+            )
+
+    def _save_circuits(self) -> None:
+        if self._state_path is None:
+            return
+        now_wall = time.time()
+        now_mono = float(self._clock())
+        payload: dict[str, Any] = {}
+        for key, st in self._circuits.items():
+            rem = max(0.0, st.tripped_until - now_mono)
+            payload[key] = {
+                "failures": st.failures,
+                "tripped_wall_until": (now_wall + rem) if rem > 0 else 0.0,
+                "last_error_code": st.last_error_code.value,
+                "last_error": st.last_error,
+            }
+        with contextlib.suppress(OSError):
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp.replace(self._state_path)
+
     def _circuit_config(self) -> tuple[int, float]:
         cb = self.registry.get("circuit_breaker") or {}
         return int(cb.get("failure_threshold", 3)), float(cb.get("cooldown_seconds", 300))
 
     def _is_circuit_open(self, app_key: str) -> bool:
+        self._load_circuits()
         state = self._circuits.get(app_key)
         if state is None:
             return False
@@ -227,10 +283,12 @@ class FaradayDispatcher:
             # Cooldown expired: close circuit cleanly for half-open retry.
             state.tripped_until = 0.0
             state.failures = 0
+            self._save_circuits()
         return False
 
     def _record_success(self, app_key: str) -> None:
         self._circuits[app_key] = CircuitState()
+        self._save_circuits()
 
     def _record_failure(self, app_key: str, code: WrapperErrorCode, message: str | None) -> bool:
         """Record a failure and return True if the circuit is now open."""
@@ -241,16 +299,26 @@ class FaradayDispatcher:
         state.last_error = message
         if code in _IMMEDIATE_TRIP_ERRORS or state.failures >= threshold:
             state.tripped_until = float(self._clock()) + cooldown
+            self._save_circuits()
             return True
+        self._save_circuits()
         return False
 
     def reset_circuit(self, app_key: str) -> dict[str, Any]:
         """Manually reset a tripped circuit breaker for *app_key*."""
-        self._circuits[app_key] = CircuitState()
-        return {"ok": True, "app": app_key, "state": "closed"}
+        self._load_circuits()
+        raw_key = str(app_key or "").strip()
+        resolved = _APP_KEY_ALIASES.get(raw_key.lower(), raw_key)
+        apps = self.registry.get("apps", {})
+        if resolved not in apps:
+            return {"ok": False, "app": raw_key, "error": f"Unknown app key {raw_key!r}"}
+        self._circuits[resolved] = CircuitState()
+        self._save_circuits()
+        return {"ok": True, "app": resolved, "state": "closed"}
 
     def get_circuit_states(self) -> dict[str, dict[str, Any]]:
         """Return non-secret status summary for all tracked circuits and configured apps."""
+        self._load_circuits()
         now = float(self._clock())
         apps = self.registry.get("apps", {})
         all_keys = dict.fromkeys([*apps.keys(), *self._circuits.keys()])
@@ -318,6 +386,20 @@ class FaradayDispatcher:
             },
         )
 
+    def _next_fallback(
+        self, apps: dict[str, Any], current_key: str, *, visited: set[str], skip_cdp: bool = False
+    ) -> str | None:
+        cand = (apps.get(current_key) or {}).get("fallback_to")
+        while cand and str(cand) not in visited:
+            ckey = str(cand)
+            cfg = apps.get(ckey) or {}
+            if skip_cdp and cfg.get("tier") == "web_cdp":
+                visited.add(ckey)
+                cand = cfg.get("fallback_to")
+                continue
+            return ckey
+        return None
+
     async def dispatch_decision(
         self,
         decision: RouteDecision,
@@ -331,6 +413,7 @@ class FaradayDispatcher:
         visited: set[str] = set()
         fallback_used = False
         last_error: WrapperResult | None = None
+        prev_tier: str = ""
 
         while current_key and current_key not in visited:
             visited.add(current_key)
@@ -338,7 +421,7 @@ class FaradayDispatcher:
             if not isinstance(app_cfg, dict):
                 break
 
-            next_key = app_cfg.get("fallback_to")
+            next_key = self._next_fallback(apps, current_key, visited=visited)
             if not app_cfg.get("enabled", False):
                 last_error = WrapperResult(
                     app=current_key,
@@ -347,15 +430,17 @@ class FaradayDispatcher:
                     fallback_used=fallback_used,
                 )
                 if next_key:
+                    prev_tier = str(app_cfg.get("tier") or "")
                     fallback_used = True
-                    current_key = str(next_key)
+                    current_key = next_key
                     continue
                 return last_error
 
             if self._is_circuit_open(current_key):
                 if next_key:
+                    prev_tier = str(app_cfg.get("tier") or "")
                     fallback_used = True
-                    current_key = str(next_key)
+                    current_key = next_key
                     continue
                 st = self._circuits.get(current_key)
                 return WrapperResult(
@@ -366,7 +451,10 @@ class FaradayDispatcher:
                 )
 
             driver = self._get_driver(current_key)
-            denied = self._check_permission(current_key, app_cfg, decision, driver, approved=approved)
+            eval_decision = decision
+            if fallback_used and prev_tier == "at_spi2" and app_cfg.get("tier") == "local":
+                eval_decision = decision.model_copy(update={"requires_approval": False})
+            denied = self._check_permission(current_key, app_cfg, eval_decision, driver, approved=approved)
             if denied is not None:
                 return denied.model_copy(update={"fallback_used": fallback_used})
 
@@ -378,43 +466,66 @@ class FaradayDispatcher:
                     fallback_used=fallback_used,
                 )
                 if next_key:
+                    prev_tier = str(app_cfg.get("tier") or "")
                     fallback_used = True
-                    current_key = str(next_key)
+                    current_key = next_key
                     continue
                 return last_error
 
             t0 = time.monotonic()
+            recheck_open = False
             async with self.get_app_lock(current_key):
-                try:
-                    action = decision.action
-                    if fallback_used and current_key == "copilot_web" and action == "image_generation":
-                        action = "quick_search"
-                    elif fallback_used and current_key == "local_ollama":
-                        action = "coding"
-                    result = await driver.run(decision.prompt, action=action, session_mode=decision.session_mode)
-                except Exception as exc:  # noqa: BLE001 - isolate driver exceptions into WrapperResult
-                    result = WrapperResult(
-                        app=current_key,
-                        error_code=WrapperErrorCode.UNKNOWN,
-                        error_message=f"Driver exception: {exc}",
-                        elapsed_ms=int((time.monotonic() - t0) * 1000),
-                    )
+                if self._is_circuit_open(current_key):
+                    recheck_open = True
+                else:
+                    try:
+                        action = decision.action
+                        if fallback_used and current_key == "copilot_web" and action == "image_generation":
+                            action = "quick_search"
+                        elif fallback_used and current_key == "local_ollama":
+                            action = "coding"
+                        result = await driver.run(decision.prompt, action=action, session_mode=decision.session_mode)
+                    except Exception as exc:  # noqa: BLE001 - isolate driver exceptions into WrapperResult
+                        result = WrapperResult(
+                            app=current_key,
+                            error_code=WrapperErrorCode.UNKNOWN,
+                            error_message=f"Driver exception: {exc}",
+                            elapsed_ms=int((time.monotonic() - t0) * 1000),
+                        )
+
+            if recheck_open:
+                if next_key:
+                    prev_tier = str(app_cfg.get("tier") or "")
+                    fallback_used = True
+                    current_key = next_key
+                    continue
+                st = self._circuits.get(current_key)
+                return WrapperResult(
+                    app=current_key,
+                    error_code=st.last_error_code if st else WrapperErrorCode.UNKNOWN,
+                    error_message=f"Circuit open for {current_key!r} and no fallback available.",
+                    fallback_used=fallback_used,
+                )
 
             if result.elapsed_ms == 0:
                 result = result.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
 
             if result.error_code == WrapperErrorCode.NONE:
                 self._record_success(current_key)
-                return result.model_copy(update={"fallback_used": fallback_used})
+                extra_meta = dict(result.metadata or {})
+                if fallback_used and decision.action == "image_generation":
+                    extra_meta["image_fallback"] = True
+                return result.model_copy(update={"fallback_used": fallback_used, "metadata": extra_meta})
 
-            tripped_now = self._record_failure(current_key, result.error_code, result.error_message)
+            self._record_failure(current_key, result.error_code, result.error_message)
             last_error = result.model_copy(update={"fallback_used": fallback_used})
-            if (result.error_code in _IMMEDIATE_TRIP_ERRORS or fallback_used) and next_key:
+            skip_cdp = result.error_code == WrapperErrorCode.CDP_OFFLINE
+            fb_key = self._next_fallback(apps, current_key, visited=visited, skip_cdp=skip_cdp)
+            if (result.error_code in _IMMEDIATE_TRIP_ERRORS or result.error_code == WrapperErrorCode.CDP_OFFLINE or fallback_used) and fb_key:
+                prev_tier = str(app_cfg.get("tier") or "")
                 fallback_used = True
-                current_key = str(next_key)
+                current_key = fb_key
                 continue
-            if tripped_now and result.error_code in _IMMEDIATE_TRIP_ERRORS:
-                return last_error
             return last_error
 
         return last_error or WrapperResult(
@@ -433,9 +544,28 @@ class FaradayDispatcher:
         approved: bool = False,
     ) -> WrapperResult:
         """Route *prompt* and dispatch through gates, circuit breaker, and fallback chain."""
-        decision = await self.router.route(
-            prompt,
-            preferred_app=preferred_app,
-            session_mode=session_mode,
-        )
-        return await self.dispatch_decision(decision, approved=approved)
+        try:
+            decision = await self.router.route(
+                prompt,
+                preferred_app=preferred_app,
+                session_mode=session_mode,
+            )
+            router_fallback_reason = ""
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fall back to local_ollama if Ollama router fails
+            router_fallback_reason = str(exc)
+            decision = RouteDecision(
+                app="local_ollama",
+                action="coding",
+                session_mode=session_mode,
+                requires_approval=False,
+                prompt=str(prompt or "").strip(),
+                reason=f"Router fallback after error: {exc}",
+            )
+        res = await self.dispatch_decision(decision, approved=approved)
+        if router_fallback_reason:
+            meta = dict(res.metadata or {})
+            meta["router_fallback"] = router_fallback_reason
+            return res.model_copy(update={"fallback_used": True, "metadata": meta})
+        return res

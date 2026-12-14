@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from pathlib import Path
 
-from playwright.async_api import Locator, Page
+from playwright.async_api import Page
 
 from app_wrapper.drivers._web_common import (
+    capture_generated_images,
     check_auth_or_challenge,
+    default_artifacts_dir,
     find_visible_locator,
     is_rate_limited_text,
+    snapshot_response_counts,
     type_multiline_and_submit,
     wait_for_stable_response,
 )
@@ -28,18 +32,54 @@ _RESPONSE_SELECTORS = (
     "message-content",
     "[data-test-id='model-response']",
 )
+_INNER_TEXT_SELECTORS = (
+    "message-content .markdown",
+    ".model-response-text",
+    "message-content",
+)
 _STOP_SELECTORS = (
     "button[aria-label*='Stop' i]",
     "button:has-text('Stop generating')",
     "button:has-text('Stop response')",
 )
 _IMAGE_AUTH_PHRASES = (
+    "you might be signed out",
+    "you're signed out",
     "signed out",
-    "sign in",
-    "log in",
+    "sign in to create",
+    "sign in to generate",
+    "please sign in",
     "need to sign in",
 )
-_ARTIFACTS_DIR = Path(__file__).resolve().parents[1] / "artifacts"
+_IMAGE_VERB_PREFIX_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:generate|create|make|draw|paint|sketch|render|design)\b",
+    re.IGNORECASE,
+)
+_TRAILING_CHROME_LINES = frozenset(
+    {
+        "you can also:",
+        "create a reusable style from this image",
+        "export to sheets",
+        "modify response",
+        "double-check response",
+        "share & export",
+        "good response",
+        "bad response",
+        "listen",
+        "copy",
+        "more",
+    }
+)
+
+
+def scrub_gemini_text(raw: str) -> str:
+    """Strip Gemini UI chrome headers and footer action suggestions."""
+    lines = [ln.rstrip() for ln in str(raw or "").replace("\r\n", "\n").splitlines()]
+    while lines and lines[0].strip().lower() in ("", "gemini said", "edit", "show thinking"):
+        lines.pop(0)
+    while lines and lines[-1].strip().lower() in _TRAILING_CHROME_LINES:
+        lines.pop()
+    return "\n".join(lines).strip()
 
 
 class GeminiWebDriver(BaseAppDriver):
@@ -56,42 +96,19 @@ class GeminiWebDriver(BaseAppDriver):
         self.cdp = cdp_manager or get_cdp_manager()
         self.url_match = url_match
         self.launch_url = launch_url
-        self.artifacts_dir = artifacts_dir or _ARTIFACTS_DIR
+        self.artifacts_dir = artifacts_dir or default_artifacts_dir()
 
     async def health_check(self) -> bool:
-        return await self.cdp.is_chrome_alive()
+        if await self.cdp.is_chrome_alive():
+            return True
+        return bool(self.cdp.auto_launch and self.cdp._build_launch_command() is not None)
 
-    async def _prepare_thread(self, page: Page, session_mode: str) -> None:
-        if session_mode != "ephemeral":
+    async def _prepare_thread(self, page: Page, session_mode: str, *, created_new: bool) -> None:
+        if session_mode != "ephemeral" or created_new:
             return
         # Direct navigation starts a clean thread without triggering the guest "Clear current chat?" modal.
         await page.goto(self.launch_url, wait_until="domcontentloaded", timeout=30_000)
         await asyncio.sleep(0.5)
-
-    async def _capture_images(self, page: Page, latest_loc: Locator | None) -> list[str]:
-        self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        root = latest_loc if latest_loc is not None else page.locator("body")
-        imgs = root.locator("img")
-        count = await imgs.count()
-        saved: list[str] = []
-        stamp = int(time.time() * 1000)
-        idx = 0
-        for i in range(count):
-            img = imgs.nth(i)
-            try:
-                src = str((await img.get_attribute("src")) or "")
-                if not any(tok in src for tok in ("googleusercontent", "blob:", "data:")):
-                    continue
-                box = await img.bounding_box()
-                if not box or box.get("width", 0) < 64 or box.get("height", 0) < 64:
-                    continue
-                idx += 1
-                out_path = self.artifacts_dir / f"gemini_{stamp}_{idx}.png"
-                await img.screenshot(path=str(out_path))
-                saved.append(str(out_path))
-            except Exception:  # noqa: BLE001, S112 - skip detached/icon images cleanly
-                continue
-        return saved
 
     async def run(
         self,
@@ -103,20 +120,21 @@ class GeminiWebDriver(BaseAppDriver):
         try:
             async with self.cdp.use_session() as alive:
                 if not alive:
+                    detail = f" ({self.cdp._last_launch_error})" if getattr(self.cdp, "_last_launch_error", "") else ""
                     return WrapperResult(
                         app="gemini_web",
                         error_code=WrapperErrorCode.CDP_OFFLINE,
-                        error_message=f"Chrome CDP offline at {self.cdp.cdp_url}",
+                        error_message=f"Chrome CDP offline at {self.cdp.cdp_url}{detail}",
                         elapsed_ms=int((time.monotonic() - t0) * 1000),
                     )
 
-                page = await self.cdp.get_or_open_tab(self.url_match, self.launch_url)
+                page, created_new = await self.cdp.get_or_open_tab_with_status(self.url_match, self.launch_url)
 
                 auth_err = await check_auth_or_challenge(page, app_key="gemini_web", auth_url_markers=_AUTH_MARKERS)
                 if auth_err is not None:
                     return auth_err.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
 
-                await self._prepare_thread(page, session_mode)
+                await self._prepare_thread(page, session_mode, created_new=created_new)
                 auth_err = await check_auth_or_challenge(page, app_key="gemini_web", auth_url_markers=_AUTH_MARKERS)
                 if auth_err is not None:
                     return auth_err.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
@@ -130,24 +148,34 @@ class GeminiWebDriver(BaseAppDriver):
                         elapsed_ms=int((time.monotonic() - t0) * 1000),
                     )
 
-                initial_count = 0
-                for sel in _RESPONSE_SELECTORS:
-                    cnt = await page.locator(sel).count()
-                    if cnt > 0:
-                        initial_count = cnt
-                        break
+                initial_counts = await snapshot_response_counts(page, _RESPONSE_SELECTORS)
+                send_prompt = str(prompt or "").strip()
+                if action == "image_generation" and send_prompt and not _IMAGE_VERB_PREFIX_RE.match(send_prompt):
+                    send_prompt = f"Generate an image of: {send_prompt}"
 
-                await type_multiline_and_submit(page, editor, prompt)
+                await type_multiline_and_submit(
+                    page,
+                    editor,
+                    send_prompt,
+                    clear_first=(session_mode == "sticky"),
+                )
 
                 timeout_s = 90.0 if action == "image_generation" else 45.0
-                text, latest_loc, timed_out = await wait_for_stable_response(
+                text, latest_loc, timed_out, mid_auth = await wait_for_stable_response(
                     page,
                     response_selectors=_RESPONSE_SELECTORS,
                     stop_selectors=_STOP_SELECTORS,
-                    initial_count=initial_count,
+                    initial_counts=initial_counts,
                     timeout_s=timeout_s,
                     stability_s=1.5,
+                    inner_text_selectors=_INNER_TEXT_SELECTORS,
+                    scrub_fn=scrub_gemini_text,
+                    app_key="gemini_web",
+                    auth_url_markers=_AUTH_MARKERS,
+                    require_non_empty=(action != "image_generation"),
                 )
+                if mid_auth is not None:
+                    return mid_auth.model_copy(update={"elapsed_ms": int((time.monotonic() - t0) * 1000)})
 
                 if text and is_rate_limited_text(text):
                     return WrapperResult(
@@ -160,15 +188,28 @@ class GeminiWebDriver(BaseAppDriver):
 
                 artifacts: list[str] = []
                 if action == "image_generation":
-                    # Allow image render elements a brief moment after text settles
-                    await asyncio.sleep(0.5)
-                    artifacts = await self._capture_images(page, latest_loc)
-                    if not artifacts and text and any(p in text.lower() for p in _IMAGE_AUTH_PHRASES):
+                    artifacts = await capture_generated_images(
+                        page,
+                        latest_loc,
+                        artifacts_dir=self.artifacts_dir,
+                        prefix="gemini",
+                        wait_s=25.0,
+                    )
+                    if not artifacts and text and len(text) < 350 and any(p in text.lower() for p in _IMAGE_AUTH_PHRASES):
                         return WrapperResult(
                             app="gemini_web",
                             text=text,
                             error_code=WrapperErrorCode.AUTH_REQUIRED,
                             error_message="Gemini requires Google sign-in for image generation.",
+                            elapsed_ms=int((time.monotonic() - t0) * 1000),
+                            metadata={"url": page.url, "action": action},
+                        )
+                    if not artifacts and timed_out:
+                        return WrapperResult(
+                            app="gemini_web",
+                            text=text,
+                            error_code=WrapperErrorCode.TIMEOUT,
+                            error_message="Timed out waiting for Gemini to finish rendering generated image(s).",
                             elapsed_ms=int((time.monotonic() - t0) * 1000),
                             metadata={"url": page.url, "action": action},
                         )
@@ -178,6 +219,14 @@ class GeminiWebDriver(BaseAppDriver):
                         app="gemini_web",
                         error_code=WrapperErrorCode.TIMEOUT,
                         error_message=f"Timed out waiting for Gemini response after {int(timeout_s)}s.",
+                        elapsed_ms=int((time.monotonic() - t0) * 1000),
+                    )
+
+                if not text and not artifacts:
+                    return WrapperResult(
+                        app="gemini_web",
+                        error_code=WrapperErrorCode.SELECTOR_ERROR,
+                        error_message="Gemini returned an empty response container.",
                         elapsed_ms=int((time.monotonic() - t0) * 1000),
                     )
 
