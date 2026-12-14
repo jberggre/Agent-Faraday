@@ -54,3 +54,7 @@ desktop.ini
 # Local run logs and one-off briefings, not project files
 /logs/
 /request.md
+
+# --- App-wrapper generated artifacts ---
+app_wrapper/artifacts/*
+!app_wrapper/artifacts/.gitkeep

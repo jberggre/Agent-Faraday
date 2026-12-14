@@ -73,3 +73,15 @@ servers:
       - box_receipt
     timeout_s: 10
     tool_timeout_s: 180
+
+  app_wrapper:
+    command: ["{python}", "-m", "app_wrapper.mcp_server"]
+    cwd: "."
+    prefix: "app_wrapper."
+    enabled: true
+    share: true
+    agents: ["dispatcher", "builder", "architect"]
+    read_only:
+      - check_wrapper_health
+    timeout_s: 10
+    tool_timeout_s: 120

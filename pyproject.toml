@@ -35,7 +35,7 @@ faraday = "faraday_ops.entry:main"
 version = { attr = "faraday_ops.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["faraday_ops*", "mcp_servers*", "ui*"]
+include = ["faraday_ops*", "mcp_servers*", "ui*", "app_wrapper*"]
 
 # The site scaffold's templates and staged runtime assets are data, not modules.
 [tool.setuptools.package-data]

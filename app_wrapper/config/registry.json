@@ -1,0 +1,50 @@
+{
+  "version": "2.0",
+  "cdp_endpoint": "http://127.0.0.1:9222",
+  "ollama_endpoint": "http://127.0.0.1:11434",
+  "router_model": "qwen2.5-coder:7b",
+  "default_permission_mode": "Smart",
+  "circuit_breaker": {
+    "failure_threshold": 3,
+    "cooldown_seconds": 300
+  },
+  "apps": {
+    "gemini_web": {
+      "enabled": true,
+      "tier": "web_cdp",
+      "url_match": "gemini.google.com",
+      "launch_url": "https://gemini.google.com/app",
+      "capabilities": ["image_generation", "general_qa", "web_research", "reasoning"],
+      "fallback_to": "copilot_web",
+      "driver_class": "app_wrapper.drivers.gemini_web.GeminiWebDriver",
+      "description": "Use for generating images/photos, multimodal prompts, deep general questions, and up-to-date Google-grounded research."
+    },
+    "copilot_web": {
+      "enabled": true,
+      "tier": "web_cdp",
+      "url_match": "copilot.microsoft.com",
+      "launch_url": "https://copilot.microsoft.com",
+      "capabilities": ["quick_search", "general_qa", "summarization"],
+      "fallback_to": "local_ollama",
+      "driver_class": "app_wrapper.drivers.copilot_web.CopilotWebDriver",
+      "description": "Use for fast internet lookups, news summaries, and quick conversational questions."
+    },
+    "local_ollama": {
+      "enabled": true,
+      "tier": "local",
+      "model": "qwen2.5-coder:7b",
+      "capabilities": ["coding", "shell_commands", "file_ops", "private_data"],
+      "fallback_to": null,
+      "driver_class": null,
+      "description": "Use for coding, local file manipulation, terminal commands, or sensitive/private data that must stay on-device."
+    },
+    "desktop_native": {
+      "enabled": false,
+      "tier": "at_spi2",
+      "capabilities": ["gui_automation"],
+      "fallback_to": null,
+      "driver_class": "app_wrapper.drivers.desktop_fallback.DesktopFallbackDriver",
+      "description": "Fallback for native Ubuntu desktop apps that do not have a web interface."
+    }
+  }
+}
