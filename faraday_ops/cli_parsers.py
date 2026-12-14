@@ -894,7 +894,7 @@ def add_setup_parser(sub: argparse._SubParsersAction) -> None:
     )
     repl.add_argument(
         "--perms",
-        choices=("smart", "manual", "yolo"),
+        choices=("smart", "manual", "full_access", "yolo"),
         default=None,
         help="start with these approval tiers; resuming keeps the saved tiers",
     )

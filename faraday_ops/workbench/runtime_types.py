@@ -69,7 +69,7 @@ REWRITE_LIMIT = 3  # writes to one path beyond this many are not progress
 WRITE_TOOLS = frozenset({"fs_write", "fs_edit", "fs_patch"})
 
 TERMINAL_EVENTS = ("run.done", "run.failed", "run.cancelled")
-ALLOWED_PERMS = ("smart", "manual")
+ALLOWED_PERMS = ("smart", "manual", "full_access")
 ALLOWED_EFFORTS = ("", "low", "medium", "high")
 HISTORY_MAX_MESSAGES = 20
 HISTORY_MAX_CHARS = 12_000
@@ -194,11 +194,13 @@ class RunRequest:
         perms = str(body.get("perms") or "smart").strip().lower()
         if perms in ("yolo", "yes", "danger"):
             raise WorkbenchError(
-                400, "invalid_permissions", "yolo is refused; use smart or manual"
+                400, "invalid_permissions", "yolo is refused; use smart, manual, or full_access"
             )
+        if perms in ("full-access", "full access"):
+            perms = "full_access"
         if perms not in ALLOWED_PERMS:
             raise WorkbenchError(
-                400, "invalid_permissions", "permissions must be smart or manual"
+                400, "invalid_permissions", "permissions must be smart, manual, or full_access"
             )
         mode = str(body.get("mode") or "build").strip().lower()
         if mode not in ("plan", "build"):

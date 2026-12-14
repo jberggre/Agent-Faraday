@@ -49,7 +49,7 @@ from . import memoryfiles as memoryfiles_mod
 from . import paths
 
 MODES = ("plan", "build")
-PERMISSIONS = ("smart", "manual", "yolo")
+PERMISSIONS = ("smart", "manual", "full_access", "yolo")
 # The kinds a session rule may name; anything else before a colon is a path or
 # command that happens to contain one.
 RULE_KINDS = ("read", "write", "shell", "network")
@@ -326,6 +326,8 @@ def normalize_perms(value: str) -> str:
         return "smart"
     if lowered in ("manual", "ask"):
         return "manual"
+    if lowered in ("full_access", "full-access", "full access"):
+        return "full_access"
     if lowered in ("yolo", "yes", "danger"):
         return "yolo"
     raise SessionError(f"permissions must be one of {', '.join(PERMISSIONS)}")
@@ -414,8 +416,8 @@ class Session:
         for pattern in self.allow:
             if rule_matches(pattern, kind, text):
                 return Decision(True, rule=f"allow.session:{pattern}")
-        if self.perms == "yolo":
-            return Decision(True, rule="perms.yolo")
+        if self.perms in ("full_access", "yolo"):
+            return Decision(True, rule=f"perms.{self.perms}")
         if kind == "read":
             return Decision(True, rule="perms.read")
         if self.perms == "manual":

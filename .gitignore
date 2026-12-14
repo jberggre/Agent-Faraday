@@ -58,3 +58,4 @@ desktop.ini
 # --- App-wrapper generated artifacts ---
 app_wrapper/artifacts/*
 !app_wrapper/artifacts/.gitkeep
+state/

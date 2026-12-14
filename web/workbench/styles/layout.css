@@ -1224,7 +1224,13 @@
 }
 
 
-.fa-app-plan-first {
+.fa-perms-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.fa-perms-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1232,15 +1238,88 @@
   padding: 2px 10px;
   border: 1px solid var(--fa-border);
   border-radius: var(--fa-radius-pill);
+  background: var(--fa-surface);
   color: var(--fa-text-secondary);
   font-size: var(--fa-text-xs);
+  font-weight: 500;
   cursor: pointer;
-  user-select: none;
 }
 
-.fa-app-plan-first input {
-  accent-color: var(--fa-accent);
-  margin: 0;
+.fa-perms-btn:hover {
+  border-color: var(--fa-border-strong);
+  color: var(--fa-text);
+}
+
+.fa-perms-btn.is-full-access {
+  border-color: var(--fa-ember);
+  color: var(--fa-ember);
+}
+
+.fa-perms-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 310px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--fa-border-strong);
+  background: var(--fa-bg-elevated);
+  box-shadow: var(--fa-shadow-md);
+  display: grid;
+  gap: 4px;
+}
+
+.fa-perms-popover-head {
+  padding: 6px 10px 4px;
+  font-size: var(--fa-text-xs);
+  color: var(--fa-muted);
+  font-weight: 500;
+}
+
+.fa-perms-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--fa-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fa-perms-option:hover,
+.fa-perms-option.is-active {
+  background: var(--fa-surface-hover);
+}
+
+.fa-perms-option.is-danger {
+  color: var(--fa-ember);
+}
+
+.fa-perms-option-body {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.fa-perms-option-body strong {
+  font-size: var(--fa-text-sm);
+  font-weight: 600;
+}
+
+.fa-perms-option-body small {
+  font-size: var(--fa-text-xs);
+  color: var(--fa-muted);
+  line-height: 1.35;
+}
+
+.fa-perms-option.is-danger .fa-perms-option-body small {
+  color: var(--fa-ember);
+  opacity: 0.9;
 }
 
 .fa-app-send-circle {

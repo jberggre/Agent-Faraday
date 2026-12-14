@@ -120,8 +120,8 @@ def command_policy(
         if verb in ("set", "append") and len(args) >= 2:
             return "write", target
         return None
-    if command == "/mission":
-        if args and args[0].lower() == "run":
+    if command in ("/mission", "/plan"):
+        if command == "/mission" and args and args[0].lower() == "run":
             return "shell", target
         return None
     entry = plugin_commands_mod.lookup(command.lstrip("/"))
@@ -935,6 +935,9 @@ def _handle(
             target = args[0] if args else ("build" if state.session.mode == "plan" else "plan")
             state.session.mode = session_mod.normalize_mode(target)
             return {"ok": True, "output": f"mode: {state.session.mode}", "exit": False}
+        if command == "/plan":
+            state.session.mode = "plan"
+            return {"ok": True, "output": "mode: plan (read-only)", "exit": False}
         if command == "/perms":
             target = args[0] if args else "smart"
             state.session.perms = session_mod.normalize_perms(target)

@@ -215,19 +215,21 @@ test("the build request includes the selected route", () => {
   );
 });
 
-test("plan first sends a plan run, and the build after it carries only the approved items", () => {
-  assert.equal(buildRunRequest({ prompt: "Build it", workspace: project.path, planFirst: true }).mode, "plan");
+test("/plan slash command and approval mode picker replace the Plan first button", () => {
+  assert.equal(buildRunRequest({ prompt: "/plan Build it", workspace: project.path }).mode, "plan");
+  assert.equal(buildRunRequest({ prompt: "/plan Build it", workspace: project.path }).prompt, "Build it");
+  assert.equal(buildRunRequest({ prompt: "Build it", workspace: project.path, perms: "full_access" }).perms, "full_access");
   const approvedPlan = { run_id: "run-1", items: [{ kind: "write", target: "index.html" }] };
-  const build = buildRunRequest({ prompt: "Go", workspace: project.path, planFirst: true, approvedPlan });
+  const build = buildRunRequest({ prompt: "/plan Go", workspace: project.path, approvedPlan });
   assert.equal(build.mode, "build");
   assert.deepEqual(build.approved_plan, approvedPlan);
-  assert.equal("trust" in build, false);
   assert.equal("approved_plan" in buildRunRequest({ prompt: "Build it", workspace: project.path }), false);
-  const on = panel({ planFirst: true });
-  assert.match(on, /data-action="toggle-plan-first"[^>]* checked/);
-  assert.match(on, /Plan first/);
-  assert.doesNotMatch(panel({}), /toggle-plan-first"[^>]* checked/);
-  assert.doesNotMatch(panel({}), /Allow changes for this run/);
+  const html = panel({ permsChoice: "full_access", permsMenuOpen: true });
+  assert.doesNotMatch(html, /toggle-plan-first/);
+  assert.match(html, /How should actions be approved\?/);
+  assert.match(html, /Ask for approval/);
+  assert.match(html, /Auto/);
+  assert.match(html, /Full access/);
 });
 
 test("a finished plan lists its approvals with one button to build", () => {

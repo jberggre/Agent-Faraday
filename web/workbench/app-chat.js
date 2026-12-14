@@ -26,6 +26,12 @@ const TERMINAL_STATUSES = {
 const REPORT_LIMIT = 12000;
 const ROUTE_STORAGE_KEY = "faraday.workbench.route-choice.v1";
 const ROUTE_CHOICES = new Set(ROUTE_OPTIONS.map(([id]) => id));
+const PERMS_CHOICES = new Set(["manual", "smart", "full_access"]);
+const PERMS_OPTIONS = [
+  { id: "manual", label: "Ask for approval", detail: "Ask before commands and file changes.", iconName: "hand", danger: false },
+  { id: "smart", label: "Auto", detail: "Approve routine actions using this connection's approval mode.", iconName: "shield", danger: false },
+  { id: "full_access", label: "Full access", detail: "Allow commands and edits without prompts.", iconName: "shield", danger: true },
+];
 const screenPictureApi = new WorkbenchApi();
 const screenPictureRequests = new Map();
 
@@ -101,19 +107,26 @@ export function saveRouteChoice(projectPath, choice, storage) {
   }
 }
 
-export function buildRunRequest({ prompt, workspace, sessionId, route, worktree, until, planFirst, approvedPlan, model, providers } = {}) {
+export function buildRunRequest({ prompt, workspace, sessionId, route, worktree, until, planFirst, approvedPlan, model, providers, perms } = {}) {
   const chosenModel = String(model || "").trim();
   const allowed = Array.isArray(providers)
     ? providers.map((name) => String(name || "").trim()).filter(Boolean)
     : [];
+  const rawPrompt = String(prompt || "");
+  const planMatch = rawPrompt.match(/^\s*\/plan(?:\s+([\s\S]*))?$/i);
+  const isPlanSlash = Boolean(planMatch) && !approvedPlan;
+  const effectivePrompt = isPlanSlash
+    ? (String(planMatch[1] || "").trim() || "Plan the next steps without making changes yet.")
+    : rawPrompt;
+  const cleanPerms = PERMS_CHOICES.has(perms) ? perms : "smart";
   return {
-    prompt: String(prompt || ""),
+    prompt: effectivePrompt,
     workspace: String(workspace || ""),
     agent: "builder",
     // A plan changes nothing and lists the approvals it needs; the build that
     // follows carries the ones the owner ticked.
-    mode: planFirst === true && !approvedPlan ? "plan" : "build",
-    perms: "smart",
+    mode: isPlanSlash || (planFirst === true && !approvedPlan) ? "plan" : "build",
+    perms: cleanPerms,
     session_id: String(sessionId || ""),
     route: ROUTE_CHOICES.has(route) ? route : "auto",
     worktree: ["commit", "off"].includes(worktree) ? worktree : "ask",
@@ -718,7 +731,8 @@ export function renderComposerBox({
   contextMention = false,
   until = "",
   untilOpen = false,
-  planFirst = false,
+  permsChoice = "smart",
+  permsMenuOpen = false,
   experienceLevel = "know_a_little",
   showTechnical = false,
   hasProject = true,
@@ -824,8 +838,20 @@ export function renderComposerBox({
     showRoute: flags.showRoutePicker,
   });
 
-  const planControl = !busy && hasProject
-    ? `<label class="fa-app-plan-first" title="Faraday plans without changing anything and lists every file and command it will need, so you approve them at once."><input type="checkbox" data-action="toggle-plan-first"${planFirst ? " checked" : ""}> Plan first</label>`
+  const currentPerms = PERMS_CHOICES.has(permsChoice) ? permsChoice : "smart";
+  const activePermsOpt = PERMS_OPTIONS.find((opt) => opt.id === currentPerms) || PERMS_OPTIONS[1];
+  const permsPicker = hasProject
+    ? `<div class="fa-perms-wrap">
+        <button type="button" class="fa-perms-btn${activePermsOpt.danger ? " is-full-access" : ""}" data-action="toggle-perms-picker" aria-expanded="${permsMenuOpen ? "true" : "false"}" title="How actions should be approved">${icon(activePermsOpt.iconName)} <span>${escapeHtml(activePermsOpt.label)}</span> ${icon("chevron-down")}</button>
+        ${permsMenuOpen ? `<div class="fa-perms-popover" role="menu" aria-label="How should actions be approved?">
+          <div class="fa-perms-popover-head">How should actions be approved?</div>
+          ${PERMS_OPTIONS.map((opt) => `<button type="button" role="menuitemradio" aria-checked="${opt.id === currentPerms}" class="fa-perms-option${opt.id === currentPerms ? " is-active" : ""}${opt.danger ? " is-danger" : ""}" data-action="pick-perms" data-perms="${escapeAttr(opt.id)}">
+            ${icon(opt.iconName)}
+            <span class="fa-perms-option-body"><strong>${escapeHtml(opt.label)}</strong><small>${escapeHtml(opt.detail)}</small></span>
+            ${opt.id === currentPerms ? icon("check") : ""}
+          </button>`).join("")}
+        </div>` : ""}
+      </div>`
     : "";
 
   const untilControl = !busy && hasProject && (flags.showUntilLoop || experienceLevel !== "never_coded")
@@ -852,7 +878,7 @@ export function renderComposerBox({
           <input type="file" accept="image/png,image/jpeg,image/webp" data-action="attach-file" hidden>
           
           ${modelPicker}
-          ${planControl}
+          ${permsPicker}
         </div>
         <div class="fa-app-composer-right">
           <a class="fa-icon-btn" href="/faraday/live.html" title="Voice & live camera" aria-label="Open Live Voice">${icon("mic")}</a>
@@ -895,7 +921,8 @@ export function renderBuildPanel({
   contextMention = false,
   until = "",
   untilOpen = false,
-  planFirst = false,
+  permsChoice = "smart",
+  permsMenuOpen = false,
   experienceLevel = "know_a_little",
   showTechnical = false,
   hasPreview = false,
@@ -966,7 +993,8 @@ export function renderBuildPanel({
     modelPickerSearch,
     modelPickerRail,
     modelFavorites,
-    planFirst,
+    permsChoice,
+    permsMenuOpen,
     attachedImages,
     contextItems,
     contextMenuOpen,

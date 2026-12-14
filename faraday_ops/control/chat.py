@@ -22,7 +22,7 @@ from .. import costing, repl
 from .. import session as session_mod
 
 MAX_MESSAGE_CHARS = 8000
-ALLOWED_PERMS = ("smart", "manual")
+ALLOWED_PERMS = ("smart", "manual", "full_access")
 
 
 class ChatError(RuntimeError):
@@ -240,9 +240,11 @@ class ChatManager:
             return None
         text = str(value).strip().lower()
         if text in ("yolo", "yes", "danger"):
-            raise ChatError(400, "yolo is refused by the control service; use smart or manual")
+            raise ChatError(400, "yolo is refused by the control service; use smart, manual, or full_access")
+        if text in ("full-access", "full access"):
+            text = "full_access"
         if text not in ALLOWED_PERMS and text not in ("auto", "ask"):
-            raise ChatError(400, "permissions must be smart or manual")
+            raise ChatError(400, "permissions must be smart, manual, or full_access")
         return session_mod.normalize_perms(text)
 
     def _refuse_yolo_command(self, message: str) -> None:
