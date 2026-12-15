@@ -423,6 +423,12 @@ def cmd_probe(cfg: dict, args: argparse.Namespace) -> int:
     """Measure one model on this card before the roster promises anything."""
     from . import probe as probe_mod
 
+    if getattr(args, "images", False):
+        return _probe_images(cfg, args)
+    if not args.model:
+        print("[faraday] probe needs --model, or --images to ask the web helpers", file=sys.stderr)
+        return 1
+
     think = None if args.think is None else args.think == "on"
     try:
         report = probe_mod.run(
@@ -444,6 +450,19 @@ def cmd_probe(cfg: dict, args: argparse.Namespace) -> int:
     if args.markdown:
         print("\n" + probe_mod.markdown(report))
     return 0
+
+
+def _probe_images(cfg: dict, args: argparse.Namespace) -> int:
+    """One picture from each connected web helper: the only thing that proves the path draws."""
+    from . import probe_images
+    from . import probe as probe_mod
+
+    report = probe_images.run(["gemini_web", "copilot_web"])
+    report["saved"] = str(probe_mod.save(cfg, report, directory=args.out))
+    print(json.dumps(report, indent=2, default=str))
+    if args.markdown:
+        print("\n" + probe_images.markdown(report))
+    return 0 if report["ok"] else 1
 
 
 def cmd_autonomy(cfg: dict, args: argparse.Namespace) -> int:

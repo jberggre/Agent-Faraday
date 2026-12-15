@@ -605,13 +605,18 @@ def add_ops_parser(sub: argparse._SubParsersAction) -> None:
     bench.add_argument("--task", action="append", default=None, help="with --agentic: only this task id")
 
     probe = sub.add_parser("probe", help="measure one model on this card: load, VRAM, JSON, tools")
-    probe.add_argument("--model", required=True, help="model tag or name, e.g. qwen4:35b-a3b")
+    probe.add_argument("--model", default=None, help="model tag or name, e.g. qwen4:35b-a3b (required unless --images)")
     probe.add_argument("--backend", choices=["ollama", "openai"], default="ollama", help="inference backend")
     probe.add_argument("--base-url", default=None, help="OpenAI-compatible base URL (for --backend openai)")
     probe.add_argument("--context", type=int, default=32768, help="num_ctx to load at")
     probe.add_argument("--trials", type=int, default=5, help="attempts per JSON schema and tool call")
     probe.add_argument("--think", choices=["on", "off"], default=None, help="reasoning, when the model has it")
     probe.add_argument("--smoke", action="store_true", help="one real turn per roster agent")
+    probe.add_argument(
+        "--images",
+        action="store_true",
+        help="ask every connected web helper for one picture instead; --model is not needed",
+    )
     probe.add_argument("--out", default=None, help="directory for the JSON report")
     probe.add_argument("--markdown", action="store_true", help="also print the table a doc can quote")
     probe.add_argument("--timeout", type=float, default=600.0)
