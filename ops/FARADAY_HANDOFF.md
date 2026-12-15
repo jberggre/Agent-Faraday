@@ -44,7 +44,14 @@ Remote layout is being consolidated to one remote, `origin` = `jberggre/Agent-fa
 - `.venv/bin/python scripts/public_scan.py --summary` must report `hits: 0`.
 - `git push public main`
 
-### 3. Tasks page (Gemini/Copilot style) at `#/dashboard/tasks`
+### 3. Tasks page (Gemini/Copilot style) at `#/dashboard/tasks` — done, kept for reference
+
+Checked against the code on 2026-12-14: `web/workbench/views/tasks.js` exists, `["tasks", "Tasks",
+`list-check`]` is in `DASHBOARD_SECTIONS` (`views/dashboard.js:22`), `app-shell.js:913` routes the
+section, `styles/controls.css` carries six `.fa-tasks-*` rules, and
+`web/workbench/test/dashboard-tasks.test.mjs` passes (3 tests). The bullets below are what was
+asked for, not work still to do.
+
 - Add `["tasks", "Tasks", "list-check"]` to the primary `DASHBOARD_SECTIONS` in `web/workbench/views/dashboard.js`. Do not add it to `ADVANCED_SECTION_IDS`.
 - Add the route in `app-shell.js` and state and handlers in `components/dashboard-workbench.js`. Add `"tasks"` to `handles()` and `loadSection()`.
 - Create `web/workbench/views/tasks.js` with:
@@ -57,7 +64,15 @@ Remote layout is being consolidated to one remote, `origin` = `jberggre/Agent-fa
 - Add `web/workbench/test/dashboard-tasks.test.mjs`.
 - Every CSS class must be used in JS, or `tests/test_app_css_classes.py` fails.
 
-### 4. Main page redesign (Copilot/Gemini feel, Nebula Dark colours)
+### 4. Main page redesign (Copilot/Gemini feel, Nebula Dark colours) — done, kept for reference
+
+Checked against the code on 2026-12-14: the live landing is `renderLandingStage` in
+`web/workbench/app-shell.js` (the `fa-hero-wrap` block moved out of `app-chat.js`, which is no longer
+the path a reader sees), `[data-action="starter-prompt"]` cards and `#build-prompt` are in place, the
+classes are `.fa-hero-*` and `.fa-starter-*` shared by both renderers, and the follow-up chip test in
+`web/workbench/test/wave5-regressions.test.mjs` passes. The narrow-screen overflow this section did
+not cover is fixed in the commit "workbench: stop the last starter card sliding under the composer".
+
 - Palette: background `#000c23`, primary `#e97425`, secondary `#f0d23b`. Use the existing `--fa-*` tokens, not hard-coded hex.
 - The empty-state hero is in `renderBuildPanel` in `web/workbench/app-chat.js` (the `fa-hero-wrap` block). The composer is `renderComposerBox` in the same file. Styles are in `web/workbench/styles/layout.css` and the sibling chat styles.
 - Target: centred greeting, an elevated centred composer card while `turns.length === 0`, and four quick-action cards underneath (Build or edit code, Research on the web, Generate an image `/img`, Create a recurring task). Once a conversation starts, return to the normal docked composer.
