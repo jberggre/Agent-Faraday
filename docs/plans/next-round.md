@@ -66,13 +66,24 @@ requirements as written and must stay green without the extra.
 - The private `project-faraday` remote is retired from here; archiving it on GitHub stays an owner
   action in two weeks and is not part of this plan.
 
-## 5. Re-drive the three experience tiers
+## 5. Re-drive the three experience tiers — done
 
-The App was driven as someone who has never coded, someone who knows a little, and a developer
-while the landing page and permissions were reworked. The last screenshots predate the collapse
-of the header, so the claim "it holds up at each tier" is unverified. Drive all three tiers
-against the current build in the browser, save one screenshot per tier, and only then write the
-claim in the changelog.
+Driven against `fd42c74` on 2026-12-15 at 432×788, each level set through the control socket and
+the page reloaded on one fresh link. All three tiers differ where the level is meant to show:
+four starter cards each, wording lifted for `never_coded` ("Explain what's in this project in
+plain English"), the "Auto" route picker hidden only for `never_coded`, and in every tier the
+starter grid ends at 508 px, the composer begins at 548 px, and `scrollHeight == clientHeight ==
+788`. The screenshots are not committed: a stored screenshot goes stale, and the measurement
+above is what the claim rests on.
+
+Still unverified, and worth knowing before the changelog line is written: on the landing page (no
+project open) the composer offers "Send to …" instead of an approval control at every tier,
+including `never_coded`, so no tier states its terminal default until a project is open. The hint
+card ("Tell me more / Got it / Pause hints") also does not appear in any capture: its element is
+hidden at layout time and something shows it later, so neither `tutorEnabled: false` in
+`localStorage` nor clicking Pause changes what a screenshot sees.
+
+## 5a. The original text
 
 ## Rules that apply to every item
 
