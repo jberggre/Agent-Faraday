@@ -6,6 +6,7 @@ pytest before that hook, so the module itself also carries pytest.importorskip.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -55,3 +56,18 @@ def test_the_guard_skips_that_module_before_pytest_reaches_it() -> None:
     result = _run_without_playwright("--collect-only", "tests")
     assert "ERROR collecting" not in result.stdout, result.stdout[-2000:]
     assert 'test_web_common_images' not in result.stdout
+
+
+def test_a_module_that_imports_the_extra_at_call_time_is_still_skipped() -> None:
+    """The dispatcher is imported inside a test in test_probe_images, not at the top of the file.
+
+    A top-level importorskip covers that file on its own, so this asserts the guard's entry, not
+    the file's own defence: drop the entry and the file fails one test and passes the other.
+    """
+    guard = (_ROOT / "tests" / "conftest_app_wrapper.py").read_text()
+    assert "test_probe_images.py" in guard
+    # The checkout has the extra, so read the table the guard builds rather than the answer.
+    spec = importlib.util.spec_from_loader("guard_under_test", loader=None)
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(guard, "conftest_app_wrapper.py", "exec"), module.__dict__)
+    assert any("test_probe_images.py" in modules for _package, modules in module._NEEDS)

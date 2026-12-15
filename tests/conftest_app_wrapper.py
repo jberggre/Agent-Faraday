@@ -27,6 +27,8 @@ _NEEDS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "playwright",
         (
             "test_web_common_images.py",
+            # Reaches the dispatcher through app_wrapper.mcp_server, which imports Playwright.
+            "test_probe_images.py",
         ),
     ),
 )
