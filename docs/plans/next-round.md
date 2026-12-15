@@ -14,7 +14,15 @@ Each item says how it is measured; nothing here counts as done until that measur
   argument through `arguments[0]`, which Playwright rejects, so every picture counted as unready.
   The live Gemini smoke test now passes 3/3 twice in a row on this machine.
 
-## 1. Pin the CI skip, not only the happy path
+## 1. Pin the CI skip, not only the happy path — done
+
+`tests/test_optional_extra_skip.py` runs pytest in a child process with a guard patched to name a
+package no machine has, and fails when `unavailable()` is made a no-op. The same failure reached
+CI from the other side (run 49427548957: a file named directly on the command line imported the
+dispatcher inside its test), so `tests/test_optional_extra_guard.py` now also reads the guard's
+table: with a module's entry dropped, that file fails one test and passes the other.
+
+## 1a. The original text
 
 `tests/conftest_app_wrapper.py` is the reason a missing package can no longer abort collection,
 and nothing tests it. Add a test that runs pytest in a child process with a stub module file whose
@@ -22,13 +30,22 @@ import fails and asserts the run reports zero tests instead of a collection erro
 pytest change (pytest 9 still ignores `collect_ignore` for a file named directly on the command
 line) cannot quietly bring the old failure back. Measure: that child run, plus the suite it guards.
 
-## 2. A screenshot or nothing
+## 2. A screenshot or nothing — done
+
+`faraday probe --images` sends one `/img` request to each connected web helper and reports
+picture count, bytes and failure code. Measured here on 2026-12-15: `gemini_web` 1 PNG, 10,494
+bytes, 31.98 s; `copilot_web` 1 PNG, 11,258 bytes, 27.66 s (`docs/MODEL-ROSTER.md`). The report
+went to the `--out` directory of that run rather than the configured runs directory, and the doc
+says so.
+
+## 2a. The original text
 
 The image path is proven, but `faraday probe` still does not exercise image generation, so a
 driver change can break it without any gate noticing beyond the live smoke test. Extend
 `faraday probe --model ...` (or add `probe --images` behind an explicit flag) to send one image
 request to each connected web helper and report PNG count and size. Measure: the probe output on
-this machine, recorded in `docs/OPERATIONS.md`.
+this machine, recorded in `docs/OPERATIONS.md`. (Recorded in `docs/MODEL-ROSTER.md` instead, beside
+the other probe measurements.)
 
 ## 3. The app_wrapper extra, honestly labelled
 
