@@ -286,3 +286,18 @@ Additional findings from this run:
   * EAGLE-3 Q4_K_M (`williamliao/gemma-4-26B-A4B-it-speculator.eagle3-F16-GGUF`, `--spec-type draft-eagle3 --spec-draft-n-max 4`): `-ncmoe 10` OOMed; `-ncmoe 12` fit at **15,373 MiB** VRAM and reached **81.36–82.29 tok/s** (327/736 draft tokens accepted).
   * **Verdict:** Keep `vision` (`gemma4:26b-a4b`) on Ollama, which remains faster (**116.90 tok/s**, 1.29× DFlash) at lower VRAM (**15,036 MiB**).
 * **`ik_llama.cpp` feasibility check:** GitHub Releases (`ikawrakow/ik_llama.cpp`) lists only tag `t0002` with zero prebuilt binaries, and this host has no `nvcc`, `docker`, or `podman` installed. Left unbuilt cleanly; `llama-server b13056` (`77.59–80.38 tok/s` on `qwen4:35b-a3b`) remains the MoE backend.
+
+### Generated pictures: `faraday probe --images` (2026-12-15)
+
+The image path had no gate above the live smoke test: `faraday probe` measured a model's load,
+JSON and tool calls and never asked for a picture. `faraday probe --images` now sends one
+`/img` request to each connected web helper and reports what came back. Run on this machine:
+
+| Helper | Pictures | Bytes | Result | Elapsed |
+|---|---|---|---|---|
+| `gemini_web` | 1 | 10,494 | drawn | 31.98 s |
+| `copilot_web` | 1 | 11,258 | drawn | 27.66 s |
+
+The command saved its report as `probes/images-20261215T004227.json` under the `--out`
+directory given to that run (`/tmp/probe-images/`), not under the configured runs directory.
+The PNGs are not kept: the counts and sizes are the measurement.
