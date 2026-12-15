@@ -39,7 +39,7 @@ def test_every_import_is_a_file_the_host_can_serve() -> None:
         assert host.STATIC_TYPES.get(served.suffix.lower()) == "text/css; charset=utf-8"
 
 
-_STACKS = re.compile(r"minmax\(0,\s*1fr\)")
+_STACKS = re.compile(r"grid-template-columns:\s*(?:minmax\(0,\s*1fr\)|1fr)")
 _BLOCK = re.compile(r"@media([^{]*)\{((?:[^{}]|\{[^{}]*\})*)\}")
 
 
@@ -55,6 +55,6 @@ def _rules_inside_media(files: list[Path], selector: str) -> list[str]:
 
 def test_a_narrow_screen_stacks_the_starter_grid() -> None:
     """On a phone the two-column grid costs more height than the page has."""
-    declared = _rules_inside_media(_imported_files(), r"\.fa-starter-grid")
+    declared = _rules_inside_media(_imported_files(), r"[^{}]*\.fa-starter-grid")
     assert declared, "no media query styles the starter grid"
     assert any(_STACKS.search(rules) for rules in declared), "the grid keeps two columns on a phone"

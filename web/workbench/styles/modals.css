@@ -403,8 +403,11 @@
     background: var(--fa-scrim);
     cursor: pointer;
   }
-  .fa-starter-grid { grid-template-columns: minmax(0, 1fr); }
   .fa-settings-nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--fa-border); }
+  /* A phone gets one column of starter cards and drops the card copy: two columns of cards
+     cost more height than (max-width: 720px) has, so the last card slid under the composer. */
+  .fa-starter-grid { grid-template-columns: minmax(0, 1fr); }
+  .fa-starter-card span { display: none; }
   /* The tabs run past the edge on a phone; fade the edge so it reads as "more this way". */
   .fa-settings-nav { mask-image: linear-gradient(to right, #000 82%, transparent); }
   .fa-connections-hub { padding: 18px 16px 36px; }

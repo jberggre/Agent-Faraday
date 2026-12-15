@@ -556,12 +556,18 @@
 }
 
 /* Empty Zero-Friction Landing Hero (Copilot / Gemini centered stage) */
+/* The chat is a grid whose first row is minmax(0, 1fr), and the hero inside it is a flex
+   column that centres itself and overflows in both directions. At 432x788 the hero ended at
+   543 and the composer began at 543: the last starter card was painted under the composer and
+   the column had nothing to scroll (scrollHeight == clientHeight). Scrolling the column lets a
+   phone read the whole stack; a flex column here would also shrink the starter grid to one
+   track instead of the two the stylesheet asks for. */
 .fa-app-chat.is-empty-home {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  overflow-y: auto;
+  overflow: auto;
   padding: 24px 20px 36px;
 }
 
