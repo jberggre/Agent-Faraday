@@ -1,0 +1,44 @@
+{
+  "name": "faraday",
+  "private": true,
+  "license": "MIT",
+  "version": "2.0.0-beta.1",
+  "type": "module",
+  "description": "Faraday 2: the local-first command center for AI agents",
+  "engines": { "node": ">=22.18" },
+  "bin": {
+    "faraday": "bin/faraday.mjs"
+  },
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 tests/*.test.ts",
+    "build:web": "vite build --config apps/web/vite.config.ts",
+    "dev:web": "vite --config apps/web/vite.config.ts",
+    "prestart": "node scripts/ensure-web.mjs",
+    "start": "node --disable-warning=ExperimentalWarning apps/daemon/src/main.ts",
+    "faraday": "node bin/faraday.mjs",
+    "cli": "node --disable-warning=ExperimentalWarning apps/cli/src/main.ts",
+    "smoke": "node scripts/ui-smoke.mjs",
+    "smoke:cli": "node scripts/cli-smoke.mjs",
+    "smoke:live": "node scripts/ui-live-check.mjs",
+    "lint:caps": "node --disable-warning=ExperimentalWarning scripts/line-cap.mjs",
+    "lint:scan": "node --disable-warning=ExperimentalWarning scripts/placeholder-scan.mjs",
+    "model-check": "node --disable-warning=ExperimentalWarning scripts/model-check/run.mjs",
+    "benchmark": "node --disable-warning=ExperimentalWarning apps/cli/src/main.ts fleet benchmark",
+    "check": "npm run typecheck && npm run lint:caps && npm run lint:scan && npm test && npm run build:web"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "playwright-core": "^1.56.0",
+    "typescript": "^7.0.0",
+    "vite": "^7.2.0"
+  }
+}

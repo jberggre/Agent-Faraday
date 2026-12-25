@@ -1,0 +1,86 @@
+/* Companion layering. By default the body is drawn behind all page content: .fa-companion sits at
+   z-index -1 inside the .fa-app stacking context (styles.css), so it shows over the page
+   background and under cards, panes, the composer, dropdowns and dialogs. Once it has arrived on
+   a spot free of text and controls, Tutor.tsx sets data-layer="front": it then draws over cards
+   and panes, but still under the sidebar, top bar, dropdowns and dialogs (z-index 30 and up).
+   Its menu is portalled to the document body and floats above everything. */
+.fa-companion[data-layer="front"] {
+  z-index: 10;
+}
+/* The grab handle is the only part of the companion that takes the pointer. It sits in the
+   body's layer, so it is reachable only while the body is in front. */
+.fa-companion-handle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface-solid) 86%, transparent);
+  color: var(--muted);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  user-select: none;
+}
+.fa-companion-handle svg {
+  display: block;
+}
+.fa-companion-handle.is-shown,
+.fa-companion-handle:focus-visible,
+.fa-companion-handle.is-dragging {
+  opacity: 1;
+}
+.fa-companion-handle:focus-visible {
+  outline: 2px solid var(--ember);
+  outline-offset: 2px;
+}
+.fa-companion-handle.is-dragging {
+  cursor: grabbing;
+  color: var(--text);
+}
+.fa-companion.is-perched .fa-companion-handle {
+  pointer-events: none;
+}
+.fa-companion-menu {
+  position: fixed;
+  z-index: 120;
+  pointer-events: auto;
+  width: 230px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-soft);
+}
+.fa-companion-menu button {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.fa-companion-menu button:hover,
+.fa-companion-menu button:focus-visible {
+  outline: none;
+  background: var(--surface-2);
+}
+.fa-companion-menu button.is-current {
+  color: var(--ember-strong);
+}

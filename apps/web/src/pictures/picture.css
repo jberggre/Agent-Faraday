@@ -1,0 +1,10 @@
+/* The chat is a column that shrinks what it can, so the card and its picture must not shrink. */
+.fa-picture-card { max-width: 520px; flex: none; }
+.fa-picture-image { display: block; flex: none; max-width: 100%; height: auto; border-radius: 9px; }
+.fa-picture-prompt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fa-picture-card p { margin: 0; }
+.fa-picture-setup { display: flex; flex-direction: column; gap: 8px; }
+.fa-picture-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fa-picture-actions input { flex: 1 1 200px; min-width: 0; }
+.fa-picture-error { color: var(--bad); }
+.fa-picture-setup .fa-picture-image { align-self: flex-start; max-width: min(100%, 420px); }

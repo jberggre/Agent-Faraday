@@ -14,15 +14,21 @@ Include what you ran, what you expected, what happened, and the version
 Faraday runs an AI agent on your machine, so the threat model is mostly about
 what that agent can do:
 
-- Writes, shell commands and network calls need your approval unless you grant
-  otherwise; approvals show a preview and expire.
-- Agent shell commands run in a bubblewrap sandbox where it is available
-  (`faraday doctor` says whether it is). Without it they run unsandboxed or are
-  refused, depending on the mode.
-- The browser workbench is bound to loopback and gated by a one-time capability.
-- Plugins run in the Faraday process and can read its environment. Install only
-  plugins you trust; the plugin API isolates failures, not malice.
+- By default, Faraday asks before it changes a file, runs a command or uses the
+  network. You can allow more; some actions always ask.
+- A command or plugin with network access reaches public HTTPS addresses only,
+  plus any single address you allow a plugin.
+- Commands run in a bubblewrap sandbox once it has passed a test on your computer
+  (`faraday doctor` says whether it has). Without it, no command is run and no
+  plugin or helper is started.
+- Claude Code and Antigravity are the only coding tools Faraday runs. They work
+  on a copy of the project in a sandbox that shows them the copy, installed
+  programs and their own sign-in folders, and reaches only public HTTPS sites.
+  They can change their own settings. Not yet tested with the real programs.
+- The page and API listen on loopback and need a key. Commands inside the sandbox
+  can't read it. Other programs that run under your account can.
+- MCP servers you add are programs you chose to trust.
 - Anything an agent reads from the web or a repository is untrusted input.
 
-Secrets are read from environment variables or a file outside the repository
-and are not written to events or logs.
+Give keys to Faraday in Connect or as environment variables. Don't put them in a
+project's files: commands in that project can read them.

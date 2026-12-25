@@ -1,51 +1,25 @@
 # Contributing
 
-## Development checkout
-
-Make a local checkout and work from its root. For the Linux workstation:
-
 ```bash
-./bootstrap.sh --dev
+npm install
+git config core.hooksPath .githooks
+npm run check      # types, file sizes, placeholder scan, tests and the web build
 ```
 
-Bootstrap creates `.venv`, installs the pinned dependencies, links `bin/faraday` into `~/.local/bin` and enables the commit hook. An editable install is also supported:
+The tests write only to temporary folders. They need `git` and bubblewrap. No model or network is needed.
 
-```bash
-pip install -e .
-```
-
-The wheel alone does not carry `config/`, `skills/`, `mcp_servers/` or `web/workbench/`; work from the checkout.
-
-## Checks
-
-Run the checks CI runs before proposing a change:
-
-```bash
-ruff check mcp_servers faraday_ops tests
-python -m pytest tests -q
-node --test web/workbench/test/*.test.mjs
-```
+`npm run smoke` drives the page in Chrome or Chromium with the Demo model. `npm run smoke:live` needs Ollama with `gemma4:12b`.
 
 ## Commits
 
 Use an imperative subject, then one or two sentences on why the change is needed. No marketing language.
 
-This repository carries no AI attribution of any kind: no `Co-Authored-By:`, no `Generated with ...` or `🤖` line, no `Signed-off-by` for a tool. `.githooks/commit-msg` rejects commits with a footer. Enable it in a fresh clone:
+This repository carries no AI attribution: no `Co-Authored-By:`, no `Generated with ...`. The commit hook refuses it.
 
-```bash
-git config core.hooksPath .githooks
-```
+## Private details
 
-If a tool adds a footer by default, strip it before committing.
-
-## New scripts
-
-Windows git does not record file modes, so a new file with a shebang lands as `100644` and ruff's `EXE001` fails CI on Linux. After adding a runnable script:
-
-```bash
-git update-index --chmod=+x mcp_servers/your_server.py
-```
+`python3 tools/public_scan.py . --summary` looks for keys, email addresses, home folders and other private details. The push hook runs it before anything goes to the public repository. Put your own words to look for, one per line, in `~/.config/faraday/private-terms.txt`.
 
 ## Claims
 
-Every statement in `docs`, `README`, `ARCHITECTURE` and `SOUL` must have a measurement behind it or be labelled `[planned]` / "not run". Do not describe a module as working because it is designed; keep `[planned]` markers honest as modules land.
+Say only what was measured, and say what was not tested.

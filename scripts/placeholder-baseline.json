@@ -1,0 +1,832 @@
+[
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={confirmFull} onChange={(e) => setConfirmFull(e.target.value)} placeholder=\"Type the exact confirmation phrase\" />"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={exitCondition} onChange={(e) => setExitCondition(e.target.value)} placeholder=\"All checks pass, or no further safe step is useful.\" />"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder=\"Fix the failing tests\" />"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<label className=\"fa-field\"><span>Agents (comma list)</span><input value={draft.agents} onChange={(e) => setEditing((prev) => ({ ...prev, [skill.id]: { ...draft, agents: e.target.value } }))} placeholder=\"builder\" /></label>"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<label className=\"fa-field\"><span>Description</span><input value={description} onChange={(e) => setDescription(e.target.value)} placeholder=\"Run tests and list changed files\" /></label>"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<label className=\"fa-field\"><span>Instructions</span><textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder=\"# Release check&#10;Steps the agent should follow…\" /></label>"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<label className=\"fa-field\"><span>Modes (comma list)</span><input value={draft.modes} onChange={(e) => setEditing((prev) => ({ ...prev, [skill.id]: { ...draft, modes: e.target.value } }))} placeholder=\"build,review\" /></label>"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<label className=\"fa-field\"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder=\"release-check\" /></label>"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<label className=\"fa-field\"><span>Workspaces (comma list)</span><input value={draft.workspaces} onChange={(e) => setEditing((prev) => ({ ...prev, [skill.id]: { ...draft, workspaces: e.target.value } }))} placeholder=\"workspace id\" /></label>"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={2} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder=\"Make the smallest useful change, run checks, and report what is next.\" />"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={2} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder=\"Fix the failing test and explain the change.\" />"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={6} value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={\"---\\nname: release-check\\ndescription: Run tests and list changed files\\n---\\n\\n# Release check\\n...\"} />"
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder=\"Send input to the PTY handoff…\""
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder=\"Steer this runner…\""
+  },
+  {
+    "path": "apps/web/src/HarnessPanels.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder={m.tier === \"pty-handoff\" ? \"Command to run (sh, bash, node, python3)\" : \"Web address to open (optional)\"}"
+  },
+  {
+    "path": "apps/web/src/HarnessSettingsForm.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={confirmFull} onChange={(e) => setConfirmFull(e.target.value)} placeholder=\"Type the exact confirmation phrase\" />"
+  },
+  {
+    "path": "apps/web/src/pages/AutomatePage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Subject\" value={draftSubject} onChange={(e) => setDraftSubject(e.target.value)} aria-label=\"Draft subject\" />"
+  },
+  {
+    "path": "apps/web/src/pages/AutomatePage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"To (name@example.com)\" value={draftTo} onChange={(e) => setDraftTo(e.target.value)} aria-label=\"Draft recipient\" />"
+  },
+  {
+    "path": "apps/web/src/pages/AutomatePage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder=\"Nightly review\" />"
+  },
+  {
+    "path": "apps/web/src/pages/AutomatePage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={3} value={jobPrompt} onChange={(e) => setJobPrompt(e.target.value)} placeholder=\"Review the repo for risks and write a short report. Do not edit files.\" />"
+  },
+  {
+    "path": "apps/web/src/pages/AutomatePage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={4} placeholder=\"Body\" value={draftBody} onChange={(e) => setDraftBody(e.target.value)} aria-label=\"Draft body\" />"
+  },
+  {
+    "path": "apps/web/src/pages/ConnectPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Device name\" value={deviceName} onChange={(e) => setDeviceName(e.target.value)} aria-label=\"Device name\" />"
+  },
+  {
+    "path": "apps/web/src/pages/ConnectTools.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder=\"What should the helper do? Example: Review src/calc.mjs for concrete risks.\""
+  },
+  {
+    "path": "apps/web/src/pages/ControlPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder=\"confidential, merger, salary\" />"
+  },
+  {
+    "path": "apps/web/src/pages/ControlPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={privateProjects} onChange={(e) => setPrivateProjects(e.target.value)} placeholder=\"clients/acme, private\" />"
+  },
+  {
+    "path": "apps/web/src/pages/ControlPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={4} value={fenceText} onChange={(e) => setFenceText(e.target.value)} placeholder=\"Paste a sample message, key or private note…\" />"
+  },
+  {
+    "path": "apps/web/src/pages/LibraryPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Search facts\" value={search} onChange={(e) => setSearch(e.target.value)} aria-label=\"Search facts\" />"
+  },
+  {
+    "path": "apps/web/src/pages/LibraryPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder=\"Release checklist\" />"
+  },
+  {
+    "path": "apps/web/src/pages/LibraryPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={4} value={factText} onChange={(e) => setFactText(e.target.value)} placeholder=\"e.g. I prefer small pull requests with tests.\" />"
+  },
+  {
+    "path": "apps/web/src/pages/LibraryPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<textarea rows={8} value={docBody} onChange={(e) => setDocBody(e.target.value)} placeholder=\"Write the reference text…\" />"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Folder path, e.g. fixtures/calc-demo\" value={newPath} onChange={(e) => setNewPath(e.target.value)} aria-label=\"Workspace path\" />"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Folder path\" value={newPath} onChange={(e) => setNewPath(e.target.value)} aria-label=\"Workspace path\" />"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Name (optional)\" value={newName} onChange={(e) => setNewName(e.target.value)} aria-label=\"Workspace name\" />"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input placeholder=\"Name (optional)\" value={newName} onChange={(e) => setNewName(e.target.value)} aria-label=\"Workspace name\" />"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder,"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder: string;"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder=\"Type your answer…\""
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder={`Ask in “${state.workspaces.find((w) => w.id === landingWorkspace)?.name ?? state.workspaces[0]?.name ?? \"workspace\"}” — try “Fix the failing test”`}"
+  },
+  {
+    "path": "apps/web/src/pages/WorkPage.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder={placeholder}"
+  },
+  {
+    "path": "apps/web/src/panel/PanelTabs.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder=\"http://127.0.0.1:5173/\" aria-label=\"Browser address\" />"
+  },
+  {
+    "path": "apps/web/src/panel/PanelTabs.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder={running ? \"Working…\" : \"Ask a quick question\"}"
+  },
+  {
+    "path": "apps/web/src/setup/ConnectToolsStep.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<p className=\"fa-muted\">Connecting tools is skipped for now. You can connect them later from Connect.</p>"
+  },
+  {
+    "path": "apps/web/src/setup/ConnectToolsStep.tsx",
+    "rule": "placeholder-phrase",
+    "text": "Skip for now"
+  },
+  {
+    "path": "apps/web/src/WrappedWindow.tsx",
+    "rule": "placeholder-phrase",
+    "text": "<input value={folder} onChange={(event) => setFolder(event.target.value)} placeholder=\"Leave empty for your home folder\" />"
+  },
+  {
+    "path": "apps/web/src/WrappedWindow.tsx",
+    "rule": "placeholder-phrase",
+    "text": "placeholder={closed ? \"Window closed\" : \"Type here. Press Enter to send.\"}"
+  },
+  {
+    "path": "packages/kernel/src/context.ts",
+    "rule": "placeholder-phrase",
+    "text": "// For a reply cut off because the context was full: stub every tool result older than the last few messages."
+  },
+  {
+    "path": "packages/kernel/src/context.ts",
+    "rule": "placeholder-phrase",
+    "text": "// Replaces one tool result with a one-line stub. Returns true when it changed anything."
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "// Rule 1: placeholder-phrase"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "export function scanPlaceholders(source: string, path: string): Finding[] {"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "findings.push({ path, line: i + 1, rule: \"placeholder-phrase\", text: trimmed });"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "lower.includes(\"for now\") ||"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "lower.includes(\"not implemented yet\") ||"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "lower.includes(\"placeholder\") ||"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "placeholder-phrase",
+    "text": "rule: \"placeholder-phrase\" | \"not-implemented-throw\" | \"todo-implement\" | \"test-cannot-fail\";"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "todo-implement",
+    "text": "// Rule 3: todo-implement"
+  },
+  {
+    "path": "packages/kernel/src/placeholderScan.ts",
+    "rule": "todo-implement",
+    "text": "findings.push({ path, line: i + 1, rule: \"todo-implement\", text: trimmed });"
+  },
+  {
+    "path": "packages/kernel/src/setup/machine.ts",
+    "rule": "placeholder-phrase",
+    "text": "// What this computer can run: GPU and VRAM (NVIDIA only for now), RAM and free disk."
+  },
+  {
+    "path": "tests/context-trim.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "{ role: \"tool\", toolCallId: \"s0\", toolName: \"fs_read\", content: stub },"
+  },
+  {
+    "path": "tests/context-trim.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "// Stubbing the one large result is enough; the existing stub must not be counted or rewritten."
+  },
+  {
+    "path": "tests/context-trim.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(result.messages[3].content, stub);"
+  },
+  {
+    "path": "tests/context-trim.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = `[earlier output omitted: apps/web/src/components/ModelsTab.tsx, 9000 chars; read it again if you need it]`;"
+  },
+  {
+    "path": "tests/context-trim.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "test(\"a tool result that is already a stub is not stubbed again\", () => {"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "not-implemented-throw",
+    "text": "const hits = [{ path: \"packages/a/src/z.ts\", line: 3, rule: \"not-implemented-throw\", text: \"throw new Error('not implemented');\" }];"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "{ path: \"a.ts\", line: 4, rule: \"placeholder-phrase\", text: \"p\" },"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "{ path: \"a.ts\", rule: \"placeholder-phrase\", text: \"p\" },"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "{ path: \"packages/a/src/x.ts\", rule: \"placeholder-phrase\", text: \"// for now keep the old path\" },"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const hits = [{ path: \"packages/a/src/x.ts\", line: 10, rule: \"placeholder-phrase\", text: \"// for now keep the old path\" }];"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const hits = [{ path: \"packages/a/src/x.ts\", line: 10, rule: \"placeholder-phrase\", text: \"// for now keep the old path\" }];"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const hits = [{ path: \"packages/a/src/x.ts\", line: 400, rule: \"placeholder-phrase\", text: \"// for now keep the old path\" }];"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const one = { path: \"packages/a/src/x.ts\", line: 10, rule: \"placeholder-phrase\", text: \"// for now keep the old path\" };"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "import { compareToBaseline, toBaselineEntries } from \"../scripts/lib/placeholderBaseline.ts\";"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "todo-implement",
+    "text": "{ path: \"b.ts\", line: 9, rule: \"todo-implement\", text: \"t\" },"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "todo-implement",
+    "text": "{ path: \"b.ts\", rule: \"todo-implement\", text: \"t\" },"
+  },
+  {
+    "path": "tests/placeholder-baseline.test.ts",
+    "rule": "todo-implement",
+    "text": "{ path: \"packages/a/src/y.ts\", rule: \"todo-implement\", text: \"// TODO: implement retries\" },"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.deepEqual(scanPlaceholders(\"export const a = 1;\\n\", \"a.ts\"), []);"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.deepEqual(scanPlaceholders(src, \"a.ts\").map((x) => x.line), [1, 2, 3]);"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(f[0].rule, \"placeholder-phrase\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(scanPlaceholders(\"// TODO: implement this\\n\", \"a.ts\").length, 1);"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(scanPlaceholders(\"// TODO(owner): rename later\\n\", \"a.ts\").length, 0);"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(scanPlaceholders(body, \"src/a.ts\").length, 0);"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const a = scanPlaceholders(\"assert.equal(1, 1);\\n\", \"tests/a.test.ts\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const b = scanPlaceholders(\"expect(true).toBe(true);\\n\", \"tests/a.test.ts\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const f = scanPlaceholders(\"const a = 1;\\n// for now just return zero\\nexport const b = 0;\\n\", \"a.ts\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const f = scanPlaceholders(\"const msg = 'this is a placeholder';\\n\", \"a.ts\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const f = scanPlaceholders(\"export function f() {\\n  throw new Error('not implemented');\\n}\\n\", \"a.ts\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const inTest = scanPlaceholders(body, \"tests/a.test.ts\");"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const src = \"// PLACEHOLDER value\\n// Not Implemented Yet\\n// this is a stub\\n\";"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "import { scanPlaceholders } from \"../packages/kernel/src/placeholderScan.ts\";"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "test(\"a comment saying 'for now' is a placeholder, with its line number\", () => {"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "test(\"a TODO that says implement is a placeholder, a plain TODO note is not\", () => {"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "test(\"the phrases placeholder, not implemented yet and stub are found, case-insensitively\", () => {"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "test(\"throwing not implemented is a placeholder body\", () => {"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "test-cannot-fail",
+    "text": "const body = \"import test from 'node:test';\\nimport assert from 'node:assert/strict';\\ntest('x', () => { assert.ok(true); });\\n\";"
+  },
+  {
+    "path": "tests/placeholder-scan.test.ts",
+    "rule": "test-cannot-fail",
+    "text": "test(\"assert.equal(1, 1) and expect(true).toBe(true) cannot fail either\", () => {"
+  },
+  {
+    "path": "tests/setup-models.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-models.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-models.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const loaded = await readLoaded(stub.url);"
+  },
+  {
+    "path": "tests/setup-models.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const models = await listInstalledModels(stub.url);"
+  },
+  {
+    "path": "tests/setup-models.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-models.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(rows[0]?.digest, \"sha256:stub\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(store.getModelFit(\"sha256:stub\")?.fit, \"no_tools\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(store.getModelFit(\"sha256:stub\")?.fit, \"runs\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(store.getModelFit(\"sha256:stub\")?.fit, \"wont_run\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(stub.chats(), 0);"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.equal(stub.generates.length, 0, \"no model may be loaded\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.ok(stub.chats() >= 1, \"the agent loop should have called the model\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.ok(stub.generates.some((g) => g.keep_alive === 0), \"a model that failed the probe must still be unloaded\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "assert.ok(stub.generates.some((g) => g.keep_alive === 0), \"model should be unloaded\");"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await assert.rejects(executor(task, { model: \"stub:latest\", mode: \"quick\", timeoutMs: 60_000, signal: new AbortController().signal, sandboxed: false }), (error: Error) => error.message === SANDBOX_REFUSAL);"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "await stub.close();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const again = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(resumed), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const again = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(retry), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const first = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: throwing, tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const MODEL = { name: \"stub:latest\", digest: \"sha256:stub\" };"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const other: TaskExecutor = async () => ({ passed: false, seconds: 1, detail: \"The run used other:latest instead of stub:latest, so it was not scored.\", status: \"error\" });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const outcome = await executor(task, { model: \"stub:latest\", mode: \"quick\", timeoutMs: 60_000, signal: new AbortController().signal, sandboxed: true });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const outcome = await executor(task, { model: \"stub:latest\", mode: \"quick\", timeoutMs: 60_000, signal: new AbortController().signal, sandboxed: true });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const rerun = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(fresh), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: executor, tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: other, tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor([]), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(calls), tasks: TWO_TASKS, sandboxProven: async () => false });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(calls), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(calls), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(calls), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(calls), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: passingExecutor(first), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const runner = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => busy, executeTask: passingExecutor([]), tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const slow = new SetupRunner({ store, ollamaUrl: stub.url, activeChatRuns: () => 0, executeTask: blocking, tasks: TWO_TASKS, sandboxProven: proven });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub();"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub({ chatReply: \"I will not edit files.\" });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub({ chatReply: \"Nothing to do.\" });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub({ chatReply: \"unused\" });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub({ holdLoadOf: \"second:latest\", release: gate });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub({ loadStatus: 500 });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "const stub = await startStub({ probeAnswersWithTool: false });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "hostConfig.models = { ...hostConfig.models, ollamaUrl: stub.url };"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "hostConfig.models = { ...hostConfig.models, ollamaUrl: stub.url };"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "hostConfig.models = { ...hostConfig.models, ollamaUrl: stub.url };"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "if (req.method === \"GET\" && req.url === \"/api/ps\") return json(200, { models: [{ name: \"stub:latest\", size: GB, size_vram: 0 }] });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "ollamaUrl: stub.url,"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "return json(200, { models: [{ name: \"stub:latest\", digest: \"sha256:stub\", size: GB, capabilities: [\"completion\", \"tools\"] }] });"
+  },
+  {
+    "path": "tests/setup-runner.test.ts",
+    "rule": "placeholder-phrase",
+    "text": "store.saveModelBench({ digest: \"sha256:stub\", model: \"stub:latest\", mode: \"full\", taskId: \"offbyone\", category: \"bugs\", run: 1, passed: true, seconds: 1, detail: \"\", at: 1 });"
+  }
+]

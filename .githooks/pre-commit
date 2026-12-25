@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Faraday photo airlock (SOUL.md).
+# Faraday photo airlock.
 #
 # The rule is that no private photograph ever reaches a public
 # surface, and a filename cannot tell you whose face is in a file. So the gate is
@@ -16,7 +16,7 @@ if [ "${FARADAY_ALLOW_IMAGES:-0}" = "1" ]; then
   exit 0
 fi
 
-allowed_prefixes=("uploads/" "assets/catalog/" "docs/img/" "hud/assets/")
+allowed_prefixes=("docs/img/")
 blocked=()
 
 while IFS= read -r -d '' path; do

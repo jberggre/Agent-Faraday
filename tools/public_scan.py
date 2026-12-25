@@ -35,6 +35,8 @@ GENERIC = {
     "assigned-secret": r"""(?i)\b(?:api[_-]?key|secret|token|passw(?:or)?d)\b\s*[:=]\s*["'](?![^"']*(?:test|fake|dummy|example|placeholder|do-not|xxxx))[A-Za-z0-9_\-/+=.]{16,}["']""",
     "email": r"\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org)\b)[A-Za-z0-9.-]+\.(?!(?:test|invalid|example)\b)[A-Za-z]{2,}\b",
     "home-path": r"/home/(?!(?:user|runner|you|me|someone|owner|example|name)\b|<)[a-z][a-z0-9_-]{1,30}/",
+    # No file is excused from this one: it is how a real address on a home network looks. Tests use 10.x.
+    "home-network": r"\b192\.168\.\d{1,3}\.\d{1,3}\b",
     "lan-ip": r"\b(?:192\.168|10\.\d{1,3})\.\d{1,3}\.\d{1,3}\b",
     "telegram-chat-id": r"(?i)\bchat[_ -]?id\W{1,4}-?\d{8,13}\b",
 }

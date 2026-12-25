@@ -1,0 +1,10 @@
+{
+  "name": "@faraday/web",
+  "version": "2.0.0-beta.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0"
+  }
+}

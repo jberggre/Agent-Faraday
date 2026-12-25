@@ -1,64 +1,9 @@
-# --- Faraday runtime state (never commit) ---
-# knowledge.db is the single-file memory/telemetry store and is node-local.
-*.db
-*.db-wal
-*.db-shm
-/data/
-/var/
-
-# Provider health written by the offload policy (rate limits, latency).
-logs/provider-state.json
-
-# --- Offload briefs written inside the workspace ---
-.faraday/
-
-# --- Night-shift worktrees (one per item; never part of the checkout) ---
-.worktrees/
-
-# --- Secrets & machine-local config ---
-# The machine's own configuration. A clone ships config/config.example.yaml and falls back to
-# it, so a personal machine and its model seats never travel with the source.
-/config/config.yaml
-.env
-.env.*
-!.env.example
-config/local.yaml
-*.pem
-*.key
-*.keystore
-
-# --- Python ---
-.venv/
-venv/
-__pycache__/
-build/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-*.egg-info/
-
-# --- Node / particle HUD ---
 node_modules/
 dist/
-ui/particle_hud/.vite/
-
-# --- OS noise ---
+.faraday/
+apps/web/dist/
+*.tsbuildinfo
 .DS_Store
-Thumbs.db
-desktop.ini
 
-# Sprint worktrees (faraday_ops.sprint): a branch checkout, never payload..
-.worktrees/
-
-# The owner's goals: personal, read by the daemon, never published.
-/FARADAY-GOALS.md
-/FARADAY-GOALS.original-*.md
-
-# Local run logs and one-off briefings, not project files
-/logs/
-/request.md
-
-# --- App-wrapper generated artifacts ---
-app_wrapper/artifacts/*
-!app_wrapper/artifacts/.gitkeep
-state/
+__pycache__/
+*.pyc

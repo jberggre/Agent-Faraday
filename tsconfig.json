@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "types": ["node"],
+    "paths": {
+      "@faraday/protocol": ["./packages/protocol/src/index.ts"],
+      "@faraday/kernel": ["./packages/kernel/src/index.ts"],
+      "@faraday/nebula": ["./packages/nebula/src/index.ts"],
+      "@faraday/sys": ["./apps/sys/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/src/**/*.ts", "apps/*/src/**/*.ts", "apps/*/src/**/*.tsx", "tests/**/*.ts"],
+  "exclude": ["node_modules", "apps/web/dist"]
+}

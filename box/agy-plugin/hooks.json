@@ -1,9 +1,0 @@
-{
-  "hooks": [
-    {
-      "event": "PreToolUse",
-      "command": "wrap.sh agy",
-      "onFailure": "block"
-    }
-  ]
-}

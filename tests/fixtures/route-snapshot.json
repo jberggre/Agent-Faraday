@@ -1,0 +1,794 @@
+{
+  "routes": [
+    {
+      "method": "DELETE",
+      "path": "/api/apps/grants/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/attachments/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/facts/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/grants/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/jobs/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/knowledge/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mcp/servers/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/outbox/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plans/:param/steps/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/providers/:param/secret",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/runners/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/:param",
+      "authRequired": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workspaces/:param",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/*",
+      "authRequired": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/:param/windows",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/handoffs/:param/files",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/apps/handoffs/:param/output",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/attachments/can-see",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/audit",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/benchmarks",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/bootstrap",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/browser",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/config",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/connections",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/connectors",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/desktop/status",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/events",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/goals",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/grants",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/handoff/:param",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/helpers",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/learning",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/ledger/fit-updates",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/ledger/pools",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp/servers",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/local",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/pictures/file/:param",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/plans/:param",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers/catalog",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers/openrouter/oauth/callback",
+      "authRequired": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:param",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/setup",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/:param/export",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/suggestions",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/suggestions/:param/draft",
+      "authRequired": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/:param/:param",
+      "authRequired": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/facts/:param",
+      "authRequired": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/jobs/:param",
+      "authRequired": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/sessions/:param",
+      "authRequired": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/skills/:param",
+      "authRequired": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/workspaces/:param",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/approvals/:param",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/:param/grant",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/:param/handoff",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/:param/prove",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/:param/window",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/handoffs/:param/close",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/handoffs/:param/copied",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/handoffs/:param/input",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/handoffs/:param/prompt",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/handoffs/:param/reopen",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/handoffs/:param/resize",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/attachments",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/autonomy/stop",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/benchmarks/run",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/browser/open",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/connections/check",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/connections/install",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/:param/toggle",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/start",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/stop",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/desktop/takeover",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/devices/:param/revoke",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/devices/pair",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/enter",
+      "authRequired": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/enter/code",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/facts",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/fence/check",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/fence/prove",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/handoff",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/helpers/:param/delegate",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/helpers/:param/prove",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/:param/run",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/knowledge",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/lanes",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/lanes/:param/merge",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/lanes/:param/reject",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/lanes/:param/revert",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/lanes/run",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/ledger/fit-updates/:param/apply",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/ledger/fit-updates/:param/dismiss",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/:param/approve",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/:param/public",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/:param/start",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/:param/stop",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/stop-all",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/memory/export",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/test-local",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/monitor/install",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/monitor/run",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/ops/backup",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/ops/check",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/ops/watchman",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/outbox",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/outbox/:param/send",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/packs/:param/toggle",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/passports/refresh",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/pictures/workflow",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans/:param/approve",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans/:param/cancel",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans/:param/reject",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans/:param/steps/:param",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/providers/:param/add",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/providers/:param/test",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/providers/openrouter/oauth/start",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/questions/:param/answer",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/runners",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/runners/:param/:param",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/runs/:param/cancel",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/runs/:param/revert",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/sandbox/prove",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/:param/messages",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/setup/bench",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/setup/bench/cancel",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/setup/discover",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/setup/dismiss",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/setup/pull",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/setup/pull/cancel",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/:param/:param",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/import",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/:param/accept",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/:param/change",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/:param/discard",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/:param/later",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/:param/never",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/:param/use",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/auto-drafts",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/facts",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/scan",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/suggestions/sources",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces",
+      "authRequired": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/:param/terminal",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/browser",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/desktop/settings",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/harness",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/models/local",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/preferences",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/privacy",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/providers/:param/secret",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/route",
+      "authRequired": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/search",
+      "authRequired": true
+    }
+  ]
+}

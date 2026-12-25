@@ -1,6 +1,0 @@
-/* Faraday App UIX: calm, clean, zero-learning-curve layout using --fa-* design tokens. */
-@import "./styles/layout.css";
-@import "./styles/modals.css";
-@import "./styles/dashboard.css";
-@import "./styles/team.css";
-@import "./styles/controls.css";

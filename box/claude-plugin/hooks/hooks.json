@@ -1,9 +1,0 @@
-{
-  "hooks": [
-    {
-      "event": "PreToolUse",
-      "command": "wrap.sh claude",
-      "onFailure": "block"
-    }
-  ]
-}
