@@ -1,7 +1,44 @@
-# Deliberate public matches for tools/public_scan.py:
-# - LICENSE copyright header carries the author's name (public MIT license).
-# - CLI --hub help examples and unit tests use RFC 1918 LAN IPs (SSRF/network tests).
+# Made-up values in tests, for tools/public_scan.py: glob:category, one file at a time.
 LICENSE:private-term
-faraday_ops/cli_parsers.py:lan-ip
-faraday_ops/cli_connections.py:lan-ip
-tests/*:lan-ip
+packages/kernel/src/fence.ts:openai-style-key
+packages/kernel/src/fence.ts:private-key
+tests/desktop-routes.test.ts:assigned-secret
+tests/fast-engine.test.ts:lan-ip
+tests/harness-validation.test.ts:assigned-secret
+tests/harness.test.ts:openai-style-key
+tests/hosted-plan-runner.test.ts:openai-style-key
+tests/ledger-routes.test.ts:assigned-secret
+tests/ledger-usage-probes.test.ts:openai-style-key
+tests/ledger-usage-wiring.test.ts:openai-style-key
+tests/limit-passthrough.test.ts:openai-style-key
+tests/mcp-client.test.ts:openai-style-key
+tests/mcp-secret-scrub.test.ts:assigned-secret
+tests/mcp-serve.test.ts:openai-style-key
+tests/model-usage-hook.test.ts:openai-style-key
+tests/openrouter-oauth.test.ts:lan-ip
+tests/openrouter-oauth.test.ts:openai-style-key
+tests/orchestrator.test.ts:github-token
+tests/orchestrator.test.ts:openai-style-key
+tests/planner-routes.test.ts:assigned-secret
+tests/privacy-optin.test.ts:private-key
+tests/protocol-policy.test.ts:lan-ip
+tests/protocol-policy.test.ts:openai-style-key
+tests/provider-routes.test.ts:assigned-secret
+tests/provider-routes.test.ts:openai-style-key
+tests/reach-rules.test.ts:lan-ip
+tests/secret-scrub.test.ts:aws-key
+tests/secret-scrub.test.ts:github-token
+tests/secret-scrub.test.ts:openai-style-key
+tests/server.test.ts:openai-style-key
+tests/service.test.ts:openai-style-key
+tests/session-title.test.ts:openai-style-key
+tests/single-daemon-guard.test.ts:assigned-secret
+tests/suggestions-documents.test.ts:lan-ip
+tests/sys-deny-live.test.ts:assigned-secret
+tests/task-reach.test.ts:email
+tests/terminal.test.ts:assigned-secret
+tests/key-guard.test.ts:lan-ip
+tests/web-fetch.test.ts:lan-ip
+tests/network-shut.test.ts:lan-ip
+tests/pictures.test.ts:lan-ip
+tests/helpers/testSites.ts:lan-ip

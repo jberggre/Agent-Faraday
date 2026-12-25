@@ -1,0 +1,104 @@
+{
+  "format": "golden-prompts/1",
+  "scenarios": {
+    "approval-approved": {
+      "contextNotes": [
+        {
+          "prefixHash": "b5ed98e23bbd2b7a",
+          "estimatedTokens": 1797,
+          "systemTokens": 1794
+        }
+      ]
+    },
+    "approval-denied": {
+      "contextNotes": [
+        {
+          "prefixHash": "b5ed98e23bbd2b7a",
+          "estimatedTokens": 1797,
+          "systemTokens": 1794
+        }
+      ]
+    },
+    "cancel-mid-step": {
+      "contextNotes": [
+        {
+          "prefixHash": "483cbf532e3e2b4c",
+          "estimatedTokens": 1184,
+          "systemTokens": 1178
+        }
+      ]
+    },
+    "subagent-delegation": {
+      "contextNotes": [
+        {
+          "prefixHash": "b5ed98e23bbd2b7a",
+          "estimatedTokens": 1804,
+          "systemTokens": 1794
+        }
+      ]
+    },
+    "tool-error": {
+      "contextNotes": [
+        {
+          "prefixHash": "483cbf532e3e2b4c",
+          "estimatedTokens": 1183,
+          "systemTokens": 1178
+        }
+      ]
+    },
+    "repeat-call-guard": {
+      "contextNotes": [
+        {
+          "prefixHash": "483cbf532e3e2b4c",
+          "estimatedTokens": 1184,
+          "systemTokens": 1178
+        }
+      ]
+    },
+    "context-trim": {
+      "contextNotes": [
+        {
+          "prefixHash": "483cbf532e3e2b4c",
+          "estimatedTokens": 1183,
+          "systemTokens": 1178
+        }
+      ]
+    },
+    "step-limit": {
+      "contextNotes": [
+        {
+          "prefixHash": "483cbf532e3e2b4c",
+          "estimatedTokens": 1184,
+          "systemTokens": 1178
+        }
+      ]
+    },
+    "spend-cap-stop": {
+      "contextNotes": [
+        {
+          "prefixHash": "c341198a276bfc19",
+          "estimatedTokens": 1287,
+          "systemTokens": 1281
+        }
+      ]
+    },
+    "stop-mid-run": {
+      "contextNotes": [
+        {
+          "prefixHash": "483cbf532e3e2b4c",
+          "estimatedTokens": 1182,
+          "systemTokens": 1178
+        }
+      ]
+    },
+    "approval-revoked-mid-run": {
+      "contextNotes": [
+        {
+          "prefixHash": "b5ed98e23bbd2b7a",
+          "estimatedTokens": 1797,
+          "systemTokens": 1794
+        }
+      ]
+    }
+  }
+}

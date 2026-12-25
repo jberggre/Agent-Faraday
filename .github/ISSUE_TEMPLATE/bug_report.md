@@ -8,7 +8,7 @@
 
 ## Version and environment
 
-Output of `faraday --version`, OS, Python version, Node version, commit.
+Output of `faraday --version`, OS, Node version, model, and what `faraday doctor` says.
 
 ## Evidence
 

@@ -2,10 +2,8 @@
 
 ## Checks
 
-- [ ] `ruff check mcp_servers faraday_ops tests`
-- [ ] `python -m pytest tests -q`
-- [ ] `node --test web/workbench/test/*.test.mjs`
+- [ ] `npm run check`
 
 ## Notes
 
-Measurements for claims in `docs`, `README`, `ARCHITECTURE` or `SOUL`, or a `[planned]` / "not run" label. New runnable script: `git update-index --chmod=+x mcp_servers/your_server.py`. Commit has no AI attribution.
+What was measured, and what was not tested. Commits have no AI attribution.

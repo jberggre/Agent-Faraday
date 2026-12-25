@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# Faraday pre-push gate for the public repository (Agent-Faraday).
+# Faraday pre-push gate for the public repository.
 #
 # Installed via: git config core.hooksPath .githooks
 #
-# Acts ONLY when the destination remote URL points to Agent-Faraday. For that
-# remote it allows only `refs/heads/main` and `refs/tags/v*`, and runs the
-# owner-only scanner on the exact tree being pushed before any objects leave the
-# machine. If the scanner cannot be found, it fails closed.
-#
-# The scanner is tools/public_scan.py in this checkout: it is the same file the
-# gate runs, so a clone can check itself and an operator can point
-# FARADAY_PUBLIC_SCAN at another copy. Forks and the private remote are untouched.
+# Acts only when the remote is named Faraday or Agent-Faraday, its former name. Before
+# anything leaves the machine it runs tools/public_scan.py on the exact tree of every
+# branch and tag being pushed. If the scanner cannot be found, it fails closed. Set
+# FARADAY_PUBLIC_SCAN to use another copy.
 set -euo pipefail
 
 remote_url="${2:-}"
 shopt -s nocasematch
-if ! [[ "$remote_url" =~ /Agent-Faraday(\.git)?/?$|:[^/]+/Agent-Faraday(\.git)?/?$ ]]; then
+if ! [[ "$remote_url" =~ [/:](Agent-)?Faraday(\.git)?/?$ ]]; then
   exit 0
 fi
 shopt -u nocasematch
@@ -23,17 +19,10 @@ shopt -u nocasematch
 repo_root="$(git rev-parse --show-toplevel)"
 scan_shas=()
 
-while read -r local_ref local_sha remote_ref _remote_sha; do
+while read -r local_ref local_sha _remote_ref _remote_sha; do
   [ -z "${local_ref:-}" ] && continue
   if [ "$local_ref" = "(delete)" ] || [[ "${local_sha:-}" =~ ^0+$ ]]; then
     continue
-  fi
-  if [ "$remote_ref" != "refs/heads/main" ] && [[ "$remote_ref" != refs/tags/v* ]]; then
-    {
-      echo "pre-push: refusing to push '${remote_ref}' to public remote '${remote_url}'."
-      echo "pre-push: only main and v* tags may be pushed to Agent-Faraday."
-    } >&2
-    exit 1
   fi
   scan_shas+=("$local_sha")
 done
@@ -63,9 +52,7 @@ py="${FARADAY_PUBLIC_SCAN_PYTHON:-python3}"
 tmp_stage="$(mktemp -d)"
 trap 'rm -rf "$tmp_stage"' EXIT
 
-# Export the exact committed tree being pushed so local gitignored files never false-trigger.
-# The export is a directory, not a checkout, so it is staged outside the working tree with the
-# same tool that builds a real export: owner-only files never reach the scanner or the remote.
+# Export the exact committed tree being pushed, so ignored local files never matter.
 seen_shas=""
 for sha in "${scan_shas[@]}"; do
   case " $seen_shas " in
@@ -73,12 +60,8 @@ for sha in "${scan_shas[@]}"; do
   esac
   seen_shas="$seen_shas $sha"
   sub_stage="${tmp_stage}/${sha}"
-  if [ -x "${repo_root}/tools/public_export.sh" ]; then
-    "${repo_root}/tools/public_export.sh" "$sub_stage" >/dev/null
-  else
-    mkdir -p "$sub_stage"
-    git -C "$repo_root" archive "$sha" | tar -xf - -C "$sub_stage"
-  fi
+  mkdir -p "$sub_stage"
+  git -C "$repo_root" archive "$sha" | tar -xf - -C "$sub_stage"
   if ! "$py" "$scanner" "$sub_stage" --summary; then
     echo "pre-push: public_scan failed on ${sha}; push to '${remote_url}' blocked." >&2
     exit 1

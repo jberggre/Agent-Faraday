@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "faraday-box": {
-      "command": "python3",
-      "args": ["mcp_servers/faraday_box.py"],
-      "env": {}
-    }
-  }
-}
